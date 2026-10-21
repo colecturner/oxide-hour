@@ -1,0 +1,84 @@
+// Derived from EA's RandomValue.cpp. Copyright 2025 Electronic Arts Inc.
+// Original copyright (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust version, 2026. GPL v3 or later, with upstream additional terms.
+// See LICENSE.md and reference/sources.json for terms and exact provenance.
+
+const INITIAL: [u32; 6] = [
+    0xf22d0e56, 0x883126e9, 0xc624dd2f, 0x0702c49c, 0x9e353f7d, 0x6fdf3b64,
+];
+
+/// Original six-word generator. Not suitable for cryptography.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Random {
+    state: [u32; 6],
+}
+
+impl Random {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            state: INITIAL.map(|word| word.wrapping_add(seed)),
+        }
+    }
+
+    /// Restore exact state for diagnostics and future snapshot integration.
+    pub fn from_state(state: [u32; 6]) -> Self {
+        Self { state }
+    }
+
+    pub fn state(&self) -> [u32; 6] {
+        self.state
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        let mut ax = self.state[5].wrapping_add(self.state[4]);
+        let mut carry = u32::from(ax < self.state[5] || ax < self.state[4]);
+        self.state[4] = ax;
+        for index in (0..4).rev() {
+            let rhs = self.state[index];
+            ax = ax.wrapping_add(rhs).wrapping_add(carry);
+            // Preserve the C macro's aliasing: A is ax, already overwritten
+            // by SUM, so the SUM < A comparison is always false here.
+            carry = u32::from(ax < rhs);
+            self.state[index] = ax;
+        }
+        for index in (0..6).rev() {
+            self.state[index] = self.state[index].wrapping_add(1);
+            if index == 0 {
+                ax = ax.wrapping_add(1);
+            }
+            if self.state[index] != 0 {
+                break;
+            }
+        }
+        ax
+    }
+
+    /// Retail integer mapping, including state consumption for equal bounds.
+    /// Explicit wrapping models the intended 32-bit Windows arithmetic.
+    /// Reversed bounds are preserved for compatibility, not validated.
+    pub fn inclusive_i32(&mut self, lo: i32, hi: i32) -> i32 {
+        let delta = hi.wrapping_sub(lo).wrapping_add(1) as u32;
+        if delta == 0 {
+            return hi;
+        }
+        (self.next_u32() % delta).wrapping_add(lo as u32) as i32
+    }
+}
+
+/// Keep rendering and audio randomness independent of simulation randomness.
+#[derive(Clone, Debug)]
+pub struct RandomStreams {
+    pub logic: Random,
+    pub client: Random,
+    pub audio: Random,
+}
+
+impl RandomStreams {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            logic: Random::new(seed),
+            client: Random::new(seed),
+            audio: Random::new(seed),
+        }
+    }
+}

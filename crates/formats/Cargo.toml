@@ -1,0 +1,9 @@
+[package]
+name = "iron-dunes-formats"
+version.workspace = true
+edition.workspace = true
+license-file = "../../LICENSE.md"
+publish.workspace = true
+
+[lints]
+workspace = true

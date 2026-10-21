@@ -1,0 +1,12 @@
+[workspace]
+members = ["crates/engine-core", "crates/formats", "crates/port-tools"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSE.md"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

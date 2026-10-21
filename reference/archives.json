@@ -1,0 +1,18 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/Win32Device/Common/Win32BIGFileSystem.cpp",
+    "snapshot": "ea-BIGFileSystem.cpp",
+    "sha256": "8a6444788c8438f46d902f072985163702f6286beb8da8b852d97a756c66e0d1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/BIGFileSystem.cpp",
+    "snapshot": "community-BIGFileSystem.cpp",
+    "sha256": "7ac1bfc7c34131d96c933343231a489df74e9d5589ef47084cad7ed76905cef2"
+  }
+]

@@ -1,0 +1,64 @@
+# Iron Dunes — Rust engine port research
+
+An unofficial, modified Rust port project targeting the behavior of Command &
+Conquer: Generals — Zero Hour 1.04. **This is a tested starting point, not a
+playable game.** Iron Dunes is a provisional project name. EA has not endorsed
+or supported this project.
+
+The first priority is original gameplay, content interpretation, timing, and
+determinism. EA's `GeneralsMD` source is the baseline; TheSuperHackers' modernized
+code supplies a second reference and useful testing approaches. Community
+changes must be reviewed individually before adoption. No game assets are
+included. The eventual engine will load assets from a user's own installation.
+
+## What works today
+
+- Pure Rust six-word random generator and retail integer range mapping.
+- Independent logic, client, and audio streams.
+- 2,656 output/state transitions checked against C++ functions extracted from
+  **both** pinned upstream sources, including overflow and unusual bounds.
+- Read-only BIG archive reader (`BIGF`), tested against synthetic malformed
+  archives and successfully listing all 36 archives of a Steam 1.04 install.
+- A small command-line diagnostic, reproducible fixtures, and a CI workflow.
+
+No virtual file system, decompression, INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
+saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
+are deliberately pending. The current tests establish subsystem agreement with
+source compiled on this host, not compatibility with the retail executable.
+
+## Run
+
+With a stable Rust toolchain installed:
+
+```sh
+cargo test --workspace
+cargo test --workspace --release
+cargo run -p iron-dunes-tools -- rng 42 10
+cargo run -p iron-dunes-tools -- big-list path/to/INIZH.big
+```
+
+The Rust crates have no third-party dependencies. To independently regenerate
+the fixtures, install Python 3 and a GCC/Clang-compatible C++ compiler, then run:
+
+```sh
+python3 tools/generate_rng_fixtures.py
+cargo test --workspace
+```
+
+The generator verifies reference hashes, compiles unmodified upstream function
+bodies with a small standalone harness, and requires both outputs to agree.
+C++ is only a development-time oracle; it is not linked into the Rust runtime.
+On Windows, use WSL or a compatible C++ toolchain for this generator.
+
+## Project guide
+
+- [Porting plan and acceptance criteria](docs/PORTING_PLAN.md)
+- [Compatibility decisions and known gaps](docs/COMPATIBILITY.md)
+- [Exact upstream revisions and source hashes](reference/sources.json)
+- [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
+
+Next milestone: virtual file resolution (archive load order, path
+normalization, loose-file overrides), decompression where stock data requires
+it, then original INI parsing and override rules. Build one verified subsystem
+at a time before joining them into a headless simulation and then a graphical
+client.

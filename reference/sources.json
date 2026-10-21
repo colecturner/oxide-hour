@@ -1,0 +1,16 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RandomValue.cpp",
+    "sha256": "145aa0f419fe488c667757fbc5d4c1c9e546906cdef127c20cb31290a791353c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/RandomValue.cpp",
+    "sha256": "1e521176b279d852f215553fc4eddc5fcb23dd7b78807f81fefbf8df2783b5cd"
+  }
+]

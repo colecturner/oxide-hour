@@ -1,0 +1,34 @@
+# Attribution and license
+
+This is a modified, unofficial project, not the original Electronic Arts game.
+EA has not endorsed and does not support this project.
+
+Copyright 2025 Electronic Arts Inc.
+Original source also bears copyright (c) 2001-2003 Electronic Arts Inc.
+RandomValue.cpp identifies Michael S. Booth as its original author, January 1998.
+The community snapshot includes modifications by TheSuperHackers contributors;
+see the pinned upstream repository history for contributor attribution.
+
+`reference/ea-RandomValue.cpp` and `reference/community-RandomValue.cpp` are
+verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp` and
+`reference/community-BIGFileSystem.cpp`. `crates/engine-core/src/random.rs` is
+a modified Rust translation of the original generator and integer mapping, and
+`crates/formats/src/big.rs` is a modified Rust implementation of the BIG
+archive index reader. The Python
+oracle harness extracts those original functions for development-time tests.
+The project preserves upstream's GPL version 3 or later notices and the
+additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to
+retain those additional terms rather than representing the license as bare GPL.
+
+The license includes restrictions concerning trademarks and identification of
+modified versions. No trademark rights or affiliation are claimed. Do not use
+EA trademarks as the distribution's product name. No game art, audio, videos,
+maps, or other installation assets are supplied by this project.
+
+Upstreams:
+
+- https://github.com/electronicarts/CnC_Generals_Zero_Hour
+- https://github.com/TheSuperHackers/GeneralsGameCode
+
+Exact commits and snapshot hashes are recorded in `reference/sources.json`
+and `reference/archives.json`.
