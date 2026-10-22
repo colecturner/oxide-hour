@@ -2,20 +2,21 @@
 // CountermeasuresBehavior.h, DumbProjectileBehavior.cpp and .h,
 // GenerateMinefieldBehavior.cpp and .h, GlobalData.cpp (the minefield
 // defaults), SpawnBehavior.h, PropagandaTowerBehavior.cpp and .h and
-// ParkingPlaceBehavior.h; see reference/game_data.json.
+// ParkingPlaceBehavior.h and BridgeBehavior.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Behavior module data: poisoning, weapons fired on death,
 //! countermeasures, unguided projectiles, minefields, spawning, propaganda
-//! and parking.
+//! parking and bridges.
 use super::{die_mux_field, kind_of, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
 use crate::fields::{
     parse_angle_real, parse_ascii_string_vector_append, parse_damage_type_flags,
     parse_duration_unsigned_int, parse_velocity_real,
 };
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, SEPS_COLON};
 
 /// `PoisonedBehaviorModuleData`, in frames.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -448,4 +449,109 @@ pub(crate) fn parking_place_field(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `TimeAndLocationInfo`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TimeAndLocationInfo {
+    /// Frames.
+    pub delay: u32,
+    /// Empty for the object's position.
+    pub bone_name: Vec<u8>,
+}
+
+/// `BridgeFXInfo` and `BridgeOCLInfo`: a list name key (`None` when not
+/// found) and when and where it plays.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BridgeEffect {
+    pub effect: Option<NameKey>,
+    pub time_and_location_info: TimeAndLocationInfo,
+}
+
+/// `BridgeBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BridgeBehaviorModuleData {
+    /// Per frame.
+    pub lateral_scaffold_speed: f32,
+    pub vertical_scaffold_speed: f32,
+    /// `BridgeDieFX = FX:<list> Delay:<ms> [Bone:<name>]`, each line adding
+    /// one.
+    pub fx: Vec<BridgeEffect>,
+    /// `BridgeDieOCL = OCL:<list> Delay:<ms> [Bone:<name>]`.
+    pub ocl: Vec<BridgeEffect>,
+}
+
+impl Default for BridgeBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            lateral_scaffold_speed: 1.0,
+            vertical_scaffold_speed: 1.0,
+            fx: Vec::new(),
+            ocl: Vec::new(),
+        }
+    }
+}
+
+/// `BridgeBehaviorModuleData`: `BehaviorModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn bridge_field(
+    ini: &mut Ini<'_>,
+    data: &mut BridgeBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"LateralScaffoldSpeed" => data.lateral_scaffold_speed = parse_velocity_real(ini)?,
+        b"VerticalScaffoldSpeed" => data.vertical_scaffold_speed = parse_velocity_real(ini)?,
+        b"BridgeDieFX" => {
+            bridge_label(ini, b"FX")?;
+            let effect = refs.fx_list(ini)?;
+            let time_and_location_info = time_and_location_info(ini)?;
+            data.fx.push(BridgeEffect {
+                effect,
+                time_and_location_info,
+            })
+        }
+        b"BridgeDieOCL" => {
+            bridge_label(ini, b"OCL")?;
+            let effect = refs.ocl(ini)?;
+            let time_and_location_info = time_and_location_info(ini)?;
+            data.ocl.push(BridgeEffect {
+                effect,
+                time_and_location_info,
+            })
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// A label read up to a colon, matching in any case.
+fn bridge_label(ini: &mut Ini<'_>, label: &[u8]) -> IniResult<()> {
+    let token = ini.token(SEPS_COLON)?;
+    if token.eq_ignore_ascii_case(label) {
+        return Ok(());
+    }
+    let detail = format!(
+        "expected {}, found {}",
+        String::from_utf8_lossy(label),
+        String::from_utf8_lossy(token)
+    );
+    Err(ini.error(IniErrorKind::InvalidData, detail))
+}
+
+/// `parseTimeAndLocationInfo`: `Delay:<ms>`, then an optional
+/// `Bone:<name>`.
+fn time_and_location_info(ini: &mut Ini<'_>) -> IniResult<TimeAndLocationInfo> {
+    bridge_label(ini, b"Delay")?;
+    let delay = parse_duration_unsigned_int(ini)?;
+    let mut bone_name = Vec::new();
+    if let Some(token) = ini.token_or_none(SEPS_COLON) {
+        if !token.eq_ignore_ascii_case(b"Bone") {
+            let detail = format!("expected Bone, found {}", String::from_utf8_lossy(token));
+            return Err(ini.error(IniErrorKind::InvalidData, detail));
+        }
+        bone_name = ini.ascii_string();
+    }
+    Ok(TimeAndLocationInfo { delay, bone_name })
 }

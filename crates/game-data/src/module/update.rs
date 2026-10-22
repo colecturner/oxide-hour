@@ -8,20 +8,25 @@
 // MobMemberSlavedUpdate.h, SupplyCenterProductionExitUpdate.h,
 // SpawnPointProductionExitUpdate.h, QueueProductionExitUpdate.h,
 // DeletionUpdate.h, HordeUpdate.cpp and .h, AnimationSteeringUpdate.cpp and
-// .h, AutoDepositUpdate.cpp and .h, StructureCollapseUpdate.cpp and .h and
-// RadarUpdate.cpp and .h; see reference/game_data.json.
+// .h, AutoDepositUpdate.cpp and .h, StructureCollapseUpdate.cpp and .h,
+// RadarUpdate.cpp and .h, CleanupHazardUpdate.cpp and .h, DemoTrapUpdate.cpp
+// and .h, DynamicShroudClearingRangeUpdate.cpp and .h and WeaponSet.h (the
+// weapon slot names); see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Update module data: burning, limited lifetimes, production and its
 //! exits, stealth detection, hunting, toppling, firing, finding healing,
 //! special abilities, dying at a height, lasers, point defense, slaves,
-//! deletion, hordes, steering, auto deposits, collapsing and radar.
+//! deletion, hordes, steering, auto deposits, collapsing, radar, hazard
+//! cleanup, demo traps and changing shroud clearing ranges.
 use super::{die_mux_field, kind_of, particle_system, DieMuxData, ModuleRefs};
 use crate::fields::{
     parse_ascii_string_vector_append, parse_audio_event_rts, parse_bit_flags, parse_coord3d,
     parse_duration_real, parse_duration_unsigned_int, scan_or_invalid, Coord3D,
 };
+use crate::ocl::WEAPON_SLOT_NAMES;
+use crate::radius_decal::{self, RadiusDecalTemplate};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS, SEPS_COLON};
 
@@ -1209,6 +1214,124 @@ pub(crate) fn radar_field(
 ) -> IniResult<bool> {
     match field {
         b"RadarExtendTime" => data.radar_extend_time = parse_duration_real(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `CleanupHazardUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CleanupHazardUpdateModuleData {
+    /// An index into [`crate::ocl::WEAPON_SLOT_NAMES`]; `PRIMARY` by
+    /// default.
+    pub weapon_slot: usize,
+    /// `ScanRate`, in frames.
+    pub scan_frames: u32,
+    pub scan_range: f32,
+}
+
+/// `CleanupHazardUpdateModuleData`: `ModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn cleanup_hazard_field(
+    ini: &mut Ini<'_>,
+    data: &mut CleanupHazardUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"WeaponSlot" => data.weapon_slot = weapon_slot(ini)?,
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"ScanRange" => data.scan_range = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `INI::parseLookupList` with `TheWeaponSlotTypeNamesLookupList`, whose
+/// values are the slots' indices.
+fn weapon_slot(ini: &mut Ini<'_>) -> IniResult<usize> {
+    ini.parse_index_list(&WEAPON_SLOT_NAMES)
+}
+
+/// `DemoTrapUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DemoTrapUpdateModuleData {
+    /// `DetonationWeapon`: a weapon name key; `None` when not found.
+    pub detonation_weapon: Option<NameKey>,
+    /// `IgnoreTargetTypes`: bits indexed by
+    /// [`crate::thing::KIND_OF_NAMES`].
+    pub ignore_kind_of: u128,
+    /// Indices into [`crate::ocl::WEAPON_SLOT_NAMES`]; `PRIMARY` by
+    /// default.
+    pub manual_mode_weapon_slot: usize,
+    pub detonation_weapon_slot: usize,
+    pub proximity_mode_weapon_slot: usize,
+    pub trigger_detonation_range: f32,
+    /// `ScanRate`, in frames.
+    pub scan_frames: u32,
+    /// `DefaultProximityMode`.
+    pub defaults_to_proximity_mode: bool,
+    /// `AutoDetonationWithFriendsInvolved`.
+    pub friendly_detonation: bool,
+    pub detonate_when_killed: bool,
+}
+
+/// `DemoTrapUpdateModuleData`: `ModuleData`'s (empty) table, then its own.
+pub(crate) fn demo_trap_field(
+    ini: &mut Ini<'_>,
+    data: &mut DemoTrapUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DefaultProximityMode" => data.defaults_to_proximity_mode = ini.parse_bool()?,
+        b"DetonationWeaponSlot" => data.detonation_weapon_slot = weapon_slot(ini)?,
+        b"ProximityModeWeaponSlot" => data.proximity_mode_weapon_slot = weapon_slot(ini)?,
+        b"ManualModeWeaponSlot" => data.manual_mode_weapon_slot = weapon_slot(ini)?,
+        b"TriggerDetonationRange" => data.trigger_detonation_range = ini.parse_real()?,
+        b"IgnoreTargetTypes" => kind_of(ini, &mut data.ignore_kind_of)?,
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"AutoDetonationWithFriendsInvolved" => data.friendly_detonation = ini.parse_bool()?,
+        b"DetonationWeapon" => data.detonation_weapon = refs.weapon(ini)?,
+        b"DetonateWhenKilled" => data.detonate_when_killed = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `DynamicShroudClearingRangeUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DynamicShroudClearingRangeUpdateModuleData {
+    /// Frames.
+    pub shrink_delay: u32,
+    pub shrink_time: u32,
+    pub grow_delay: u32,
+    pub grow_time: u32,
+    pub final_vision: f32,
+    pub change_interval: u32,
+    pub grow_interval: u32,
+    /// Never read: no field sets it.
+    pub do_spy_sat_fx: bool,
+    pub grid_decal_template: RadiusDecalTemplate,
+}
+
+/// `DynamicShroudClearingRangeUpdateModuleData`: `UpdateModuleData`'s
+/// (empty) table, then its own.
+pub(crate) fn dynamic_shroud_clearing_range_field(
+    ini: &mut Ini<'_>,
+    data: &mut DynamicShroudClearingRangeUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ChangeInterval" => data.change_interval = parse_duration_unsigned_int(ini)?,
+        b"GrowInterval" => data.grow_interval = parse_duration_unsigned_int(ini)?,
+        b"ShrinkDelay" => data.shrink_delay = parse_duration_unsigned_int(ini)?,
+        b"ShrinkTime" => data.shrink_time = parse_duration_unsigned_int(ini)?,
+        b"GrowDelay" => data.grow_delay = parse_duration_unsigned_int(ini)?,
+        b"GrowTime" => data.grow_time = parse_duration_unsigned_int(ini)?,
+        b"FinalVision" => data.final_vision = ini.parse_real()?,
+        b"GridDecalTemplate" => radius_decal::parse(ini, &mut data.grid_decal_template)?,
         _ => return Ok(false),
     }
     Ok(true)

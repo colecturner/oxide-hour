@@ -2016,3 +2016,212 @@ fn spawn_horde_collapse_and_bone_fx_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn crate_bridge_superweapon_and_trap_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Science SCIENCE_A
+End
+Object Cannon
+  Behavior = ConvertToCarBombCrateCollide ModuleTag_01
+    RequiredKindOf = INFANTRY
+    PickupScience = SCIENCE_A
+    ExecuteAnimation = Anim_A
+    FXList = FX_A
+  End
+  Behavior = ParticleUplinkCannonUpdate ModuleTag_02
+    SpecialPowerTemplate = SP_A
+    BeginChargeTime = 1000
+    FireBoneName = FireBone
+    GroundHitFX = FX_A
+    DamageType = flame
+  End
+  Behavior = BridgeBehavior ModuleTag_03
+    LateralScaffoldSpeed = 60
+    BridgeDieFX = FX:FX_A Delay:1000 Bone:Bone01
+    BridgeDieOCL = ocl:Missing delay:0
+  End
+  Behavior = MissileLauncherBuildingUpdate ModuleTag_04
+    DoorOpenTime = 100
+    DoorClosedFX = FX_A
+    DoorOpenIdleAudio = Hum
+  End
+  Behavior = RadiusDecalUpdate ModuleTag_05
+  End
+  Behavior = SpectreGunshipUpdate ModuleTag_06
+    HowitzerWeaponTemplate = W_A
+    OrbitTime = 2000
+    AttackAreaDecal
+      Texture = Decal_A
+    End
+  End
+  Behavior = CleanupHazardUpdate ModuleTag_07
+    WeaponSlot = secondary
+    ScanRate = 100
+  End
+  Behavior = DemoTrapUpdate ModuleTag_08
+    ProximityModeWeaponSlot = TERTIARY
+    IgnoreTargetTypes = INFANTRY
+    DetonationWeapon = W_A
+  End
+  Behavior = DynamicShroudClearingRangeUpdate ModuleTag_09
+    GrowTime = 1000
+    FinalVision = 50
+    GridDecalTemplate
+      Texture = Grid
+    End
+  End
+  Behavior = HealCrateCollide ModuleTag_10
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    let fx = Some(name_key(&data, b"FX_A"));
+    let ModuleData::ConvertToCarBombCrateCollide(car_bomb) = module_data(&data, b"Cannon", 0)
+    else {
+        panic!()
+    };
+    assert_eq!(car_bomb.crate_collide.kind_of, infantry);
+    assert_eq!(
+        car_bomb.crate_collide.pickup_science,
+        name_key(&data, b"SCIENCE_A")
+    );
+    assert_eq!(
+        car_bomb.crate_collide.execution_animation_template,
+        b"Anim_A"
+    );
+    assert!(car_bomb.crate_collide.execute_animation_fades);
+    assert_eq!(car_bomb.fx_list, fx);
+    let ModuleData::ParticleUplinkCannonUpdate(cannon) = module_data(&data, b"Cannon", 1) else {
+        panic!()
+    };
+    assert_eq!(cannon.special_power.as_deref(), Some(b"SP_A".as_slice()));
+    assert_eq!(cannon.begin_charge_frames, 30);
+    assert_eq!(cannon.fire_bone_name, b"FireBone");
+    assert_eq!(cannon.ground_hit_fx, fx);
+    assert_eq!(cannon.damage_type, damage_type_from_name(b"FLAME").unwrap());
+    let lasered = DEATH_NAMES.iter().position(|n| *n == "LASERED").unwrap();
+    assert_eq!(cannon.death_type, lasered);
+    assert_eq!(
+        (
+            cannon.frames_between_launch_fx_refresh,
+            cannon.double_click_to_fast_drive_delay,
+            cannon.scorch_mark_scalar
+        ),
+        (30, 500, 1.0)
+    );
+    let ModuleData::BridgeBehavior(bridge) = module_data(&data, b"Cannon", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            bridge.lateral_scaffold_speed,
+            bridge.vertical_scaffold_speed
+        ),
+        (2.0, 1.0)
+    );
+    assert_eq!(bridge.fx[0].effect, fx);
+    assert_eq!(bridge.fx[0].time_and_location_info.delay, 30);
+    assert_eq!(bridge.fx[0].time_and_location_info.bone_name, b"Bone01");
+    assert_eq!(bridge.ocl[0].effect, None);
+    assert!(bridge.ocl[0].time_and_location_info.bone_name.is_empty());
+    let ModuleData::MissileLauncherBuildingUpdate(launcher) = module_data(&data, b"Cannon", 3)
+    else {
+        panic!()
+    };
+    assert_eq!((launcher.door_open_time, launcher.closed_fx), (3, fx));
+    assert_eq!(launcher.open_idle_audio, b"Hum");
+    assert_eq!(*module_data(&data, b"Cannon", 4), ModuleData::NoFields);
+    let ModuleData::SpectreGunshipUpdate(spectre) = module_data(&data, b"Cannon", 5) else {
+        panic!()
+    };
+    assert_eq!(spectre.howitzer_weapon, Some(name_key(&data, b"W_A")));
+    assert_eq!(
+        (
+            spectre.orbit_frames,
+            spectre.howitzer_firing_rate,
+            spectre.attack_area_radius
+        ),
+        (60, 10, 200.0)
+    );
+    assert_eq!(spectre.attack_area_decal.name, b"Decal_A");
+    let ModuleData::CleanupHazardUpdate(cleanup) = module_data(&data, b"Cannon", 6) else {
+        panic!()
+    };
+    assert_eq!((cleanup.weapon_slot, cleanup.scan_frames), (1, 3));
+    let ModuleData::DemoTrapUpdate(trap) = module_data(&data, b"Cannon", 7) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            trap.proximity_mode_weapon_slot,
+            trap.detonation_weapon_slot,
+            trap.ignore_kind_of
+        ),
+        (2, 0, infantry)
+    );
+    assert_eq!(trap.detonation_weapon, Some(name_key(&data, b"W_A")));
+    let ModuleData::DynamicShroudClearingRangeUpdate(shroud) = module_data(&data, b"Cannon", 8)
+    else {
+        panic!()
+    };
+    assert_eq!((shroud.grow_time, shroud.final_vision), (30, 50.0));
+    assert_eq!(shroud.grid_decal_template.name, b"Grid");
+    let ModuleData::CrateCollide(heal) = module_data(&data, b"Cannon", 9) else {
+        panic!()
+    };
+    assert_eq!(
+        heal.pickup_science,
+        iron_dunes_data::science::SCIENCE_INVALID
+    );
+}
+
+#[test]
+fn crate_bridge_superweapon_and_trap_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = BridgeBehavior M\n    BridgeDieFX = OCL:FX_A Delay:0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BridgeBehavior M\n    BridgeDieFX = FX:FX_A Wait:0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BridgeBehavior M\n    BridgeDieOCL = OCL:OCL_A Delay:0 Loc:Here\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = CleanupHazardUpdate M\n    WeaponSlot = FOURTH\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = ParticleUplinkCannonUpdate M\n    DeathType = VAPORIZED\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = ShroudCrateCollide M\n    PickupScience = SCIENCE_MISSING\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // A community-only field.
+        (
+            "Behavior = HealCrateCollide M\n    AllowMultiPickup = Yes\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = RadiusDecalUpdate M\n    Radius = 5\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object C{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

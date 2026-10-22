@@ -520,9 +520,24 @@ container.
     a label and the effect; only bones are accepted. Every slot plays
     once by default, and all three damage type masks start full. Both
     trees otherwise have the same tables and constructor values.
+32. Crates, bridges, superweapons and traps: `CrateCollideModuleData`
+    (which `HealCrateCollide` and `ShroudCrateCollide` use as is) and
+    `ConvertToCarBombCrateCollide`, `ParticleUplinkCannonUpdate`,
+    `BridgeBehavior`, `MissileLauncherBuildingUpdate`,
+    `RadiusDecalUpdate` (no fields), `SpectreGunshipUpdate`,
+    `CleanupHazardUpdate`, `DemoTrapUpdate` and
+    `DynamicShroudClearingRangeUpdate` are ported. The community tree's
+    `AllowMultiPickup` crate field is not read. The car bomb crate's
+    range of effect has no field. The uplink cannon reads its damage
+    type as a single name (`LASER` by default) and its death type
+    (`LASERED`). Bridge effects read `FX:<list>` or `OCL:<list>`, then
+    `Delay:<ms>` and an optional `Bone:<name>`, the labels in any case;
+    a list not found is kept. Weapon slots are `PRIMARY`, `SECONDARY`
+    or `TERTIARY` in any case. Both trees otherwise have the same
+    tables and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,925 parse
+`ObjectReskin` blocks on its own after the files before them: 1,987 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

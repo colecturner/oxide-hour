@@ -89,6 +89,7 @@ macro_rules! data_class {
 mod ai;
 mod behavior;
 mod body;
+mod collide;
 mod contain;
 mod create;
 mod damage;
@@ -97,11 +98,13 @@ mod dock;
 mod draw;
 mod physics;
 mod power;
+mod superweapon;
 mod update;
 mod upgrade;
 pub use ai::*;
 pub use behavior::*;
 pub use body::*;
+pub use collide::*;
 pub use contain::*;
 pub use create::*;
 pub use damage::*;
@@ -110,6 +113,7 @@ pub use dock::*;
 pub use draw::*;
 pub use physics::*;
 pub use power::*;
+pub use superweapon::*;
 pub use update::*;
 pub use upgrade::*;
 
@@ -703,7 +707,8 @@ pub enum ModuleData {
     WorkerAiUpdate(WorkerAiUpdateModuleData),
     PhysicsBehavior(PhysicsBehaviorModuleData),
     /// `UpdateModuleData`, `CollideModuleData`, `DamageModuleData` and
-    /// `BaseRegenerateUpdateModuleData`, whose tables are empty. Unlike [`ModuleData::Base`], an unknown field
+    /// `BaseRegenerateUpdateModuleData` and `RadiusDecalUpdateModuleData`,
+    /// whose tables are empty. Unlike [`ModuleData::Base`], an unknown field
     /// is reported as one.
     NoFields,
     Upgrade(UpgradeModuleData),
@@ -786,6 +791,15 @@ pub enum ModuleData {
     ParkingPlaceBehavior(ParkingPlaceBehaviorModuleData),
     RadarUpdate(RadarUpdateModuleData),
     BoneFXUpdate(BoneFxUpdateModuleData),
+    CrateCollide(CrateCollideModuleData),
+    ConvertToCarBombCrateCollide(ConvertToCarBombCrateCollideModuleData),
+    ParticleUplinkCannonUpdate(ParticleUplinkCannonUpdateModuleData),
+    BridgeBehavior(BridgeBehaviorModuleData),
+    MissileLauncherBuildingUpdate(MissileLauncherBuildingUpdateModuleData),
+    SpectreGunshipUpdate(SpectreGunshipUpdateModuleData),
+    CleanupHazardUpdate(CleanupHazardUpdateModuleData),
+    DemoTrapUpdate(DemoTrapUpdateModuleData),
+    DynamicShroudClearingRangeUpdate(DynamicShroudClearingRangeUpdateModuleData),
 }
 
 impl ModuleData {
@@ -976,7 +990,8 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "UpdateModuleData"
         | "CollideModuleData"
         | "DamageModuleData"
-        | "BaseRegenerateUpdateModuleData" => |ini, refs| {
+        | "BaseRegenerateUpdateModuleData"
+        | "RadiusDecalUpdateModuleData" => |ini, refs| {
             read::<()>(ini, refs, |_, _, _, _| Ok(false))?;
             Ok(ModuleData::NoFields)
         },
@@ -1152,6 +1167,31 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         }
         "RadarUpdateModuleData" => class!(RadarUpdate, update::radar_field),
         "BoneFXUpdateModuleData" => class!(BoneFXUpdate, damage::bone_fx_update_field),
+        "CrateCollideModuleData" => class!(CrateCollide, collide::crate_collide_field),
+        "ConvertToCarBombCrateCollideModuleData" => class!(
+            ConvertToCarBombCrateCollide,
+            collide::convert_to_car_bomb_field
+        ),
+        "ParticleUplinkCannonUpdateModuleData" => class!(
+            ParticleUplinkCannonUpdate,
+            superweapon::particle_uplink_cannon_field
+        ),
+        "BridgeBehaviorModuleData" => class!(BridgeBehavior, behavior::bridge_field),
+        "MissileLauncherBuildingUpdateModuleData" => class!(
+            MissileLauncherBuildingUpdate,
+            superweapon::missile_launcher_building_field
+        ),
+        "SpectreGunshipUpdateModuleData" => {
+            class!(SpectreGunshipUpdate, superweapon::spectre_gunship_field)
+        }
+        "CleanupHazardUpdateModuleData" => {
+            class!(CleanupHazardUpdate, update::cleanup_hazard_field)
+        }
+        "DemoTrapUpdateModuleData" => class!(DemoTrapUpdate, update::demo_trap_field),
+        "DynamicShroudClearingRangeUpdateModuleData" => class!(
+            DynamicShroudClearingRangeUpdate,
+            update::dynamic_shroud_clearing_range_field
+        ),
         _ => return None,
     };
     Some(parser)

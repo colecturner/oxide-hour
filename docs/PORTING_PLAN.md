@@ -85,10 +85,14 @@ power, dock and production exit module, and `FlammableUpdate`, `TransitionDamage
 `GenerateMinefieldBehavior`, `MobMemberSlavedUpdate`, `SpawnBehavior`,
 `PropagandaTowerBehavior`, `DeletionUpdate`, `HordeUpdate`,
 `AnimationSteeringUpdate`, `AutoDepositUpdate`, `StructureCollapseUpdate`,
-`ParkingPlaceBehavior`, `RadarUpdate` and `BoneFXUpdate`.
+`ParkingPlaceBehavior`, `RadarUpdate`, `BoneFXUpdate`, the plain and
+car bomb crates, `ParticleUplinkCannonUpdate`, `BridgeBehavior`,
+`MissileLauncherBuildingUpdate`, `RadiusDecalUpdate`,
+`SpectreGunshipUpdate`, `CleanupHazardUpdate`, `DemoTrapUpdate` and
+`DynamicShroudClearingRangeUpdate`.
 Next, port the remaining module data classes in groups (the most used,
-such as `ConvertToCarBombCrateCollide`, `ParticleUplinkCannonUpdate`,
-`BridgeBehavior` and `MissileLauncherBuildingUpdate`, first; `object-coverage` ranks what remains by use) until the
+such as `FireOCLAfterWeaponCooldownUpdate`, `HijackerUpdate`,
+`StructureToppleUpdate` and `TechBuildingBehavior`, first; `object-coverage` ranks what remains by use) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
