@@ -1569,8 +1569,8 @@ fn object_errors_follow_the_original() {
         ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
         ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
         (
-            "Behavior = CheckpointUpdate X\n  End",
-            IniErrorKind::NotPorted,
+            "Behavior = CheckpointUpdate X\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
         ),
         (
             "Draw = W3DDefaultDraw X\n    Bogus = 1\n  End",
@@ -1934,19 +1934,12 @@ fn parses_stock_files_in_engine_order() {
     assert!(default.geometry.is_small);
     assert_eq!(default.shadow_texture, b"shadow");
 
-    // Every stock object block parses or stops at a module not yet ported.
+    // Every stock object block parses.
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
     let coverage = object_coverage(&mut fs).unwrap().unwrap();
-    eprintln!(
-        "{} of {} object blocks parse; {} unported module uses",
-        coverage.parsed,
-        coverage.blocks,
-        coverage.unported_uses.values().sum::<usize>()
-    );
     assert_eq!(coverage.blocks, 2103);
     assert!(coverage.errors.is_empty(), "{:?}", coverage.errors);
-    assert_eq!(
-        coverage.parsed + coverage.not_ported.values().sum::<usize>(),
-        2103
-    );
+    assert!(coverage.not_ported.is_empty(), "{:?}", coverage.not_ported);
+    assert!(coverage.unported_uses.is_empty());
+    assert_eq!(coverage.parsed, 2103);
 }

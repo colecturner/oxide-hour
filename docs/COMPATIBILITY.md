@@ -576,11 +576,24 @@ container.
     firestorm reads `ParticleSystem1` to `ParticleSystem16`, numbered
     without leading zeros. Both trees have the same tables and
     constructor values.
+36. The last modules: `BeaconClientUpdate` (a client update),
+    `BunkerBusterBehavior`, `CheckpointUpdate`, `EnemyNearUpdate`,
+    `FlightDeckBehavior`, `GrantStealthBehavior`, `LeafletDropBehavior`,
+    `SmartBombTargetHomingUpdate`, `SupplyWarehouseCripplingBehavior` and
+    `ProneUpdate` are ported, so every registered module type reads its
+    data. A flight deck's data is AI update data, read after the AI
+    update table, and counts as AI module data. Its runway `Spaces`,
+    `Taxi` and `Creation` lines replace the bone names, while `Takeoff`
+    and `Landing` set the start and end bones given, keeping a bone left
+    out. Granted stealth affects every kind of object by default; its
+    active, burst and healing values have no field and start at zero. A
+    bunker buster's `CrashThroughBunkerFXFrequency` is a duration, though
+    its default of 4 is a frame count. Both trees have the same tables
+    and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 2,094 parse
-completely, and every other one stops at a module whose data is not yet
-ported, never at another error. The installation test checks both.
+`ObjectReskin` blocks on its own after the files before them: all 2,103
+parse completely. The installation test checks this.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

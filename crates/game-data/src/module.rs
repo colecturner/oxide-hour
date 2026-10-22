@@ -836,6 +836,16 @@ pub enum ModuleData {
     NeutronBlastBehavior(NeutronBlastBehaviorModuleData),
     TensileFormationUpdate(TensileFormationUpdateModuleData),
     WaveGuideUpdate(WaveGuideUpdateModuleData),
+    BeaconClientUpdate(BeaconClientUpdateModuleData),
+    BunkerBusterBehavior(BunkerBusterBehaviorModuleData),
+    CheckpointUpdate(CheckpointUpdateModuleData),
+    EnemyNearUpdate(EnemyNearUpdateModuleData),
+    FlightDeckBehavior(FlightDeckBehaviorModuleData),
+    GrantStealthBehavior(GrantStealthBehaviorModuleData),
+    LeafletDropBehavior(LeafletDropBehaviorModuleData),
+    SmartBombTargetHomingUpdate(SmartBombTargetHomingUpdateModuleData),
+    SupplyWarehouseCripplingBehavior(SupplyWarehouseCripplingBehaviorModuleData),
+    ProneUpdate(ProneUpdateModuleData),
 }
 
 impl ModuleData {
@@ -860,6 +870,7 @@ impl ModuleData {
             Self::DozerAiUpdate(data) => &data.ai,
             Self::RailedTransportAiUpdate(data) => &data.ai,
             Self::WorkerAiUpdate(data) => &data.ai,
+            Self::FlightDeckBehavior(data) => &data.ai,
             _ => return None,
         })
     }
@@ -878,6 +889,7 @@ impl ModuleData {
             Self::DozerAiUpdate(data) => &mut data.ai,
             Self::RailedTransportAiUpdate(data) => &mut data.ai,
             Self::WorkerAiUpdate(data) => &mut data.ai,
+            Self::FlightDeckBehavior(data) => &mut data.ai,
             _ => return None,
         })
     }
@@ -1319,6 +1331,26 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
             class!(TensileFormationUpdate, update::tensile_formation_field)
         }
         "WaveGuideUpdateModuleData" => class!(WaveGuideUpdate, update::wave_guide_field),
+        "BeaconClientUpdateModuleData" => class!(BeaconClientUpdate, update::beacon_client_field),
+        "BunkerBusterBehaviorModuleData" => {
+            class!(BunkerBusterBehavior, behavior::bunker_buster_field)
+        }
+        "CheckpointUpdateModuleData" => class!(CheckpointUpdate, update::checkpoint_field),
+        "EnemyNearUpdateModuleData" => class!(EnemyNearUpdate, update::enemy_near_field),
+        "FlightDeckBehaviorModuleData" => class!(FlightDeckBehavior, ai::flight_deck_field),
+        "GrantStealthBehaviorModuleData" => {
+            class!(GrantStealthBehavior, update::grant_stealth_field)
+        }
+        "LeafletDropBehaviorModuleData" => class!(LeafletDropBehavior, update::leaflet_drop_field),
+        "SmartBombTargetHomingUpdateModuleData" => class!(
+            SmartBombTargetHomingUpdate,
+            update::smart_bomb_target_homing_field
+        ),
+        "SupplyWarehouseCripplingBehaviorModuleData" => class!(
+            SupplyWarehouseCripplingBehavior,
+            update::supply_warehouse_crippling_field
+        ),
+        "ProneUpdateModuleData" => class!(ProneUpdate, update::prone_field),
         _ => return None,
     };
     Some(parser)

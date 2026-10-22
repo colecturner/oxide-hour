@@ -2,13 +2,14 @@
 // DeployStyleAIUpdate.h, AssaultTransportAIUpdate.h, MissileAIUpdate.cpp
 // and .h, ChinookAIUpdate.cpp and .h, JetAIUpdate.cpp and .h,
 // SupplyTruckAIUpdate.h, DeliverPayloadAIUpdate.h, HackInternetAIUpdate.h,
-// DozerAIUpdate.cpp and .h, RailedTransportAIUpdate.cpp and .h and
-// WorkerAIUpdate.h; see reference/game_data.json.
+// DozerAIUpdate.cpp and .h, RailedTransportAIUpdate.cpp and .h,
+// WorkerAIUpdate.h and FlightDeckBehavior.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! AI update module data: how an object moves, aims and works.
-use super::{kind_of, ModuleRefs};
+use super::{kind_of, particle_system, ModuleRefs};
 use crate::color::{parse_rgb_color, RgbColor};
 use crate::fields::{
     invalid, parse_angle_real, parse_angular_velocity_real, parse_audio_event_rts,
@@ -600,5 +601,100 @@ data_class! {
         b"SupplyWarehouseScanDistance" => data.warehouse_scan_distance = ini.parse_real()?,
         b"SuppliesDepletedVoice" => parse_audio_event_rts(ini, &mut data.supplies_depleted_voice)?,
         b"UpgradedSupplyBoost" => data.upgraded_supply_boost = ini.parse_int()?,
+    }
+}
+
+/// `MAX_RUNWAYS`.
+pub const MAX_RUNWAYS: usize = 2;
+
+/// `RunwayDefinition`: bone names, kept as written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunwayDefinition {
+    /// `Runway<n>Spaces`: each line replaces the names.
+    pub spaces_bone_names: Vec<Vec<u8>>,
+    pub taxi_bone_names: Vec<Vec<u8>>,
+    pub creation_bone_names: Vec<Vec<u8>>,
+    /// Start and end bones.
+    pub takeoff_bone_names: [Vec<u8>; 2],
+    pub landing_bone_names: [Vec<u8>; 2],
+    /// A particle system name, kept as written.
+    pub catapult_particle_system: Vec<u8>,
+}
+
+/// `INI::parseAsciiStringVector`: the remaining tokens replace the list.
+fn ascii_string_vector(ini: &mut Ini<'_>, list: &mut Vec<Vec<u8>>) {
+    list.clear();
+    while let Some(token) = ini.token_or_none(SEPS) {
+        list.push(token.to_vec());
+    }
+}
+
+/// `parseRunwayStrip`: up to two tokens, the start and end bones; a
+/// missing token keeps that bone's name.
+fn runway_strip(ini: &mut Ini<'_>, bones: &mut [Vec<u8>; 2]) {
+    for bone in bones {
+        let Some(token) = ini.token_or_none(SEPS) else {
+            return;
+        };
+        *bone = token.to_vec();
+    }
+}
+
+data_class! {
+    /// `FlightDeckBehaviorModuleData`. Fields its constructor leaves unset
+    /// start at zero.
+    FlightDeckBehaviorModuleData, flight_deck_field: ai: AiUpdateModuleData = ai_update_field {
+        runway_info: [RunwayDefinition; MAX_RUNWAYS] = Default::default(),
+        /// `PayloadTemplate`, kept as written.
+        thing_template_name: Vec<u8> = Vec::new(),
+        /// `HealAmountPerSecond`.
+        heal_amount: f32 = 0.0,
+        approach_height: f32 = 0.0,
+        landing_deck_height_offset: f32 = 0.0,
+        /// `NumSpacesPerRunway`.
+        num_rows: i32 = 0,
+        /// `NumRunways`.
+        num_cols: i32 = 0,
+        /// Frames.
+        cleanup_frames: u32 = 0,
+        human_follow_frames: u32 = 0,
+        replacement_frames: u32 = 0,
+        dock_animation_frames: u32 = 0,
+        launch_wave_frames: u32 = 0,
+        launch_ramp_frames: u32 = 0,
+        lower_ramp_frames: u32 = 0,
+        catapult_fire_frames: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"NumRunways" => data.num_cols = ini.parse_int()?,
+        b"NumSpacesPerRunway" => data.num_rows = ini.parse_int()?,
+        b"Runway1Spaces" => ascii_string_vector(ini, &mut data.runway_info[0].spaces_bone_names),
+        b"Runway1Takeoff" => runway_strip(ini, &mut data.runway_info[0].takeoff_bone_names),
+        b"Runway1Landing" => runway_strip(ini, &mut data.runway_info[0].landing_bone_names),
+        b"Runway1Taxi" => ascii_string_vector(ini, &mut data.runway_info[0].taxi_bone_names),
+        b"Runway1Creation" => ascii_string_vector(ini, &mut data.runway_info[0].creation_bone_names),
+        b"Runway1CatapultSystem" => {
+            data.runway_info[0].catapult_particle_system = particle_system(ini)?
+        },
+        b"Runway2Spaces" => ascii_string_vector(ini, &mut data.runway_info[1].spaces_bone_names),
+        b"Runway2Takeoff" => runway_strip(ini, &mut data.runway_info[1].takeoff_bone_names),
+        b"Runway2Landing" => runway_strip(ini, &mut data.runway_info[1].landing_bone_names),
+        b"Runway2Taxi" => ascii_string_vector(ini, &mut data.runway_info[1].taxi_bone_names),
+        b"Runway2Creation" => ascii_string_vector(ini, &mut data.runway_info[1].creation_bone_names),
+        b"Runway2CatapultSystem" => {
+            data.runway_info[1].catapult_particle_system = particle_system(ini)?
+        },
+        b"ApproachHeight" => data.approach_height = ini.parse_real()?,
+        b"LandingDeckHeightOffset" => data.landing_deck_height_offset = ini.parse_real()?,
+        b"HealAmountPerSecond" => data.heal_amount = ini.parse_real()?,
+        b"ParkingCleanupPeriod" => data.cleanup_frames = parse_duration_unsigned_int(ini)?,
+        b"HumanFollowPeriod" => data.human_follow_frames = parse_duration_unsigned_int(ini)?,
+        b"PayloadTemplate" => data.thing_template_name = ini.ascii_string(),
+        b"ReplacementDelay" => data.replacement_frames = parse_duration_unsigned_int(ini)?,
+        b"DockAnimationDelay" => data.dock_animation_frames = parse_duration_unsigned_int(ini)?,
+        b"LaunchWaveDelay" => data.launch_wave_frames = parse_duration_unsigned_int(ini)?,
+        b"LaunchRampDelay" => data.launch_ramp_frames = parse_duration_unsigned_int(ini)?,
+        b"LowerRampDelay" => data.lower_ramp_frames = parse_duration_unsigned_int(ini)?,
+        b"CatapultFireDelay" => data.catapult_fire_frames = parse_duration_unsigned_int(ini)?,
     }
 }

@@ -3,14 +3,14 @@
 // GenerateMinefieldBehavior.cpp and .h, GlobalData.cpp (the minefield
 // defaults), SpawnBehavior.h, PropagandaTowerBehavior.cpp and .h and
 // ParkingPlaceBehavior.h, BridgeBehavior.cpp and .h, MinefieldBehavior.cpp
-// and .h, GameCommon.cpp (the relationship names) and
-// NeutronBlastBehavior.h; see reference/game_data.json.
+// and .h, GameCommon.cpp (the relationship names), NeutronBlastBehavior.h
+// and BunkerBusterBehavior.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Behavior module data: poisoning, weapons fired on death,
 //! countermeasures, unguided projectiles, minefields, spawning, propaganda
-//! parking, bridges, mines and neutron blasts.
+//! parking, bridges, mines, neutron blasts and bunker busters.
 use super::{die_mux_field, kind_of, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
 use crate::fields::{
     parse_angle_real, parse_ascii_string_vector_append, parse_bit_string32,
@@ -664,6 +664,62 @@ pub(crate) fn neutron_blast_field(
         b"BlastRadius" => data.blast_radius = ini.parse_real()?,
         b"AffectAirborne" => data.is_affect_airborne = ini.parse_bool()?,
         b"AffectAllies" => data.affect_allies = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `BunkerBusterBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BunkerBusterBehaviorModuleData {
+    /// An upgrade name, kept as written.
+    pub upgrade_required: Vec<u8>,
+    /// FX list name keys; `None` when not found.
+    pub detonation_fx: Option<NameKey>,
+    pub crash_through_bunker_fx: Option<NameKey>,
+    /// Frames; the constructor's 4 is a frame count too.
+    pub crash_through_bunker_fx_frequency: u32,
+    pub seismic_effect_radius: f32,
+    pub seismic_effect_magnitude: f32,
+    /// Weapon name keys; `None` when not found.
+    pub shockwave_weapon: Option<NameKey>,
+    pub occupant_damage_weapon: Option<NameKey>,
+}
+
+impl Default for BunkerBusterBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            upgrade_required: Vec::new(),
+            detonation_fx: None,
+            crash_through_bunker_fx: None,
+            crash_through_bunker_fx_frequency: 4,
+            seismic_effect_radius: 140.0,
+            seismic_effect_magnitude: 6.0,
+            shockwave_weapon: None,
+            occupant_damage_weapon: None,
+        }
+    }
+}
+
+/// `BunkerBusterBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn bunker_buster_field(
+    ini: &mut Ini<'_>,
+    data: &mut BunkerBusterBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"UpgradeRequired" => data.upgrade_required = ini.ascii_string(),
+        b"DetonationFX" => data.detonation_fx = refs.fx_list(ini)?,
+        b"CrashThroughBunkerFX" => data.crash_through_bunker_fx = refs.fx_list(ini)?,
+        b"CrashThroughBunkerFXFrequency" => {
+            data.crash_through_bunker_fx_frequency = parse_duration_unsigned_int(ini)?
+        }
+        b"SeismicEffectRadius" => data.seismic_effect_radius = ini.parse_real()?,
+        b"SeismicEffectMagnitude" => data.seismic_effect_magnitude = ini.parse_real()?,
+        b"ShockwaveWeaponTemplate" => data.shockwave_weapon = refs.weapon(ini)?,
+        b"OccupantDamageWeaponTemplate" => data.occupant_damage_weapon = refs.weapon(ini)?,
         _ => return Ok(false),
     }
     Ok(true)

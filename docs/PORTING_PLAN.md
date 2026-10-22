@@ -72,38 +72,11 @@ and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
 parsing the stock files: every CRC-tracked block before the Object
 directory. `Object` and `ObjectReskin` are ported (`ThingTemplate`, the
 module add, remove, replace and inherit rules, and the registry of all 218
-module types) with the modules `Default\Object.ini` uses and every body,
-die, W3D draw, AI update, physics, upgrade, container, create, special
-power, dock and production exit module, and `FlammableUpdate`, `TransitionDamageFX`,
-`ProductionUpdate`, `LifetimeUpdate`, `StealthDetectorUpdate`,
-`CommandButtonHuntUpdate`, `ToppleUpdate`, `PoisonedBehavior`,
-`FireWeaponWhenDeadBehavior`, `DefaultProductionExitUpdate`,
-`FireWeaponUpdate`, `AutoFindHealingUpdate`, `BaseRegenerateUpdate`,
-`SpecialAbilityUpdate`, `CountermeasuresBehavior`, `HeightDieUpdate`,
-`RailroadBehavior`, `LaserUpdate`, `SlavedUpdate`,
-`PointDefenseLaserUpdate`, `DumbProjectileBehavior`,
-`GenerateMinefieldBehavior`, `MobMemberSlavedUpdate`, `SpawnBehavior`,
-`PropagandaTowerBehavior`, `DeletionUpdate`, `HordeUpdate`,
-`AnimationSteeringUpdate`, `AutoDepositUpdate`, `StructureCollapseUpdate`,
-`ParkingPlaceBehavior`, `RadarUpdate`, `BoneFXUpdate`, the plain and
-car bomb crates, `ParticleUplinkCannonUpdate`, `BridgeBehavior`,
-`MissileLauncherBuildingUpdate`, `RadiusDecalUpdate`,
-`SpectreGunshipUpdate`, `CleanupHazardUpdate`, `DemoTrapUpdate`,
-`DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
-`HijackerUpdate`, `StructureToppleUpdate`, `TechBuildingBehavior`,
-`AssistedTargetingUpdate`, `EMPUpdate`, `FloatUpdate`, `OCLUpdate`,
-`PowerPlantUpdate`, `SpectreGunshipDeploymentUpdate`, every crate,
-`FireWeaponCollide`, `FireWeaponWhenDamagedBehavior`,
-`OverchargeBehavior`, `RebuildHoleBehavior`, `SpyVisionUpdate`,
-`PilotFindVehicleUpdate`, `BattlePlanUpdate`, `FireSpreadUpdate`,
-`StickyBombUpdate`, `MinefieldBehavior`, `NeutronMissileUpdate`,
-`WeaponBonusUpdate`, the dynamic geometry and firestorm updates,
-`NeutronBlastBehavior`, `TensileFormationUpdate` and `WaveGuideUpdate`.
-Next, port the remaining module data classes in groups (the most used,
-such as `BeaconClientUpdate`, `BunkerBusterBehavior`, `CheckpointUpdate`
-and `EnemyNearUpdate`, first; `object-coverage` ranks what remains by use) until the
-`Data\INI\Object` directory parses, checking them against both upstream parsers and the
-stock INI files. Matching the retail name key count (2,265 after the
+module types) with every module's data, so the whole `Data\INI\Object`
+directory parses: all 2,103 stock object definitions, checked against both
+upstream parsers and the stock INI files. Next, port the INI block types
+after the Object directory in load order, then map chunk loading.
+Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
 the audio settings, the community `syncNameKeyID` names, the function

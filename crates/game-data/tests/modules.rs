@@ -7,8 +7,8 @@ use iron_dunes_core::name_key::NAMEKEY_INVALID;
 use iron_dunes_data::armor::{damage_type_from_name, DEATH_NAMES};
 use iron_dunes_data::fields::{self, Coord3D};
 use iron_dunes_data::module::{
-    ChinookAiUpdateModuleData, ModelConditionInfo, ModuleData, ANIMS_COPIED_FROM_DEFAULT_STATE,
-    ANIM_MODE_ONCE_BACKWARDS, HAS_FX, HAS_OCL,
+    data_parser, ChinookAiUpdateModuleData, ModelConditionInfo, ModuleData,
+    ANIMS_COPIED_FROM_DEFAULT_STATE, ANIM_MODE_ONCE_BACKWARDS, HAS_FX, HAS_OCL, MODULES,
 };
 use iron_dunes_data::thing::KIND_OF_NAMES;
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
@@ -2827,4 +2827,158 @@ fn battle_plan_mine_missile_and_geometry_module_errors_follow_the_original() {
         let text = format!("Object B{i}\n  {body}\nEnd\n");
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
+}
+
+#[test]
+fn every_registered_module_parses_its_data() {
+    for module in MODULES {
+        assert!(data_parser(module.data).is_some(), "{}", module.name);
+    }
+}
+
+#[test]
+fn flight_deck_spy_and_beacon_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Carrier
+  Behavior = FlightDeckBehavior ModuleTag_01
+    NumRunways = 2
+    Runway1Spaces = Space01 Space02
+    Runway1Spaces = Space03
+    Runway1Takeoff = Start01 End01
+    Runway2Landing = Start02
+    Runway2CatapultSystem = Steam
+    PayloadTemplate = Jet
+    CatapultFireDelay = 1000
+    AutoAcquireEnemiesWhenIdle = Yes
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_02
+    UpgradeRequired = Upgrade_A
+    ShockwaveWeaponTemplate = W_A
+  End
+  Behavior = CheckpointUpdate ModuleTag_03
+  End
+  Behavior = EnemyNearUpdate ModuleTag_04
+    ScanDelayTime = 100
+  End
+  Behavior = GrantStealthBehavior ModuleTag_05
+    FinalRadius = 300
+    KindOf = INFANTRY
+  End
+  Behavior = LeafletDropBehavior ModuleTag_06
+    LeafletFXParticleSystem = Leaflets
+  End
+  Behavior = SmartBombTargetHomingUpdate ModuleTag_07
+  End
+  Behavior = SupplyWarehouseCripplingBehavior ModuleTag_08
+    SelfHealSupression = 1000
+    SelfHealAmount = 5
+  End
+  Behavior = ProneUpdate ModuleTag_09
+    DamageToFramesRatio = 2
+  End
+  ClientUpdate = BeaconClientUpdate ModuleTag_10
+    RadarPulseDuration = 1000
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let deck = module_data(&data, b"Carrier", 0);
+    // A flight deck's data is AI update data.
+    assert!(deck.is_ai_module_data());
+    let ModuleData::FlightDeckBehavior(deck) = deck else {
+        panic!()
+    };
+    assert_eq!(deck.num_cols, 2);
+    // Spaces lines replace the names; strips set the bones given.
+    assert_eq!(deck.runway_info[0].spaces_bone_names, [b"Space03".to_vec()]);
+    assert_eq!(
+        deck.runway_info[0].takeoff_bone_names,
+        [b"Start01".to_vec(), b"End01".to_vec()]
+    );
+    assert_eq!(
+        deck.runway_info[1].landing_bone_names,
+        [b"Start02".to_vec(), Vec::new()]
+    );
+    assert_eq!(deck.runway_info[1].catapult_particle_system, b"Steam");
+    assert_eq!(
+        (
+            deck.thing_template_name.as_slice(),
+            deck.catapult_fire_frames
+        ),
+        (b"Jet".as_slice(), 30)
+    );
+    let ModuleData::BunkerBusterBehavior(buster) = module_data(&data, b"Carrier", 1) else {
+        panic!()
+    };
+    assert_eq!(buster.upgrade_required, b"Upgrade_A");
+    assert_eq!(buster.shockwave_weapon, Some(name_key(&data, b"W_A")));
+    assert_eq!(
+        (
+            buster.crash_through_bunker_fx_frequency,
+            buster.seismic_effect_radius
+        ),
+        (4, 140.0)
+    );
+    let ModuleData::CheckpointUpdate(checkpoint) = module_data(&data, b"Carrier", 2) else {
+        panic!()
+    };
+    assert_eq!(checkpoint.enemy_scan_delay_time, 30);
+    let ModuleData::EnemyNearUpdate(near) = module_data(&data, b"Carrier", 3) else {
+        panic!()
+    };
+    assert_eq!(near.enemy_scan_delay_time, 3);
+    let ModuleData::GrantStealthBehavior(stealth) = module_data(&data, b"Carrier", 4) else {
+        panic!()
+    };
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(
+        (
+            stealth.final_radius,
+            stealth.radius_grow_rate,
+            stealth.kind_of
+        ),
+        (300.0, 10.0, infantry)
+    );
+    let ModuleData::LeafletDropBehavior(leaflets) = module_data(&data, b"Carrier", 5) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            leaflets.leaflet_fx_particle_system.as_slice(),
+            leaflets.delay_frames,
+            leaflets.radius
+        ),
+        (b"Leaflets".as_slice(), 1, 60.0)
+    );
+    let ModuleData::SmartBombTargetHomingUpdate(bomb) = module_data(&data, b"Carrier", 6) else {
+        panic!()
+    };
+    assert_eq!(bomb.course_correction_scalar, 0.99);
+    let ModuleData::SupplyWarehouseCripplingBehavior(crippling) = module_data(&data, b"Carrier", 7)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (crippling.self_heal_supression, crippling.self_heal_amount),
+        (30, 5.0)
+    );
+    let ModuleData::ProneUpdate(prone) = module_data(&data, b"Carrier", 8) else {
+        panic!()
+    };
+    assert_eq!(prone.damage_to_frames_ratio, 2.0);
+    let template = data.things.find(b"Carrier").unwrap();
+    let beacon = &data.things.module_data[template.client_update_modules[0].data].data;
+    let ModuleData::BeaconClientUpdate(beacon) = beacon else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            beacon.frames_between_radar_pulses,
+            beacon.radar_pulse_duration
+        ),
+        (30, 30)
+    );
 }

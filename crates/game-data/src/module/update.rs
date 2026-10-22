@@ -21,7 +21,11 @@
 // and .h, StickyBombUpdate.h, WeaponBonusUpdate.cpp and .h, Weapon.h (the
 // weapon bonus condition names), DynamicGeometryInfoUpdate.cpp and .h,
 // FirestormDynamicGeometryInfoUpdate.cpp and .h, TensileFormationUpdate.cpp
-// and .h and WaveGuideUpdate.cpp and .h; see reference/game_data.json.
+// and .h, WaveGuideUpdate.cpp and .h, CheckpointUpdate.h, EnemyNearUpdate.h,
+// GrantStealthBehavior.h, EMPUpdate.h (LeafletDropBehavior),
+// SmartBombTargetHomingUpdate.h, SupplyWarehouseCripplingBehavior.cpp and
+// .h, ProneUpdate.cpp and .h and BeaconClientUpdate.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -34,7 +38,9 @@
 //! floating, periodic object creation lists, power plants, firing when
 //! damaged, overcharging, rebuilding, spy vision, pilots, spreading fire,
 //! sticky bombs, weapon bonuses, changing geometry, firestorms, tensile
-//! formations and wave guides.
+//! formations, wave guides, checkpoints, nearby enemies, granting stealth,
+//! leaflet drops, smart bombs, crippled warehouses, going prone and
+//! beacons.
 use super::{
     die_mux_field, kind_of, particle_system, upgrade_mux_field, DieMuxData, ModuleRefs,
     UpgradeMuxData, ALL_KIND_OF,
@@ -2334,6 +2340,279 @@ pub(crate) fn wave_guide_field(
         b"BridgeParticle" => data.bridge_particle = particle_system(ini)?,
         b"BridgeParticleAngleFudge" => data.bridge_particle_angle_fudge = parse_angle_real(ini)?,
         b"LoopingSound" => parse_audio_event_rts(ini, &mut data.looping_sound)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `CheckpointUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckpointUpdateModuleData {
+    /// `ScanDelayTime`, in frames; a second by default.
+    pub enemy_scan_delay_time: u32,
+}
+
+impl Default for CheckpointUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            enemy_scan_delay_time: 30,
+        }
+    }
+}
+
+/// `CheckpointUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn checkpoint_field(
+    ini: &mut Ini<'_>,
+    data: &mut CheckpointUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ScanDelayTime" => data.enemy_scan_delay_time = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `EnemyNearUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnemyNearUpdateModuleData {
+    /// `ScanDelayTime`, in frames; a second by default.
+    pub enemy_scan_delay_time: u32,
+}
+
+impl Default for EnemyNearUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            enemy_scan_delay_time: 30,
+        }
+    }
+}
+
+/// `EnemyNearUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn enemy_near_field(
+    ini: &mut Ini<'_>,
+    data: &mut EnemyNearUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ScanDelayTime" => data.enemy_scan_delay_time = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `GrantStealthBehaviorModuleData`. `InitiallyActive`, `SingleBurst` and
+/// `HealingAmount` have no field and start at zero.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GrantStealthBehaviorModuleData {
+    pub initially_active: bool,
+    pub single_burst: bool,
+    pub healing_amount: i32,
+    pub start_radius: f32,
+    pub final_radius: f32,
+    pub radius_grow_rate: f32,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`]; every bit by
+    /// default.
+    pub kind_of: u128,
+    /// `RadiusParticleSystemName`, kept as written.
+    pub radius_particle_system: Vec<u8>,
+}
+
+impl Default for GrantStealthBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            initially_active: false,
+            single_burst: false,
+            healing_amount: 0,
+            start_radius: 0.0,
+            final_radius: 200.0,
+            radius_grow_rate: 10.0,
+            kind_of: ALL_KIND_OF,
+            radius_particle_system: Vec::new(),
+        }
+    }
+}
+
+/// `GrantStealthBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn grant_stealth_field(
+    ini: &mut Ini<'_>,
+    data: &mut GrantStealthBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"StartRadius" => data.start_radius = ini.parse_real()?,
+        b"FinalRadius" => data.final_radius = ini.parse_real()?,
+        b"RadiusGrowRate" => data.radius_grow_rate = ini.parse_real()?,
+        b"KindOf" => kind_of(ini, &mut data.kind_of)?,
+        b"RadiusParticleSystemName" => data.radius_particle_system = particle_system(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `LeafletDropBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeafletDropBehaviorModuleData {
+    /// `Delay`, in frames.
+    pub delay_frames: u32,
+    /// Frames.
+    pub disabled_duration: u32,
+    /// `AffectRadius`.
+    pub radius: f32,
+    /// A particle system name, kept as written.
+    pub leaflet_fx_particle_system: Vec<u8>,
+}
+
+impl Default for LeafletDropBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            delay_frames: 1,
+            disabled_duration: 0,
+            radius: 60.0,
+            leaflet_fx_particle_system: Vec::new(),
+        }
+    }
+}
+
+/// `LeafletDropBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn leaflet_drop_field(
+    ini: &mut Ini<'_>,
+    data: &mut LeafletDropBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"Delay" => data.delay_frames = parse_duration_unsigned_int(ini)?,
+        b"DisabledDuration" => data.disabled_duration = parse_duration_unsigned_int(ini)?,
+        b"AffectRadius" => data.radius = ini.parse_real()?,
+        b"LeafletFXParticleSystem" => data.leaflet_fx_particle_system = particle_system(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SmartBombTargetHomingUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SmartBombTargetHomingUpdateModuleData {
+    pub course_correction_scalar: f32,
+}
+
+impl Default for SmartBombTargetHomingUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            course_correction_scalar: 0.99,
+        }
+    }
+}
+
+/// `SmartBombTargetHomingUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn smart_bomb_target_homing_field(
+    ini: &mut Ini<'_>,
+    data: &mut SmartBombTargetHomingUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"CourseCorrectionScalar" => data.course_correction_scalar = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SupplyWarehouseCripplingBehaviorModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SupplyWarehouseCripplingBehaviorModuleData {
+    /// `SelfHealSupression` (sic), in frames.
+    pub self_heal_supression: u32,
+    /// Frames.
+    pub self_heal_delay: u32,
+    pub self_heal_amount: f32,
+}
+
+/// `SupplyWarehouseCripplingBehaviorModuleData`: `UpdateModuleData`'s
+/// (empty) table, then its own.
+pub(crate) fn supply_warehouse_crippling_field(
+    ini: &mut Ini<'_>,
+    data: &mut SupplyWarehouseCripplingBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"SelfHealSupression" => data.self_heal_supression = parse_duration_unsigned_int(ini)?,
+        b"SelfHealDelay" => data.self_heal_delay = parse_duration_unsigned_int(ini)?,
+        b"SelfHealAmount" => data.self_heal_amount = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `ProneUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProneUpdateModuleData {
+    pub damage_to_frames_ratio: f32,
+}
+
+impl Default for ProneUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            damage_to_frames_ratio: 1.0,
+        }
+    }
+}
+
+/// `ProneUpdateModuleData`: `ModuleData`'s (empty) table, then its own.
+pub(crate) fn prone_field(
+    ini: &mut Ini<'_>,
+    data: &mut ProneUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DamageToFramesRatio" => data.damage_to_frames_ratio = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `BeaconClientUpdateModuleData`, a client update.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeaconClientUpdateModuleData {
+    /// `RadarPulseFrequency`, in frames.
+    pub frames_between_radar_pulses: u32,
+    /// Frames.
+    pub radar_pulse_duration: u32,
+}
+
+impl Default for BeaconClientUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            frames_between_radar_pulses: 30,
+            radar_pulse_duration: 15,
+        }
+    }
+}
+
+/// `BeaconClientUpdateModuleData`: `ClientUpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn beacon_client_field(
+    ini: &mut Ini<'_>,
+    data: &mut BeaconClientUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"RadarPulseFrequency" => {
+            data.frames_between_radar_pulses = parse_duration_unsigned_int(ini)?
+        }
+        b"RadarPulseDuration" => data.radar_pulse_duration = parse_duration_unsigned_int(ini)?,
         _ => return Ok(false),
     }
     Ok(true)
