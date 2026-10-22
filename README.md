@@ -37,11 +37,12 @@ included. The eventual engine will load assets from a user's own installation.
     `Armor`), parsing the stock files of a Steam 1.04 install;
   - `Object` and `ObjectReskin`: the template framework, the module add,
     remove, replace and inherit rules, and the registry of all 218 module
-    types, of which 109 parse their data so far: every body, death, W3D
-    draw, AI update, physics, upgrade and container module, the four most
-    used updates and damage effects (`FlammableUpdate`,
-    `TransitionDamageFX`, `ProductionUpdate`, `LifetimeUpdate`), plus those
-    `Default\Object.ini` uses. 1,255 of the 2,103 stock object definitions
+    types, of which 115 parse their data so far: every body, death, W3D
+    draw, AI update, physics, upgrade, container and create module, the
+    most used updates and damage effects (`FlammableUpdate`,
+    `TransitionDamageFX`, `ProductionUpdate`, `LifetimeUpdate`,
+    `StealthDetectorUpdate`, `CommandButtonHuntUpdate`, `ToppleUpdate`),
+    plus those `Default\Object.ini` uses. 1,368 of the 2,103 stock object definitions
     parse completely; nearly all the rest wait on a module not yet ported.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
@@ -97,9 +98,9 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [name keys](reference/name_key.json) and [game data](reference/game_data.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the remaining 109 module types, starting with the most used
-(`StealthDetectorUpdate`, `CommandButtonHuntUpdate`, `ToppleUpdate`,
-`VeterancyGainCreate`), until the whole Object directory
+Next milestone: the remaining 103 module types, starting with the most used
+(`PoisonedBehavior`, `OCLSpecialPower`, `FireWeaponWhenDeadBehavior`,
+`DefaultProductionExitUpdate`), until the whole Object directory
 parses; then the INI block types after it, and map chunk loading on top of
 RefPack. Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

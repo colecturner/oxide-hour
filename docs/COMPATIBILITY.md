@@ -437,9 +437,22 @@ container.
     three damage type masks start full. Both trees have the same tables
     and constructor values; the community tree's changes to these classes
     are at run time.
+26. Detection, hunting, toppling and creation: `StealthDetectorUpdate`,
+    `CommandButtonHuntUpdate`, `ToppleUpdate` and the three create modules
+    with data (`VeterancyGainCreate`, `GrantUpgradeCreate`,
+    `LockWeaponCreate`) are ported. `CommandButtonHuntUpdateModuleData`
+    extends `ModuleData` directly, not `UpdateModuleData`; both tables
+    are empty, so it reads alike. Stealth detectors check every frame by
+    default; hunting scans once a second out to 9999; toppling kills when
+    finished by default. `ToppleUpdate`'s field for that is
+    `KillWhenFinishedToppling`, and its percentages stop at '%'.
+    `ScienceRequired` keys the name, then requires the science to exist.
+    `SlotToLock` reads the weapon slot lookup list, which matches names in
+    any case as an index list does. Both trees have the same tables and
+    constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,255 parse
+`ObjectReskin` blocks on its own after the files before them: 1,368 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

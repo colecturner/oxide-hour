@@ -89,6 +89,7 @@ macro_rules! data_class {
 mod ai;
 mod body;
 mod contain;
+mod create;
 mod damage;
 mod death;
 mod draw;
@@ -98,6 +99,7 @@ mod upgrade;
 pub use ai::*;
 pub use body::*;
 pub use contain::*;
+pub use create::*;
 pub use damage::*;
 pub use death::*;
 pub use draw::*;
@@ -730,6 +732,12 @@ pub enum ModuleData {
     LifetimeUpdate(LifetimeUpdateModuleData),
     ProductionUpdate(ProductionUpdateModuleData),
     TransitionDamageFx(TransitionDamageFxModuleData),
+    StealthDetectorUpdate(StealthDetectorUpdateModuleData),
+    CommandButtonHuntUpdate(CommandButtonHuntUpdateModuleData),
+    ToppleUpdate(ToppleUpdateModuleData),
+    VeterancyGainCreate(VeterancyGainCreateModuleData),
+    GrantUpgradeCreate(GrantUpgradeCreateModuleData),
+    LockWeaponCreate(LockWeaponCreateModuleData),
 }
 
 impl ModuleData {
@@ -974,6 +982,18 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "TransitionDamageFXModuleData" => {
             class!(TransitionDamageFx, damage::transition_damage_fx_field)
         }
+        "StealthDetectorUpdateModuleData" => {
+            class!(StealthDetectorUpdate, update::stealth_detector_field)
+        }
+        "CommandButtonHuntUpdateModuleData" => {
+            class!(CommandButtonHuntUpdate, update::command_button_hunt_field)
+        }
+        "ToppleUpdateModuleData" => class!(ToppleUpdate, update::topple_field),
+        "VeterancyGainCreateModuleData" => {
+            class!(VeterancyGainCreate, create::veterancy_gain_field)
+        }
+        "GrantUpgradeCreateModuleData" => class!(GrantUpgradeCreate, create::grant_upgrade_field),
+        "LockWeaponCreateModuleData" => class!(LockWeaponCreate, create::lock_weapon_field),
         _ => return None,
     };
     Some(parser)

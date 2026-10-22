@@ -1010,3 +1010,169 @@ fn update_and_damage_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn detector_topple_and_create_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Science SCIENCE_A
+End
+Object Tree
+  Behavior = StealthDetectorUpdate ModuleTag_01
+    DetectionRate = 500
+    DetectionRange = 150
+    PingSound = Ping
+    LoudPingSound = NoSound
+    IRParticleSysName = IRGlow
+    ExtraRequiredKindOf = INFANTRY
+    CanDetectWhileContained = Yes
+  End
+  Behavior = CommandButtonHuntUpdate ModuleTag_02
+    ScanRange = 300
+  End
+  Behavior = ToppleUpdate ModuleTag_03
+    ToppleFX = FX_A
+    BounceFX = FX_Missing
+    InitialVelocityPercent = 40%
+    KillWhenStartToppling = Yes
+    StumpName = Stump
+  End
+  Behavior = VeterancyGainCreate ModuleTag_04
+    StartingLevel = elite
+    ScienceRequired = SCIENCE_A
+  End
+  Behavior = GrantUpgradeCreate ModuleTag_05
+    UpgradeToGrant = Upgrade_A
+    ExemptStatus = UNDER_CONSTRUCTION
+  End
+  Behavior = LockWeaponCreate ModuleTag_06
+    SlotToLock = secondary
+  End
+  Behavior = StealthDetectorUpdate ModuleTag_07
+  End
+  Behavior = CommandButtonHuntUpdate ModuleTag_08
+  End
+  Behavior = ToppleUpdate ModuleTag_09
+  End
+  Behavior = VeterancyGainCreate ModuleTag_10
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::StealthDetectorUpdate(detector) = module_data(&data, b"Tree", 0) else {
+        panic!()
+    };
+    assert_eq!(
+        (detector.update_rate, detector.detection_range),
+        (15, 150.0)
+    );
+    assert_eq!(detector.ping_sound, b"Ping");
+    assert!(detector.loud_ping_sound.is_empty());
+    assert_eq!(detector.ir_particle_system, b"IRGlow");
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(detector.extra_detect_kind_of, infantry);
+    assert!(detector.can_detect_while_transported && !detector.can_detect_while_garrisoned);
+    let ModuleData::CommandButtonHuntUpdate(hunt) = module_data(&data, b"Tree", 1) else {
+        panic!()
+    };
+    assert_eq!((hunt.scan_frames, hunt.scan_range), (30, 300.0));
+    let ModuleData::ToppleUpdate(topple) = module_data(&data, b"Tree", 2) else {
+        panic!()
+    };
+    assert_eq!(topple.topple_fx, Some(name_key(&data, b"FX_A")));
+    assert_eq!(topple.bounce_fx, None);
+    assert_eq!(topple.initial_velocity_percent, 0.4);
+    assert!(topple.kill_when_start_toppled && topple.kill_when_toppled);
+    assert_eq!(topple.stump_name, b"Stump");
+    let ModuleData::VeterancyGainCreate(veterancy) = module_data(&data, b"Tree", 3) else {
+        panic!()
+    };
+    assert_eq!(veterancy.starting_level, 2);
+    assert_eq!(veterancy.science_required, name_key(&data, b"SCIENCE_A"));
+    let ModuleData::GrantUpgradeCreate(grant) = module_data(&data, b"Tree", 4) else {
+        panic!()
+    };
+    assert_eq!(grant.upgrade_name, b"Upgrade_A");
+    let constructing = OBJECT_STATUS_NAMES
+        .iter()
+        .position(|n| *n == "UNDER_CONSTRUCTION")
+        .unwrap();
+    assert_eq!(grant.exempt_status, 1 << constructing);
+    let ModuleData::LockWeaponCreate(lock) = module_data(&data, b"Tree", 5) else {
+        panic!()
+    };
+    assert_eq!(lock.slot_to_lock, 1);
+
+    // Constructor values.
+    let ModuleData::StealthDetectorUpdate(detector) = module_data(&data, b"Tree", 6) else {
+        panic!()
+    };
+    assert_eq!(detector.update_rate, 1);
+    let ModuleData::CommandButtonHuntUpdate(hunt) = module_data(&data, b"Tree", 7) else {
+        panic!()
+    };
+    assert_eq!((hunt.scan_frames, hunt.scan_range), (30, 9999.0));
+    let ModuleData::ToppleUpdate(topple) = module_data(&data, b"Tree", 8) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            topple.initial_velocity_percent,
+            topple.initial_accel_percent,
+            topple.bounce_velocity_percent
+        ),
+        (0.2, 0.01, 0.3)
+    );
+    assert!(topple.kill_when_toppled && !topple.kill_when_start_toppled);
+    let ModuleData::VeterancyGainCreate(veterancy) = module_data(&data, b"Tree", 9) else {
+        panic!()
+    };
+    assert_eq!(
+        (veterancy.starting_level, veterancy.science_required),
+        (0, iron_dunes_data::science::SCIENCE_INVALID)
+    );
+}
+
+#[test]
+fn detector_topple_and_create_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = VeterancyGainCreate M\n    StartingLevel = ROOKIE\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // The science must exist.
+        (
+            "Behavior = VeterancyGainCreate M\n    ScienceRequired = SCIENCE_Z\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = LockWeaponCreate M\n    SlotToLock = QUATERNARY\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = GrantUpgradeCreate M\n    ExemptStatus = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = StealthDetectorUpdate M\n    ExtraForbiddenKindOf = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = CommandButtonHuntUpdate M\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = ToppleUpdate M\n    KillWhenToppled = Yes\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object V{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

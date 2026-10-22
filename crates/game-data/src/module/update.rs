@@ -1,12 +1,17 @@
 // Based on EA's FlammableUpdate.cpp and .h, LifetimeUpdate.h,
-// ProductionUpdate.cpp and .h and DisabledTypes.cpp and .h; see
-// reference/game_data.json.
+// ProductionUpdate.cpp and .h, DisabledTypes.cpp and .h,
+// StealthDetectorUpdate.cpp and .h, CommandButtonHuntUpdate.cpp and .h and
+// ToppleUpdate.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Update module data: burning, limited lifetimes and production.
-use super::ModuleRefs;
-use crate::fields::{parse_bit_flags, parse_duration_unsigned_int, scan_or_invalid};
+//! Update module data: burning, limited lifetimes, production, stealth
+//! detection, hunting and toppling.
+use super::{kind_of, particle_system, ModuleRefs};
+use crate::fields::{
+    parse_audio_event_rts, parse_bit_flags, parse_duration_unsigned_int, scan_or_invalid,
+};
+use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{scan_int, Ini, IniResult, SEPS};
 
 /// `DisabledMaskType::s_bitNameList`, in `DisabledType` order.
@@ -184,4 +189,174 @@ fn quantity_modifier(ini: &mut Ini<'_>) -> IniResult<QuantityModifier> {
         template_name,
         quantity,
     })
+}
+
+/// `StealthDetectorUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StealthDetectorUpdateModuleData {
+    /// Frames.
+    pub update_rate: u32,
+    pub detection_range: f32,
+    pub initially_disabled: bool,
+    /// Audio event names, kept as written.
+    pub ping_sound: Vec<u8>,
+    pub loud_ping_sound: Vec<u8>,
+    /// Particle system names, kept as written.
+    pub ir_beacon_particle_system: Vec<u8>,
+    pub ir_particle_system: Vec<u8>,
+    pub ir_bright_particle_system: Vec<u8>,
+    pub ir_grid_particle_system: Vec<u8>,
+    pub ir_particle_system_bone: Vec<u8>,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub extra_detect_kind_of: u128,
+    pub extra_detect_kind_of_not: u128,
+    pub can_detect_while_garrisoned: bool,
+    /// `CanDetectWhileContained`.
+    pub can_detect_while_transported: bool,
+}
+
+impl Default for StealthDetectorUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            update_rate: 1,
+            detection_range: 0.0,
+            initially_disabled: false,
+            ping_sound: Vec::new(),
+            loud_ping_sound: Vec::new(),
+            ir_beacon_particle_system: Vec::new(),
+            ir_particle_system: Vec::new(),
+            ir_bright_particle_system: Vec::new(),
+            ir_grid_particle_system: Vec::new(),
+            ir_particle_system_bone: Vec::new(),
+            extra_detect_kind_of: 0,
+            extra_detect_kind_of_not: 0,
+            can_detect_while_garrisoned: false,
+            can_detect_while_transported: false,
+        }
+    }
+}
+
+/// `StealthDetectorUpdateModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn stealth_detector_field(
+    ini: &mut Ini<'_>,
+    data: &mut StealthDetectorUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DetectionRate" => data.update_rate = parse_duration_unsigned_int(ini)?,
+        b"DetectionRange" => data.detection_range = ini.parse_real()?,
+        b"InitiallyDisabled" => data.initially_disabled = ini.parse_bool()?,
+        b"PingSound" => parse_audio_event_rts(ini, &mut data.ping_sound)?,
+        b"LoudPingSound" => parse_audio_event_rts(ini, &mut data.loud_ping_sound)?,
+        b"IRBeaconParticleSysName" => data.ir_beacon_particle_system = particle_system(ini)?,
+        b"IRParticleSysName" => data.ir_particle_system = particle_system(ini)?,
+        b"IRBrightParticleSysName" => data.ir_bright_particle_system = particle_system(ini)?,
+        b"IRGridParticleSysName" => data.ir_grid_particle_system = particle_system(ini)?,
+        b"IRParticleSysBone" => data.ir_particle_system_bone = ini.ascii_string(),
+        b"ExtraRequiredKindOf" => kind_of(ini, &mut data.extra_detect_kind_of)?,
+        b"ExtraForbiddenKindOf" => kind_of(ini, &mut data.extra_detect_kind_of_not)?,
+        b"CanDetectWhileGarrisoned" => data.can_detect_while_garrisoned = ini.parse_bool()?,
+        b"CanDetectWhileContained" => data.can_detect_while_transported = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `CommandButtonHuntUpdateModuleData`, which extends `ModuleData` rather
+/// than `UpdateModuleData`; both tables are empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandButtonHuntUpdateModuleData {
+    /// Frames.
+    pub scan_frames: u32,
+    pub scan_range: f32,
+}
+
+impl Default for CommandButtonHuntUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            // `LOGICFRAMES_PER_SECOND`.
+            scan_frames: 30,
+            scan_range: 9999.0,
+        }
+    }
+}
+
+/// `CommandButtonHuntUpdateModuleData`: `ModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn command_button_hunt_field(
+    ini: &mut Ini<'_>,
+    data: &mut CommandButtonHuntUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"ScanRange" => data.scan_range = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `ToppleUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToppleUpdateModuleData {
+    /// FX list name keys; `None` when not found.
+    pub topple_fx: Option<NameKey>,
+    pub bounce_fx: Option<NameKey>,
+    pub stump_name: Vec<u8>,
+    pub initial_velocity_percent: f32,
+    pub initial_accel_percent: f32,
+    pub bounce_velocity_percent: f32,
+    /// `KillWhenFinishedToppling`.
+    pub kill_when_toppled: bool,
+    /// `KillWhenStartToppling`.
+    pub kill_when_start_toppled: bool,
+    pub kill_stump_when_toppled: bool,
+    pub topple_left_or_right_only: bool,
+    pub reorient_toppled_rubble: bool,
+}
+
+impl Default for ToppleUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            topple_fx: None,
+            bounce_fx: None,
+            stump_name: Vec::new(),
+            initial_velocity_percent: 0.2,
+            initial_accel_percent: 0.01,
+            bounce_velocity_percent: 0.3,
+            kill_when_toppled: true,
+            kill_when_start_toppled: false,
+            kill_stump_when_toppled: false,
+            topple_left_or_right_only: false,
+            reorient_toppled_rubble: false,
+        }
+    }
+}
+
+/// `ToppleUpdateModuleData`: `UpdateModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn topple_field(
+    ini: &mut Ini<'_>,
+    data: &mut ToppleUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ToppleFX" => data.topple_fx = refs.fx_list(ini)?,
+        b"BounceFX" => data.bounce_fx = refs.fx_list(ini)?,
+        b"StumpName" => data.stump_name = ini.ascii_string(),
+        b"KillWhenStartToppling" => data.kill_when_start_toppled = ini.parse_bool()?,
+        b"KillWhenFinishedToppling" => data.kill_when_toppled = ini.parse_bool()?,
+        b"KillStumpWhenToppled" => data.kill_stump_when_toppled = ini.parse_bool()?,
+        b"ToppleLeftOrRightOnly" => data.topple_left_or_right_only = ini.parse_bool()?,
+        b"ReorientToppledRubble" => data.reorient_toppled_rubble = ini.parse_bool()?,
+        b"InitialVelocityPercent" => data.initial_velocity_percent = ini.parse_percent_to_real()?,
+        b"InitialAccelPercent" => data.initial_accel_percent = ini.parse_percent_to_real()?,
+        b"BounceVelocityPercent" => data.bounce_velocity_percent = ini.parse_percent_to_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
