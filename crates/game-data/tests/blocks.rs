@@ -392,6 +392,74 @@ End
     }
 }
 
+#[test]
+fn player_templates_key_aliases_on_first_lookup() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    let text = "\
+PlayerTemplate FactionCivilian
+  Side = Civilian
+  StartMoney = 0
+End
+PlayerTemplate FactionAmerica
+  Side = America
+  DisplayName = INI:FactionAmerica
+  StartMoney = -1
+  PreferredColor = R:0 G:0 B:255
+  StartingUnit9 = \"Dozer Unit\"
+  IntrinsicSciences = SCIENCE_A SCIENCE_C
+  ProductionCostChange = Tank 80%
+  ProductionTimeChange = Tank -50%
+  ProductionVeterancyLevel = Rifleman veteran
+End
+";
+    load(&mut data, text).unwrap();
+    // FactionCivilian is keyed, then the first lookup keys all 15 aliases.
+    let civilian = data.name_keys.name_to_key(b"FactionCivilian");
+    assert_eq!(civilian, 5);
+    assert_eq!(data.name_keys.name_to_key(b"FactionAmerica"), 6);
+    assert_eq!(data.name_keys.name_to_key(b"FactionGLAWarlordCommand"), 20);
+    assert_eq!(data.name_keys.name_to_key(b"Tank"), 21);
+    assert_eq!(data.name_keys.name_to_key(b"Rifleman"), 22);
+    let templates = &data.player_templates.templates;
+    assert_eq!(templates.len(), 2);
+    let america = &templates[1];
+    assert_eq!(
+        (america.name_key, america.side.as_slice()),
+        (6, b"America".as_slice())
+    );
+    assert_eq!(america.start_money, u32::MAX);
+    assert_eq!(america.preferred_color.blue, 1.0);
+    assert_eq!(america.starting_units[9], b"Dozer Unit");
+    assert_eq!(america.intrinsic_sciences, [1, 3]);
+    assert_eq!(america.production_cost_changes[&21], 0.8);
+    assert_eq!(america.production_time_changes[&21], -0.5);
+    assert_eq!(america.production_veterancy_levels[&22], 1);
+
+    // A general's alias continues its faction's template and renames it.
+    load(
+        &mut data,
+        "PlayerTemplate FactionAmericaAirForce\n  Side = USAF\nEnd\n",
+    )
+    .unwrap();
+    let templates = &data.player_templates.templates;
+    assert_eq!(templates.len(), 2);
+    assert_eq!(
+        (templates[1].name_key, templates[1].side.as_slice()),
+        (10, b"USAF".as_slice())
+    );
+    assert_eq!(templates[1].starting_units[9], b"Dozer Unit");
+    // Now FactionAmerica no longer finds it, so this adds a third template.
+    load(&mut data, "PlayerTemplate FactionAmerica\nEnd\n").unwrap();
+    assert_eq!(data.player_templates.templates.len(), 3);
+
+    let bad = "PlayerTemplate New\n  ProductionVeterancyLevel = Tank ROOKIE\nEnd\n";
+    assert_eq!(load(&mut data, bad), Err((IniErrorKind::InvalidData, 2)));
+    assert_eq!(data.player_templates.templates.len(), 3);
+    let bad = "PlayerTemplate New\n  IntrinsicSciences = MISSING\nEnd\n";
+    assert_eq!(load(&mut data, bad), Err((IniErrorKind::InvalidData, 2)));
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -420,6 +488,8 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Default\\Roads.ini",
         b"Data\\INI\\Roads.ini",
         b"Data\\INI\\Rank.ini",
+        b"Data\\INI\\Default\\PlayerTemplate.ini",
+        b"Data\\INI\\PlayerTemplate.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -450,6 +520,19 @@ fn parses_stock_files_in_engine_order() {
     assert_eq!(data.terrain.types.len(), 248);
     assert_eq!((data.roads.roads.len(), data.roads.bridges.len()), (63, 27));
     assert_eq!(data.roads.next_id, 91);
+    let templates = &data.player_templates.templates;
+    assert_eq!(templates.len(), 15);
+    let first = templates[0].name_key;
+    assert_eq!(
+        data.name_keys.key_to_name(first),
+        Some(b"FactionCivilian".as_slice())
+    );
+    assert_eq!(
+        data.name_keys.key_to_name(first + 1),
+        Some(b"FactionAmerica".as_slice())
+    );
+    assert_eq!(templates[1].name_key, first + 16);
+    assert_eq!(templates[0].side, b"Civilian");
 
     let human = key(&mut data, b"HumanArmor");
     let human = &data.armor.templates[&human];

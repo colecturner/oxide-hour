@@ -135,9 +135,10 @@ bodies differ only in whitespace, and both chunk-file loaders are identical.
 Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
-`reference/name_key.json`. Ported so far: every CRC-tracked file between
-the first retail checkpoint and `PlayerTemplate` (`Science`, `Multiplayer`
-with `OnlineChatColors`, `Terrain`, `Roads` and `Rank`), plus `Armor`.
+`reference/name_key.json`. Ported so far: every CRC-tracked file from the
+first retail checkpoint through `PlayerTemplate` (`Science`, `Multiplayer`
+with `OnlineChatColors`, `Terrain`, `Roads`, `Rank` and `PlayerTemplate`),
+plus `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -198,9 +199,21 @@ with `OnlineChatColors`, `Terrain`, `Roads` and `Rank`), plus `Armor`.
    The original's loop meant to copy sounds and effects copies the new
    bridge's own empty values, so those are never inherited. `DamagedToSound`
    and `RepairedToSound` both store the `DAMAGED` state only.
-10. `parseAndTranslateLabel` looks labels up in the string table at once. The
+10. `PlayerTemplate`: the name is keyed, then looked up with
+    `findPlayerTemplate`, whose first call keys 15 names in function-local
+    statics (`FactionAmerica`, four American general aliases, then the same
+    for China and GLA). On stock data that call is during the first block,
+    so those keys follow `FactionCivilian`'s. The lookup resolves a
+    general's alias to its faction: such a block continues the faction's
+    template and then gives it the alias's key, after which the faction's
+    own name no longer finds it. Stock data uses no alias names.
+    Production cost, time and veterancy entries key the unit name before
+    reading the value. `StartMoney` is an `Int` stored unsigned; EA's
+    `deposit` also queues the deposit sound during loading, which the
+    community tree does not.
+11. `parseAndTranslateLabel` looks labels up in the string table at once. The
    string table is not ported, so the port keeps the label key.
-11. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+12. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -208,7 +221,7 @@ A token fixture runs `getNextToken`, `getNextSubToken`,
 lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
-ranks and 53 armors, with spot-checked values (for example `HumanArmor`
+ranks, 15 player templates and 53 armors, with spot-checked values (for example `HumanArmor`
 takes 200% from `CRUSH`).
 
 ## Evidence and limitations

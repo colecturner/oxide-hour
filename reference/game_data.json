@@ -262,5 +262,53 @@
     "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/Money.cpp",
     "snapshot": "ea-Money.cpp",
     "sha256": "dc1ebd216f4f3ccbf3b31ac1175d6274536f8dffd33a7229f0fbf42bfba1fa3a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/PlayerTemplate.cpp",
+    "snapshot": "ea-PlayerTemplate.cpp",
+    "sha256": "7094803b64c1be02fd1f23c4f4a6800286dee3b2f4e5734ad6c5e094f0ed8fa4"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/PlayerTemplate.cpp",
+    "snapshot": "community-PlayerTemplate.cpp",
+    "sha256": "da8459670e08e0de2a7f07d68774e5c81f3be9ceac22e86bff9986f56d39c7ba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/PlayerTemplate.h",
+    "snapshot": "ea-PlayerTemplate.h",
+    "sha256": "af1a0575f65a2bf5e14bc163d0e8b90bc44c095a3f0a2f00c7049dcfebaaecc5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/GameCommon.cpp",
+    "snapshot": "ea-GameCommon.cpp",
+    "sha256": "f5e0532dcab8978de580450b3999b96506a5d7f04c65d5d49c737622a086a4af"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Money.h",
+    "snapshot": "ea-Money.h",
+    "sha256": "421f72079925017f5e43b7a6ca25a610a87b2b07ceb52e9e0af2ce82b749ab64"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Money.h",
+    "snapshot": "community-Money.h",
+    "sha256": "78f0e3e7fe33720c127ab2a4b45340f3a817fdfc69f3dc8f787ad7e821ebb786"
   }
 ]

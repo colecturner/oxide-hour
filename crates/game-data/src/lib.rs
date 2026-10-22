@@ -10,6 +10,7 @@
 pub mod armor;
 pub mod color;
 pub mod multiplayer;
+pub mod player_template;
 pub mod rank;
 pub mod roads;
 pub mod science;
@@ -102,6 +103,7 @@ pub struct GameData {
     pub chat_colors: multiplayer::OnlineChatColors,
     pub terrain: terrain::TerrainTypes,
     pub roads: roads::TerrainRoads,
+    pub player_templates: player_template::PlayerTemplateStore,
 }
 
 impl GameData {
@@ -122,6 +124,12 @@ impl GameData {
                 multiplayer::parse_starting_money(ini, &mut self.multiplayer)
             }
             b"OnlineChatColors" => multiplayer::parse_chat_colors(ini, &mut self.chat_colors),
+            b"PlayerTemplate" => player_template::parse_definition(
+                ini,
+                &mut self.player_templates,
+                &self.sciences,
+                &mut self.name_keys,
+            ),
             b"Rank" => {
                 rank::parse_definition(ini, &mut self.ranks, &self.sciences, &mut self.name_keys)
             }
