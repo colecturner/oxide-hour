@@ -17,8 +17,11 @@
 // EMPUpdate.h, FloatUpdate.cpp and .h, OCLUpdate.cpp and .h,
 // PowerPlantUpdate.cpp and .h, FireWeaponWhenDamagedBehavior.cpp and .h,
 // OverchargeBehavior.cpp and .h, RebuildHoleBehavior.cpp and .h,
-// SpyVisionUpdate.h and PilotFindVehicleUpdate.cpp and .h; see
-// reference/game_data.json.
+// SpyVisionUpdate.h, PilotFindVehicleUpdate.cpp and .h, FireSpreadUpdate.cpp
+// and .h, StickyBombUpdate.h, WeaponBonusUpdate.cpp and .h, Weapon.h (the
+// weapon bonus condition names), DynamicGeometryInfoUpdate.cpp and .h,
+// FirestormDynamicGeometryInfoUpdate.cpp and .h, TensileFormationUpdate.cpp
+// and .h and WaveGuideUpdate.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -29,20 +32,23 @@
 //! cleanup, demo traps, changing shroud clearing ranges, hijackers,
 //! toppling structures, tech buildings, assisted targeting, EMPs,
 //! floating, periodic object creation lists, power plants, firing when
-//! damaged, overcharging, rebuilding, spy vision and pilots.
+//! damaged, overcharging, rebuilding, spy vision, pilots, spreading fire,
+//! sticky bombs, weapon bonuses, changing geometry, firestorms, tensile
+//! formations and wave guides.
 use super::{
     die_mux_field, kind_of, particle_system, upgrade_mux_field, DieMuxData, ModuleRefs,
     UpgradeMuxData, ALL_KIND_OF,
 };
 use crate::color::{parse_rgb_color, RgbColor};
 use crate::fields::{
-    parse_ascii_string_vector_append, parse_audio_event_rts, parse_bit_flags, parse_bit_string32,
-    parse_coord3d, parse_damage_type_flags, parse_duration_real, parse_duration_unsigned_int,
-    scan_or_invalid, Coord3D, ALL_DAMAGE_TYPES, PI,
+    parse_angle_real, parse_ascii_string_vector_append, parse_audio_event_rts, parse_bit_flags,
+    parse_bit_string32, parse_coord3d, parse_damage_type_flags, parse_duration_real,
+    parse_duration_unsigned_int, parse_velocity_real, scan_or_invalid, Coord3D, ALL_DAMAGE_TYPES,
+    PI,
 };
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::radius_decal::{self, RadiusDecalTemplate};
-use crate::weapon::WEAPON_AFFECTS_MASK_NAMES;
+use crate::weapon::{WEAPON_AFFECTS_MASK_NAMES, WEAPON_BONUS_NAMES};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS, SEPS_COLON};
 
@@ -2003,6 +2009,331 @@ pub(crate) fn pilot_find_vehicle_field(
         b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
         b"ScanRange" => data.scan_range = ini.parse_real()?,
         b"MinHealth" => data.min_health = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `FireSpreadUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FireSpreadUpdateModuleData {
+    /// `OCLEmbers`: an object creation list name key; `None` when not
+    /// found.
+    pub ocl_embers: Option<NameKey>,
+    /// `MinSpreadDelay` and `MaxSpreadDelay`, in frames.
+    pub min_spread_try_delay: u32,
+    pub max_spread_try_delay: u32,
+    pub spread_try_range: f32,
+}
+
+/// `FireSpreadUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn fire_spread_field(
+    ini: &mut Ini<'_>,
+    data: &mut FireSpreadUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"OCLEmbers" => data.ocl_embers = refs.ocl(ini)?,
+        b"MinSpreadDelay" => data.min_spread_try_delay = parse_duration_unsigned_int(ini)?,
+        b"MaxSpreadDelay" => data.max_spread_try_delay = parse_duration_unsigned_int(ini)?,
+        b"SpreadTryRange" => data.spread_try_range = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `StickyBombUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StickyBombUpdateModuleData {
+    /// `AttachToTargetBone`.
+    pub attach_to_bone: Vec<u8>,
+    pub offset_z: f32,
+    /// `GeometryBasedDamageWeapon`: a weapon name key; `None` when not
+    /// found.
+    pub geometry_based_damage_weapon: Option<NameKey>,
+    /// An FX list name key; `None` when not found.
+    pub geometry_based_damage_fx: Option<NameKey>,
+}
+
+impl Default for StickyBombUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            attach_to_bone: Vec::new(),
+            offset_z: 10.0,
+            geometry_based_damage_weapon: None,
+            geometry_based_damage_fx: None,
+        }
+    }
+}
+
+/// `StickyBombUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn sticky_bomb_field(
+    ini: &mut Ini<'_>,
+    data: &mut StickyBombUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"AttachToTargetBone" => data.attach_to_bone = ini.ascii_string(),
+        b"OffsetZ" => data.offset_z = ini.parse_real()?,
+        b"GeometryBasedDamageWeapon" => data.geometry_based_damage_weapon = refs.weapon(ini)?,
+        b"GeometryBasedDamageFX" => data.geometry_based_damage_fx = refs.fx_list(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `WeaponBonusUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeaponBonusUpdateModuleData {
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub required_affect_kind_of: u128,
+    pub forbidden_affect_kind_of: u128,
+    /// Frames.
+    pub bonus_duration: u32,
+    pub bonus_delay: u32,
+    pub bonus_range: f32,
+    /// An index into [`WEAPON_BONUS_NAMES`], or -1
+    /// (`WEAPONBONUSCONDITION_INVALID`) by default.
+    pub bonus_condition_type: i32,
+}
+
+impl Default for WeaponBonusUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            required_affect_kind_of: 0,
+            forbidden_affect_kind_of: 0,
+            bonus_duration: 0,
+            bonus_delay: 0,
+            bonus_range: 0.0,
+            bonus_condition_type: -1,
+        }
+    }
+}
+
+/// `WeaponBonusUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn weapon_bonus_field(
+    ini: &mut Ini<'_>,
+    data: &mut WeaponBonusUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"RequiredAffectKindOf" => kind_of(ini, &mut data.required_affect_kind_of)?,
+        b"ForbiddenAffectKindOf" => kind_of(ini, &mut data.forbidden_affect_kind_of)?,
+        b"BonusDuration" => data.bonus_duration = parse_duration_unsigned_int(ini)?,
+        b"BonusDelay" => data.bonus_delay = parse_duration_unsigned_int(ini)?,
+        b"BonusRange" => data.bonus_range = ini.parse_real()?,
+        b"BonusConditionType" => {
+            data.bonus_condition_type = ini.parse_index_list(&WEAPON_BONUS_NAMES)? as i32
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `DynamicGeometryInfoUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DynamicGeometryInfoUpdateModuleData {
+    /// Frames.
+    pub initial_delay: u32,
+    pub initial_height: f32,
+    pub initial_major_radius: f32,
+    pub initial_minor_radius: f32,
+    pub final_height: f32,
+    pub final_major_radius: f32,
+    pub final_minor_radius: f32,
+    /// Frames; one by default.
+    pub transition_time: u32,
+    pub reverse_at_transition_time: bool,
+}
+
+impl Default for DynamicGeometryInfoUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            initial_delay: 0,
+            initial_height: 0.0,
+            initial_major_radius: 0.0,
+            initial_minor_radius: 0.0,
+            final_height: 0.0,
+            final_major_radius: 0.0,
+            final_minor_radius: 0.0,
+            transition_time: 1,
+            reverse_at_transition_time: false,
+        }
+    }
+}
+
+/// `DynamicGeometryInfoUpdateModuleData`: `ModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn dynamic_geometry_info_field(
+    ini: &mut Ini<'_>,
+    data: &mut DynamicGeometryInfoUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"InitialDelay" => data.initial_delay = parse_duration_unsigned_int(ini)?,
+        b"InitialHeight" => data.initial_height = ini.parse_real()?,
+        b"InitialMajorRadius" => data.initial_major_radius = ini.parse_real()?,
+        b"InitialMinorRadius" => data.initial_minor_radius = ini.parse_real()?,
+        b"FinalHeight" => data.final_height = ini.parse_real()?,
+        b"FinalMajorRadius" => data.final_major_radius = ini.parse_real()?,
+        b"FinalMinorRadius" => data.final_minor_radius = ini.parse_real()?,
+        b"TransitionTime" => data.transition_time = parse_duration_unsigned_int(ini)?,
+        b"ReverseAtTransitionTime" => data.reverse_at_transition_time = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `MAX_FIRESTORM_SYSTEMS`.
+pub const MAX_FIRESTORM_SYSTEMS: usize = 16;
+
+/// `FirestormDynamicGeometryInfoUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FirestormDynamicGeometryInfoUpdateModuleData {
+    pub geometry: DynamicGeometryInfoUpdateModuleData,
+    /// An FX list name key; `None` when not found.
+    pub fx_list: Option<NameKey>,
+    /// `ParticleSystem1` to `ParticleSystem16`: names, kept as written.
+    pub particle_system: [Vec<u8>; MAX_FIRESTORM_SYSTEMS],
+    pub particle_offset_z: f32,
+    pub scorch_size: f32,
+    /// Frames.
+    pub delay_between_damage_frames: f32,
+    pub damage_amount: f32,
+    pub max_height_for_damage: f32,
+}
+
+impl Default for FirestormDynamicGeometryInfoUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            geometry: DynamicGeometryInfoUpdateModuleData::default(),
+            fx_list: None,
+            particle_system: Default::default(),
+            particle_offset_z: 0.0,
+            scorch_size: 0.0,
+            delay_between_damage_frames: 0.0,
+            damage_amount: 0.0,
+            max_height_for_damage: 20.0,
+        }
+    }
+}
+
+/// `FirestormDynamicGeometryInfoUpdateModuleData`:
+/// `DynamicGeometryInfoUpdateModuleData`'s table, then its own.
+pub(crate) fn firestorm_field(
+    ini: &mut Ini<'_>,
+    data: &mut FirestormDynamicGeometryInfoUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    if dynamic_geometry_info_field(ini, &mut data.geometry, refs, field)? {
+        return Ok(true);
+    }
+    match field {
+        b"DelayBetweenDamageFrames" => data.delay_between_damage_frames = parse_duration_real(ini)?,
+        b"DamageAmount" => data.damage_amount = ini.parse_real()?,
+        b"MaxHeightForDamage" => data.max_height_for_damage = ini.parse_real()?,
+        b"FXList" => data.fx_list = refs.fx_list(ini)?,
+        b"ParticleOffsetZ" => data.particle_offset_z = ini.parse_real()?,
+        b"ScorchSize" => data.scorch_size = ini.parse_real()?,
+        _ => {
+            let Some(index) = firestorm_system(field) else {
+                return Ok(false);
+            };
+            data.particle_system[index] = particle_system(ini)?;
+        }
+    }
+    Ok(true)
+}
+
+/// The slot a `ParticleSystem<1 to 16>` field names.
+fn firestorm_system(field: &[u8]) -> Option<usize> {
+    let number = field.strip_prefix(b"ParticleSystem")?;
+    (1..=MAX_FIRESTORM_SYSTEMS)
+        .find(|n| number == n.to_string().as_bytes())
+        .map(|n| n - 1)
+}
+
+/// `TensileFormationUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TensileFormationUpdateModuleData {
+    pub enabled: bool,
+    /// An audio event name, kept as written.
+    pub crack_sound: Vec<u8>,
+}
+
+/// `TensileFormationUpdateModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn tensile_formation_field(
+    ini: &mut Ini<'_>,
+    data: &mut TensileFormationUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"Enabled" => data.enabled = ini.parse_bool()?,
+        b"CrackSound" => parse_audio_event_rts(ini, &mut data.crack_sound)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `WaveGuideUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WaveGuideUpdateModuleData {
+    /// Frames.
+    pub wave_delay: f32,
+    pub y_size: f32,
+    pub linear_wave_spacing: f32,
+    pub wave_bend_magnitude: f32,
+    /// Per frame.
+    pub water_velocity: f32,
+    pub preferred_height: f32,
+    pub shoreline_effect_distance: f32,
+    pub damage_radius: f32,
+    pub damage_amount: f32,
+    pub topple_force: f32,
+    /// Audio event names, kept as written.
+    pub random_splash_sound: Vec<u8>,
+    pub random_splash_sound_frequency: i32,
+    /// A particle system name, kept as written.
+    pub bridge_particle: Vec<u8>,
+    /// Radians.
+    pub bridge_particle_angle_fudge: f32,
+    pub looping_sound: Vec<u8>,
+}
+
+/// `WaveGuideUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn wave_guide_field(
+    ini: &mut Ini<'_>,
+    data: &mut WaveGuideUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"WaveDelay" => data.wave_delay = parse_duration_real(ini)?,
+        b"YSize" => data.y_size = ini.parse_real()?,
+        b"LinearWaveSpacing" => data.linear_wave_spacing = ini.parse_real()?,
+        b"WaveBendMagnitude" => data.wave_bend_magnitude = ini.parse_real()?,
+        b"WaterVelocity" => data.water_velocity = parse_velocity_real(ini)?,
+        b"PreferredHeight" => data.preferred_height = ini.parse_real()?,
+        b"ShorelineEffectDistance" => data.shoreline_effect_distance = ini.parse_real()?,
+        b"DamageRadius" => data.damage_radius = ini.parse_real()?,
+        b"DamageAmount" => data.damage_amount = ini.parse_real()?,
+        b"ToppleForce" => data.topple_force = ini.parse_real()?,
+        b"RandomSplashSound" => parse_audio_event_rts(ini, &mut data.random_splash_sound)?,
+        b"RandomSplashSoundFrequency" => data.random_splash_sound_frequency = ini.parse_int()?,
+        b"BridgeParticle" => data.bridge_particle = particle_system(ini)?,
+        b"BridgeParticleAngleFudge" => data.bridge_particle_angle_fudge = parse_angle_real(ini)?,
+        b"LoopingSound" => parse_audio_event_rts(ini, &mut data.looping_sound)?,
         _ => return Ok(false),
     }
     Ok(true)

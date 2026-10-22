@@ -1,15 +1,18 @@
 // Based on EA's ParticleUplinkCannonUpdate.cpp and .h,
 // SpectreGunshipUpdate.cpp and .h, MissileLauncherBuildingUpdate.cpp and
-// .h and SpectreGunshipDeploymentUpdate.cpp and .h; see
-// reference/game_data.json.
+// .h, SpectreGunshipDeploymentUpdate.cpp and .h, BattlePlanUpdate.cpp and
+// .h and NeutronMissileUpdate.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Superweapon update module data: the particle uplink cannon, the Spectre
-//! gunship, its deployment and missile launcher buildings.
-use super::{particle_system, ModuleRefs};
+//! gunship, its deployment, missile launcher buildings, battle plans and
+//! neutron missiles.
+use super::{kind_of, particle_system, ModuleRefs, MAX_HEALTH_CHANGE_TYPE_NAMES};
 use crate::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use crate::fields::{parse_audio_event_rts, parse_duration_unsigned_int};
+use crate::fields::{
+    parse_angular_velocity_real, parse_audio_event_rts, parse_duration_unsigned_int,
+};
 use crate::radius_decal::{self, RadiusDecalTemplate};
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::NameKey;
@@ -406,6 +409,222 @@ pub(crate) fn spectre_gunship_deployment_field(
         b"SpecialPowerTemplate" => data.special_power = refs.special_power(ini)?,
         b"AttackAreaRadius" => data.attack_area_radius = ini.parse_real()?,
         b"CreateLocation" => data.create_loc = ini.parse_index_list(&GUNSHIP_CREATE_LOC_NAMES)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `BattlePlanUpdateModuleData`. Sound, label, announcement and object
+/// names are kept as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BattlePlanUpdateModuleData {
+    /// Looked up by exact name; a name not found is nothing.
+    pub special_power: Option<Vec<u8>>,
+    /// Frames.
+    pub bombardment_plan_animation_frames: u32,
+    pub hold_the_line_plan_animation_frames: u32,
+    pub search_and_destroy_plan_animation_frames: u32,
+    pub transition_idle_frames: u32,
+    pub bombardment_unpack_name: Vec<u8>,
+    pub bombardment_pack_name: Vec<u8>,
+    pub bombardment_message_label: Vec<u8>,
+    pub bombardment_announcement_name: Vec<u8>,
+    pub search_and_destroy_unpack_name: Vec<u8>,
+    pub search_and_destroy_idle_name: Vec<u8>,
+    pub search_and_destroy_pack_name: Vec<u8>,
+    pub search_and_destroy_message_label: Vec<u8>,
+    pub search_and_destroy_announcement_name: Vec<u8>,
+    pub hold_the_line_unpack_name: Vec<u8>,
+    pub hold_the_line_pack_name: Vec<u8>,
+    pub hold_the_line_message_label: Vec<u8>,
+    pub hold_the_line_announcement_name: Vec<u8>,
+    /// `BattlePlanChangeParalyzeTime`, in frames.
+    pub battle_plan_paralyze_frames: u32,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub valid_member_kind_of: u128,
+    pub invalid_member_kind_of: u128,
+    /// `HoldTheLinePlanArmorDamageScalar`.
+    pub hold_the_line_armor_damage_scalar: f32,
+    /// `SearchAndDestroyPlanSightRangeScalar`.
+    pub search_and_destroy_sight_range_scalar: f32,
+    pub strategy_center_search_and_destroy_sight_range_scalar: f32,
+    pub strategy_center_search_and_destroy_detects_stealth: bool,
+    pub strategy_center_hold_the_line_max_health_scalar: f32,
+    /// An index into [`MAX_HEALTH_CHANGE_TYPE_NAMES`]; `PRESERVE_RATIO`
+    /// by default.
+    pub strategy_center_hold_the_line_max_health_change_type: usize,
+    pub vision_object_name: Vec<u8>,
+}
+
+impl Default for BattlePlanUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            special_power: None,
+            bombardment_plan_animation_frames: 0,
+            hold_the_line_plan_animation_frames: 0,
+            search_and_destroy_plan_animation_frames: 0,
+            transition_idle_frames: 0,
+            bombardment_unpack_name: Vec::new(),
+            bombardment_pack_name: Vec::new(),
+            bombardment_message_label: Vec::new(),
+            bombardment_announcement_name: Vec::new(),
+            search_and_destroy_unpack_name: Vec::new(),
+            search_and_destroy_idle_name: Vec::new(),
+            search_and_destroy_pack_name: Vec::new(),
+            search_and_destroy_message_label: Vec::new(),
+            search_and_destroy_announcement_name: Vec::new(),
+            hold_the_line_unpack_name: Vec::new(),
+            hold_the_line_pack_name: Vec::new(),
+            hold_the_line_message_label: Vec::new(),
+            hold_the_line_announcement_name: Vec::new(),
+            battle_plan_paralyze_frames: 0,
+            valid_member_kind_of: 0,
+            invalid_member_kind_of: 0,
+            hold_the_line_armor_damage_scalar: 1.0,
+            search_and_destroy_sight_range_scalar: 1.0,
+            strategy_center_search_and_destroy_sight_range_scalar: 1.0,
+            strategy_center_search_and_destroy_detects_stealth: true,
+            strategy_center_hold_the_line_max_health_scalar: 1.0,
+            strategy_center_hold_the_line_max_health_change_type: 1,
+            vision_object_name: Vec::new(),
+        }
+    }
+}
+
+/// `BattlePlanUpdateModuleData`: `ModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn battle_plan_field(
+    ini: &mut Ini<'_>,
+    data: &mut BattlePlanUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    let d = data;
+    match field {
+        b"SpecialPowerTemplate" => d.special_power = refs.special_power(ini)?,
+        b"BombardmentPlanAnimationTime" => {
+            d.bombardment_plan_animation_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"HoldTheLinePlanAnimationTime" => {
+            d.hold_the_line_plan_animation_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"SearchAndDestroyPlanAnimationTime" => {
+            d.search_and_destroy_plan_animation_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"TransitionIdleTime" => d.transition_idle_frames = parse_duration_unsigned_int(ini)?,
+        b"BombardmentPlanUnpackSoundName" => d.bombardment_unpack_name = ini.ascii_string(),
+        b"BombardmentPlanPackSoundName" => d.bombardment_pack_name = ini.ascii_string(),
+        b"BombardmentMessageLabel" => d.bombardment_message_label = ini.ascii_string(),
+        b"BombardmentAnnouncementName" => d.bombardment_announcement_name = ini.ascii_string(),
+        b"SearchAndDestroyPlanUnpackSoundName" => {
+            d.search_and_destroy_unpack_name = ini.ascii_string()
+        }
+        b"SearchAndDestroyPlanIdleLoopSoundName" => {
+            d.search_and_destroy_idle_name = ini.ascii_string()
+        }
+        b"SearchAndDestroyPlanPackSoundName" => d.search_and_destroy_pack_name = ini.ascii_string(),
+        b"SearchAndDestroyMessageLabel" => d.search_and_destroy_message_label = ini.ascii_string(),
+        b"SearchAndDestroyAnnouncementName" => {
+            d.search_and_destroy_announcement_name = ini.ascii_string()
+        }
+        b"HoldTheLinePlanUnpackSoundName" => d.hold_the_line_unpack_name = ini.ascii_string(),
+        b"HoldTheLinePlanPackSoundName" => d.hold_the_line_pack_name = ini.ascii_string(),
+        b"HoldTheLineMessageLabel" => d.hold_the_line_message_label = ini.ascii_string(),
+        b"HoldTheLineAnnouncementName" => d.hold_the_line_announcement_name = ini.ascii_string(),
+        b"ValidMemberKindOf" => kind_of(ini, &mut d.valid_member_kind_of)?,
+        b"InvalidMemberKindOf" => kind_of(ini, &mut d.invalid_member_kind_of)?,
+        b"BattlePlanChangeParalyzeTime" => {
+            d.battle_plan_paralyze_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"HoldTheLinePlanArmorDamageScalar" => {
+            d.hold_the_line_armor_damage_scalar = ini.parse_real()?
+        }
+        b"SearchAndDestroyPlanSightRangeScalar" => {
+            d.search_and_destroy_sight_range_scalar = ini.parse_real()?
+        }
+        b"StrategyCenterSearchAndDestroySightRangeScalar" => {
+            d.strategy_center_search_and_destroy_sight_range_scalar = ini.parse_real()?
+        }
+        b"StrategyCenterSearchAndDestroyDetectsStealth" => {
+            d.strategy_center_search_and_destroy_detects_stealth = ini.parse_bool()?
+        }
+        b"StrategyCenterHoldTheLineMaxHealthScalar" => {
+            d.strategy_center_hold_the_line_max_health_scalar = ini.parse_real()?
+        }
+        b"StrategyCenterHoldTheLineMaxHealthChangeType" => {
+            d.strategy_center_hold_the_line_max_health_change_type =
+                ini.parse_index_list(&MAX_HEALTH_CHANGE_TYPE_NAMES)?
+        }
+        b"VisionObjectName" => d.vision_object_name = ini.ascii_string(),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `NeutronMissileUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeutronMissileUpdateModuleData {
+    /// `DistanceToTravelBeforeTurning`.
+    pub initial_dist: f32,
+    /// Radians per frame.
+    pub max_turn_rate: f32,
+    pub forward_damping: f32,
+    pub relative_speed: f32,
+    pub target_from_directly_above: f32,
+    pub special_accel_factor: f32,
+    /// Frames.
+    pub special_speed_time: u32,
+    pub special_speed_height: f32,
+    pub special_jitter_distance: f32,
+    /// FX list name keys; `None` when not found.
+    pub launch_fx: Option<NameKey>,
+    pub ignition_fx: Option<NameKey>,
+    pub delivery_decal: RadiusDecalTemplate,
+    pub delivery_decal_radius: f32,
+}
+
+impl Default for NeutronMissileUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            initial_dist: 0.0,
+            max_turn_rate: 999.0,
+            forward_damping: 0.0,
+            relative_speed: 1.0,
+            target_from_directly_above: 0.0,
+            special_accel_factor: 1.0,
+            special_speed_time: 0,
+            special_speed_height: 0.0,
+            special_jitter_distance: 0.0,
+            launch_fx: None,
+            ignition_fx: None,
+            delivery_decal: RadiusDecalTemplate::default(),
+            delivery_decal_radius: 0.0,
+        }
+    }
+}
+
+/// `NeutronMissileUpdateModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn neutron_missile_field(
+    ini: &mut Ini<'_>,
+    data: &mut NeutronMissileUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DistanceToTravelBeforeTurning" => data.initial_dist = ini.parse_real()?,
+        b"MaxTurnRate" => data.max_turn_rate = parse_angular_velocity_real(ini)?,
+        b"ForwardDamping" => data.forward_damping = ini.parse_real()?,
+        b"RelativeSpeed" => data.relative_speed = ini.parse_real()?,
+        b"TargetFromDirectlyAbove" => data.target_from_directly_above = ini.parse_real()?,
+        b"LaunchFX" => data.launch_fx = refs.fx_list(ini)?,
+        b"SpecialSpeedTime" => data.special_speed_time = parse_duration_unsigned_int(ini)?,
+        b"SpecialSpeedHeight" => data.special_speed_height = ini.parse_real()?,
+        b"SpecialAccelFactor" => data.special_accel_factor = ini.parse_real()?,
+        b"SpecialJitterDistance" => data.special_jitter_distance = ini.parse_real()?,
+        b"IgnitionFX" => data.ignition_fx = refs.fx_list(ini)?,
+        b"DeliveryDecal" => radius_decal::parse(ini, &mut data.delivery_decal)?,
+        b"DeliveryDecalRadius" => data.delivery_decal_radius = ini.parse_real()?,
         _ => return Ok(false),
     }
     Ok(true)

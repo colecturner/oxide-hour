@@ -564,9 +564,21 @@ container.
     kind of object by default. The pilot's `MinHealth` is a plain real,
     not a percentage. Both trees have the same tables and constructor
     values.
+35. Battle plans, mines, missiles and geometry: `BattlePlanUpdate`,
+    `FireSpreadUpdate`, `StickyBombUpdate`, `MinefieldBehavior`,
+    `NeutronMissileUpdate`, `WeaponBonusUpdate`,
+    `DynamicGeometryInfoUpdate` and its firestorm subclass,
+    `NeutronBlastBehavior`, `TensileFormationUpdate` and
+    `WaveGuideUpdate` are ported. Mines are set off by enemies and
+    neutrals by default (`DetonatedBy` names `ENEMIES`, `NEUTRAL` or
+    `ALLIES`) and check for their creator's death once a second. A
+    weapon bonus update gives no condition (-1) until one is named. The
+    firestorm reads `ParticleSystem1` to `ParticleSystem16`, numbered
+    without leading zeros. Both trees have the same tables and
+    constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 2,065 parse
+`ObjectReskin` blocks on its own after the files before them: 2,094 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

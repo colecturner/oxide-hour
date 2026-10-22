@@ -2635,3 +2635,196 @@ fn crate_and_damage_reaction_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn battle_plan_mine_missile_and_geometry_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Center
+  Behavior = BattlePlanUpdate ModuleTag_01
+    SpecialPowerTemplate = SP_A
+    BombardmentPlanAnimationTime = 1000
+    ValidMemberKindOf = INFANTRY
+    StrategyCenterHoldTheLineMaxHealthChangeType = ADD_CURRENT_HEALTH_TOO
+    VisionObjectName = Vision
+  End
+  Behavior = FireSpreadUpdate ModuleTag_02
+    OCLEmbers = OCL_A
+    MaxSpreadDelay = 1000
+  End
+  Behavior = StickyBombUpdate ModuleTag_03
+    GeometryBasedDamageWeapon = W_A
+  End
+  Behavior = MinefieldBehavior ModuleTag_04
+    DetonatedBy = ALLIES
+    DegenPercentPerSecondAfterCreatorDies = 10%
+    CreationList = OCL_A
+  End
+  Behavior = NeutronMissileUpdate ModuleTag_05
+    MaxTurnRate = 180
+    IgnitionFX = FX_A
+    DeliveryDecal
+      Texture = Decal_A
+    End
+  End
+  Behavior = WeaponBonusUpdate ModuleTag_06
+    BonusConditionType = ENTHUSIASTIC
+    BonusRange = 50
+  End
+  Behavior = FirestormDynamicGeometryInfoUpdate ModuleTag_07
+    TransitionTime = 1000
+    ParticleSystem16 = Flames
+    DelayBetweenDamageFrames = 500
+  End
+  Behavior = NeutronBlastBehavior ModuleTag_08
+    AffectAllies = No
+  End
+  Behavior = TensileFormationUpdate ModuleTag_09
+    CrackSound = Crack
+  End
+  Behavior = WaveGuideUpdate ModuleTag_10
+    WaterVelocity = 60
+    BridgeParticleAngleFudge = 180
+  End
+  Behavior = MinefieldBehavior ModuleTag_11
+  End
+  Behavior = DynamicGeometryInfoUpdate ModuleTag_12
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ocl = Some(name_key(&data, b"OCL_A"));
+    let ModuleData::BattlePlanUpdate(plan) = module_data(&data, b"Center", 0) else {
+        panic!()
+    };
+    assert_eq!(plan.special_power.as_deref(), Some(b"SP_A".as_slice()));
+    assert_eq!(plan.bombardment_plan_animation_frames, 30);
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(plan.valid_member_kind_of, infantry);
+    assert_eq!(plan.strategy_center_hold_the_line_max_health_change_type, 2);
+    assert!(plan.strategy_center_search_and_destroy_detects_stealth);
+    assert_eq!(plan.vision_object_name, b"Vision");
+    let ModuleData::FireSpreadUpdate(spread) = module_data(&data, b"Center", 1) else {
+        panic!()
+    };
+    assert_eq!((spread.ocl_embers, spread.max_spread_try_delay), (ocl, 30));
+    let ModuleData::StickyBombUpdate(sticky) = module_data(&data, b"Center", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        (sticky.geometry_based_damage_weapon, sticky.offset_z),
+        (Some(name_key(&data, b"W_A")), 10.0)
+    );
+    let ModuleData::MinefieldBehavior(mines) = module_data(&data, b"Center", 3) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            mines.detonated_by,
+            mines.health_percent_to_drain_per_second,
+            mines.ocl
+        ),
+        (0b100, 0.1, ocl)
+    );
+    let ModuleData::NeutronMissileUpdate(missile) = module_data(&data, b"Center", 4) else {
+        panic!()
+    };
+    assert_eq!(
+        missile.max_turn_rate,
+        180.0 * (fields::SECONDS_PER_LOGICFRAME_REAL * fields::RADS_PER_DEGREE)
+    );
+    assert_eq!(missile.ignition_fx, Some(name_key(&data, b"FX_A")));
+    assert_eq!(missile.delivery_decal.name, b"Decal_A");
+    let ModuleData::WeaponBonusUpdate(bonus) = module_data(&data, b"Center", 5) else {
+        panic!()
+    };
+    assert_eq!(
+        (bonus.bonus_condition_type, bonus.bonus_range),
+        (
+            iron_dunes_data::weapon::WEAPON_BONUS_NAMES
+                .iter()
+                .position(|n| *n == "ENTHUSIASTIC")
+                .unwrap() as i32,
+            50.0
+        )
+    );
+    let ModuleData::FirestormDynamicGeometryInfoUpdate(storm) = module_data(&data, b"Center", 6)
+    else {
+        panic!()
+    };
+    assert_eq!(storm.geometry.transition_time, 30);
+    assert_eq!(storm.particle_system[15], b"Flames");
+    assert_eq!(
+        (
+            storm.delay_between_damage_frames,
+            storm.max_height_for_damage
+        ),
+        (15.0, 20.0)
+    );
+    let ModuleData::NeutronBlastBehavior(blast) = module_data(&data, b"Center", 7) else {
+        panic!()
+    };
+    assert!(!blast.affect_allies && blast.is_affect_airborne);
+    let ModuleData::TensileFormationUpdate(tensile) = module_data(&data, b"Center", 8) else {
+        panic!()
+    };
+    assert_eq!(tensile.crack_sound, b"Crack");
+    let ModuleData::WaveGuideUpdate(wave) = module_data(&data, b"Center", 9) else {
+        panic!()
+    };
+    assert_eq!(
+        (wave.water_velocity, wave.bridge_particle_angle_fudge),
+        (2.0, 180.0 * fields::RADS_PER_DEGREE)
+    );
+    let ModuleData::MinefieldBehavior(mines) = module_data(&data, b"Center", 10) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            mines.detonated_by,
+            mines.creator_death_check_rate,
+            mines.num_virtual_mines
+        ),
+        (0b011, 30, 1)
+    );
+    assert!(mines.stops_regen_after_creator_dies);
+    let ModuleData::DynamicGeometryInfoUpdate(geometry) = module_data(&data, b"Center", 11) else {
+        panic!()
+    };
+    assert_eq!(geometry.transition_time, 1);
+}
+
+#[test]
+fn battle_plan_mine_missile_and_geometry_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = MinefieldBehavior M\n    DetonatedBy = FRIENDS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = WeaponBonusUpdate M\n    BonusConditionType = HAPPY\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BattlePlanUpdate M\n    StrategyCenterHoldTheLineMaxHealthChangeType = DOUBLE\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = FirestormDynamicGeometryInfoUpdate M\n    ParticleSystem17 = Flames\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = FirestormDynamicGeometryInfoUpdate M\n    ParticleSystem0 = Flames\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object B{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

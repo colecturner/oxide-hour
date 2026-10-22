@@ -2,18 +2,19 @@
 // CountermeasuresBehavior.h, DumbProjectileBehavior.cpp and .h,
 // GenerateMinefieldBehavior.cpp and .h, GlobalData.cpp (the minefield
 // defaults), SpawnBehavior.h, PropagandaTowerBehavior.cpp and .h and
-// ParkingPlaceBehavior.h and BridgeBehavior.cpp and .h; see
-// reference/game_data.json.
+// ParkingPlaceBehavior.h, BridgeBehavior.cpp and .h, MinefieldBehavior.cpp
+// and .h, GameCommon.cpp (the relationship names) and
+// NeutronBlastBehavior.h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Behavior module data: poisoning, weapons fired on death,
 //! countermeasures, unguided projectiles, minefields, spawning, propaganda
-//! parking and bridges.
+//! parking, bridges, mines and neutron blasts.
 use super::{die_mux_field, kind_of, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
 use crate::fields::{
-    parse_angle_real, parse_ascii_string_vector_append, parse_damage_type_flags,
-    parse_duration_unsigned_int, parse_velocity_real,
+    parse_angle_real, parse_ascii_string_vector_append, parse_bit_string32,
+    parse_damage_type_flags, parse_duration_unsigned_int, parse_velocity_real,
 };
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, SEPS_COLON};
@@ -554,4 +555,116 @@ fn time_and_location_info(ini: &mut Ini<'_>) -> IniResult<TimeAndLocationInfo> {
         bone_name = ini.ascii_string();
     }
     Ok(TimeAndLocationInfo { delay, bone_name })
+}
+
+/// `TheRelationshipNames`, in `Relationship` order.
+pub const RELATIONSHIP_NAMES: [&str; 3] = ["ENEMIES", "NEUTRAL", "ALLIES"];
+
+/// `MinefieldBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MinefieldBehaviorModuleData {
+    /// A weapon name key; `None` when not found.
+    pub detonation_weapon: Option<NameKey>,
+    /// Bits named by [`RELATIONSHIP_NAMES`]; enemies and neutrals by
+    /// default.
+    pub detonated_by: u32,
+    pub stops_regen_after_creator_dies: bool,
+    pub regenerates: bool,
+    pub workers_detonate: bool,
+    /// Frames; a second by default.
+    pub creator_death_check_rate: u32,
+    pub scoot_from_starting_point_time: u32,
+    pub num_virtual_mines: u32,
+    pub repeat_detonate_move_thresh: f32,
+    /// `DegenPercentPerSecondAfterCreatorDies`: a fraction of maximum
+    /// health.
+    pub health_percent_to_drain_per_second: f32,
+    /// `CreationList`: an object creation list name key; `None` when not
+    /// found.
+    pub ocl: Option<NameKey>,
+}
+
+impl Default for MinefieldBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            detonation_weapon: None,
+            detonated_by: 0b011,
+            stops_regen_after_creator_dies: true,
+            regenerates: false,
+            workers_detonate: false,
+            creator_death_check_rate: 30,
+            scoot_from_starting_point_time: 0,
+            num_virtual_mines: 1,
+            repeat_detonate_move_thresh: 1.0,
+            health_percent_to_drain_per_second: 0.0,
+            ocl: None,
+        }
+    }
+}
+
+/// `MinefieldBehaviorModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn minefield_field(
+    ini: &mut Ini<'_>,
+    data: &mut MinefieldBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DetonationWeapon" => data.detonation_weapon = refs.weapon(ini)?,
+        b"DetonatedBy" => parse_bit_string32(ini, &RELATIONSHIP_NAMES, &mut data.detonated_by)?,
+        b"StopsRegenAfterCreatorDies" => data.stops_regen_after_creator_dies = ini.parse_bool()?,
+        b"Regenerates" => data.regenerates = ini.parse_bool()?,
+        b"WorkersDetonate" => data.workers_detonate = ini.parse_bool()?,
+        b"CreatorDeathCheckRate" => {
+            data.creator_death_check_rate = parse_duration_unsigned_int(ini)?
+        }
+        b"ScootFromStartingPointTime" => {
+            data.scoot_from_starting_point_time = parse_duration_unsigned_int(ini)?
+        }
+        b"NumVirtualMines" => data.num_virtual_mines = ini.parse_unsigned_int()?,
+        b"RepeatDetonateMoveThresh" => data.repeat_detonate_move_thresh = ini.parse_real()?,
+        b"DegenPercentPerSecondAfterCreatorDies" => {
+            data.health_percent_to_drain_per_second = ini.parse_percent_to_real()?
+        }
+        b"CreationList" => data.ocl = refs.ocl(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `NeutronBlastBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeutronBlastBehaviorModuleData {
+    pub blast_radius: f32,
+    /// `AffectAirborne`.
+    pub is_affect_airborne: bool,
+    pub affect_allies: bool,
+}
+
+impl Default for NeutronBlastBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            blast_radius: 10.0,
+            is_affect_airborne: true,
+            affect_allies: true,
+        }
+    }
+}
+
+/// `NeutronBlastBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn neutron_blast_field(
+    ini: &mut Ini<'_>,
+    data: &mut NeutronBlastBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"BlastRadius" => data.blast_radius = ini.parse_real()?,
+        b"AffectAirborne" => data.is_affect_airborne = ini.parse_bool()?,
+        b"AffectAllies" => data.affect_allies = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }

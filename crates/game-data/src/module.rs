@@ -825,6 +825,17 @@ pub enum ModuleData {
     RebuildHoleBehavior(RebuildHoleBehaviorModuleData),
     SpyVisionUpdate(SpyVisionUpdateModuleData),
     PilotFindVehicleUpdate(PilotFindVehicleUpdateModuleData),
+    BattlePlanUpdate(BattlePlanUpdateModuleData),
+    FireSpreadUpdate(FireSpreadUpdateModuleData),
+    StickyBombUpdate(StickyBombUpdateModuleData),
+    MinefieldBehavior(MinefieldBehaviorModuleData),
+    NeutronMissileUpdate(NeutronMissileUpdateModuleData),
+    WeaponBonusUpdate(WeaponBonusUpdateModuleData),
+    DynamicGeometryInfoUpdate(DynamicGeometryInfoUpdateModuleData),
+    FirestormDynamicGeometryInfoUpdate(FirestormDynamicGeometryInfoUpdateModuleData),
+    NeutronBlastBehavior(NeutronBlastBehaviorModuleData),
+    TensileFormationUpdate(TensileFormationUpdateModuleData),
+    WaveGuideUpdate(WaveGuideUpdateModuleData),
 }
 
 impl ModuleData {
@@ -1286,6 +1297,28 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "PilotFindVehicleUpdateModuleData" => {
             class!(PilotFindVehicleUpdate, update::pilot_find_vehicle_field)
         }
+        "BattlePlanUpdateModuleData" => class!(BattlePlanUpdate, superweapon::battle_plan_field),
+        "FireSpreadUpdateModuleData" => class!(FireSpreadUpdate, update::fire_spread_field),
+        "StickyBombUpdateModuleData" => class!(StickyBombUpdate, update::sticky_bomb_field),
+        "MinefieldBehaviorModuleData" => class!(MinefieldBehavior, behavior::minefield_field),
+        "NeutronMissileUpdateModuleData" => {
+            class!(NeutronMissileUpdate, superweapon::neutron_missile_field)
+        }
+        "WeaponBonusUpdateModuleData" => class!(WeaponBonusUpdate, update::weapon_bonus_field),
+        "DynamicGeometryInfoUpdateModuleData" => class!(
+            DynamicGeometryInfoUpdate,
+            update::dynamic_geometry_info_field
+        ),
+        "FirestormDynamicGeometryInfoUpdateModuleData" => {
+            class!(FirestormDynamicGeometryInfoUpdate, update::firestorm_field)
+        }
+        "NeutronBlastBehaviorModuleData" => {
+            class!(NeutronBlastBehavior, behavior::neutron_blast_field)
+        }
+        "TensileFormationUpdateModuleData" => {
+            class!(TensileFormationUpdate, update::tensile_formation_field)
+        }
+        "WaveGuideUpdateModuleData" => class!(WaveGuideUpdate, update::wave_guide_field),
         _ => return None,
     };
     Some(parser)
