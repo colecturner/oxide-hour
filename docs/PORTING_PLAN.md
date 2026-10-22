@@ -45,7 +45,7 @@ a retail oracle.
 | Stage | Deliverable | Required evidence |
 | --- | --- | --- |
 | 0 — done | Provenance, compatibility policy, integer RNG, oracle harness | Both pinned C++ sources and Rust agree on committed fixtures |
-| 1 — started | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC (done); zlib if needed; INI block parsing | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
+| 1 — started | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC (done); INI block parsing (started); zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
 | 2 | Map chunks, terrain data, W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
 | 3 | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 | Movement, pathfinding, combat, economy, construction, upgrades and powers | One complete faction can finish a skirmish with reference scenario outcomes |
@@ -63,11 +63,14 @@ The read-only BIG reader and virtual file resolution (`crates/formats/src/vfs.rs
 are done, tested against synthetic archives and a Steam 1.04 installation
 (see `COMPATIBILITY.md`). A survey of that installation found compression only
 on `.map` files; RefPack is ported and decodes all 166 RefPack maps. The INI
-line reader and INI CRC are ported and reproduce two retail checkpoints. Next,
-port INI block parsing from `INI.cpp`: `strtok` tokens, block dispatch,
-`initFromINI` field tables and the shared field parsers, starting with small
-blocks (for example `Rank`, `Science`, `Armor`) before `GameData` and
-`Object`. Check each against both upstream parsers and the stock INI files. Decide separately whether zlib
+line reader and INI CRC are ported and reproduce two retail checkpoints. INI
+block parsing has its core (`strtok` tokens, block dispatch, `initFromINI`,
+scalar field parsers), name keys, and the `Science`, `Rank` and `Armor`
+blocks in `crates/game-data`, all parsing the stock files. Next, port the
+remaining CRC-tracked blocks in engine order (`Multiplayer`, `Terrain`,
+`Roads`, `PlayerTemplate`, ... `Object`) until the name key count matches
+the retail 2,265, checking each against both upstream parsers and the stock
+INI files. Decide separately whether zlib
 (one base-game map, `ZL5`) is worth a dependency-free inflate. Keep assets outside
 version control; never write into the install.
 

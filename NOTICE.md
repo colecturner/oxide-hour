@@ -13,8 +13,9 @@ see the pinned upstream repository history for contributor attribution.
 verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp`,
 `reference/community-BIGFileSystem.cpp`, and the `ea-` and `community-`
 `ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files and the `refdecode.cpp`
-and `refencode.cpp` files, and the `INI.cpp`, `XferCRC.cpp` and
-`GameEngine.cpp` files in `reference/`. RefPack code is also
+and `refencode.cpp` files, and the `INI.cpp`, `XferCRC.cpp`,
+`GameEngine.cpp`, `NameKeyGenerator.cpp`, `Science.cpp`, `RankInfo.cpp`,
+`Armor.cpp`, `Damage.cpp` and `BitFlags.h` files in `reference/`. RefPack code is also
 (c) Electronic Arts Canada Inc. 1995-2002. `crates/engine-core/src/random.rs` is
 a modified Rust translation of the original generator and integer mapping, and
 `crates/formats/src/big.rs` is a modified Rust implementation of the BIG
@@ -22,7 +23,10 @@ archive index reader. `crates/formats/src/vfs.rs` is a modified Rust
 implementation of the original archive and loose-file resolution, and
 `crates/formats/src/compression.rs` is a modified Rust implementation of the
 compressed-file wrapper and RefPack decoder, and `crates/formats/src/ini.rs`
-is a modified Rust implementation of the INI line reader and INI CRC. The Python oracle harnesses
+is a modified Rust implementation of the INI line reader, INI CRC and INI
+parser core. `crates/engine-core/src/name_key.rs` is a modified Rust
+implementation of the name key generator, and `crates/game-data/src/` holds
+modified Rust implementations of the original block parsers. The Python oracle harnesses
 extract original functions for development-time tests.
 The project preserves upstream's GPL version 3 or later notices and the
 additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to
@@ -39,5 +43,6 @@ Upstreams:
 - https://github.com/TheSuperHackers/GeneralsGameCode
 
 Exact commits and snapshot hashes are recorded in `reference/sources.json`,
-`reference/archives.json`, `reference/compression.json` and
-`reference/ini.json`.
+`reference/archives.json`, `reference/compression.json`,
+`reference/ini.json`, `reference/name_key.json` and
+`reference/game_data.json`.

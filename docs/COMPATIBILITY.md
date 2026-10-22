@@ -77,7 +77,7 @@ from both pinned trees (see `reference/archives.json`), plus EA's
 ## Findings on the INI reader and INI CRC
 
 Sources: `INI.cpp`, `XferCRC.cpp` and `GameEngine.cpp` from both pinned trees;
-see `reference/ini.json`. Block parsing is not ported yet.
+see `reference/ini.json`.
 
 1. `INI::readLine` ends a line at '\n', at end of file, or after 1,028 bytes
    (the rest continues as the next line). Bytes 1-31, including '\r' and tab,
@@ -130,6 +130,58 @@ bodies differ only in whitespace, and both chunk-file loaders are identical.
 5. zlib, NoxLZH, BTree and Huffman are not ported. Loading them reports an
    unsupported error rather than returning compressed bytes.
 
+## Findings on INI block parsing
+
+Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
+`NameKeyGenerator.cpp`, `Science.cpp`, `RankInfo.cpp`, `Armor.cpp` and
+`Damage.cpp` from both pinned trees; see `reference/game_data.json` and
+`reference/name_key.json`. Ported so far: `Science`, `Rank` and `Armor`.
+
+1. Tokens come from `strtok` on the current line, so the separator ending a
+   token is consumed and each call may use different separators (default
+   `" \n\r\t="`, plus '%', ':' or a quote-oriented set). Block type and
+   field names match case-sensitively; `End` matches in any case and the
+   rest of its line is ignored. Blank lines are skipped. An unknown block or
+   field is `INI_UNKNOWN_TOKEN`, a missing or unscannable value
+   `INI_INVALID_DATA`, and end of file inside a block `INI_MISSING_END_TOKEN`.
+   Block types the original knows but the port lacks are reported as not
+   ported, never skipped.
+2. Numbers use `sscanf`: `%d` and `%u` take a sign and wrap, trailing text
+   is ignored, and `%f` takes the longest valid prefix. `scanPercentToReal`
+   divides by 100 in single precision (`setFPMode` sets the x87 unit to
+   24-bit precision). MSVC's `%f` converts through an 80-bit intermediate
+   while Rust rounds correctly, so a value within about 2^-40 of an `f32`
+   rounding boundary could differ; no stock value is known to.
+3. `NameKeyGenerator` hands out keys 1, 2, 3, ... in order of first use, so
+   key values depend on load order. `nameToLowercaseKey` hashes the
+   lowercased name but stores and matches differently from `nameToKey`;
+   mixing them is reproduced exactly. The community tree asserts retail
+   values of `m_nextID`: 1 before Science loads and 2,265 after the Object
+   directory. The port matches the first; the second needs every block in
+   between.
+4. `Science`: the name is keyed first; a second definition of a name is
+   `INI_INVALID_DATA`. The original adds the entry before reading fields
+   with an invalid id, so a science cannot list itself as a prerequisite.
+   Prerequisite names are keyed (allocating a key) before the existence
+   check. `None` in a science list clears it and stops. Root sciences are
+   computed after parsing.
+5. `Rank`: ranks must be defined in order starting at 1.
+   `SciencePurchasePointsGranted` is read with `%u` into a signed field.
+6. `Armor`: coefficients are percentages; `Default` sets all 38 damage
+   types; redefining an armor starts from 100% for every type. EA's field
+   table lacks its terminator and an unknown damage type writes before the
+   array (both undefined behavior); the community tree fixes both, and the
+   port treats them as errors as the community tree does.
+7. `parseAndTranslateLabel` looks labels up in the string table at once. The
+   string table is not ported, so the port keeps the label key.
+8. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) are not ported and are
+   reported as such.
+
+On a Steam 1.04 installation `Default\Science.ini`, `Science.ini`,
+`Rank.ini` and `Armor.ini` parse without error: 96 sciences, 5 ranks and 53
+armors, with spot-checked values (for example `HumanArmor` takes 200% from
+`CRUSH`).
+
 ## Evidence and limitations
 
 The committed fixture contains 2,656 complete transitions from extracted C++
@@ -167,6 +219,8 @@ Observations from that installation, all following from the rules above:
 - Original 30 simulation frames per second (`Common/GameCommon.h`); rendering
   cadence must not drive simulation. Avoid accumulating a rounded 33 ms tick.
 - Original INI inheritance, duplicates, defaults, case rules, and file priority.
+- Name key allocation order: retail `m_nextID` is 2,265 after the Object
+  directory.
 - Movement/pathfinding tie-breaking, collision, targeting, projectile timing,
   damage, economy, build queues, upgrades, scripts, AI, and victory conditions.
 - Snapshot field order, byte order, checksum algorithm, and serialized versions.

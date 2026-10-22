@@ -1,0 +1,137 @@
+// Based on EA's INI.cpp block table; see reference/ini.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Game data definitions filled from the original INI files.
+//!
+//! Each module ports one original block parser and the store it fills. Block
+//! types the original knows but this crate does not yet parse are reported as
+//! `NotPorted` rather than skipped, so no file is half-loaded silently.
+pub mod armor;
+pub mod rank;
+pub mod science;
+
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
+
+/// `theTypeTable` from INI.cpp: every top-level block type, matched
+/// case-sensitively.
+pub const BLOCK_TYPES: &[&[u8]] = &[
+    b"AIData",
+    b"Animation",
+    b"Armor",
+    b"AudioEvent",
+    b"AudioSettings",
+    b"Bridge",
+    b"Campaign",
+    b"ChallengeGenerals",
+    b"CommandButton",
+    b"CommandMap",
+    b"CommandSet",
+    b"ControlBarScheme",
+    b"ControlBarResizer",
+    b"CrateData",
+    b"Credits",
+    b"WindowTransition",
+    b"DamageFX",
+    b"DialogEvent",
+    b"DrawGroupInfo",
+    b"EvaEvent",
+    b"FXList",
+    b"GameData",
+    b"InGameUI",
+    b"Locomotor",
+    b"Language",
+    b"MapCache",
+    b"MapData",
+    b"MappedImage",
+    b"MiscAudio",
+    b"Mouse",
+    b"MouseCursor",
+    b"MultiplayerColor",
+    b"MultiplayerStartingMoneyChoice",
+    b"OnlineChatColors",
+    b"MultiplayerSettings",
+    b"MusicTrack",
+    b"Object",
+    b"ObjectCreationList",
+    b"ObjectReskin",
+    b"ParticleSystem",
+    b"PlayerTemplate",
+    b"Road",
+    b"Science",
+    b"Rank",
+    b"SpecialPower",
+    b"ShellMenuScheme",
+    b"Terrain",
+    b"Upgrade",
+    b"Video",
+    b"WaterSet",
+    b"WaterTransparency",
+    b"Weather",
+    b"Weapon",
+    b"WebpageURL",
+    b"HeaderTemplate",
+    b"StaticGameLOD",
+    b"DynamicGameLOD",
+    b"LODPreset",
+    b"BenchProfile",
+    b"ReallyLowMHz",
+    b"ScriptAction",
+    b"ScriptCondition",
+];
+
+/// A label passed to `parseAndTranslateLabel`. The original looks it up in
+/// the game's string table immediately; that table is not ported yet, so
+/// the label is kept. A missing label in the original yields "MISSING:"
+/// text rather than an error.
+pub type Label = Vec<u8>;
+
+/// The stores filled so far, and the name keys they allocate.
+#[derive(Default)]
+pub struct GameData {
+    pub name_keys: NameKeyGenerator,
+    pub armor: armor::ArmorStore,
+    pub sciences: science::ScienceStore,
+    pub ranks: rank::RankStore,
+}
+
+impl GameData {
+    /// `INI::load` for one file's bytes, optionally feeding the INI CRC.
+    pub fn load_ini<'a>(
+        &mut self,
+        data: &'a [u8],
+        load_type: LoadType,
+        crc: Option<&'a mut XferCrc>,
+    ) -> IniResult<()> {
+        let mut ini = Ini::new(data, load_type, crc);
+        ini.parse_blocks(|block, ini| match block {
+            b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
+            b"Rank" => {
+                rank::parse_definition(ini, &mut self.ranks, &self.sciences, &mut self.name_keys)
+            }
+            b"Science" => science::parse_definition(ini, &mut self.sciences, &mut self.name_keys),
+            other => {
+                let kind = if BLOCK_TYPES.contains(&other) {
+                    IniErrorKind::NotPorted
+                } else {
+                    IniErrorKind::UnknownToken
+                };
+                Err(ini.error(kind, String::from_utf8_lossy(other)))
+            }
+        })
+    }
+}
+
+/// Overrides from `map.ini` (`INI_LOAD_CREATE_OVERRIDES`) are not ported.
+fn require_overwrite(ini: &Ini<'_>) -> IniResult<()> {
+    match ini.load_type() {
+        LoadType::Overwrite => Ok(()),
+        other => Err(ini.error(IniErrorKind::NotPorted, format!("{other:?} loading"))),
+    }
+}
+
+/// `INI::parseAndTranslateLabel`, keeping the label.
+fn parse_label(ini: &mut Ini<'_>) -> IniResult<Label> {
+    ini.token(SEPS).map(<[u8]>::to_vec)
+}

@@ -1,0 +1,13 @@
+[package]
+name = "iron-dunes-data"
+version.workspace = true
+edition.workspace = true
+license-file = "../../LICENSE.md"
+publish.workspace = true
+
+[dependencies]
+iron-dunes-core = { path = "../engine-core" }
+iron-dunes-formats = { path = "../formats" }
+
+[lints]
+workspace = true

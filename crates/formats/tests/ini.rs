@@ -1,5 +1,7 @@
 use iron_dunes_formats::ini::{
-    crc_file, engine_ini_crc, ini_directory_files, LineReader, XferCrc, MAX_CHARS_PER_LINE,
+    crc_file, engine_ini_crc, ini_directory_files, scan_bool, scan_int, scan_percent_to_real,
+    scan_real, scan_unsigned_int, Ini, IniErrorKind, IniResult, LineReader, LoadType, XferCrc,
+    MAX_CHARS_PER_LINE, SEPS, SEPS_COLON, SEPS_PERCENT, SEPS_QUOTE,
 };
 use iron_dunes_formats::vfs::FileSystem;
 use std::fs;
@@ -73,6 +75,77 @@ fn crc_adds_words_big_endian_and_remainders_little_endian() {
     let mut crc = XferCrc::new();
     crc.xfer(&[0x80, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(crc.crc(), 1u32.swap_bytes());
+}
+
+#[test]
+fn tokens_follow_strtok_with_changing_separators() {
+    let mut ini = Ini::new(
+        b"Key = \"two words\" 50%:x  =a\n",
+        LoadType::Overwrite,
+        None,
+    );
+    ini.read_line();
+    assert_eq!(ini.token(SEPS).unwrap(), b"Key");
+    // strtok consumed the space after "Key"; '=' is a separator either way.
+    assert_eq!(ini.token(SEPS_QUOTE).unwrap(), b" ");
+    assert_eq!(ini.token(SEPS_QUOTE).unwrap(), b"two words");
+    assert_eq!(ini.token(SEPS_PERCENT).unwrap(), b"50");
+    assert_eq!(ini.token(SEPS_COLON).unwrap(), b"x");
+    assert_eq!(ini.token(SEPS).unwrap(), b"a");
+    assert_eq!(ini.token_or_none(SEPS), None);
+    let error = ini.token(SEPS).unwrap_err();
+    assert_eq!((error.kind, error.line), (IniErrorKind::InvalidData, 1));
+}
+
+#[test]
+fn scanners_match_sscanf_and_ini_rules() {
+    assert_eq!(scan_int(b"-12abc"), Some(-12));
+    assert_eq!(scan_int(b"+7"), Some(7));
+    assert_eq!(scan_int(b"4294967295"), Some(-1));
+    assert_eq!(scan_int(b"x1"), None);
+    assert_eq!(scan_int(b"-"), None);
+    assert_eq!(scan_unsigned_int(b"-1"), Some(u32::MAX));
+    assert_eq!(scan_real(b"1.5e2x"), Some(150.0));
+    assert_eq!(scan_real(b".25"), Some(0.25));
+    assert_eq!(scan_real(b"3."), Some(3.0));
+    assert_eq!(scan_real(b"2e"), Some(2.0));
+    assert_eq!(scan_real(b"-.e1"), None);
+    assert_eq!(scan_percent_to_real(b"12.5%"), Some(0.125));
+    assert_eq!(scan_percent_to_real(b"10"), Some(0.1));
+    assert_eq!(scan_bool(b"YeS"), Some(true));
+    assert_eq!(scan_bool(b"no"), Some(false));
+    assert_eq!(scan_bool(b"1"), None);
+}
+
+fn field(ini: &mut Ini<'_>, seen: &mut Vec<i32>) -> IniResult<()> {
+    seen.push(ini.parse_int()?);
+    Ok(())
+}
+
+#[test]
+fn blocks_read_fields_until_end() {
+    let text = b"\n Block one\n  Value = 1\n\n  Value 2 ; three\n END extra\nBlock two\n  Other = 1\nEnd\n";
+    let mut ini = Ini::new(text, LoadType::Overwrite, None);
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    let result = ini.parse_blocks(|block, ini| {
+        assert_eq!(block, b"Block");
+        names.push(ini.token(SEPS)?.to_vec());
+        ini.init_from_ini(&mut seen, &[(b"Value", field)])
+    });
+    assert_eq!(seen, [1, 2]);
+    assert_eq!(names, [b"one".to_vec(), b"two".to_vec()]);
+    let error = result.unwrap_err();
+    assert_eq!((error.kind, error.line), (IniErrorKind::UnknownToken, 8));
+
+    let mut ini = Ini::new(b"Block\n  Value = x\nEnd", LoadType::Overwrite, None);
+    let result =
+        ini.parse_blocks(|_, ini| ini.init_from_ini(&mut Vec::new(), &[(b"Value", field)]));
+    assert_eq!(result.unwrap_err().kind, IniErrorKind::InvalidData);
+    let mut ini = Ini::new(b"Block\n  Value = 3", LoadType::Overwrite, None);
+    let result =
+        ini.parse_blocks(|_, ini| ini.init_from_ini(&mut Vec::new(), &[(b"Value", field)]));
+    assert_eq!(result.unwrap_err().kind, IniErrorKind::MissingEndToken);
 }
 
 fn scratch(name: &str) -> PathBuf {

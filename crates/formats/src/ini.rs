@@ -3,12 +3,16 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! INI line reading and the INI CRC that multiplayer uses to compare game data.
+//! INI line reading, the INI CRC that multiplayer uses to compare game data,
+//! and the shared machinery of the original block parsers.
 //!
 //! Every line `INI::readLine` returns is added to the CRC, whichever block
 //! parser asked for it, so the CRC depends only on which files load, in what
-//! order, and their bytes. Block parsing itself is not ported yet.
+//! order, and their bytes. Block parsers themselves live with the data they
+//! fill (the `iron-dunes-data` crate); this module provides their tokens,
+//! field tables, scanners and errors.
 use crate::vfs::FileSystem;
+use std::fmt;
 use std::io;
 
 /// `INI_MAX_CHARS_PER_LINE`. Longer lines continue as the next line.
@@ -116,6 +120,317 @@ pub fn crc_file(crc: &mut XferCrc, data: &[u8]) {
         if reader.is_end_of_file() {
             break;
         }
+    }
+}
+
+/// `m_seps`: the default token separators.
+pub const SEPS: &[u8] = b" \n\r\t=";
+/// `m_sepsPercent`.
+pub const SEPS_PERCENT: &[u8] = b" \n\r\t=%";
+/// `m_sepsColon`.
+pub const SEPS_COLON: &[u8] = b" \n\r\t=:";
+/// `m_sepsQuote`.
+pub const SEPS_QUOTE: &[u8] = b"\"\n=";
+
+/// The original's thrown INI error codes, plus blocks this port lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IniErrorKind {
+    /// `INI_INVALID_DATA`: a missing token or a value that does not scan.
+    InvalidData,
+    /// `INI_UNKNOWN_TOKEN`: an unknown block type or field name.
+    UnknownToken,
+    /// `INI_MISSING_END_TOKEN`: the file ended inside a block.
+    MissingEndToken,
+    /// A block type the original knows that is not ported yet.
+    NotPorted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IniError {
+    pub kind: IniErrorKind,
+    pub line: u32,
+    /// The offending token or a short explanation.
+    pub detail: String,
+}
+
+impl fmt::Display for IniError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?} at line {}: {}", self.kind, self.line, self.detail)
+    }
+}
+
+impl std::error::Error for IniError {}
+
+pub type IniResult<T> = Result<T, IniError>;
+
+/// `INILoadType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadType {
+    /// `INI_LOAD_OVERWRITE`: engine startup.
+    Overwrite,
+    /// `INI_LOAD_CREATE_OVERRIDES`: per-map `map.ini` changes.
+    CreateOverrides,
+    /// `INI_LOAD_MULTIFILE`.
+    MultiFile,
+}
+
+/// One open INI file: `readLine` plus the original's `strtok` state.
+pub struct Ini<'a> {
+    reader: LineReader<'a>,
+    crc: Option<&'a mut XferCrc>,
+    load_type: LoadType,
+    line: Vec<u8>,
+    cursor: usize,
+}
+
+/// A field-table row: `FieldParse` without offsets, as a function that
+/// parses the rest of the line into the block being built.
+pub type FieldParser<T> = fn(&mut Ini<'_>, &mut T) -> IniResult<()>;
+
+impl<'a> Ini<'a> {
+    pub fn new(data: &'a [u8], load_type: LoadType, crc: Option<&'a mut XferCrc>) -> Self {
+        Self {
+            reader: LineReader::new(data),
+            crc,
+            load_type,
+            line: Vec::new(),
+            cursor: 0,
+        }
+    }
+
+    pub fn load_type(&self) -> LoadType {
+        self.load_type
+    }
+
+    pub fn line_number(&self) -> u32 {
+        self.reader.line_number()
+    }
+
+    pub fn is_end_of_file(&self) -> bool {
+        self.reader.is_end_of_file()
+    }
+
+    pub fn error(&self, kind: IniErrorKind, detail: impl Into<String>) -> IniError {
+        IniError {
+            kind,
+            line: self.line_number(),
+            detail: detail.into(),
+        }
+    }
+
+    /// `INI::readLine`, feeding the CRC when one is attached, then the
+    /// equivalent of `strtok(m_buffer, ...)` restarting at the line's start.
+    pub fn read_line(&mut self) {
+        let line = self.reader.read_line();
+        if let Some(crc) = self.crc.as_deref_mut() {
+            crc.xfer(line);
+        }
+        self.line.clear();
+        self.line.extend_from_slice(line);
+        self.cursor = 0;
+    }
+
+    /// `strtok`: skip separators, take bytes up to the next separator, and
+    /// consume that one separator. Later calls may use different separators.
+    fn strtok(&mut self, seps: &[u8]) -> Option<std::ops::Range<usize>> {
+        let rest = &self.line[self.cursor..];
+        let Some(skip) = rest.iter().position(|b| !seps.contains(b)) else {
+            self.cursor = self.line.len();
+            return None;
+        };
+        let start = self.cursor + skip;
+        let length = self.line[start..]
+            .iter()
+            .position(|b| seps.contains(b))
+            .unwrap_or(self.line.len() - start);
+        let end = start + length;
+        self.cursor = (end + 1).min(self.line.len());
+        Some(start..end)
+    }
+
+    /// `strtok(NULL, seps)` / `INI::getNextTokenOrNull`.
+    pub fn token_or_none(&mut self, seps: &[u8]) -> Option<&[u8]> {
+        let range = self.strtok(seps)?;
+        Some(&self.line[range])
+    }
+
+    /// `INI::getNextToken`: a missing token is `INI_INVALID_DATA`.
+    pub fn token(&mut self, seps: &[u8]) -> IniResult<&[u8]> {
+        match self.strtok(seps) {
+            Some(range) => Ok(&self.line[range]),
+            None => Err(self.error(IniErrorKind::InvalidData, "missing token")),
+        }
+    }
+
+    /// `getNextToken()` with the default separators, as an owned string.
+    pub fn owned_token(&mut self) -> IniResult<Vec<u8>> {
+        self.token(SEPS).map(<[u8]>::to_vec)
+    }
+
+    /// `INI::initFromINI`: read lines into `target` until `End` (any case).
+    /// Blank lines are skipped; field names match case-sensitively; an
+    /// unknown field is `INI_UNKNOWN_TOKEN`; end of file is
+    /// `INI_MISSING_END_TOKEN`.
+    pub fn init_from_ini<T>(
+        &mut self,
+        target: &mut T,
+        fields: &[(&[u8], FieldParser<T>)],
+    ) -> IniResult<()> {
+        loop {
+            self.read_line();
+            if let Some(field) = self.token_or_none(SEPS) {
+                if field.eq_ignore_ascii_case(b"End") {
+                    return Ok(());
+                }
+                let Some(&(_, parse)) = fields.iter().find(|(name, _)| *name == field) else {
+                    let detail = format!("unknown field {}", String::from_utf8_lossy(field));
+                    return Err(self.error(IniErrorKind::UnknownToken, detail));
+                };
+                parse(self, target)?;
+            }
+            if self.is_end_of_file() {
+                return Err(self.error(IniErrorKind::MissingEndToken, "file ended inside a block"));
+            }
+        }
+    }
+
+    /// `INI::load`'s loop: each non-blank line outside a block starts one,
+    /// and `parse_block` receives its type token (matched case-sensitively by
+    /// the original) with the line's remaining tokens still to read.
+    pub fn parse_blocks(
+        &mut self,
+        mut parse_block: impl FnMut(&[u8], &mut Ini<'a>) -> IniResult<()>,
+    ) -> IniResult<()> {
+        while !self.is_end_of_file() {
+            self.read_line();
+            if let Some(block) = self.token_or_none(SEPS) {
+                let block = block.to_vec();
+                parse_block(&block, self)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parse a run of optional sign and digits as `sscanf("%d")` would, wrapping
+/// on overflow as MSVC's scanner accumulates into a `long`.
+fn scan_integer(token: &[u8]) -> Option<u32> {
+    let (negative, digits) = match token.first() {
+        Some(b'-') => (true, &token[1..]),
+        Some(b'+') => (false, &token[1..]),
+        _ => (false, token),
+    };
+    let count = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+    if count == 0 {
+        return None;
+    }
+    let value = digits[..count].iter().fold(0u32, |value, &digit| {
+        value.wrapping_mul(10).wrapping_add(u32::from(digit - b'0'))
+    });
+    Some(if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    })
+}
+
+/// `INI::scanInt` (`sscanf("%d")`). Trailing characters are ignored.
+pub fn scan_int(token: &[u8]) -> Option<i32> {
+    scan_integer(token).map(|value| value as i32)
+}
+
+/// `INI::scanUnsignedInt` (`sscanf("%u")`), which also accepts a sign.
+pub fn scan_unsigned_int(token: &[u8]) -> Option<u32> {
+    scan_integer(token)
+}
+
+/// `INI::scanReal` (`sscanf("%f")`): the longest prefix of the form
+/// `[sign] digits [. digits] [e [sign] digits]` with at least one mantissa
+/// digit, rounded to `f32`. Rust rounds correctly; MSVC converts through an
+/// 80-bit intermediate, so values within about 2^-40 of a rounding boundary
+/// could differ. Trailing characters such as `%` are ignored.
+pub fn scan_real(token: &[u8]) -> Option<f32> {
+    let digits = |from: usize| {
+        token[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut end = usize::from(matches!(token.first(), Some(b'+' | b'-')));
+    let whole = digits(end);
+    end += whole;
+    let mut fraction = 0;
+    if token.get(end) == Some(&b'.') {
+        fraction = digits(end + 1);
+        end += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return None;
+    }
+    if matches!(token.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(token.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    std::str::from_utf8(&token[..end]).ok()?.parse().ok()
+}
+
+/// `INI::scanPercentToReal`: `scanReal(token) / 100`, in single precision as
+/// `setFPMode` sets the x87 unit to 24-bit precision before every load.
+pub fn scan_percent_to_real(token: &[u8]) -> Option<f32> {
+    scan_real(token).map(|value| value / 100.0)
+}
+
+/// `INI::scanBool`: `yes` or `no`, any case.
+pub fn scan_bool(token: &[u8]) -> Option<bool> {
+    if token.eq_ignore_ascii_case(b"yes") {
+        Some(true)
+    } else if token.eq_ignore_ascii_case(b"no") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+impl Ini<'_> {
+    /// The next token passed through `scan`; no token, or a token `scan`
+    /// rejects, is `INI_INVALID_DATA`.
+    pub fn scan_token<T>(&mut self, scan: fn(&[u8]) -> Option<T>, seps: &[u8]) -> IniResult<T> {
+        let token = self.token(seps)?;
+        match scan(token) {
+            Some(value) => Ok(value),
+            None => {
+                let detail = format!("cannot scan {}", String::from_utf8_lossy(token));
+                Err(self.error(IniErrorKind::InvalidData, detail))
+            }
+        }
+    }
+
+    /// `INI::parseInt`.
+    pub fn parse_int(&mut self) -> IniResult<i32> {
+        self.scan_token(scan_int, SEPS)
+    }
+
+    /// `INI::parseUnsignedInt`.
+    pub fn parse_unsigned_int(&mut self) -> IniResult<u32> {
+        self.scan_token(scan_unsigned_int, SEPS)
+    }
+
+    /// `INI::parseReal`.
+    pub fn parse_real(&mut self) -> IniResult<f32> {
+        self.scan_token(scan_real, SEPS)
+    }
+
+    /// `INI::parsePercentToReal`, which stops tokens at '%'.
+    pub fn parse_percent_to_real(&mut self) -> IniResult<f32> {
+        self.scan_token(scan_percent_to_real, SEPS_PERCENT)
+    }
+
+    /// `INI::parseBool`.
+    pub fn parse_bool(&mut self) -> IniResult<bool> {
+        self.scan_token(scan_bool, SEPS)
     }
 }
 

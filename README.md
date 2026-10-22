@@ -28,9 +28,11 @@ included. The eventual engine will load assets from a user's own installation.
 - RefPack decompression for compressed maps, checked against EA's and the
   community's C++ decoders and against all 166 RefPack maps of a Steam 1.04
   install.
+- INI block parsing for `Science`, `Rank` and `Armor` (with original name
+  key allocation), parsing the stock files of a Steam 1.04 install.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), INI block parsing, rendering, game loop, map loading, units, AI, audio, networking,
+No zlib decompression (one base-game map), most INI block types, rendering, game loop, map loading, units, AI, audio, networking,
 saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -52,7 +54,7 @@ To also check against your own installation (read-only):
 
 ```sh
 IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
-  cargo test -p iron-dunes-formats -- --nocapture
+  cargo test -p iron-dunes-formats -p iron-dunes-data -- --nocapture
 ```
 
 The Rust crates have no third-party dependencies. To independently regenerate
@@ -77,7 +79,7 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
 - [Exact upstream revisions and source hashes](reference/sources.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: original INI block parsing (field tables, inheritance and
-override rules), then map chunk loading on top of RefPack. Build one verified subsystem
+Next milestone: the remaining original INI block types (field tables,
+inheritance and override rules), then map chunk loading on top of RefPack. Build one verified subsystem
 at a time before joining them into a headless simulation and then a graphical
 client.

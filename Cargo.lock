@@ -7,6 +7,14 @@ name = "iron-dunes-core"
 version = "0.1.0"
 
 [[package]]
+name = "iron-dunes-data"
+version = "0.1.0"
+dependencies = [
+ "iron-dunes-core",
+ "iron-dunes-formats",
+]
+
+[[package]]
 name = "iron-dunes-formats"
 version = "0.1.0"
 
