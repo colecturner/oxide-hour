@@ -29,10 +29,10 @@ included. The eventual engine will load assets from a user's own installation.
   community's C++ decoders and against all 166 RefPack maps of a Steam 1.04
   install.
 - INI block parsing for `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
-  `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor` and
-  `Armor` (with original name key allocation), with tokens and number scanning
-  checked against both upstream C++ tokenizers, parsing the stock files of a
-  Steam 1.04 install.
+  `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`,
+  `SpecialPower` and `Armor` (with original name key allocation), with tokens
+  and number scanning checked against both upstream C++ tokenizers, parsing
+  the stock files of a Steam 1.04 install.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), most INI block types, rendering, game loop, map loading, units, AI, audio, networking,

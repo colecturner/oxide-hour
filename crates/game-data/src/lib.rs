@@ -30,6 +30,7 @@ pub mod radius_decal;
 pub mod rank;
 pub mod roads;
 pub mod science;
+pub mod special_power;
 pub mod terrain;
 pub mod weapon;
 
@@ -125,6 +126,7 @@ pub struct GameData {
     pub weapons: weapon::WeaponStore,
     pub ocls: ocl::ObjectCreationListStore,
     pub locomotors: locomotor::LocomotorStore,
+    pub special_powers: special_power::SpecialPowerStore,
 }
 
 impl GameData {
@@ -167,6 +169,12 @@ impl GameData {
             }
             b"Road" => roads::parse_road(ini, &mut self.roads),
             b"Science" => science::parse_definition(ini, &mut self.sciences, &mut self.name_keys),
+            b"SpecialPower" => special_power::parse_definition(
+                ini,
+                &mut self.special_powers,
+                &self.sciences,
+                &mut self.name_keys,
+            ),
             b"Terrain" => terrain::parse_definition(ini, &mut self.terrain),
             b"Weapon" => weapon::parse_definition(
                 ini,

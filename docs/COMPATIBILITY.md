@@ -136,10 +136,10 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
 `reference/name_key.json`. Ported so far: every CRC-tracked file from the
-first retail checkpoint through `Locomotor` (`Science`,
+first retail checkpoint through `SpecialPower` (`Science`,
 `Multiplayer` with `OnlineChatColors`, `Terrain`, `Roads`, `Rank`,
-`PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList` and
-`Locomotor`), plus
+`PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`
+and `SpecialPower`), plus
 `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
@@ -269,7 +269,18 @@ first retail checkpoint through `Locomotor` (`Science`,
     per second times `1 / 30`. The community tree adds a speed scale
     derived after loading (not read from INI), and Generals-only code; it
     parses Zero Hour identically.
-15. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
+15. `SpecialPower`: names are not keyed; templates are found by exact,
+    case-sensitive name in definition order. Defining a name again is
+    `INI_INVALID_DATA` before its block is read. A new template copies
+    `DefaultSpecialPower` (from `Default\SpecialPower.ini`) when that
+    exists, then takes its own name and the next ID, counting from 1, and
+    is stored before its block is read, so a failed block keeps it with the
+    fields read so far. `RequiredScience` keys its name before checking it
+    exists, as `PlayerTemplate` sciences do. `DetectionTime` defaults to
+    300 frames, and `AcademyClassify` to `ACT_NONE` because memory pools
+    hand out zeroed blocks. `ALLOW_DEMORALIZE` is not defined, so `Enum`
+    accepts `SPECIAL_DEMORALIZE_OBSOLETE`. Both trees parse identically.
+16. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
     `3.14159265359f`); durations are milliseconds times `30 / 1000`, rounded
     up for whole frames; velocities are per second times `1 / 30`, all in
     `float`. A random variable is `<low> <high> [distribution]`, `UNIFORM`
@@ -281,9 +292,9 @@ first retail checkpoint through `Locomotor` (`Science`,
     them. Angular velocities are degrees per second times
     `(1 / 30) * (PI / 180)`, the factors multiplied first. Every INI error code the original throws is the same value,
     `ERROR_BAD_INI`; the port's error kinds only add detail.
-16. `parseAndTranslateLabel` looks labels up in the string table at once. The
+17. `parseAndTranslateLabel` looks labels up in the string table at once. The
     string table is not ported, so the port keeps the label key.
-17. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+18. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -292,11 +303,11 @@ lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
-lists, 182 locomotors and 53 armors, with spot-checked values (for example `HumanArmor`
+lists, 182 locomotors, 80 special powers and 53 armors, with spot-checked values (for example `HumanArmor`
 takes 200% from `CRUSH`, and `GattlingTankGun` fires every 12 frames).
 Loading them in engine order leaves the next name key at 1,445: 177 before
 `FXList`, then one per FX list, weapon, object creation list and
-locomotor.
+locomotor (special powers key nothing).
 
 ## Evidence and limitations
 

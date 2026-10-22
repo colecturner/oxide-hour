@@ -6,6 +6,7 @@ use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
+use iron_dunes_data::special_power::SpecialPowerTemplate;
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
@@ -197,7 +198,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "SpecialPower X\nEnd\n"),
+        load(&mut data, "DamageFX X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -1171,6 +1172,98 @@ fn locomotor_errors_and_redefinitions_follow_the_original() {
     );
 }
 
+#[test]
+fn special_powers_follow_the_original_defaults_and_ids() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    let next_key = data.name_keys.next_id();
+    let text = "\
+SpecialPower DefaultSpecialPower
+  ReloadTime = 1000
+End
+SpecialPower P
+  Enum = special_scud_storm
+  RequiredScience = SCIENCE_A
+  InitiateSound = Boom
+  InitiateAtLocationSound = Boom2
+  InitiateSound = NoSound
+  AcademyClassify = ACT_SUPERPOWER
+  ViewObjectDuration = 100
+  DetectionTime = 1
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let default = data.special_powers.find(b"DefaultSpecialPower").unwrap();
+    assert_eq!(
+        *default,
+        SpecialPowerTemplate {
+            name: b"DefaultSpecialPower".to_vec(),
+            id: 1,
+            reload_time: 30,
+            ..SpecialPowerTemplate::default()
+        }
+    );
+    assert_eq!(
+        (default.detection_time, default.required_science),
+        (300, SCIENCE_INVALID)
+    );
+    let science = data.name_keys.name_to_key(b"SCIENCE_A");
+    // Copied from DefaultSpecialPower, then read; `NoSound` keeps the sound.
+    assert_eq!(
+        *data.special_powers.find(b"P").unwrap(),
+        SpecialPowerTemplate {
+            name: b"P".to_vec(),
+            id: 2,
+            power_type: 15,
+            reload_time: 30,
+            required_science: science,
+            initiate_sound: b"Boom".to_vec(),
+            initiate_at_location_sound: b"Boom2".to_vec(),
+            academy_classification: 2,
+            view_object_duration: 3,
+            detection_time: 1,
+            ..SpecialPowerTemplate::default()
+        }
+    );
+    assert_eq!(data.name_keys.next_id(), next_key);
+}
+
+#[test]
+fn special_power_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    load(&mut data, "SpecialPower P\nEnd\n").unwrap();
+    // A name defined again fails before its block; names match with case.
+    assert_eq!(
+        load(&mut data, "SpecialPower P\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert_eq!(load(&mut data, "SpecialPower p\nEnd\n"), Ok(()));
+    // A failed block keeps the template and the fields read before it.
+    assert_eq!(
+        load(
+            &mut data,
+            "SpecialPower Q\n  ReloadTime = 2000\n  Enum = BOGUS\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 3))
+    );
+    let q = data.special_powers.find(b"Q").unwrap();
+    assert_eq!((q.id, q.reload_time), (3, 60));
+    assert_eq!(
+        load(
+            &mut data,
+            "SpecialPower R\n  RequiredScience = SCIENCE_Z\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 2))
+    );
+    assert_eq!(data.special_powers.templates.len(), 4);
+    assert_eq!(
+        data.load_ini(b"SpecialPower S\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -1207,6 +1300,8 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Default\\ObjectCreationList.ini",
         b"Data\\INI\\ObjectCreationList.ini",
         b"Data\\INI\\Locomotor.ini",
+        b"Data\\INI\\Default\\SpecialPower.ini",
+        b"Data\\INI\\SpecialPower.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -1281,6 +1376,15 @@ fn parses_stock_files_in_engine_order() {
     // Locomotor.ini keys its 182 names.
     assert_eq!(data.locomotors.templates.len(), 182);
     assert_eq!(data.name_keys.next_id(), 1263 + 182);
+    // SpecialPower.ini keys nothing: special powers are found by name.
+    assert_eq!(data.special_powers.templates.len(), 80);
+    let scud = data.special_powers.find(b"SuperweaponScudStorm").unwrap();
+    assert_eq!(
+        (scud.power_type, scud.reload_time, scud.view_object_duration),
+        (15, 9000, 1200)
+    );
+    assert_eq!(scud.initiate_sound, b"ScudStormInitiated");
+    assert_eq!(scud.detection_time, 300);
     let human = key(&mut data, b"BasicHumanLocomotor");
     let human = &data.locomotors.templates[&human];
     assert_eq!(
