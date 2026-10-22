@@ -13,7 +13,7 @@ use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::special_power::SpecialPowerTemplate;
-use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate};
+use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate, KIND_OF_NAMES};
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
@@ -2298,6 +2298,182 @@ fn ai_and_physics_module_errors_follow_the_original() {
         ),
         Err((IniErrorKind::UnknownToken, 2))
     );
+}
+
+#[test]
+fn upgrade_and_contain_modules_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    let text = "\
+Object Bunker
+  Behavior = WeaponSetUpgrade ModuleTag_01
+    TriggeredBy = Upgrade_A Upgrade_B
+    RequiresAllTriggers = Yes
+  End
+  Behavior = ObjectCreationUpgrade ModuleTag_02
+    UpgradeObject = OCL_A
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = SubObjectsUpgrade ModuleTag_03
+    ShowSubObjects = A B
+    ShowSubObjects = C
+    HideSubObjects = D
+  End
+  Behavior = MaxHealthUpgrade ModuleTag_04
+    AddMaxHealth = 100
+    ChangeType = PRESERVE_RATIO
+  End
+  Behavior = StatusBitsUpgrade ModuleTag_05
+    StatusToSet = STEALTHED
+  End
+  Behavior = UnpauseSpecialPowerUpgrade ModuleTag_06
+    SpecialPowerTemplate = SP_A
+  End
+  Behavior = GarrisonContain ModuleTag_07
+    ContainMax = 10
+    EnterSound = GarrisonEnter
+    ExitSound = NoSound
+    DeathTypes = NONE +CRUSHED
+    InitialRoster = Ranger
+    TimeForFullHeal = 1000
+  End
+  Behavior = TransportContain ModuleTag_08
+    Slots = 5
+    InitialPayload = Ranger 3
+    HealthRegen%PerSec = 10
+    AllowInsideKindOf = VEHICLE
+  End
+  Behavior = HealContain ModuleTag_09
+  End
+  Behavior = RiderChangeContain ModuleTag_10
+    Rider1 = Rider RIDER1 PLAYER_UPGRADE STATUS_RIDER1 RiderCommandSet SET_NORMAL_UPGRADED
+    ScuttleStatus = RUBBLE
+  End
+  Behavior = SquishCollide ModuleTag_11
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::Upgrade(upgrade) = module_data(&data, b"Bunker", 0) else {
+        panic!()
+    };
+    let mux = &upgrade.upgrade_mux;
+    assert_eq!(
+        mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec(), b"Upgrade_B".to_vec()]
+    );
+    assert!(mux.requires_all_triggers);
+    let ModuleData::ObjectCreationUpgrade(ocl) = module_data(&data, b"Bunker", 1) else {
+        panic!()
+    };
+    assert_eq!(ocl.ocl, Some(name_key(&data, b"OCL_A")));
+    let ModuleData::SubObjectsUpgrade(sub) = module_data(&data, b"Bunker", 2) else {
+        panic!()
+    };
+    // Each line appends.
+    assert_eq!(sub.show_sub_object_names.len(), 3);
+    assert_eq!(sub.hide_sub_object_names, [b"D".to_vec()]);
+    let ModuleData::MaxHealthUpgrade(health) = module_data(&data, b"Bunker", 3) else {
+        panic!()
+    };
+    assert_eq!((health.add_max_health, health.change_type), (100.0, 1));
+    let ModuleData::StatusBitsUpgrade(bits) = module_data(&data, b"Bunker", 4) else {
+        panic!()
+    };
+    let stealthed = OBJECT_STATUS_NAMES
+        .iter()
+        .position(|n| *n == "STEALTHED")
+        .unwrap();
+    assert_eq!(
+        (bits.status_to_set, bits.status_to_clear),
+        (1 << stealthed, 0)
+    );
+    let ModuleData::UnpauseSpecialPowerUpgrade(unpause) = module_data(&data, b"Bunker", 5) else {
+        panic!()
+    };
+    assert_eq!(unpause.special_power.as_deref(), Some(&b"SP_A"[..]));
+
+    let ModuleData::GarrisonContain(garrison) = module_data(&data, b"Bunker", 6) else {
+        panic!()
+    };
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(garrison.open.allow_inside_kind_of, infantry);
+    assert_eq!(garrison.open.contain_max, 10);
+    assert_eq!(garrison.open.enter_sound, b"GarrisonEnter");
+    assert!(garrison.open.exit_sound.is_empty());
+    assert_eq!(garrison.open.die_mux.death_types, 1 << 2);
+    assert_eq!(garrison.initial_roster.template_name, b"Ranger");
+    assert_eq!(garrison.initial_roster.count, 1);
+    assert_eq!(garrison.frames_for_full_heal, 30.0);
+    assert!(garrison.is_enclosing_container && !garrison.mobile_garrison);
+    let ModuleData::TransportContain(transport) = module_data(&data, b"Bunker", 7) else {
+        panic!()
+    };
+    assert_eq!(
+        (transport.slot_capacity, transport.initial_payload.count),
+        (5, 3)
+    );
+    let vehicle = 1 << KIND_OF_NAMES.iter().position(|n| *n == "VEHICLE").unwrap();
+    // Naming kinds replaces the infantry default.
+    assert_eq!(transport.open.allow_inside_kind_of, vehicle);
+    assert!(transport.scatter_nearby_on_exit && transport.reset_mood_check_time_on_exit);
+    // A heal container keeps the open container's defaults.
+    let ModuleData::HealContain(heal) = module_data(&data, b"Bunker", 8) else {
+        panic!()
+    };
+    assert_eq!(
+        heal.open.allow_inside_kind_of,
+        iron_dunes_data::module::ALL_KIND_OF
+    );
+    assert_eq!((heal.open.contain_max, heal.open.door_open_time), (-1, 1));
+    let ModuleData::RiderChangeContain(rider) = module_data(&data, b"Bunker", 9) else {
+        panic!()
+    };
+    let first = &rider.riders[0];
+    assert_eq!(
+        (first.template_name.as_slice(), first.command_set.as_slice()),
+        (&b"Rider"[..], &b"RiderCommandSet"[..])
+    );
+    assert_eq!(first.locomotor_set, 1);
+    assert_eq!(rider.scuttle_state, 5);
+    assert_eq!(module_data(&data, b"Bunker", 10), &ModuleData::NoFields);
+}
+
+#[test]
+fn upgrade_and_contain_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = MaxHealthUpgrade M\n    ChangeType = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = ModelConditionUpgrade M\n    ConditionFlag = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = GarrisonContain M\n    InitialRoster = Ranger x\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = RiderChangeContain M\n    Rider1 = R RIDER1 PLAYER_UPGRADE STATUS_RIDER1 C SET_BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = OpenContain M\n    Slots = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = SquishCollide M\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object U{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
 }
 
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {

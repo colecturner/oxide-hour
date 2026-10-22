@@ -241,54 +241,9 @@ pub(crate) fn ai_update_field(
     Ok(true)
 }
 
-/// Declares an AI data class over [`AiUpdateModuleData`]: its struct,
-/// constructor values and field function (the base table first).
-macro_rules! ai_class {
-    (
-        $(#[$doc:meta])*
-        $name:ident, $field_fn:ident {
-            $($(#[$member_doc:meta])* $member:ident: $ty:ty = $default:expr,)*
-        }
-        |$ini:ident, $data:ident, $refs:ident| { $($field:literal => $parse:expr,)* }
-    ) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, PartialEq)]
-        pub struct $name {
-            pub ai: AiUpdateModuleData,
-            $($(#[$member_doc])* pub $member: $ty,)*
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                Self {
-                    ai: AiUpdateModuleData::default(),
-                    $($member: $default,)*
-                }
-            }
-        }
-
-        pub(crate) fn $field_fn(
-            $ini: &mut Ini<'_>,
-            $data: &mut $name,
-            $refs: &mut ModuleRefs<'_>,
-            field: &[u8],
-        ) -> IniResult<bool> {
-            if ai_update_field($ini, &mut $data.ai, $refs, field)? {
-                return Ok(true);
-            }
-            #[allow(clippy::unit_arg)]
-            match field {
-                $($field => $parse,)*
-                _ => return Ok(false),
-            }
-            Ok(true)
-        }
-    };
-}
-
-ai_class! {
+data_class! {
     /// `DeployStyleAIUpdateModuleData`.
-    DeployStyleAiUpdateModuleData, deploy_style_field {
+    DeployStyleAiUpdateModuleData, deploy_style_field: ai: AiUpdateModuleData = ai_update_field {
         unpack_time: u32 = 0,
         pack_time: u32 = 0,
         reset_turret_before_packing: bool = false,
@@ -310,9 +265,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `AssaultTransportAIUpdateModuleData`.
-    AssaultTransportAiUpdateModuleData, assault_transport_field {
+    AssaultTransportAiUpdateModuleData, assault_transport_field: ai: AiUpdateModuleData = ai_update_field {
         members_get_healed_at_life_ratio: f32 = 0.0,
         clear_range_required_to_continue_attack_move: f32 = 50.0,
     }
@@ -324,9 +279,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `MissileAIUpdateModuleData`.
-    MissileAiUpdateModuleData, missile_field {
+    MissileAiUpdateModuleData, missile_field: ai: AiUpdateModuleData = ai_update_field {
         try_to_follow_target: bool = true,
         fuel_lifetime: u32 = 0,
         ignition_delay: u32 = 0,
@@ -368,9 +323,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `SupplyTruckAIUpdateModuleData`.
-    SupplyTruckAiUpdateModuleData, supply_truck_field {
+    SupplyTruckAiUpdateModuleData, supply_truck_field: ai: AiUpdateModuleData = ai_update_field {
         max_boxes: i32 = 0,
         center_delay: u32 = 0,
         warehouse_delay: u32 = 0,
@@ -482,9 +437,9 @@ pub(crate) fn chinook_field(
     Ok(true)
 }
 
-ai_class! {
+data_class! {
     /// `JetAIUpdateModuleData`.
-    JetAiUpdateModuleData, jet_field {
+    JetAiUpdateModuleData, jet_field: ai: AiUpdateModuleData = ai_update_field {
         out_of_ammo_damage_per_second: f32 = 0.0,
         needs_runway: bool = true,
         keeps_parking_space_when_airborne: bool = true,
@@ -544,9 +499,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `DeliverPayloadAIUpdateModuleData`.
-    DeliverPayloadAiUpdateModuleData, deliver_payload_field {
+    DeliverPayloadAiUpdateModuleData, deliver_payload_field: ai: AiUpdateModuleData = ai_update_field {
         door_delay: u32 = 0,
         put_in_container_name: Vec<u8> = Vec::new(),
         max_distance_to_target: f32 = 0.0,
@@ -570,9 +525,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `HackInternetAIUpdateModuleData`.
-    HackInternetAiUpdateModuleData, hack_internet_field {
+    HackInternetAiUpdateModuleData, hack_internet_field: ai: AiUpdateModuleData = ai_update_field {
         unpack_time: u32 = 0,
         pack_time: u32 = 0,
         pack_unpack_variation_factor: f32 = 0.0,
@@ -598,9 +553,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `DozerAIUpdateModuleData`.
-    DozerAiUpdateModuleData, dozer_field {
+    DozerAiUpdateModuleData, dozer_field: ai: AiUpdateModuleData = ai_update_field {
         repair_health_percent_per_second: f32 = 0.0,
         /// Frames.
         bored_time: f32 = 0.0,
@@ -615,9 +570,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `RailedTransportAIUpdateModuleData`.
-    RailedTransportAiUpdateModuleData, railed_transport_field {
+    RailedTransportAiUpdateModuleData, railed_transport_field: ai: AiUpdateModuleData = ai_update_field {
         path_prefix_name: Vec<u8> = Vec::new(),
     }
     |ini, data, _refs| {
@@ -625,9 +580,9 @@ ai_class! {
     }
 }
 
-ai_class! {
+data_class! {
     /// `WorkerAIUpdateModuleData`.
-    WorkerAiUpdateModuleData, worker_field {
+    WorkerAiUpdateModuleData, worker_field: ai: AiUpdateModuleData = ai_update_field {
         max_boxes: i32 = 0,
         repair_health_percent_per_second: f32 = 0.0,
         /// Frames.

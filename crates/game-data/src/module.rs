@@ -23,16 +23,83 @@ use crate::weapon::{WeaponStore, OBJECT_STATUS_NAMES};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
 use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEPS};
 
+/// Declares a module data class that extends `$base_ty`: its struct,
+/// constructor values (the base's default, or the value in brackets) and
+/// field function, which tries the base's tables first, as the class's
+/// `buildFieldParse` adds them.
+macro_rules! data_class {
+    (
+        $(#[$doc:meta])*
+        $name:ident, $field_fn:ident: $base:ident: $base_ty:ty = $base_field:path {
+            $($body:tt)*
+        }
+        $($rest:tt)*
+    ) => {
+        data_class! {
+            $(#[$doc])*
+            $name, $field_fn: $base: $base_ty [<$base_ty>::default()] = $base_field {
+                $($body)*
+            }
+            $($rest)*
+        }
+    };
+    (
+        $(#[$doc:meta])*
+        $name:ident, $field_fn:ident: $base:ident: $base_ty:ty [$base_default:expr] = $base_field:path {
+            $($(#[$member_doc:meta])* $member:ident: $ty:ty = $default:expr,)*
+        }
+        |$ini:ident, $data:ident, $refs:ident| { $($field:literal => $parse:expr,)* }
+    ) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct $name {
+            pub $base: $base_ty,
+            $($(#[$member_doc])* pub $member: $ty,)*
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self {
+                    $base: $base_default,
+                    $($member: $default,)*
+                }
+            }
+        }
+
+        #[allow(unreachable_code)]
+        pub(crate) fn $field_fn(
+            $ini: &mut Ini<'_>,
+            $data: &mut $name,
+            $refs: &mut ModuleRefs<'_>,
+            field: &[u8],
+        ) -> IniResult<bool> {
+            if $base_field($ini, &mut $data.$base, $refs, field)? {
+                return Ok(true);
+            }
+            #[allow(clippy::unit_arg)]
+            match field {
+                $($field => $parse,)*
+                _ => return Ok(false),
+            }
+            Ok(true)
+        }
+    };
+}
+
 mod ai;
 mod body;
+mod contain;
 mod death;
 mod draw;
 mod physics;
+mod upgrade;
 pub use ai::*;
 pub use body::*;
+pub use contain::*;
 pub use death::*;
 pub use draw::*;
 pub use physics::*;
+pub use upgrade::*;
 
 /// `ModuleType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -547,6 +614,8 @@ impl Default for StealthUpdateModuleData {
 }
 
 /// The data one module block reads, by module data class.
+// Each block's data is stored once, so the largest classes are not boxed.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModuleData {
     /// `ModuleData` itself, which reads no fields.
@@ -604,6 +673,38 @@ pub enum ModuleData {
     RailedTransportAiUpdate(RailedTransportAiUpdateModuleData),
     WorkerAiUpdate(WorkerAiUpdateModuleData),
     PhysicsBehavior(PhysicsBehaviorModuleData),
+    /// `UpdateModuleData`, `CollideModuleData` and `DamageModuleData`,
+    /// whose tables are empty. Unlike [`ModuleData::Base`], an unknown field
+    /// is reported as one.
+    NoFields,
+    Upgrade(UpgradeModuleData),
+    ActiveShroudUpgrade(ActiveShroudUpgradeModuleData),
+    CommandSetUpgrade(CommandSetUpgradeModuleData),
+    CostModifierUpgrade(CostModifierUpgradeModuleData),
+    ExperienceScalarUpgrade(ExperienceScalarUpgradeModuleData),
+    GrantScienceUpgrade(GrantScienceUpgradeModuleData),
+    MaxHealthUpgrade(MaxHealthUpgradeModuleData),
+    ModelConditionUpgrade(ModelConditionUpgradeModuleData),
+    ObjectCreationUpgrade(ObjectCreationUpgradeModuleData),
+    RadarUpgrade(RadarUpgradeModuleData),
+    ReplaceObjectUpgrade(ReplaceObjectUpgradeModuleData),
+    StatusBitsUpgrade(StatusBitsUpgradeModuleData),
+    SubObjectsUpgrade(SubObjectsUpgradeModuleData),
+    UnpauseSpecialPowerUpgrade(UnpauseSpecialPowerUpgradeModuleData),
+    OpenContain(OpenContainModuleData),
+    GarrisonContain(GarrisonContainModuleData),
+    /// `TransportContainModuleData`, which `RailedTransportContain` also
+    /// reads.
+    TransportContain(TransportContainModuleData),
+    HealContain(HealContainModuleData),
+    HelixContain(HelixContainModuleData),
+    InternetHackContain(InternetHackContainModuleData),
+    RiderChangeContain(RiderChangeContainModuleData),
+    MobNexusContain(MobNexusContainModuleData),
+    TunnelContain(TunnelContainModuleData),
+    OverlordContain(OverlordContainModuleData),
+    ParachuteContain(ParachuteContainModuleData),
+    CaveContain(CaveContainModuleData),
 }
 
 impl ModuleData {
@@ -792,6 +893,57 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
             let data = read_from(ini, refs, data, physics::physics_field)?;
             Ok(ModuleData::PhysicsBehavior(data))
         },
+        "UpdateModuleData" | "CollideModuleData" | "DamageModuleData" => |ini, refs| {
+            read::<()>(ini, refs, |_, _, _, _| Ok(false))?;
+            Ok(ModuleData::NoFields)
+        },
+        "UpgradeModuleData" => class!(Upgrade, upgrade::upgrade_field),
+        "ActiveShroudUpgradeModuleData" => {
+            class!(ActiveShroudUpgrade, upgrade::active_shroud_field)
+        }
+        "CommandSetUpgradeModuleData" => class!(CommandSetUpgrade, upgrade::command_set_field),
+        "CostModifierUpgradeModuleData" => {
+            class!(CostModifierUpgrade, upgrade::cost_modifier_field)
+        }
+        "ExperienceScalarUpgradeModuleData" => {
+            class!(ExperienceScalarUpgrade, upgrade::experience_scalar_field)
+        }
+        "GrantScienceUpgradeModuleData" => {
+            class!(GrantScienceUpgrade, upgrade::grant_science_field)
+        }
+        "MaxHealthUpgradeModuleData" => class!(MaxHealthUpgrade, upgrade::max_health_field),
+        "ModelConditionUpgradeModuleData" => {
+            class!(ModelConditionUpgrade, upgrade::model_condition_field)
+        }
+        "ObjectCreationUpgradeModuleData" => {
+            class!(ObjectCreationUpgrade, upgrade::object_creation_field)
+        }
+        "RadarUpgradeModuleData" => class!(RadarUpgrade, upgrade::radar_field),
+        "ReplaceObjectUpgradeModuleData" => {
+            class!(ReplaceObjectUpgrade, upgrade::replace_object_field)
+        }
+        "StatusBitsUpgradeModuleData" => class!(StatusBitsUpgrade, upgrade::status_bits_field),
+        "SubObjectsUpgradeModuleData" => class!(SubObjectsUpgrade, upgrade::sub_objects_field),
+        "UnpauseSpecialPowerUpgradeModuleData" => {
+            class!(
+                UnpauseSpecialPowerUpgrade,
+                upgrade::unpause_special_power_field
+            )
+        }
+        "OpenContainModuleData" => class!(OpenContain, contain::open_contain_field),
+        "GarrisonContainModuleData" => class!(GarrisonContain, contain::garrison_field),
+        "TransportContainModuleData" => class!(TransportContain, contain::transport_field),
+        "HealContainModuleData" => class!(HealContain, contain::heal_field),
+        "HelixContainModuleData" => class!(HelixContain, contain::helix_field),
+        "InternetHackContainModuleData" => {
+            class!(InternetHackContain, contain::internet_hack_field)
+        }
+        "RiderChangeContainModuleData" => class!(RiderChangeContain, contain::rider_change_field),
+        "MobNexusContainModuleData" => class!(MobNexusContain, contain::mob_nexus_field),
+        "TunnelContainModuleData" => class!(TunnelContain, contain::tunnel_field),
+        "OverlordContainModuleData" => class!(OverlordContain, contain::overlord_field),
+        "ParachuteContainModuleData" => class!(ParachuteContain, contain::parachute_field),
+        "CaveContainModuleData" => class!(CaveContain, contain::cave_field),
         _ => return None,
     };
     Some(parser)

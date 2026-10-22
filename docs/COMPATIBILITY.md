@@ -142,7 +142,8 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
 `DamageFX` and `Armor`): every block type before the Object directory.
 `Object` and `ObjectReskin` are ported with the data of the module types
 `Default\Object.ini` uses, every body, every die module, every W3D
-draw module, every AI update and `PhysicsBehavior`.
+draw module, every AI update, `PhysicsBehavior`, every upgrade and every
+container.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -398,10 +399,28 @@ draw module, every AI update and `PhysicsBehavior`.
     rappel speed (kept as `None` unless read, with the default as a
     method). Jet aircraft keep the constructor's lock-on spin of 720 as
     written, unconverted. Both trees have the same tables and constructor
-    values. With every module type not yet ported skipped and every
-    `Locomotor` line read, 2,075 of the 2,103 stock `Object` and
-    `ObjectReskin` blocks parse without error (the rest defeat the
-    skipping, not the parser).
+    values.
+24. Upgrades and containers: `UpgradeModuleData` (read by seven upgrade
+    modules) and its thirteen subclasses read the upgrade conditions
+    (`TriggeredBy`, `ConflictsWith`, ...) before their own fields;
+    `OpenContainModuleData` and its eleven subclasses read their own fields,
+    then the die conditions, then the subclass's. Garrisons, transports
+    (and their helix, Internet hack, rider and Overlord subclasses), mob
+    nexuses and tunnels start allowing only infantry inside; open, heal,
+    parachute and cave containers allow everything. Naming kinds replaces
+    the allowed set. `InitialRoster` and `InitialPayload` take a template
+    name and an optional count, 1 by default; `ShowSubObjects`,
+    `HideSubObjects` and `PayloadTemplateName` add to their lists. A rider
+    names a model condition, weapon set flag, object status, command set
+    and locomotor set. EA's list of maximum health change types lacks its
+    terminating null, so an unknown name reads past it; the community tree
+    adds one, and the port reports invalid data. `UpdateModuleData`,
+    `CollideModuleData` and `DamageModuleData` read nothing, but unlike
+    `ModuleData` itself report an unknown field as one. Both trees have the
+    same tables and constructor values. With every module type not yet
+    ported skipped and every `Locomotor` line read, 2,076 of the 2,103
+    stock `Object` and `ObjectReskin` blocks parse without error (the rest
+    defeat the skipping, not the parser).
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

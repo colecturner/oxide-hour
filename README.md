@@ -32,8 +32,8 @@ included. The eventual engine will load assets from a user's own installation.
   `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`,
   `SpecialPower`, `DamageFX`, `Armor` and `Object` (the template
   framework and the module registry, with the modules
-  `Default\Object.ini` uses and every body, death, W3D draw, AI update and
-  physics module; with
+  `Default\Object.ini` uses and every body, death, W3D draw, AI update,
+  physics, upgrade and container module; with
   original name key allocation), with tokens and number scanning checked against both
   upstream C++ tokenizers, parsing the stock files of a Steam 1.04 install.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
