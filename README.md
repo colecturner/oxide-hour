@@ -28,18 +28,24 @@ included. The eventual engine will load assets from a user's own installation.
 - RefPack decompression for compressed maps, checked against EA's and the
   community's C++ decoders and against all 166 RefPack maps of a Steam 1.04
   install.
-- INI block parsing for `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
-  `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`,
-  `SpecialPower`, `DamageFX`, `Armor` and `Object` (the template
-  framework and the module registry, with the modules
-  `Default\Object.ini` uses and every body, death, W3D draw, AI update,
-  physics, upgrade and container module; with
-  original name key allocation), with tokens and number scanning checked against both
-  upstream C++ tokenizers, parsing the stock files of a Steam 1.04 install.
+- INI block parsing with the original field tables, defaults, error rules
+  and name key allocation, with tokens and number scanning checked against
+  both upstream C++ tokenizers:
+  - every block type before the Object directory (`Science`, `Multiplayer`,
+    `Terrain`, `Roads`, `Rank`, `PlayerTemplate`, `FXList`, `Weapon`,
+    `ObjectCreationList`, `Locomotor`, `SpecialPower`, `DamageFX` and
+    `Armor`), parsing the stock files of a Steam 1.04 install;
+  - `Object` and `ObjectReskin`: the template framework, the module add,
+    remove, replace and inherit rules, and the registry of all 218 module
+    types, of which 105 parse their data so far: every body, death, W3D
+    draw, AI update, physics, upgrade and container module, plus those
+    `Default\Object.ini` uses. 768 of the 2,103 stock object definitions
+    parse completely; nearly all the rest wait on a module not yet ported.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), most INI block types, rendering, game loop, map loading, units, AI, audio, networking,
-saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
+No zlib decompression (one base-game map), the INI block types after the
+Object directory, rendering, game loop, map loading, units, AI, audio,
+networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
 
@@ -82,10 +88,15 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
 
 - [Porting plan and acceptance criteria](docs/PORTING_PLAN.md)
 - [Compatibility decisions and known gaps](docs/COMPATIBILITY.md)
-- [Exact upstream revisions and source hashes](reference/sources.json)
+- Exact upstream revisions and source hashes:
+  [random generator](reference/sources.json), [archives](reference/archives.json),
+  [compression](reference/compression.json), [INI reader](reference/ini.json),
+  [name keys](reference/name_key.json) and [game data](reference/game_data.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the remaining original INI block types (field tables,
-inheritance and override rules), then map chunk loading on top of RefPack. Build one verified subsystem
-at a time before joining them into a headless simulation and then a graphical
-client.
+Next milestone: the remaining 113 module types, starting with the most used
+updates and behaviors (`FlammableUpdate`, `TransitionDamageFX`,
+`ProductionUpdate`, `LifetimeUpdate`), until the whole Object directory
+parses; then the INI block types after it, and map chunk loading on top of
+RefPack. Build one verified subsystem at a time before joining them into a
+headless simulation and then a graphical client.
