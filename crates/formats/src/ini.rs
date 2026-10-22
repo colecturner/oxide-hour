@@ -92,11 +92,10 @@ impl XferCrc {
     /// and swapped by `htonl`, so they add big-endian. The 1-3 trailing bytes
     /// are packed little-endian and swapped twice, so they add little-endian.
     pub fn xfer(&mut self, data: &[u8]) {
-        let mut words = data.chunks_exact(4);
-        for word in &mut words {
-            self.add(u32::from_be_bytes(word.try_into().unwrap()));
+        let (words, rest) = data.as_chunks::<4>();
+        for word in words {
+            self.add(u32::from_be_bytes(*word));
         }
-        let rest = words.remainder();
         if !rest.is_empty() {
             self.add(rest.iter().rev().fold(0, |v, &b| (v << 8) | u32::from(b)));
         }
