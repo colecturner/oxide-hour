@@ -552,9 +552,21 @@ container.
     templates it never sets start at zero or empty, and it creates the
     gunship at the edge farthest from the target by default. Both
     trees otherwise have the same tables and constructor values.
+34. The remaining crates and damage reactions: the money, sabotage,
+    salvage, unit and hijacked vehicle crates, `FireWeaponCollide`,
+    `FireWeaponWhenDamagedBehavior` and `SpyVisionUpdate` (both reading
+    the upgrade conditions after their own fields), `OverchargeBehavior`,
+    `RebuildHoleBehavior` and `PilotFindVehicleUpdate` are ported. The
+    hijacked vehicle crate and the command center, fake building and
+    superweapon sabotage crates add no fields, so they read the plain
+    crate's table and are kept as plain crate data. The money crate's
+    `UpgradedBoost` is `AutoDepositUpdate`'s. Spy vision watches every
+    kind of object by default. The pilot's `MinHealth` is a plain real,
+    not a percentage. Both trees have the same tables and constructor
+    values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 2,035 parse
+`ObjectReskin` blocks on its own after the files before them: 2,065 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

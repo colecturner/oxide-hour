@@ -811,6 +811,20 @@ pub enum ModuleData {
     PowerPlantUpdate(PowerPlantUpdateModuleData),
     SpectreGunshipDeploymentUpdate(SpectreGunshipDeploymentUpdateModuleData),
     VeterancyCrateCollide(VeterancyCrateCollideModuleData),
+    MoneyCrateCollide(MoneyCrateCollideModuleData),
+    SabotageInternetCenterCrateCollide(SabotageInternetCenterCrateCollideModuleData),
+    SabotageMilitaryFactoryCrateCollide(SabotageMilitaryFactoryCrateCollideModuleData),
+    SabotagePowerPlantCrateCollide(SabotagePowerPlantCrateCollideModuleData),
+    SabotageSupplyCenterCrateCollide(SabotageSupplyCenterCrateCollideModuleData),
+    SabotageSupplyDropzoneCrateCollide(SabotageSupplyDropzoneCrateCollideModuleData),
+    SalvageCrateCollide(SalvageCrateCollideModuleData),
+    UnitCrateCollide(UnitCrateCollideModuleData),
+    FireWeaponCollide(FireWeaponCollideModuleData),
+    FireWeaponWhenDamagedBehavior(FireWeaponWhenDamagedBehaviorModuleData),
+    OverchargeBehavior(OverchargeBehaviorModuleData),
+    RebuildHoleBehavior(RebuildHoleBehaviorModuleData),
+    SpyVisionUpdate(SpyVisionUpdateModuleData),
+    PilotFindVehicleUpdate(PilotFindVehicleUpdateModuleData),
 }
 
 impl ModuleData {
@@ -1178,7 +1192,13 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         }
         "RadarUpdateModuleData" => class!(RadarUpdate, update::radar_field),
         "BoneFXUpdateModuleData" => class!(BoneFXUpdate, damage::bone_fx_update_field),
-        "CrateCollideModuleData" => class!(CrateCollide, collide::crate_collide_field),
+        "CrateCollideModuleData"
+        | "ConvertToHijackedVehicleCrateCollideModuleData"
+        | "SabotageCommandCenterCrateCollideModuleData"
+        | "SabotageFakeBuildingCrateCollideModuleData"
+        | "SabotageSuperweaponCrateCollideModuleData" => {
+            class!(CrateCollide, collide::crate_collide_field)
+        }
         "ConvertToCarBombCrateCollideModuleData" => class!(
             ConvertToCarBombCrateCollide,
             collide::convert_to_car_bomb_field
@@ -1227,6 +1247,44 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         ),
         "VeterancyCrateCollideModuleData" => {
             class!(VeterancyCrateCollide, collide::veterancy_crate_field)
+        }
+        "MoneyCrateCollideModuleData" => class!(MoneyCrateCollide, collide::money_crate_field),
+        "SabotageInternetCenterCrateCollideModuleData" => class!(
+            SabotageInternetCenterCrateCollide,
+            collide::sabotage_internet_center_field
+        ),
+        "SabotageMilitaryFactoryCrateCollideModuleData" => class!(
+            SabotageMilitaryFactoryCrateCollide,
+            collide::sabotage_military_factory_field
+        ),
+        "SabotagePowerPlantCrateCollideModuleData" => class!(
+            SabotagePowerPlantCrateCollide,
+            collide::sabotage_power_plant_field
+        ),
+        "SabotageSupplyCenterCrateCollideModuleData" => class!(
+            SabotageSupplyCenterCrateCollide,
+            collide::sabotage_supply_center_field
+        ),
+        "SabotageSupplyDropzoneCrateCollideModuleData" => class!(
+            SabotageSupplyDropzoneCrateCollide,
+            collide::sabotage_supply_dropzone_field
+        ),
+        "SalvageCrateCollideModuleData" => {
+            class!(SalvageCrateCollide, collide::salvage_crate_field)
+        }
+        "UnitCrateCollideModuleData" => class!(UnitCrateCollide, collide::unit_crate_field),
+        "FireWeaponCollideModuleData" => {
+            class!(FireWeaponCollide, collide::fire_weapon_collide_field)
+        }
+        "FireWeaponWhenDamagedBehaviorModuleData" => class!(
+            FireWeaponWhenDamagedBehavior,
+            update::fire_weapon_when_damaged_field
+        ),
+        "OverchargeBehaviorModuleData" => class!(OverchargeBehavior, update::overcharge_field),
+        "RebuildHoleBehaviorModuleData" => class!(RebuildHoleBehavior, update::rebuild_hole_field),
+        "SpyVisionUpdateModuleData" => class!(SpyVisionUpdate, update::spy_vision_field),
+        "PilotFindVehicleUpdateModuleData" => {
+            class!(PilotFindVehicleUpdate, update::pilot_find_vehicle_field)
         }
         _ => return None,
     };

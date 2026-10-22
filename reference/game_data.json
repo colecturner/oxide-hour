@@ -5478,5 +5478,565 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/VeterancyCrateCollide.cpp",
     "snapshot": "community-VeterancyCrateCollide.cpp",
     "sha256": "8715f0cc7a41788a881856a867d33b20ade8143a272e60f6fbb0331efa934f4a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ConvertToHijackedVehicleCrateCollide.h",
+    "snapshot": "ea-ConvertToHijackedVehicleCrateCollide.h",
+    "sha256": "d1d592149627c3acd2e33e6c6cc07362dc538374a57509bd2e289d645390f851"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToHijackedVehicleCrateCollide.cpp",
+    "snapshot": "ea-ConvertToHijackedVehicleCrateCollide.cpp",
+    "sha256": "1269317b0a11fdd09ee653042d1f1e306f582eb9ddc7b4f505f3bd52d33b3962"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/MoneyCrateCollide.h",
+    "snapshot": "ea-MoneyCrateCollide.h",
+    "sha256": "6dda86a37af2716f9d1e1e068f604e20b1dde80cb060c37aff0b26bd35b3ae81"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/MoneyCrateCollide.cpp",
+    "snapshot": "ea-MoneyCrateCollide.cpp",
+    "sha256": "ad367a193a0b3fa090ba1bda73fd8eb48a6a7916d37a3840d8e0f8997f747d07"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageCommandCenterCrateCollide.h",
+    "snapshot": "ea-SabotageCommandCenterCrateCollide.h",
+    "sha256": "6d28c95407206997e257a47dca841b7eda0338fb596e0c4274cc6c1bde1119c9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp",
+    "snapshot": "ea-SabotageCommandCenterCrateCollide.cpp",
+    "sha256": "237ef7df9fa2d421d6e3b59a659ee59a60d5c517cc6e7196509e16a2b362d66a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageFakeBuildingCrateCollide.h",
+    "snapshot": "ea-SabotageFakeBuildingCrateCollide.h",
+    "sha256": "bb630f5fe6f53349b9e82a887efb701584f9dbe16244dbdbf87208f4e78d8861"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageInternetCenterCrateCollide.h",
+    "snapshot": "ea-SabotageInternetCenterCrateCollide.h",
+    "sha256": "db625de94f571458c830b58a944b218736b8aecee332928730f91bee7658208f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp",
+    "snapshot": "ea-SabotageInternetCenterCrateCollide.cpp",
+    "sha256": "faee0c6efdf2c1fc3256d8e22d64acbfff780de632f1b42b67b6c5d83e6f1479"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageMilitaryFactoryCrateCollide.h",
+    "snapshot": "ea-SabotageMilitaryFactoryCrateCollide.h",
+    "sha256": "000d629a0c86740b2dd6b0816f3e5aae0794484a90065d2aef1d53e112ac19de"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp",
+    "snapshot": "ea-SabotageMilitaryFactoryCrateCollide.cpp",
+    "sha256": "d1a73a75f8629b9cf39d1b72f7f4fabda2d7584cd392d8422e294cbe56e31a23"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotagePowerPlantCrateCollide.h",
+    "snapshot": "ea-SabotagePowerPlantCrateCollide.h",
+    "sha256": "902a899bad82ce21aa599a547ac479b51d5b4efd979edee6fb1b292b2cadafd9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotagePowerPlantCrateCollide.cpp",
+    "snapshot": "ea-SabotagePowerPlantCrateCollide.cpp",
+    "sha256": "8159508193ccedf3e1b5a5977874a99bba40a5015edb6353e61527e51f7b5e84"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSuperweaponCrateCollide.h",
+    "snapshot": "ea-SabotageSuperweaponCrateCollide.h",
+    "sha256": "49a8fee2da3ea7e3e087596d7a01d737cb3686e742bee8fe8e10da13cb435de4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp",
+    "snapshot": "ea-SabotageSuperweaponCrateCollide.cpp",
+    "sha256": "c7f4bd770fe9ca051177113904a4a4850fcfb5ccb43223e194bbb3cf8138d39a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSupplyCenterCrateCollide.h",
+    "snapshot": "ea-SabotageSupplyCenterCrateCollide.h",
+    "sha256": "d6ae06a48510966d128558685f6279856ca186485e1a662da16a1b1ccb8ad0e7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp",
+    "snapshot": "ea-SabotageSupplyCenterCrateCollide.cpp",
+    "sha256": "9ab463a8818a7e388bc52cbee0f2e694c377b34c14839cb308d3af8a90e76b9a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSupplyDropzoneCrateCollide.h",
+    "snapshot": "ea-SabotageSupplyDropzoneCrateCollide.h",
+    "sha256": "f42f97a62bb30ba54630f43b7c918dc92f27535b38f18e695658840201b208e8"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp",
+    "snapshot": "ea-SabotageSupplyDropzoneCrateCollide.cpp",
+    "sha256": "017e1410fc03eca82be82c224487089c28835798a40aaadfeabb82c4b13ef179"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SalvageCrateCollide.h",
+    "snapshot": "ea-SalvageCrateCollide.h",
+    "sha256": "6ef25b3b15da9b488e2064e69140617fda9206eb4ad24304424b690ea9ead23a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SalvageCrateCollide.cpp",
+    "snapshot": "ea-SalvageCrateCollide.cpp",
+    "sha256": "9b3d78c70d2e7665c55b3b634d98c11f7f4598486cee3eb8532ba11765257eaf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/UnitCrateCollide.h",
+    "snapshot": "ea-UnitCrateCollide.h",
+    "sha256": "7a5fbc8c4197ab31a80487f5d0ce440d007aa72567bd821934395b5d6f5c32b3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/UnitCrateCollide.cpp",
+    "snapshot": "ea-UnitCrateCollide.cpp",
+    "sha256": "99644f6e0bd2ebf6002892191aa29a8b27a63d242cfa86682a173e7363a7b370"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponCollide.h",
+    "snapshot": "ea-FireWeaponCollide.h",
+    "sha256": "f94210525c6d65ab2ddd653f3f999276b81f1aa62abb18ce05bd698b8e6eb2ef"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/FireWeaponCollide.cpp",
+    "snapshot": "ea-FireWeaponCollide.cpp",
+    "sha256": "b7ea0fbf2462dce05a11547710d76dd78565fd68b85f1321d7150aa2e13de28c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponWhenDamagedBehavior.h",
+    "snapshot": "ea-FireWeaponWhenDamagedBehavior.h",
+    "sha256": "87c3eef36e65dcedf34848ee1c4bea5abccf1e410f7efa8fb5c9e21336251301"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FireWeaponWhenDamagedBehavior.cpp",
+    "snapshot": "ea-FireWeaponWhenDamagedBehavior.cpp",
+    "sha256": "04a109d71e7f182db6f2f5fecf75d3c0b4010bba2a5a307919d0f55771dfc16b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/OverchargeBehavior.h",
+    "snapshot": "ea-OverchargeBehavior.h",
+    "sha256": "10bca3484300652ac111d7943bd82745b8e727f2dca3a62d5330c129928026cf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/OverchargeBehavior.cpp",
+    "snapshot": "ea-OverchargeBehavior.cpp",
+    "sha256": "46b8fd524a5673b9cd048d2983c177c6d8236afd7ac91ece5de518fd1fcb6249"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RebuildHoleBehavior.h",
+    "snapshot": "ea-RebuildHoleBehavior.h",
+    "sha256": "ff8eeeb8437382d074fb892ab9e8dbac2a07d0d536d1eb595248d1e4e47f048d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/RebuildHoleBehavior.cpp",
+    "snapshot": "ea-RebuildHoleBehavior.cpp",
+    "sha256": "7198e6bb65335548a56dcb9978d6e752bc5f68dba90fffc0d3099e7bcb6032b6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpyVisionUpdate.h",
+    "snapshot": "ea-SpyVisionUpdate.h",
+    "sha256": "c5754cb190699d5acd7f5237fbb5af1cc4047339d2b84b704ea37855b4d6e9b8"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpyVisionUpdate.cpp",
+    "snapshot": "ea-SpyVisionUpdate.cpp",
+    "sha256": "fe1e8e3a0fd1d76008c93d50846a47e357aed71fb66979f1ac33f3e6309f04a7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PilotFindVehicleUpdate.h",
+    "snapshot": "ea-PilotFindVehicleUpdate.h",
+    "sha256": "4bc015f7e2d5c51a30605c4c5561b4c3c676b3b41be4126a50d09ee69aa7fad4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PilotFindVehicleUpdate.cpp",
+    "snapshot": "ea-PilotFindVehicleUpdate.cpp",
+    "sha256": "74e21922a65cfd0d5f9144f4b831c7f3d3471721f17d94a8f6a5af8b6775bfed"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ConvertToHijackedVehicleCrateCollide.h",
+    "snapshot": "community-ConvertToHijackedVehicleCrateCollide.h",
+    "sha256": "a84fb5f8f51039b2ec89d49dacbd5db080480db34fdd05b5ffc39e4593ff437f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/ConvertToHijackedVehicleCrateCollide.cpp",
+    "snapshot": "community-ConvertToHijackedVehicleCrateCollide.cpp",
+    "sha256": "37b9fd44e1e56bb5089e11e1a214c9bcfcc9b3345e65b0c137020a7787b3c208"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/MoneyCrateCollide.h",
+    "snapshot": "community-MoneyCrateCollide.h",
+    "sha256": "23b0318e40661d17f66c199b64381757c146c117fbb660d96f43fd731d4dc06b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/MoneyCrateCollide.cpp",
+    "snapshot": "community-MoneyCrateCollide.cpp",
+    "sha256": "3b4f756543a2124b61cb4a4e159107fcb4ac702129678d9736b7c89451e4f9d3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageCommandCenterCrateCollide.h",
+    "snapshot": "community-SabotageCommandCenterCrateCollide.h",
+    "sha256": "43e1af76473069768f527a01583f820a02f43341b44242d72272cd1f40f6a088"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageCommandCenterCrateCollide.cpp",
+    "snapshot": "community-SabotageCommandCenterCrateCollide.cpp",
+    "sha256": "104bd8bce4f29c00d7087b1f057d57db56397c3702713ec025b41d2092484afc"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageFakeBuildingCrateCollide.h",
+    "snapshot": "community-SabotageFakeBuildingCrateCollide.h",
+    "sha256": "31a91ac8176d0a7a433c4e0eae2cde77c97ff6b521b3d4d6bd15d3f6f173c25c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageInternetCenterCrateCollide.h",
+    "snapshot": "community-SabotageInternetCenterCrateCollide.h",
+    "sha256": "62a37c9125a8cfd575819a4da7c91ee164619bba49e6fe319105e81d09f7ea83"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageInternetCenterCrateCollide.cpp",
+    "snapshot": "community-SabotageInternetCenterCrateCollide.cpp",
+    "sha256": "8bf0244d6c6a52bccf5463ce78d423c32baa7fa5df4ad1e584bd693ae60d8dc6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageMilitaryFactoryCrateCollide.h",
+    "snapshot": "community-SabotageMilitaryFactoryCrateCollide.h",
+    "sha256": "475b1bdf7df1c713765a055cfcc8f65048ab2ef6a23293cb5036645da4cc2b4a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageMilitaryFactoryCrateCollide.cpp",
+    "snapshot": "community-SabotageMilitaryFactoryCrateCollide.cpp",
+    "sha256": "4fa3ad71186c600fe7d629dcfed2506226c1683659ee0c2c6a0e9ac5d626c90d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotagePowerPlantCrateCollide.h",
+    "snapshot": "community-SabotagePowerPlantCrateCollide.h",
+    "sha256": "6d0d5a0bab3888a7d2e21b28c037ff675b04207a0ee0e2af70696a0f73891be1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotagePowerPlantCrateCollide.cpp",
+    "snapshot": "community-SabotagePowerPlantCrateCollide.cpp",
+    "sha256": "26d8d4d625cb2a2e5a10991516bf6a0c73685179cc5308af4a4dac133da5b502"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSuperweaponCrateCollide.h",
+    "snapshot": "community-SabotageSuperweaponCrateCollide.h",
+    "sha256": "257c278d5a3511ddf748ff27fe80244f4b46a7e602fa92c2327769ac72ff639f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSuperweaponCrateCollide.cpp",
+    "snapshot": "community-SabotageSuperweaponCrateCollide.cpp",
+    "sha256": "57f9b2275aec5d5f814ac844707ba15ec14ff895df6a533fa31b330e736e4d89"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSupplyCenterCrateCollide.h",
+    "snapshot": "community-SabotageSupplyCenterCrateCollide.h",
+    "sha256": "e48858993a9a740660ae06c51453fb2448075250ec91103607ee8c6f9a0af728"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyCenterCrateCollide.cpp",
+    "snapshot": "community-SabotageSupplyCenterCrateCollide.cpp",
+    "sha256": "0666ebe9ab317d1080e3521caff568ec61158479cb381a76e627cc5d3bdd13c6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SabotageSupplyDropzoneCrateCollide.h",
+    "snapshot": "community-SabotageSupplyDropzoneCrateCollide.h",
+    "sha256": "9b54b7e2b88552ac1026670ff8a20d1712554a248eab2baec1234d7e311a1a99"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SabotageSupplyDropzoneCrateCollide.cpp",
+    "snapshot": "community-SabotageSupplyDropzoneCrateCollide.cpp",
+    "sha256": "0e0e193dcabe08f34d51ed0812cba3b4319f771db279d2bce9d35326b238a562"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SalvageCrateCollide.h",
+    "snapshot": "community-SalvageCrateCollide.h",
+    "sha256": "e66a9d8e95211acde3ddb9b732c82cb5e6a90d7c9848d753f3f74b6952eb986f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/SalvageCrateCollide.cpp",
+    "snapshot": "community-SalvageCrateCollide.cpp",
+    "sha256": "0f550a2aa484dd3299a3bcaf1634b06452c4635e95221e7fcfe3769c0d9b5be9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/UnitCrateCollide.h",
+    "snapshot": "community-UnitCrateCollide.h",
+    "sha256": "7f0c3071242132b6d916fe56adc4ebaa96ffabf8584cc351a1c9d1941a1cdf33"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/UnitCrateCollide.cpp",
+    "snapshot": "community-UnitCrateCollide.cpp",
+    "sha256": "26a65a0456d5a9d719b563fd5c2be97b7f88c17bdeaf08935cb46a1f80f3b246"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponCollide.h",
+    "snapshot": "community-FireWeaponCollide.h",
+    "sha256": "69f4681cd130903b61bd8923b45d480375ec84bbc3f24e58a1e9c842c85e17dd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/FireWeaponCollide.cpp",
+    "snapshot": "community-FireWeaponCollide.cpp",
+    "sha256": "97c5c340ecff55f5e11d0ada8aef7c0c02db78fdd9f3e5f168ed8bc43c079516"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponWhenDamagedBehavior.h",
+    "snapshot": "community-FireWeaponWhenDamagedBehavior.h",
+    "sha256": "e237283ed8c147cfaef6c9e6c5fff6836a3bfaf5d1a430b5fab2c8a4af72f271"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/FireWeaponWhenDamagedBehavior.cpp",
+    "snapshot": "community-FireWeaponWhenDamagedBehavior.cpp",
+    "sha256": "a5c254079634dda4f4523bff0ae2bcde8ed67212ed6452ccac755332e0964917"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/OverchargeBehavior.h",
+    "snapshot": "community-OverchargeBehavior.h",
+    "sha256": "a3bcc9df0118d1436af9fa6855b8f0c3524f710d2aff28a9ac862cb6d9b0fe34"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/OverchargeBehavior.cpp",
+    "snapshot": "community-OverchargeBehavior.cpp",
+    "sha256": "7b618f9b353c564b4cffb9ec178df9d2dfe19836db6259b5bfea4d9382c376f3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RebuildHoleBehavior.h",
+    "snapshot": "community-RebuildHoleBehavior.h",
+    "sha256": "af19e7fa17e453d592c07aaa982cb30bd15956729bf45e5ead809a0bc30ac584"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/RebuildHoleBehavior.cpp",
+    "snapshot": "community-RebuildHoleBehavior.cpp",
+    "sha256": "912f62715d90928aebd13929a3f84a8870bb27171c4e1fabe81a0dafa4af3825"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpyVisionUpdate.h",
+    "snapshot": "community-SpyVisionUpdate.h",
+    "sha256": "574c7115e67039dbc75868573001d32585cb4ed28a4fb6faed0ae228df8a8e28"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/SpyVisionUpdate.cpp",
+    "snapshot": "community-SpyVisionUpdate.cpp",
+    "sha256": "8060fd92322f18f21845e3781f688bbdd23bc25e2c8cbad84aa198777ee1097c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PilotFindVehicleUpdate.h",
+    "snapshot": "community-PilotFindVehicleUpdate.h",
+    "sha256": "dd5f7daf73b9f9587bcfe3b3026adda3268830f1f59e76e6c81fe3d4ce132259"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PilotFindVehicleUpdate.cpp",
+    "snapshot": "community-PilotFindVehicleUpdate.cpp",
+    "sha256": "e7427c3747d1eba7dc7da914378d7dbfacc48c4d9866648a92db571af2b1edcd"
   }
 ]

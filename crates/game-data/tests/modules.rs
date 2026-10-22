@@ -2444,3 +2444,194 @@ fn topple_emp_ocl_and_deployment_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn crate_and_damage_reaction_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Crates
+  Behavior = MoneyCrateCollide ModuleTag_01
+    MoneyProvided = 500
+    UpgradedBoost = UpgradeType:Upgrade_A Boost:100
+    BuildingPickup = Yes
+  End
+  Behavior = SabotagePowerPlantCrateCollide ModuleTag_02
+    SabotagePowerDuration = 1000
+  End
+  Behavior = SabotageCommandCenterCrateCollide ModuleTag_03
+    ForbidOwnerPlayer = Yes
+  End
+  Behavior = SalvageCrateCollide ModuleTag_04
+    WeaponChance = 50%
+    MaxMoney = 100
+  End
+  Behavior = UnitCrateCollide ModuleTag_05
+    UnitCount = 3
+    UnitName = Ranger
+  End
+  Behavior = FireWeaponCollide ModuleTag_06
+    CollideWeapon = W_A
+    RequiredStatus = STEALTHED
+    FireOnce = Yes
+  End
+  Behavior = FireWeaponWhenDamagedBehavior ModuleTag_07
+    ReactionWeaponRubble = W_A
+    ContinuousWeaponPristine = Missing
+    DamageAmount = 10
+    ConflictsWith = Upgrade_B
+  End
+  Behavior = OverchargeBehavior ModuleTag_08
+    HealthPercentToDrainPerSecond = 3%
+  End
+  Behavior = RebuildHoleBehavior ModuleTag_09
+    WorkerObjectName = Worker
+    WorkerRespawnDelay = 1000
+    HoleHealthRegen%PerSecond = 5%
+  End
+  Behavior = SpyVisionUpdate ModuleTag_10
+    SelfPoweredDuration = 1000
+    SpyOnKindof = INFANTRY
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = PilotFindVehicleUpdate ModuleTag_11
+    ScanRange = 400
+  End
+  Behavior = ConvertToHijackedVehicleCrateCollide ModuleTag_12
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::MoneyCrateCollide(money) = module_data(&data, b"Crates", 0) else {
+        panic!()
+    };
+    assert_eq!(money.money_provided, 500);
+    assert_eq!(money.upgrade_boost[0].upgrade_type, b"Upgrade_A");
+    assert_eq!(money.upgrade_boost[0].amount, 100);
+    assert!(money.crate_collide.is_building_pickup);
+    let ModuleData::SabotagePowerPlantCrateCollide(power) = module_data(&data, b"Crates", 1) else {
+        panic!()
+    };
+    assert_eq!(power.power_sabotage_frames, 30);
+    // Data classes without fields of their own read the crate table.
+    let ModuleData::CrateCollide(command) = module_data(&data, b"Crates", 2) else {
+        panic!()
+    };
+    assert!(command.is_forbid_owner_player);
+    let ModuleData::SalvageCrateCollide(salvage) = module_data(&data, b"Crates", 3) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            salvage.weapon_chance,
+            salvage.level_chance,
+            salvage.minimum_money,
+            salvage.maximum_money
+        ),
+        (0.5, 0.25, 25, 100)
+    );
+    let ModuleData::UnitCrateCollide(unit) = module_data(&data, b"Crates", 4) else {
+        panic!()
+    };
+    assert_eq!(
+        (unit.unit_count, unit.unit_type.as_slice()),
+        (3, b"Ranger".as_slice())
+    );
+    let ModuleData::FireWeaponCollide(collide) = module_data(&data, b"Crates", 5) else {
+        panic!()
+    };
+    assert_eq!(collide.collide_weapon, Some(name_key(&data, b"W_A")));
+    let stealthed = OBJECT_STATUS_NAMES
+        .iter()
+        .position(|n| *n == "STEALTHED")
+        .unwrap();
+    assert_eq!(collide.required_status, 1 << stealthed);
+    assert!(collide.fire_once);
+    let ModuleData::FireWeaponWhenDamagedBehavior(damaged) = module_data(&data, b"Crates", 6)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        damaged.reaction_weapon_rubble,
+        Some(name_key(&data, b"W_A"))
+    );
+    assert_eq!(damaged.continuous_weapon_pristine, None);
+    assert_eq!(
+        (damaged.damage_amount, damaged.damage_types),
+        (10.0, fields::ALL_DAMAGE_TYPES)
+    );
+    assert_eq!(
+        damaged.upgrade_mux.conflicting_upgrade_names,
+        [b"Upgrade_B".to_vec()]
+    );
+    let ModuleData::OverchargeBehavior(overcharge) = module_data(&data, b"Crates", 7) else {
+        panic!()
+    };
+    assert_eq!(overcharge.health_percent_to_drain_per_second, 0.03);
+    let ModuleData::RebuildHoleBehavior(hole) = module_data(&data, b"Crates", 8) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            hole.worker_template_name.as_slice(),
+            hole.worker_respawn_delay,
+            hole.hole_health_regen_percent_per_second
+        ),
+        (b"Worker".as_slice(), 30.0, 0.05)
+    );
+    let ModuleData::SpyVisionUpdate(spy) = module_data(&data, b"Crates", 9) else {
+        panic!()
+    };
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(
+        (spy.self_powered_duration, spy.spy_on_kind_of),
+        (30, infantry)
+    );
+    assert_eq!(
+        spy.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    let ModuleData::PilotFindVehicleUpdate(pilot) = module_data(&data, b"Crates", 10) else {
+        panic!()
+    };
+    assert_eq!((pilot.scan_range, pilot.min_health), (400.0, 0.5));
+    assert!(matches!(
+        module_data(&data, b"Crates", 11),
+        ModuleData::CrateCollide(_)
+    ));
+}
+
+#[test]
+fn crate_and_damage_reaction_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = MoneyCrateCollide M\n    UpgradedBoost = UpgradeType:Upgrade_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = FireWeaponCollide M\n    ForbiddenStatus = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // Collide modules have no upgrade conditions.
+        (
+            "Behavior = FireWeaponCollide M\n    TriggeredBy = Upgrade_A\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = SabotageFakeBuildingCrateCollide M\n    SabotageDuration = 100\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = RebuildHoleBehavior M\n    HoleHealthRegenPercentPerSecond = 5%\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object K{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

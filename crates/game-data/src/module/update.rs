@@ -14,8 +14,11 @@
 // weapon slot names), FireOCLAfterWeaponCooldownUpdate.cpp and .h,
 // HijackerUpdate.h, StructureToppleUpdate.cpp and .h,
 // TechBuildingBehavior.cpp and .h, AssistedTargetingUpdate.cpp and .h,
-// EMPUpdate.h, FloatUpdate.cpp and .h, OCLUpdate.cpp and .h and
-// PowerPlantUpdate.cpp and .h; see reference/game_data.json.
+// EMPUpdate.h, FloatUpdate.cpp and .h, OCLUpdate.cpp and .h,
+// PowerPlantUpdate.cpp and .h, FireWeaponWhenDamagedBehavior.cpp and .h,
+// OverchargeBehavior.cpp and .h, RebuildHoleBehavior.cpp and .h,
+// SpyVisionUpdate.h and PilotFindVehicleUpdate.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -25,10 +28,11 @@
 //! deletion, hordes, steering, auto deposits, collapsing, radar, hazard
 //! cleanup, demo traps, changing shroud clearing ranges, hijackers,
 //! toppling structures, tech buildings, assisted targeting, EMPs,
-//! floating, periodic object creation lists and power plants.
+//! floating, periodic object creation lists, power plants, firing when
+//! damaged, overcharging, rebuilding, spy vision and pilots.
 use super::{
     die_mux_field, kind_of, particle_system, upgrade_mux_field, DieMuxData, ModuleRefs,
-    UpgradeMuxData,
+    UpgradeMuxData, ALL_KIND_OF,
 };
 use crate::color::{parse_rgb_color, RgbColor};
 use crate::fields::{
@@ -1098,7 +1102,7 @@ pub(crate) fn auto_deposit_field(
 }
 
 /// `parseUpgradePair`.
-fn upgrade_pair(ini: &mut Ini<'_>) -> IniResult<UpgradePair> {
+pub(crate) fn upgrade_pair(ini: &mut Ini<'_>) -> IniResult<UpgradePair> {
     let upgrade_type = labeled_name(ini, b"UpgradeType", b"Boost")?;
     let token = ini.token(SEPS_COLON)?.to_vec();
     let amount = scan_or_invalid(ini, &token, scan_int)?;
@@ -1781,6 +1785,224 @@ pub(crate) fn power_plant_field(
 ) -> IniResult<bool> {
     match field {
         b"RodsExtendTime" => data.rods_extend_time = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `FireWeaponWhenDamagedBehaviorModuleData`. Weapons are name keys;
+/// `None` when not found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FireWeaponWhenDamagedBehaviorModuleData {
+    pub upgrade_mux: UpgradeMuxData,
+    /// `StartsActive`.
+    pub initially_active: bool,
+    /// Bits indexed by [`crate::armor::DAMAGE_TYPE_NAMES`]; every bit by
+    /// default.
+    pub damage_types: u64,
+    pub damage_amount: f32,
+    pub reaction_weapon_pristine: Option<NameKey>,
+    pub reaction_weapon_damaged: Option<NameKey>,
+    pub reaction_weapon_really_damaged: Option<NameKey>,
+    pub reaction_weapon_rubble: Option<NameKey>,
+    pub continuous_weapon_pristine: Option<NameKey>,
+    pub continuous_weapon_damaged: Option<NameKey>,
+    pub continuous_weapon_really_damaged: Option<NameKey>,
+    pub continuous_weapon_rubble: Option<NameKey>,
+}
+
+impl Default for FireWeaponWhenDamagedBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            upgrade_mux: UpgradeMuxData::default(),
+            initially_active: false,
+            damage_types: ALL_DAMAGE_TYPES,
+            damage_amount: 0.0,
+            reaction_weapon_pristine: None,
+            reaction_weapon_damaged: None,
+            reaction_weapon_really_damaged: None,
+            reaction_weapon_rubble: None,
+            continuous_weapon_pristine: None,
+            continuous_weapon_damaged: None,
+            continuous_weapon_really_damaged: None,
+            continuous_weapon_rubble: None,
+        }
+    }
+}
+
+/// `FireWeaponWhenDamagedBehaviorModuleData`: `UpdateModuleData`'s (empty)
+/// table, its own, then `UpgradeMuxData`'s.
+pub(crate) fn fire_weapon_when_damaged_field(
+    ini: &mut Ini<'_>,
+    data: &mut FireWeaponWhenDamagedBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    let d = data;
+    match field {
+        b"StartsActive" => d.initially_active = ini.parse_bool()?,
+        b"ReactionWeaponPristine" => d.reaction_weapon_pristine = refs.weapon(ini)?,
+        b"ReactionWeaponDamaged" => d.reaction_weapon_damaged = refs.weapon(ini)?,
+        b"ReactionWeaponReallyDamaged" => d.reaction_weapon_really_damaged = refs.weapon(ini)?,
+        b"ReactionWeaponRubble" => d.reaction_weapon_rubble = refs.weapon(ini)?,
+        b"ContinuousWeaponPristine" => d.continuous_weapon_pristine = refs.weapon(ini)?,
+        b"ContinuousWeaponDamaged" => d.continuous_weapon_damaged = refs.weapon(ini)?,
+        b"ContinuousWeaponReallyDamaged" => {
+            d.continuous_weapon_really_damaged = refs.weapon(ini)?
+        }
+        b"ContinuousWeaponRubble" => d.continuous_weapon_rubble = refs.weapon(ini)?,
+        b"DamageTypes" => d.damage_types = parse_damage_type_flags(ini)?,
+        b"DamageAmount" => d.damage_amount = ini.parse_real()?,
+        _ => return upgrade_mux_field(ini, &mut d.upgrade_mux, refs, field),
+    }
+    Ok(true)
+}
+
+/// `OverchargeBehaviorModuleData`, as fractions of maximum health.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OverchargeBehaviorModuleData {
+    pub health_percent_to_drain_per_second: f32,
+    pub not_allowed_when_health_below_percent: f32,
+}
+
+/// `OverchargeBehaviorModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn overcharge_field(
+    ini: &mut Ini<'_>,
+    data: &mut OverchargeBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"HealthPercentToDrainPerSecond" => {
+            data.health_percent_to_drain_per_second = ini.parse_percent_to_real()?
+        }
+        b"NotAllowedWhenHealthBelowPercent" => {
+            data.not_allowed_when_health_below_percent = ini.parse_percent_to_real()?
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `RebuildHoleBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RebuildHoleBehaviorModuleData {
+    /// Frames.
+    pub worker_respawn_delay: f32,
+    /// `HoleHealthRegen%PerSecond`: a fraction of maximum health.
+    pub hole_health_regen_percent_per_second: f32,
+    /// `WorkerObjectName`, kept as written.
+    pub worker_template_name: Vec<u8>,
+}
+
+impl Default for RebuildHoleBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            worker_respawn_delay: 0.0,
+            hole_health_regen_percent_per_second: 0.1,
+            worker_template_name: Vec::new(),
+        }
+    }
+}
+
+/// `RebuildHoleBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn rebuild_hole_field(
+    ini: &mut Ini<'_>,
+    data: &mut RebuildHoleBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"WorkerObjectName" => data.worker_template_name = ini.ascii_string(),
+        b"WorkerRespawnDelay" => data.worker_respawn_delay = parse_duration_real(ini)?,
+        b"HoleHealthRegen%PerSecond" => {
+            data.hole_health_regen_percent_per_second = ini.parse_percent_to_real()?
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SpyVisionUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpyVisionUpdateModuleData {
+    pub upgrade_mux: UpgradeMuxData,
+    pub needs_upgrade: bool,
+    pub self_powered: bool,
+    /// Frames.
+    pub self_powered_duration: u32,
+    pub self_powered_interval: u32,
+    /// `SpyOnKindof`: bits indexed by [`crate::thing::KIND_OF_NAMES`];
+    /// every bit by default.
+    pub spy_on_kind_of: u128,
+}
+
+impl Default for SpyVisionUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            upgrade_mux: UpgradeMuxData::default(),
+            needs_upgrade: false,
+            self_powered: false,
+            self_powered_duration: 0,
+            self_powered_interval: 0,
+            spy_on_kind_of: ALL_KIND_OF,
+        }
+    }
+}
+
+/// `SpyVisionUpdateModuleData`: `UpdateModuleData`'s (empty) table, its
+/// own, then `UpgradeMuxData`'s.
+pub(crate) fn spy_vision_field(
+    ini: &mut Ini<'_>,
+    data: &mut SpyVisionUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"NeedsUpgrade" => data.needs_upgrade = ini.parse_bool()?,
+        b"SelfPowered" => data.self_powered = ini.parse_bool()?,
+        b"SelfPoweredDuration" => data.self_powered_duration = parse_duration_unsigned_int(ini)?,
+        b"SelfPoweredInterval" => data.self_powered_interval = parse_duration_unsigned_int(ini)?,
+        b"SpyOnKindof" => kind_of(ini, &mut data.spy_on_kind_of)?,
+        _ => return upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field),
+    }
+    Ok(true)
+}
+
+/// `PilotFindVehicleUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PilotFindVehicleUpdateModuleData {
+    /// `ScanRate`, in frames.
+    pub scan_frames: u32,
+    pub scan_range: f32,
+    /// A fraction of maximum health, read as a plain real.
+    pub min_health: f32,
+}
+
+impl Default for PilotFindVehicleUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            scan_frames: 0,
+            scan_range: 0.0,
+            min_health: 0.5,
+        }
+    }
+}
+
+/// `PilotFindVehicleUpdateModuleData`: `ModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn pilot_find_vehicle_field(
+    ini: &mut Ini<'_>,
+    data: &mut PilotFindVehicleUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"ScanRange" => data.scan_range = ini.parse_real()?,
+        b"MinHealth" => data.min_health = ini.parse_real()?,
         _ => return Ok(false),
     }
     Ok(true)

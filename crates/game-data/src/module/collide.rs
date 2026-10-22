@@ -1,16 +1,26 @@
 // Based on EA's CrateCollide.cpp and .h, CollideModule.h and
-// ConvertToCarBombCrateCollide.cpp and .h and VeterancyCrateCollide.cpp and
-// .h; see reference/game_data.json.
+// ConvertToCarBombCrateCollide.cpp and .h, VeterancyCrateCollide.cpp and .h,
+// ConvertToHijackedVehicleCrateCollide.h, MoneyCrateCollide.h, the
+// Sabotage*CrateCollide.h headers, SalvageCrateCollide.h,
+// UnitCrateCollide.h and FireWeaponCollide.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Collide module data: crates and what picking them up does.
-use super::{kind_of, ModuleRefs};
+//! Collide module data: crates and what picking them up does, and
+//! weapons fired on contact.
+use super::update::{upgrade_pair, UpgradePair};
+use super::{kind_of, object_status_into, ModuleRefs};
+use crate::fields::parse_duration_unsigned_int;
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult};
 
-/// `CrateCollideModuleData`.
+/// `CrateCollideModuleData`, which `HealCrateCollide` and
+/// `ShroudCrateCollide` use as is. The sabotage crates for command
+/// centers, fake buildings and superweapons and
+/// `ConvertToHijackedVehicleCrateCollide` read only its table too: their
+/// data classes add no fields (the hijacker's range of effect has none).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CrateCollideModuleData {
     /// `RequiredKindOf`: bits indexed by [`crate::thing::KIND_OF_NAMES`].
@@ -109,4 +119,136 @@ data_class! {
         b"AddsOwnerVeterancy" => data.adds_owner_veterancy = ini.parse_bool()?,
         b"IsPilot" => data.is_pilot = ini.parse_bool()?,
     }
+}
+
+data_class! {
+    /// `MoneyCrateCollideModuleData`.
+    MoneyCrateCollideModuleData, money_crate_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        money_provided: u32 = 0,
+        /// `UpgradedBoost = UpgradeType:<name> Boost:<amount>`, each line
+        /// adding one.
+        upgrade_boost: Vec<UpgradePair> = Vec::new(),
+    }
+    |ini, data, _refs| {
+        b"MoneyProvided" => data.money_provided = ini.parse_unsigned_int()?,
+        b"UpgradedBoost" => {
+            let pair = upgrade_pair(ini)?;
+            data.upgrade_boost.push(pair)
+        },
+    }
+}
+
+data_class! {
+    /// `SabotageInternetCenterCrateCollideModuleData`.
+    SabotageInternetCenterCrateCollideModuleData, sabotage_internet_center_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        /// `SabotageDuration`, in frames.
+        sabotage_frames: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"SabotageDuration" => data.sabotage_frames = parse_duration_unsigned_int(ini)?,
+    }
+}
+
+data_class! {
+    /// `SabotageMilitaryFactoryCrateCollideModuleData`.
+    SabotageMilitaryFactoryCrateCollideModuleData, sabotage_military_factory_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        /// `SabotageDuration`, in frames.
+        sabotage_frames: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"SabotageDuration" => data.sabotage_frames = parse_duration_unsigned_int(ini)?,
+    }
+}
+
+data_class! {
+    /// `SabotagePowerPlantCrateCollideModuleData`.
+    SabotagePowerPlantCrateCollideModuleData, sabotage_power_plant_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        /// `SabotagePowerDuration`, in frames.
+        power_sabotage_frames: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"SabotagePowerDuration" => data.power_sabotage_frames = parse_duration_unsigned_int(ini)?,
+    }
+}
+
+data_class! {
+    /// `SabotageSupplyCenterCrateCollideModuleData`.
+    SabotageSupplyCenterCrateCollideModuleData, sabotage_supply_center_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        steal_cash_amount: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"StealCashAmount" => data.steal_cash_amount = ini.parse_unsigned_int()?,
+    }
+}
+
+data_class! {
+    /// `SabotageSupplyDropzoneCrateCollideModuleData`.
+    SabotageSupplyDropzoneCrateCollideModuleData, sabotage_supply_dropzone_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        steal_cash_amount: u32 = 0,
+    }
+    |ini, data, _refs| {
+        b"StealCashAmount" => data.steal_cash_amount = ini.parse_unsigned_int()?,
+    }
+}
+
+data_class! {
+    /// `SalvageCrateCollideModuleData`. Chances are fractions.
+    SalvageCrateCollideModuleData, salvage_crate_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        weapon_chance: f32 = 1.0,
+        level_chance: f32 = 0.25,
+        money_chance: f32 = 0.75,
+        /// `MinMoney`.
+        minimum_money: i32 = 25,
+        /// `MaxMoney`.
+        maximum_money: i32 = 75,
+    }
+    |ini, data, _refs| {
+        b"WeaponChance" => data.weapon_chance = ini.parse_percent_to_real()?,
+        b"LevelChance" => data.level_chance = ini.parse_percent_to_real()?,
+        b"MoneyChance" => data.money_chance = ini.parse_percent_to_real()?,
+        b"MinMoney" => data.minimum_money = ini.parse_int()?,
+        b"MaxMoney" => data.maximum_money = ini.parse_int()?,
+    }
+}
+
+data_class! {
+    /// `UnitCrateCollideModuleData`.
+    UnitCrateCollideModuleData, unit_crate_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        unit_count: u32 = 0,
+        /// `UnitName`, kept as written.
+        unit_type: Vec<u8> = Vec::new(),
+    }
+    |ini, data, _refs| {
+        b"UnitCount" => data.unit_count = ini.parse_unsigned_int()?,
+        b"UnitName" => data.unit_type = ini.ascii_string(),
+    }
+}
+
+/// `FireWeaponCollideModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FireWeaponCollideModuleData {
+    /// `CollideWeapon`: a weapon name key; `None` when not found.
+    pub collide_weapon: Option<NameKey>,
+    /// Bits indexed by [`crate::weapon::OBJECT_STATUS_NAMES`].
+    pub required_status: u128,
+    pub forbidden_status: u128,
+    pub fire_once: bool,
+}
+
+/// `FireWeaponCollideModuleData`: `CollideModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn fire_weapon_collide_field(
+    ini: &mut Ini<'_>,
+    data: &mut FireWeaponCollideModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"CollideWeapon" => data.collide_weapon = refs.weapon(ini)?,
+        b"FireOnce" => data.fire_once = ini.parse_bool()?,
+        b"RequiredStatus" => object_status_into(ini, &mut data.required_status)?,
+        b"ForbiddenStatus" => object_status_into(ini, &mut data.forbidden_status)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }

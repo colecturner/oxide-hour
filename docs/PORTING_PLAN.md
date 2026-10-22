@@ -92,11 +92,13 @@ car bomb crates, `ParticleUplinkCannonUpdate`, `BridgeBehavior`,
 `DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
 `HijackerUpdate`, `StructureToppleUpdate`, `TechBuildingBehavior`,
 `AssistedTargetingUpdate`, `EMPUpdate`, `FloatUpdate`, `OCLUpdate`,
-`PowerPlantUpdate`, `SpectreGunshipDeploymentUpdate` and
-`VeterancyCrateCollide`.
+`PowerPlantUpdate`, `SpectreGunshipDeploymentUpdate`, every crate,
+`FireWeaponCollide`, `FireWeaponWhenDamagedBehavior`,
+`OverchargeBehavior`, `RebuildHoleBehavior`, `SpyVisionUpdate` and
+`PilotFindVehicleUpdate`.
 Next, port the remaining module data classes in groups (the most used,
-such as `SpyVisionUpdate`, `ConvertToHijackedVehicleCrateCollide`,
-`FireWeaponWhenDamagedBehavior` and `PilotFindVehicleUpdate`, first; `object-coverage` ranks what remains by use) until the
+such as `BattlePlanUpdate`, `FireSpreadUpdate`, `StickyBombUpdate` and
+`MinefieldBehavior`, first; `object-coverage` ranks what remains by use) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
