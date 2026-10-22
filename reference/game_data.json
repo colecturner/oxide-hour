@@ -3590,5 +3590,165 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Create/LockWeaponCreate.cpp",
     "snapshot": "community-LockWeaponCreate.cpp",
     "sha256": "0d6e23000103d2ad4a30e43748ec1a89d8b3d346aecba3e49b0b5c76a150c969"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PoisonedBehavior.h",
+    "snapshot": "ea-PoisonedBehavior.h",
+    "sha256": "a53cf505f25e07f29de2650a9ef472b2474c039ffaceffa048173aeb8fc11284"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/PoisonedBehavior.cpp",
+    "snapshot": "ea-PoisonedBehavior.cpp",
+    "sha256": "5c2c1637008445ddbfb56dcf390b5d3c681f5cc50f928ae8496f9949f30a967c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponWhenDeadBehavior.h",
+    "snapshot": "ea-FireWeaponWhenDeadBehavior.h",
+    "sha256": "1c683e6a4518432430d76ca8dfcf8ba8a45ddda8f1321c805b613cb632d7d648"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DefaultProductionExitUpdate.h",
+    "snapshot": "ea-DefaultProductionExitUpdate.h",
+    "sha256": "a7a046e4b77720db86fcf7c8b8f173e7baac4833ba0747a079978ea64b0c51b3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponUpdate.h",
+    "snapshot": "ea-FireWeaponUpdate.h",
+    "sha256": "c4b46ea9d514294f6ede0f44c1529012ded19fb7911feb49cba34778810ee753"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp",
+    "snapshot": "ea-FireWeaponUpdate.cpp",
+    "sha256": "f4dbdaa6371f07d52266fd373629dcebba9dc4d36cb719f5863ec05d691a6424"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AutoFindHealingUpdate.h",
+    "snapshot": "ea-AutoFindHealingUpdate.h",
+    "sha256": "d81832660f46e01e371056ce50b337126b83da23c6b7e2c2717ba3b257fb859a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp",
+    "snapshot": "ea-AutoFindHealingUpdate.cpp",
+    "sha256": "b4570f42c36c9eafadf99ad3a0a28a34e96f59f748c7e780f58a1c70e5ce8167"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BaseRegenerateUpdate.h",
+    "snapshot": "ea-BaseRegenerateUpdate.h",
+    "sha256": "5bc06c6e515222e7aa9f415fb725661a9a66921b0b165bcb75bb5cf983f3d03c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BaseRenerateUpdate.cpp",
+    "snapshot": "ea-BaseRenerateUpdate.cpp",
+    "sha256": "cc30ba37b39565a28c73e8c7434c1dc6fd929e7c3f2fe2272ea83f57b51ce402"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PoisonedBehavior.h",
+    "snapshot": "community-PoisonedBehavior.h",
+    "sha256": "9f9e7581a290f2947ab91f6574a4c5622387390bbda6e6ecf0b7f5df713e835b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/PoisonedBehavior.cpp",
+    "snapshot": "community-PoisonedBehavior.cpp",
+    "sha256": "d35dc85d64bf43700d8ca9d41614a3755ed783a2b8c0ac78b9952bbd11561db1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponWhenDeadBehavior.h",
+    "snapshot": "community-FireWeaponWhenDeadBehavior.h",
+    "sha256": "7f982c4293a51527a58c9d215ea691503104ff948be55d1797df92faba5f3a34"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DefaultProductionExitUpdate.h",
+    "snapshot": "community-DefaultProductionExitUpdate.h",
+    "sha256": "ec320131cadb451232cb4d252de550894fc66b63aebdca57a24523f8543da04b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponUpdate.h",
+    "snapshot": "community-FireWeaponUpdate.h",
+    "sha256": "ccbe09cbb4c474faa1ff03f2ce4d7356f17225a3f91d9bf23637fca46c65b641"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp",
+    "snapshot": "community-FireWeaponUpdate.cpp",
+    "sha256": "1953107fb738e66ed7b7301cd8748b80ce324cc3077e1fe26016ff546c32dd5f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AutoFindHealingUpdate.h",
+    "snapshot": "community-AutoFindHealingUpdate.h",
+    "sha256": "c6cd2ebacbb0043f0cd85faa948cb0ad8026efb333ef26151fbed5aaaeaaba89"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoFindHealingUpdate.cpp",
+    "snapshot": "community-AutoFindHealingUpdate.cpp",
+    "sha256": "eba7cadb8b957ac3c48a2b045f774d13cc68d66ee0621352e114a6a98ac3833e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BaseRegenerateUpdate.h",
+    "snapshot": "community-BaseRegenerateUpdate.h",
+    "sha256": "0887bed43c19fa2429dc7cd7312d9f44db64b92352be4f8bc88b6460d9cd800d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BaseRenerateUpdate.cpp",
+    "snapshot": "community-BaseRenerateUpdate.cpp",
+    "sha256": "9f051f0d3c57174545e157e2e06789edaa436be93eb421182f6743d5430ebb23"
   }
 ]

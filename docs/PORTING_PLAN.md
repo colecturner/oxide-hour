@@ -76,10 +76,12 @@ module types) with the modules `Default\Object.ini` uses and every body,
 die, W3D draw, AI update, physics, upgrade and container module, and
 every create module, and `FlammableUpdate`, `TransitionDamageFX`,
 `ProductionUpdate`, `LifetimeUpdate`, `StealthDetectorUpdate`,
-`CommandButtonHuntUpdate` and `ToppleUpdate`. Next, port the remaining
-module data classes in groups (the most used, such as `PoisonedBehavior`,
-`OCLSpecialPower`, `FireWeaponWhenDeadBehavior` and
-`DefaultProductionExitUpdate`, first; `object-coverage` ranks what remains by use) until the
+`CommandButtonHuntUpdate`, `ToppleUpdate`, `PoisonedBehavior`,
+`FireWeaponWhenDeadBehavior`, `DefaultProductionExitUpdate`,
+`FireWeaponUpdate`, `AutoFindHealingUpdate` and `BaseRegenerateUpdate`.
+Next, port the remaining module data classes in groups (the most used,
+such as `SpecialAbility`, `OCLSpecialPower` and the other special powers,
+first; `object-coverage` ranks what remains by use) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

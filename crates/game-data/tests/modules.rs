@@ -1176,3 +1176,119 @@ fn detector_topple_and_create_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn weapon_poison_exit_and_healing_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Barracks
+  Behavior = PoisonedBehavior ModuleTag_01
+    PoisonDamageInterval = 100
+    PoisonDuration = 3000
+  End
+  Behavior = FireWeaponWhenDeadBehavior ModuleTag_02
+    DeathWeapon = W_A
+    StartsActive = Yes
+    TriggeredBy = Upgrade_A
+    DeathTypes = NONE +CRUSHED
+  End
+  Behavior = DefaultProductionExitUpdate ModuleTag_03
+    UnitCreatePoint = X:1 Y:2 Z:3
+    UseSpawnRallyPoint = Yes
+  End
+  Behavior = FireWeaponUpdate ModuleTag_04
+    Weapon = W_Missing
+    InitialDelay = 1000
+  End
+  Behavior = AutoFindHealingUpdate ModuleTag_05
+    ScanRate = 1000
+    AlwaysHeal = 0.5
+  End
+  Behavior = BaseRegenerateUpdate ModuleTag_06
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::PoisonedBehavior(poison) = module_data(&data, b"Barracks", 0) else {
+        panic!()
+    };
+    assert_eq!(
+        (poison.poison_damage_interval, poison.poison_duration),
+        (3, 90)
+    );
+    let ModuleData::FireWeaponWhenDeadBehavior(dead) = module_data(&data, b"Barracks", 1) else {
+        panic!()
+    };
+    assert_eq!(dead.death_weapon, Some(name_key(&data, b"W_A")));
+    assert!(dead.initially_active);
+    assert_eq!(
+        dead.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    assert_eq!(dead.die_mux.death_types, 1 << 2);
+    let ModuleData::DefaultProductionExitUpdate(exit) = module_data(&data, b"Barracks", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        exit.unit_create_point,
+        Coord3D {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0
+        }
+    );
+    assert_eq!(exit.natural_rally_point, Coord3D::default());
+    assert!(exit.use_spawn_rally_point);
+    let ModuleData::FireWeaponUpdate(fire) = module_data(&data, b"Barracks", 3) else {
+        panic!()
+    };
+    assert_eq!((fire.weapon, fire.initial_delay_frames), (None, 30));
+    let ModuleData::AutoFindHealingUpdate(healing) = module_data(&data, b"Barracks", 4) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            healing.scan_frames,
+            healing.scan_range,
+            healing.never_heal,
+            healing.always_heal
+        ),
+        (30, 0.0, 0.95, 0.5)
+    );
+    assert_eq!(module_data(&data, b"Barracks", 5), &ModuleData::NoFields);
+}
+
+#[test]
+fn weapon_poison_exit_and_healing_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = DefaultProductionExitUpdate M\n    UnitCreatePoint = X:1 Y:2\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = FireWeaponWhenDeadBehavior M\n    DeathTypes = BOGUS\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = PoisonedBehavior M\n    PoisonDuration = soon\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BaseRegenerateUpdate M\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = AutoFindHealingUpdate M\n    ScanRadius = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object P{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

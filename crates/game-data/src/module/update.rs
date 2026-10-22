@@ -1,15 +1,18 @@
 // Based on EA's FlammableUpdate.cpp and .h, LifetimeUpdate.h,
 // ProductionUpdate.cpp and .h, DisabledTypes.cpp and .h,
-// StealthDetectorUpdate.cpp and .h, CommandButtonHuntUpdate.cpp and .h and
-// ToppleUpdate.cpp and .h; see reference/game_data.json.
+// StealthDetectorUpdate.cpp and .h, CommandButtonHuntUpdate.cpp and .h,
+// ToppleUpdate.cpp and .h, DefaultProductionExitUpdate.h,
+// FireWeaponUpdate.cpp and .h and AutoFindHealingUpdate.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Update module data: burning, limited lifetimes, production, stealth
-//! detection, hunting and toppling.
+//! Update module data: burning, limited lifetimes, production and its
+//! exits, stealth detection, hunting, toppling, firing and finding healing.
 use super::{kind_of, particle_system, ModuleRefs};
 use crate::fields::{
-    parse_audio_event_rts, parse_bit_flags, parse_duration_unsigned_int, scan_or_invalid,
+    parse_audio_event_rts, parse_bit_flags, parse_coord3d, parse_duration_unsigned_int,
+    scan_or_invalid, Coord3D,
 };
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{scan_int, Ini, IniResult, SEPS};
@@ -356,6 +359,99 @@ pub(crate) fn topple_field(
         b"InitialVelocityPercent" => data.initial_velocity_percent = ini.parse_percent_to_real()?,
         b"InitialAccelPercent" => data.initial_accel_percent = ini.parse_percent_to_real()?,
         b"BounceVelocityPercent" => data.bounce_velocity_percent = ini.parse_percent_to_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `DefaultProductionExitUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DefaultProductionExitUpdateModuleData {
+    pub unit_create_point: Coord3D,
+    pub natural_rally_point: Coord3D,
+    pub use_spawn_rally_point: bool,
+}
+
+/// `DefaultProductionExitUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn default_production_exit_field(
+    ini: &mut Ini<'_>,
+    data: &mut DefaultProductionExitUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"UnitCreatePoint" => data.unit_create_point = parse_coord3d(ini)?,
+        b"NaturalRallyPoint" => data.natural_rally_point = parse_coord3d(ini)?,
+        b"UseSpawnRallyPoint" => data.use_spawn_rally_point = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `FireWeaponUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FireWeaponUpdateModuleData {
+    /// A weapon name key; `None` when not found.
+    pub weapon: Option<NameKey>,
+    /// Frames.
+    pub initial_delay_frames: u32,
+    pub exclusive_weapon_delay: u32,
+}
+
+/// `FireWeaponUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn fire_weapon_update_field(
+    ini: &mut Ini<'_>,
+    data: &mut FireWeaponUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"Weapon" => data.weapon = refs.weapon(ini)?,
+        b"InitialDelay" => data.initial_delay_frames = parse_duration_unsigned_int(ini)?,
+        b"ExclusiveWeaponDelay" => data.exclusive_weapon_delay = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `AutoFindHealingUpdateModuleData`, which extends `ModuleData` rather
+/// than `UpdateModuleData`; both tables are empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoFindHealingUpdateModuleData {
+    /// Frames.
+    pub scan_frames: u32,
+    pub scan_range: f32,
+    /// Health fractions.
+    pub never_heal: f32,
+    pub always_heal: f32,
+}
+
+impl Default for AutoFindHealingUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            scan_frames: 0,
+            scan_range: 0.0,
+            never_heal: 0.95,
+            always_heal: 0.25,
+        }
+    }
+}
+
+/// `AutoFindHealingUpdateModuleData`: `ModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn auto_find_healing_field(
+    ini: &mut Ini<'_>,
+    data: &mut AutoFindHealingUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"ScanRange" => data.scan_range = ini.parse_real()?,
+        b"NeverHeal" => data.never_heal = ini.parse_real()?,
+        b"AlwaysHeal" => data.always_heal = ini.parse_real()?,
         _ => return Ok(false),
     }
     Ok(true)

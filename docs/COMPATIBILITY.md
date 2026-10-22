@@ -450,9 +450,20 @@ container.
     `SlotToLock` reads the weapon slot lookup list, which matches names in
     any case as an index list does. Both trees have the same tables and
     constructor values.
+27. Weapons, poison, exits and healing: `PoisonedBehavior`,
+    `FireWeaponWhenDeadBehavior`, `DefaultProductionExitUpdate`,
+    `FireWeaponUpdate`, `AutoFindHealingUpdate` and `BaseRegenerateUpdate`
+    are ported. Firing on death reads its own fields, then the upgrade
+    conditions, then the die conditions. `AutoFindHealingUpdateModuleData`
+    extends `ModuleData` directly and heals below 25% health, never above
+    95%. `BaseRegenerateUpdateModuleData` (defined in the misspelled
+    `BaseRenerateUpdate.cpp`) adds an empty table, so it reads as
+    `UpdateModuleData` does. The community tree changes only who gets the
+    credit for poison kills, at run time; both trees have the same tables
+    and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,368 parse
+`ObjectReskin` blocks on its own after the files before them: 1,497 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

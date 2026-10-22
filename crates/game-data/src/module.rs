@@ -87,6 +87,7 @@ macro_rules! data_class {
 }
 
 mod ai;
+mod behavior;
 mod body;
 mod contain;
 mod create;
@@ -97,6 +98,7 @@ mod physics;
 mod update;
 mod upgrade;
 pub use ai::*;
+pub use behavior::*;
 pub use body::*;
 pub use contain::*;
 pub use create::*;
@@ -696,8 +698,8 @@ pub enum ModuleData {
     RailedTransportAiUpdate(RailedTransportAiUpdateModuleData),
     WorkerAiUpdate(WorkerAiUpdateModuleData),
     PhysicsBehavior(PhysicsBehaviorModuleData),
-    /// `UpdateModuleData`, `CollideModuleData` and `DamageModuleData`,
-    /// whose tables are empty. Unlike [`ModuleData::Base`], an unknown field
+    /// `UpdateModuleData`, `CollideModuleData`, `DamageModuleData` and
+    /// `BaseRegenerateUpdateModuleData`, whose tables are empty. Unlike [`ModuleData::Base`], an unknown field
     /// is reported as one.
     NoFields,
     Upgrade(UpgradeModuleData),
@@ -738,6 +740,11 @@ pub enum ModuleData {
     VeterancyGainCreate(VeterancyGainCreateModuleData),
     GrantUpgradeCreate(GrantUpgradeCreateModuleData),
     LockWeaponCreate(LockWeaponCreateModuleData),
+    PoisonedBehavior(PoisonedBehaviorModuleData),
+    FireWeaponWhenDeadBehavior(FireWeaponWhenDeadBehaviorModuleData),
+    DefaultProductionExitUpdate(DefaultProductionExitUpdateModuleData),
+    FireWeaponUpdate(FireWeaponUpdateModuleData),
+    AutoFindHealingUpdate(AutoFindHealingUpdateModuleData),
 }
 
 impl ModuleData {
@@ -925,7 +932,10 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
             let data = read_from(ini, refs, data, physics::physics_field)?;
             Ok(ModuleData::PhysicsBehavior(data))
         },
-        "UpdateModuleData" | "CollideModuleData" | "DamageModuleData" => |ini, refs| {
+        "UpdateModuleData"
+        | "CollideModuleData"
+        | "DamageModuleData"
+        | "BaseRegenerateUpdateModuleData" => |ini, refs| {
             read::<()>(ini, refs, |_, _, _, _| Ok(false))?;
             Ok(ModuleData::NoFields)
         },
@@ -994,6 +1004,23 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         }
         "GrantUpgradeCreateModuleData" => class!(GrantUpgradeCreate, create::grant_upgrade_field),
         "LockWeaponCreateModuleData" => class!(LockWeaponCreate, create::lock_weapon_field),
+        "PoisonedBehaviorModuleData" => class!(PoisonedBehavior, behavior::poisoned_field),
+        "FireWeaponWhenDeadBehaviorModuleData" => {
+            class!(
+                FireWeaponWhenDeadBehavior,
+                behavior::fire_weapon_when_dead_field
+            )
+        }
+        "DefaultProductionExitUpdateModuleData" => {
+            class!(
+                DefaultProductionExitUpdate,
+                update::default_production_exit_field
+            )
+        }
+        "FireWeaponUpdateModuleData" => class!(FireWeaponUpdate, update::fire_weapon_update_field),
+        "AutoFindHealingUpdateModuleData" => {
+            class!(AutoFindHealingUpdate, update::auto_find_healing_field)
+        }
         _ => return None,
     };
     Some(parser)
