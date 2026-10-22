@@ -22,6 +22,7 @@ pub mod armor;
 pub mod color;
 pub mod fields;
 pub mod fx_list;
+pub mod locomotor;
 pub mod multiplayer;
 pub mod ocl;
 pub mod player_template;
@@ -123,6 +124,7 @@ pub struct GameData {
     pub player_templates: player_template::PlayerTemplateStore,
     pub weapons: weapon::WeaponStore,
     pub ocls: ocl::ObjectCreationListStore,
+    pub locomotors: locomotor::LocomotorStore,
 }
 
 impl GameData {
@@ -138,6 +140,9 @@ impl GameData {
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
             b"FXList" => fx_list::parse_definition(ini, &mut self.fx_lists, &mut self.name_keys),
+            b"Locomotor" => {
+                locomotor::parse_definition(ini, &mut self.locomotors, &mut self.name_keys)
+            }
             b"MultiplayerColor" => multiplayer::parse_color(ini, &mut self.multiplayer),
             b"MultiplayerSettings" => multiplayer::parse_settings(ini, &mut self.multiplayer),
             b"MultiplayerStartingMoneyChoice" => {

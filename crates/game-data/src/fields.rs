@@ -137,6 +137,13 @@ pub fn parse_angular_velocity_real(ini: &mut Ini<'_>) -> IniResult<f32> {
     Ok(ini.parse_real()? * (SECONDS_PER_LOGICFRAME_REAL * RADS_PER_DEGREE))
 }
 
+/// `INI::parseAccelerationReal`: distance per second squared, stored per
+/// frame squared, multiplying by the squared factor.
+pub fn parse_acceleration_real(ini: &mut Ini<'_>) -> IniResult<f32> {
+    const SEC_PER_LOGICFRAME_SQR: f32 = SECONDS_PER_LOGICFRAME_REAL * SECONDS_PER_LOGICFRAME_REAL;
+    Ok(ini.parse_real()? * SEC_PER_LOGICFRAME_SQR)
+}
+
 /// `INI::parsePositiveNonZeroReal`: a value not above zero is
 /// `INI_INVALID_DATA`.
 pub fn parse_positive_non_zero_real(ini: &mut Ini<'_>) -> IniResult<f32> {

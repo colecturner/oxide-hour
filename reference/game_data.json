@@ -614,5 +614,53 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Shadow.h",
     "snapshot": "community-Shadow.h",
     "sha256": "e86aff85776e8af9e3db508a257b1b9ee0f63b78f416a87579c13d1dc69dbb1a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp",
+    "snapshot": "ea-Locomotor.cpp",
+    "sha256": "3d1382a6273518a5430bf2aeb9019a93d9955a7ce8733245e012b6bfa115487c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp",
+    "snapshot": "community-Locomotor.cpp",
+    "sha256": "447cf9b82dbd1ead659dbfb0230a3cf7072580f2d5ef225d602947ad0658591d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Locomotor.h",
+    "snapshot": "ea-Locomotor.h",
+    "sha256": "1c974564ddc0ef179d96808d51a17cc8aab1c893d4cab359778b54462f4eb95e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Locomotor.h",
+    "snapshot": "community-Locomotor.h",
+    "sha256": "1a5fda3df3c4ed8a0ad7e51057387c36c3919e24a7c220788821557f2487041a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/LocomotorSet.h",
+    "snapshot": "ea-LocomotorSet.h",
+    "sha256": "3f13fbdea7cf2e4314ef1e3a9de96073a42fa3b83a841ede8802732ded31b904"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/LocomotorSet.h",
+    "snapshot": "community-LocomotorSet.h",
+    "sha256": "4ee462f97a8b8aedcca196d4ebce07e2fd2e9be668cdc52203378b5a65bed87c"
   }
 ]

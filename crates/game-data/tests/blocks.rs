@@ -2,6 +2,7 @@ use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAM
 use iron_dunes_data::color::{make_color, RgbColor};
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
+use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
@@ -196,7 +197,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "Locomotor X\nEnd\n"),
+        load(&mut data, "SpecialPower X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -1062,6 +1063,114 @@ fn ocl_errors_follow_the_original() {
     }
 }
 
+#[test]
+fn locomotors_follow_the_original_defaults_units_and_validation() {
+    let mut data = GameData::default();
+    let text = "\
+Locomotor L
+  Surfaces = GROUND RUBBLE
+  Speed = 30
+  TurnRate = 180
+  Acceleration = 900
+  Extra2DFriction = 60
+  MaxThrustAngle = 90
+  ZAxisBehavior = surface_relative_height
+  Appearance = TREADS
+  SlideIntoPlaceTime = 1000
+End
+Locomotor W
+  Appearance = WINGS
+  MinTurnSpeed = 0
+End
+Locomotor T
+  Appearance = THRUST
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let get = |data: &mut GameData, name: &[u8]| {
+        let key = data.name_keys.name_to_key(name);
+        data.locomotors.templates[&key].clone()
+    };
+    let loco = get(&mut data, b"L");
+    let expected = LocomotorTemplate {
+        name: b"L".to_vec(),
+        surfaces: 0b1_0001,
+        max_speed: 1.0,
+        max_speed_damaged: 1.0,
+        max_turn_rate: 180.0 * (fields::SECONDS_PER_LOGICFRAME_REAL * fields::RADS_PER_DEGREE),
+        max_turn_rate_damaged: 180.0
+            * (fields::SECONDS_PER_LOGICFRAME_REAL * fields::RADS_PER_DEGREE),
+        acceleration: 900.0
+            * (fields::SECONDS_PER_LOGICFRAME_REAL * fields::SECONDS_PER_LOGICFRAME_REAL),
+        acceleration_damaged: 900.0
+            * (fields::SECONDS_PER_LOGICFRAME_REAL * fields::SECONDS_PER_LOGICFRAME_REAL),
+        lift_damaged: 0.0,
+        extra_2d_friction: 2.0,
+        max_thrust_angle: 90.0 * fields::RADS_PER_DEGREE,
+        behavior_z: 2,
+        appearance: 2,
+        ultra_accurate_slide_into_place_factor: 30.0,
+        ..LocomotorTemplate::default()
+    };
+    assert_eq!(loco, expected);
+    assert_eq!(
+        (loco.braking, loco.min_turn_speed, loco.move_priority),
+        (BIGNUM, BIGNUM, 1)
+    );
+    assert_eq!(loco.airborne_targeting_height, i32::MAX);
+    // WINGS and THRUST heal the speeds they may not leave at zero.
+    let wings = get(&mut data, b"W");
+    assert_eq!((wings.min_speed, wings.min_turn_speed), (0.01, 0.01));
+    let thrust = get(&mut data, b"T");
+    assert_eq!(
+        (thrust.max_speed, thrust.max_speed_damaged, thrust.min_speed),
+        (0.01, 0.01, 0.01)
+    );
+    assert_eq!(data.name_keys.next_id(), 4);
+}
+
+#[test]
+fn locomotor_errors_and_redefinitions_follow_the_original() {
+    let mut data = GameData::default();
+    // THRUST with lift fails in validate, after the block; a failed new
+    // template is not stored, though its name is keyed.
+    assert_eq!(
+        load(
+            &mut data,
+            "Locomotor T\n  Appearance = THRUST\n  Lift = 10\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 4))
+    );
+    assert_eq!(
+        load(&mut data, "Locomotor U\n  Bogus = 1\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
+    assert!(data.locomotors.templates.is_empty());
+    assert_eq!(data.name_keys.next_id(), 3);
+
+    // A redefinition reads over the stored template, which `validate`
+    // already completed, so the damaged speed keeps its first value.
+    let text = "Locomotor L\n  Speed = 30\nEnd\nLocomotor L\n  Speed = 60\nEnd\n";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let key = data.name_keys.name_to_key(b"L");
+    let loco = &data.locomotors.templates[&key];
+    assert_eq!((loco.max_speed, loco.max_speed_damaged), (2.0, 1.0));
+    // A failing redefinition keeps the fields read before the error.
+    assert_eq!(
+        load(&mut data, "Locomotor L\n  Speed = 90\n  Bogus = 1\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 3))
+    );
+    assert_eq!(
+        data.locomotors.templates[&key].max_speed,
+        fields::velocity_secs_to_frames(90.0)
+    );
+    assert_eq!(
+        data.load_ini(b"Locomotor L\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -1097,6 +1206,7 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Weapon.ini",
         b"Data\\INI\\Default\\ObjectCreationList.ini",
         b"Data\\INI\\ObjectCreationList.ini",
+        b"Data\\INI\\Locomotor.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -1168,7 +1278,21 @@ fn parses_stock_files_in_engine_order() {
     // names (Nuke_SUPERWEAPON_ChinaCarpetBomb twice), and every FX list and
     // weapon they name is already keyed.
     assert_eq!(data.ocls.lists.len(), 294);
-    assert_eq!(data.name_keys.next_id(), 1263);
+    // Locomotor.ini keys its 182 names.
+    assert_eq!(data.locomotors.templates.len(), 182);
+    assert_eq!(data.name_keys.next_id(), 1263 + 182);
+    let human = key(&mut data, b"BasicHumanLocomotor");
+    let human = &data.locomotors.templates[&human];
+    assert_eq!(
+        (human.surfaces, human.move_priority, human.stick_to_ground),
+        (0b1_0001, 2, true)
+    );
+    let scud = key(&mut data, b"SCUDMissileLocomotor");
+    let scud = &data.locomotors.templates[&scud];
+    assert_eq!(
+        (scud.braking, scud.min_speed),
+        (0.0, fields::velocity_secs_to_frames(100.0))
+    );
     let weapon = |data: &GameData, name: &[u8]| {
         data.weapons
             .templates

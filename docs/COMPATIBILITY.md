@@ -136,9 +136,10 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
 `reference/name_key.json`. Ported so far: every CRC-tracked file from the
-first retail checkpoint through `ObjectCreationList` (`Science`,
+first retail checkpoint through `Locomotor` (`Science`,
 `Multiplayer` with `OnlineChatColors`, `Terrain`, `Roads`, `Rank`,
-`PlayerTemplate`, `FXList`, `Weapon` and `ObjectCreationList`), plus
+`PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList` and
+`Locomotor`), plus
 `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
@@ -255,7 +256,20 @@ first retail checkpoint through `ObjectCreationList` (`Science`,
     `MinLODRequired` takes EA's `Low`, `Medium`, `High` or `Custom`; the
     community tree adds `VeryHigh` before `Custom`. Weapon and FX lookups key
     names as before; object, model and particle system names are kept.
-14. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
+14. `Locomotor`: the name is keyed, and a new template is stored only when
+    its block and `validate` both succeed. Defining a name again reads the
+    new block over the stored template in place, so fields read before an
+    error stay changed and damaged values that `validate` already filled
+    in keep their first values. `validate` copies any damaged speed, turn
+    rate, acceleration or lift left out of the block from its undamaged
+    value. It raises `WINGS` minimum speeds and `THRUST` speeds that are
+    zero or less to 0.01. A `THRUST` locomotor with a `ZAxisBehavior` or
+    lift is `INI_INVALID_DATA`. Accelerations are per second squared times
+    `(1 / 30) * (1 / 30)`, the factor squared first; `Extra2DFriction` is
+    per second times `1 / 30`. The community tree adds a speed scale
+    derived after loading (not read from INI), and Generals-only code; it
+    parses Zero Hour identically.
+15. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
     `3.14159265359f`); durations are milliseconds times `30 / 1000`, rounded
     up for whole frames; velocities are per second times `1 / 30`, all in
     `float`. A random variable is `<low> <high> [distribution]`, `UNIFORM`
@@ -267,9 +281,9 @@ first retail checkpoint through `ObjectCreationList` (`Science`,
     them. Angular velocities are degrees per second times
     `(1 / 30) * (PI / 180)`, the factors multiplied first. Every INI error code the original throws is the same value,
     `ERROR_BAD_INI`; the port's error kinds only add detail.
-15. `parseAndTranslateLabel` looks labels up in the string table at once. The
+16. `parseAndTranslateLabel` looks labels up in the string table at once. The
     string table is not ported, so the port keeps the label key.
-16. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+17. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -278,10 +292,11 @@ lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
-lists and 53 armors, with spot-checked values (for example `HumanArmor`
+lists, 182 locomotors and 53 armors, with spot-checked values (for example `HumanArmor`
 takes 200% from `CRUSH`, and `GattlingTankGun` fires every 12 frames).
-Loading them in engine order leaves the next name key at 1,263: 177 before
-`FXList`, then one per FX list, weapon and object creation list.
+Loading them in engine order leaves the next name key at 1,445: 177 before
+`FXList`, then one per FX list, weapon, object creation list and
+locomotor.
 
 ## Evidence and limitations
 
