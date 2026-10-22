@@ -1,5 +1,7 @@
 use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
+use iron_dunes_data::fields::{self, Coord3D, RandomVariable, UNIFORM};
+use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::GameData;
@@ -460,6 +462,206 @@ End
     assert_eq!(load(&mut data, bad), Err((IniErrorKind::InvalidData, 2)));
 }
 
+const FX_LISTS: &str = "\
+FXList FX_A
+  Sound
+    Name = \"Big Boom\"
+  End
+  ParticleSystem
+    Name = Smoke
+    Count = 2
+    Offset = X:1 Y:-2 Z:3.5
+    Radius = 5 10
+    Height = 10 10 constant
+    RotateY = 90
+    Ricochet = Yes
+  End
+  ViewShake
+    Type = strong
+  End
+  TerrainScorch
+    Type = RANDOM
+    Radius = 12
+  End
+  LightPulse
+    Color = R:255 G:128 B:0
+    RadiusAsPercentOfObjectSize = 150%
+    IncreaseTime = 1
+    DecreaseTime = 100
+  End
+  Tracer
+    Speed = 300
+  End
+  RayEffect
+    Name = Ray
+    SecondaryOffset = X:0 Y:0 Z:20
+  End
+End
+FXList FX_B
+  FXListAtBonePos
+    FX = FX_A
+    BoneName = Muzzle
+    OrientToBone = No
+  End
+  FXListAtBonePos
+    FX = FX_B
+  End
+  FXListAtBonePos
+    FX = FX_Later
+  End
+  FXListAtBonePos
+    FX = NONE
+  End
+End
+FXList FX_A
+  ViewShake
+  End
+End
+";
+
+#[test]
+fn fx_lists_follow_the_original_defaults_units_and_lookups() {
+    let mut data = GameData::default();
+    load(&mut data, FX_LISTS).unwrap();
+    let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
+    assert_eq!(data.fx_lists.lists.len(), 2);
+    // A redefinition starts over.
+    let a = key(&mut data, b"FX_A");
+    assert_eq!(
+        data.fx_lists.lists[&a].nuggets,
+        [FxNugget::ViewShake(ViewShakeFx { shake: 1 })]
+    );
+    // An undefined name is keyed anyway: FX_A, FX_B, FX_Later.
+    assert_eq!(data.name_keys.next_id(), 4);
+    let b = key(&mut data, b"FX_B");
+    let fx: Vec<_> = data.fx_lists.lists[&b]
+        .nuggets
+        .iter()
+        .map(|nugget| match nugget {
+            FxNugget::FxListAtBonePos(bone) => bone.fx,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // A list finds itself while it is being defined.
+    assert_eq!(fx, [Some(a), Some(b), None, None]);
+    let FxNugget::FxListAtBonePos(first) = &data.fx_lists.lists[&b].nuggets[0] else {
+        unreachable!()
+    };
+    assert_eq!(
+        (first.bone_name.as_slice(), first.orient_to_bone),
+        (b"Muzzle".as_slice(), false)
+    );
+
+    let mut data = GameData::default();
+    let first_list = FX_LISTS.split("FXList FX_B").next().unwrap();
+    load(&mut data, first_list).unwrap();
+    let a = key(&mut data, b"FX_A");
+    let nuggets = &data.fx_lists.lists[&a].nuggets;
+    assert_eq!(nuggets.len(), 7);
+    assert_eq!(
+        nuggets[0],
+        FxNugget::Sound(SoundFx {
+            sound_name: b"Big Boom".to_vec()
+        })
+    );
+    let FxNugget::ParticleSystem(particles) = &nuggets[1] else {
+        panic!("{:?}", nuggets[1])
+    };
+    assert_eq!(particles.count, 2);
+    assert_eq!(
+        particles.offset,
+        Coord3D {
+            x: 1.0,
+            y: -2.0,
+            z: 3.5
+        }
+    );
+    assert_eq!(
+        particles.radius,
+        RandomVariable {
+            low: 5.0,
+            high: 10.0,
+            distribution: UNIFORM
+        }
+    );
+    assert_eq!(particles.height, RandomVariable::constant(10.0));
+    assert_eq!(particles.delay, RandomVariable::constant(-1.0));
+    assert_eq!(particles.rotate_y, 90.0 * (std::f32::consts::PI / 180.0));
+    assert!(particles.ricochet && !particles.attach_to_object);
+    assert_eq!(nuggets[2], FxNugget::ViewShake(ViewShakeFx { shake: 2 }));
+    assert_eq!(
+        nuggets[3],
+        FxNugget::TerrainScorch(TerrainScorchFx {
+            scorch: -1,
+            radius: 12.0
+        })
+    );
+    let FxNugget::LightPulse(pulse) = &nuggets[4] else {
+        panic!("{:?}", nuggets[4])
+    };
+    assert_eq!(pulse.color, RgbColor::from_int(0xFF8000));
+    assert_eq!(pulse.bounding_circle_pct, 1.5);
+    // Milliseconds become whole frames, rounded up: 1 ms is 0.03 frames.
+    assert_eq!((pulse.increase_frames, pulse.decrease_frames), (1, 3));
+    let FxNugget::Tracer(tracer) = &nuggets[5] else {
+        panic!("{:?}", nuggets[5])
+    };
+    assert_eq!(tracer.tracer_name, b"GenericTracer");
+    assert_eq!(tracer.speed, 300.0 * (1.0 / 30.0));
+    assert_eq!((tracer.length, tracer.probability), (10.0, 1.0));
+    let FxNugget::RayEffect(ray) = &nuggets[6] else {
+        panic!("{:?}", nuggets[6])
+    };
+    assert_eq!(ray.secondary_offset.z, 20.0);
+    assert_eq!(ray.primary_offset, Coord3D::default());
+}
+
+#[test]
+fn fx_list_errors_keep_the_nuggets_read_so_far() {
+    for (text, kind, line) in [
+        (
+            "FXList X\n ViewShake\n  Type = WOBBLY\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            3,
+        ),
+        (
+            "FXList X\n ViewShake\n End\n ParticleSystem\n  Radius = 1 2 SKEWED\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            5,
+        ),
+        (
+            "FXList X\n ViewShake\n End\n ParticleSystem\n  Offset = X:1 Z:2 Y:3\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            5,
+        ),
+        (
+            "FXList X\n ViewShake\n End\n Explosion\n End\nEnd\n",
+            IniErrorKind::UnknownToken,
+            4,
+        ),
+        (
+            "FXList X\n ViewShake\n End\n LightPulse\n  IncreaseTime = soon\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            5,
+        ),
+    ] {
+        let mut data = GameData::default();
+        assert_eq!(load(&mut data, text), Err((kind, line)), "{text}");
+        let x = data.name_keys.name_to_key(b"X");
+        let nuggets = &data.fx_lists.lists[&x].nuggets;
+        // Each case fails after one complete nugget (or inside the first).
+        assert!(nuggets.len() <= 1, "{text}");
+    }
+}
+
+#[test]
+fn shared_field_constants_match_the_original_floats() {
+    // The float nearest 3.14159265359.
+    assert_eq!(fields::PI.to_bits(), 0x4049_0FDB);
+    assert_eq!(fields::LOGICFRAMES_PER_MSEC_REAL, 0.03_f32);
+    assert_eq!(fields::SECONDS_PER_LOGICFRAME_REAL, 1.0_f32 / 30.0);
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -490,6 +692,8 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Rank.ini",
         b"Data\\INI\\Default\\PlayerTemplate.ini",
         b"Data\\INI\\PlayerTemplate.ini",
+        b"Data\\INI\\Default\\FXList.ini",
+        b"Data\\INI\\FXList.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -503,9 +707,10 @@ fn parses_stock_files_in_engine_order() {
     }
     let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
     eprintln!(
-        "{} sciences, {} ranks, {} armors, next name key {}",
+        "{} sciences, {} ranks, {} FX lists, {} armors, next name key {}",
         data.sciences.sciences.len(),
         data.ranks.ranks.len(),
+        data.fx_lists.lists.len(),
         data.armor.templates.len(),
         data.name_keys.next_id()
     );
@@ -533,6 +738,25 @@ fn parses_stock_files_in_engine_order() {
     );
     assert_eq!(templates[1].name_key, first + 16);
     assert_eq!(templates[0].side, b"Civilian");
+
+    // 431 FXList blocks define 429 names: FX_GattlingExplosionOneFinal and
+    // Nuke_WeaponFX_NukeCannon appear twice, and the second definition
+    // replaces the first.
+    assert_eq!(data.fx_lists.lists.len(), 429);
+    let gattling = key(&mut data, b"FX_GattlingExplosionOneFinal");
+    assert_eq!(data.fx_lists.lists[&gattling].nuggets.len(), 7);
+    let drop = key(&mut data, b"FX_RangerCombatDropKill");
+    let single = key(&mut data, b"FX_RangerCombatDropKillSingle");
+    assert!(data.fx_lists.lists[&drop]
+        .nuggets
+        .iter()
+        .any(|nugget| matches!(
+            nugget,
+            FxNugget::FxListAtBonePos(bone) if bone.fx == Some(single)
+        )));
+    // FXList.ini keys 429 names after the 177 earlier files key; Object.ini
+    // and the subsystems between them add the rest of the retail 2265.
+    assert_eq!(data.name_keys.next_id(), 606);
 
     let human = key(&mut data, b"HumanArmor");
     let human = &data.armor.templates[&human];

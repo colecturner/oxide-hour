@@ -9,6 +9,8 @@
 //! `NotPorted` rather than skipped, so no file is half-loaded silently.
 pub mod armor;
 pub mod color;
+pub mod fields;
+pub mod fx_list;
 pub mod multiplayer;
 pub mod player_template;
 pub mod rank;
@@ -97,6 +99,7 @@ pub type Label = Vec<u8>;
 pub struct GameData {
     pub name_keys: NameKeyGenerator,
     pub armor: armor::ArmorStore,
+    pub fx_lists: fx_list::FxListStore,
     pub sciences: science::ScienceStore,
     pub ranks: rank::RankStore,
     pub multiplayer: multiplayer::MultiplayerSettings,
@@ -118,6 +121,7 @@ impl GameData {
         ini.parse_blocks(|block, ini| match block {
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
+            b"FXList" => fx_list::parse_definition(ini, &mut self.fx_lists, &mut self.name_keys),
             b"MultiplayerColor" => multiplayer::parse_color(ini, &mut self.multiplayer),
             b"MultiplayerSettings" => multiplayer::parse_settings(ini, &mut self.multiplayer),
             b"MultiplayerStartingMoneyChoice" => {

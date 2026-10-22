@@ -67,10 +67,11 @@ line reader and INI CRC are ported and reproduce two retail checkpoints. INI
 block parsing has its core (`strtok` tokens, block dispatch, `initFromINI`,
 scalar field parsers, checked against both C++ tokenizers), name keys,
 and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
-`PlayerTemplate` and `Armor` blocks in `crates/game-data`, all parsing the
-stock files. Next, port the remaining CRC-tracked blocks in engine order
-(`FXList`, `Weapon`, `ObjectCreationList`, ... `Object`), checking each against both upstream parsers and the
-stock INI files. Matching the retail name key count (2,265 after the Object
+`PlayerTemplate`, `FXList` and `Armor` blocks in `crates/game-data`, all
+parsing the stock files. Next, port the remaining CRC-tracked blocks in
+engine order (`Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
+`DamageFX`, then `Object`), checking each against both upstream parsers and
+the stock INI files. Matching the retail name key count (2,265 after the Object
 directory) also needs the keys allocated outside these files in between:
 the audio settings, the community `syncNameKeyID` names, the function
 lexicon and the module factory. Decide separately whether zlib

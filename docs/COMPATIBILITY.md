@@ -136,9 +136,9 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
 `reference/name_key.json`. Ported so far: every CRC-tracked file from the
-first retail checkpoint through `PlayerTemplate` (`Science`, `Multiplayer`
-with `OnlineChatColors`, `Terrain`, `Roads`, `Rank` and `PlayerTemplate`),
-plus `Armor`.
+first retail checkpoint through `FXList` (`Science`, `Multiplayer` with
+`OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate` and
+`FXList`), plus `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -211,9 +211,26 @@ plus `Armor`.
     reading the value. `StartMoney` is an `Int` stored unsigned; EA's
     `deposit` also queues the deposit sound during loading, which the
     community tree does not.
-11. `parseAndTranslateLabel` looks labels up in the string table at once. The
-   string table is not ported, so the port keeps the label key.
-12. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+11. `FXList`: the name is keyed and the list created and cleared before its
+    effects are read, so a redefinition starts over (stock FXList.ini
+    defines two names twice), a list can refer to itself, and a failed
+    parse leaves the effects read so far. Each effect is added only after
+    its own `End`. `FXListAtBonePos`'s `FX` looks the list up at once:
+    `None` (any case) keys nothing; any other name is keyed, and a list not
+    yet defined is stored as null even if defined later. Both trees parse
+    identically. `ParticleSystem`'s `Ricochet` has no constructor default;
+    pool blocks are zeroed, so it starts false.
+12. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
+    `3.14159265359f`); durations are milliseconds times `30 / 1000`, rounded
+    up for whole frames; velocities are per second times `1 / 30`, all in
+    `float`. A random variable is `<low> <high> [distribution]`, `UNIFORM`
+    when the name is missing. EA's distribution name table lacks its
+    terminator, so an unknown name reads past it; the port reports it as
+    invalid data, as the community tree does. Lookup lists (shake and
+    scorch types) match in any case.
+13. `parseAndTranslateLabel` looks labels up in the string table at once. The
+    string table is not ported, so the port keeps the label key.
+14. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -221,8 +238,10 @@ A token fixture runs `getNextToken`, `getNextSubToken`,
 lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
-ranks, 15 player templates and 53 armors, with spot-checked values (for example `HumanArmor`
-takes 200% from `CRUSH`).
+ranks, 15 player templates, 429 FX lists and 53 armors, with spot-checked
+values (for example `HumanArmor` takes 200% from `CRUSH`). Loading
+`FXList` before `Armor`, as the engine does, leaves the next name key at
+606.
 
 ## Evidence and limitations
 
