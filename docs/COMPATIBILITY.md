@@ -535,9 +535,26 @@ container.
     a list not found is kept. Weapon slots are `PRIMARY`, `SECONDARY`
     or `TERTIARY` in any case. Both trees otherwise have the same
     tables and constructor values.
+33. Topples, EMPs, periodic lists and deployments:
+    `FireOCLAfterWeaponCooldownUpdate` (upgrade conditions after its own
+    fields), `HijackerUpdate`, `StructureToppleUpdate`,
+    `TechBuildingBehavior`, `AssistedTargetingUpdate`, `EMPUpdate`,
+    `FloatUpdate`, `OCLUpdate`, `PowerPlantUpdate`,
+    `SpectreGunshipDeploymentUpdate` and `VeterancyCrateCollide` are
+    ported. The cooldown update's `OCLLifetimePerSecond` is a plain
+    count. A toppling structure's `OCL` lines name a phase (`INITIAL`,
+    `DELAY` or `FINAL`) and then lists, as collapses do; `AngleFX`
+    reads degrees and a list, converted as `angle * PI / 180`; its bone
+    effects have no field. `FactionOCL` reads `Faction:<side>
+    OCL:<list>` as `UpgradedBoost` reads its pair, a missing `OCL`
+    label being invalid data rather than EA's crash. The gunship
+    deployment reads only five fields; the radii, orbit time and
+    templates it never sets start at zero or empty, and it creates the
+    gunship at the edge farthest from the target by default. Both
+    trees otherwise have the same tables and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,987 parse
+`ObjectReskin` blocks on its own after the files before them: 2,035 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

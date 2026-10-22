@@ -2225,3 +2225,222 @@ fn crate_bridge_superweapon_and_trap_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn topple_emp_ocl_and_deployment_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Science SCIENCE_A
+End
+Object Plant
+  Behavior = FireOCLAfterWeaponCooldownUpdate ModuleTag_01
+    WeaponSlot = SECONDARY
+    OCL = OCL_A
+    OCLLifetimeMaxCap = 1000
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = HijackerUpdate ModuleTag_02
+    AttachToTargetBone = Driver
+  End
+  Behavior = StructureToppleUpdate ModuleTag_03
+    MinToppleDelay = 100
+    DamageFXTypes = NONE +FLAME
+    OCL = DELAY OCL_A Missing
+    AngleFX = 90 FX_A
+    CrushingWeaponName = Crush
+    DeathTypes = NONE +TOPPLED
+  End
+  Behavior = TechBuildingBehavior ModuleTag_04
+    PulseFX = FX_A
+    PulseFXRate = 500
+  End
+  Behavior = AssistedTargetingUpdate ModuleTag_05
+    AssistingWeaponSlot = TERTIARY
+    LaserToTarget = Laser
+  End
+  Behavior = EMPUpdate ModuleTag_06
+    Lifetime = 1000
+    EndColor = R:255 G:0 B:0
+    DoesNotAffect = ALLIES SELF
+    VictimRequiredKindOf = INFANTRY
+  End
+  Behavior = FloatUpdate ModuleTag_07
+    Enabled = Yes
+  End
+  Behavior = OCLUpdate ModuleTag_08
+    FactionOCL = Faction:America OCL:OCL_A
+    FactionOCL = faction:China ocl:Missing
+    MinDelay = 1000
+  End
+  Behavior = PowerPlantUpdate ModuleTag_09
+    RodsExtendTime = 100
+  End
+  Behavior = SpectreGunshipDeploymentUpdate ModuleTag_10
+    RequiredScience = SCIENCE_A
+    GunshipTemplateName = Gunship
+    CreateLocation = CREATE_AT_EDGE_NEAR_SOURCE
+  End
+  Behavior = VeterancyCrateCollide ModuleTag_11
+    EffectRange = 100
+    IsPilot = Yes
+    HumanOnly = Yes
+  End
+  Behavior = SpectreGunshipDeploymentUpdate ModuleTag_12
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ocl = Some(name_key(&data, b"OCL_A"));
+    let fx = Some(name_key(&data, b"FX_A"));
+    let ModuleData::FireOCLAfterWeaponCooldownUpdate(cooldown) = module_data(&data, b"Plant", 0)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            cooldown.weapon_slot,
+            cooldown.ocl,
+            cooldown.ocl_max_frames,
+            cooldown.min_shots_required,
+            cooldown.ocl_lifetime_per_second
+        ),
+        (1, ocl, 30, 1, 1000)
+    );
+    assert_eq!(
+        cooldown.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    let ModuleData::HijackerUpdate(hijacker) = module_data(&data, b"Plant", 1) else {
+        panic!()
+    };
+    assert_eq!(hijacker.attach_to_bone, b"Driver");
+    let ModuleData::StructureToppleUpdate(topple) = module_data(&data, b"Plant", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        (topple.min_topple_delay, topple.structural_integrity),
+        (3, 0.1)
+    );
+    assert_eq!(
+        topple.damage_fx_types,
+        1 << damage_type_from_name(b"FLAME").unwrap()
+    );
+    assert_eq!(topple.ocls[1], [ocl, None]);
+    assert_eq!(topple.angle_fx[0].angle, 90.0 * fields::PI / 180.0);
+    assert_eq!(topple.angle_fx[0].fx_list, fx);
+    assert_eq!(topple.crushing_weapon_name, b"Crush");
+    let toppled = DEATH_NAMES.iter().position(|n| *n == "TOPPLED").unwrap();
+    assert_eq!(topple.die_mux.death_types, 1 << toppled);
+    let ModuleData::TechBuildingBehavior(tech) = module_data(&data, b"Plant", 3) else {
+        panic!()
+    };
+    assert_eq!((tech.pulse_fx, tech.pulse_fx_rate), (fx, 15));
+    let ModuleData::AssistedTargetingUpdate(assisted) = module_data(&data, b"Plant", 4) else {
+        panic!()
+    };
+    assert_eq!((assisted.clip_size, assisted.weapon_slot), (1, 2));
+    assert_eq!(assisted.laser_to_target_name, b"Laser");
+    let ModuleData::EMPUpdate(emp) = module_data(&data, b"Plant", 5) else {
+        panic!()
+    };
+    assert_eq!((emp.life_frames, emp.effect_radius), (30, 200.0));
+    assert_eq!(
+        (emp.start_color.red, emp.end_color.red, emp.end_color.green),
+        (1.0, 1.0, 0.0)
+    );
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(emp.victim_kind_of, infantry);
+    assert_eq!(emp.reject_mask.count_ones(), 2);
+    let ModuleData::FloatUpdate(float) = module_data(&data, b"Plant", 6) else {
+        panic!()
+    };
+    assert!(float.enabled);
+    let ModuleData::OCLUpdate(update) = module_data(&data, b"Plant", 7) else {
+        panic!()
+    };
+    let factions: Vec<_> = update
+        .faction_ocl
+        .iter()
+        .map(|info| (info.faction_name.as_slice(), info.ocl))
+        .collect();
+    assert_eq!(
+        factions,
+        [(b"America".as_slice(), ocl), (b"China".as_slice(), None)]
+    );
+    assert_eq!((update.min_delay, update.ocl), (30, None));
+    let ModuleData::PowerPlantUpdate(plant) = module_data(&data, b"Plant", 8) else {
+        panic!()
+    };
+    assert_eq!(plant.rods_extend_time, 3);
+    let ModuleData::SpectreGunshipDeploymentUpdate(deploy) = module_data(&data, b"Plant", 9) else {
+        panic!()
+    };
+    assert_eq!(deploy.extra_required_science, name_key(&data, b"SCIENCE_A"));
+    assert_eq!(
+        (deploy.gunship_template_name.as_slice(), deploy.create_loc),
+        (b"Gunship".as_slice(), 0)
+    );
+    let ModuleData::VeterancyCrateCollide(crate_) = module_data(&data, b"Plant", 10) else {
+        panic!()
+    };
+    assert_eq!(crate_.range_of_effect, 100);
+    assert!(crate_.is_pilot && !crate_.adds_owner_veterancy);
+    assert!(crate_.crate_collide.is_human_only_pickup);
+    let ModuleData::SpectreGunshipDeploymentUpdate(deploy) = module_data(&data, b"Plant", 11)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            deploy.create_loc,
+            deploy.attack_area_radius,
+            deploy.gunship_orbit_radius
+        ),
+        (3, 200.0, 0.0)
+    );
+}
+
+#[test]
+fn topple_emp_ocl_and_deployment_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = StructureToppleUpdate M\n    OCL = BURST OCL_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = OCLUpdate M\n    FactionOCL = Side:America OCL:OCL_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // EA crashes on the missing label.
+        (
+            "Behavior = OCLUpdate M\n    FactionOCL = Faction:America\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = EMPUpdate M\n    DoesNotAffect = FRIENDS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = SpectreGunshipDeploymentUpdate M\n    CreateLocation = CREATE_AT_LOCATION\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // Fields the gunship update reads but its deployment does not.
+        (
+            "Behavior = SpectreGunshipDeploymentUpdate M\n    OrbitTime = 100\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = FireOCLAfterWeaponCooldownUpdate M\n    DeathTypes = ALL\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object P{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

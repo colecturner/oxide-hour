@@ -800,6 +800,17 @@ pub enum ModuleData {
     CleanupHazardUpdate(CleanupHazardUpdateModuleData),
     DemoTrapUpdate(DemoTrapUpdateModuleData),
     DynamicShroudClearingRangeUpdate(DynamicShroudClearingRangeUpdateModuleData),
+    FireOCLAfterWeaponCooldownUpdate(FireOclAfterWeaponCooldownUpdateModuleData),
+    HijackerUpdate(HijackerUpdateModuleData),
+    StructureToppleUpdate(StructureToppleUpdateModuleData),
+    TechBuildingBehavior(TechBuildingBehaviorModuleData),
+    AssistedTargetingUpdate(AssistedTargetingUpdateModuleData),
+    EMPUpdate(EmpUpdateModuleData),
+    FloatUpdate(FloatUpdateModuleData),
+    OCLUpdate(OclUpdateModuleData),
+    PowerPlantUpdate(PowerPlantUpdateModuleData),
+    SpectreGunshipDeploymentUpdate(SpectreGunshipDeploymentUpdateModuleData),
+    VeterancyCrateCollide(VeterancyCrateCollideModuleData),
 }
 
 impl ModuleData {
@@ -1192,6 +1203,31 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
             DynamicShroudClearingRangeUpdate,
             update::dynamic_shroud_clearing_range_field
         ),
+        "FireOCLAfterWeaponCooldownUpdateModuleData" => class!(
+            FireOCLAfterWeaponCooldownUpdate,
+            update::fire_ocl_after_weapon_cooldown_field
+        ),
+        "HijackerUpdateModuleData" => class!(HijackerUpdate, update::hijacker_field),
+        "StructureToppleUpdateModuleData" => {
+            class!(StructureToppleUpdate, update::structure_topple_field)
+        }
+        "TechBuildingBehaviorModuleData" => {
+            class!(TechBuildingBehavior, update::tech_building_field)
+        }
+        "AssistedTargetingUpdateModuleData" => {
+            class!(AssistedTargetingUpdate, update::assisted_targeting_field)
+        }
+        "EMPUpdateModuleData" => class!(EMPUpdate, update::emp_field),
+        "FloatUpdateModuleData" => class!(FloatUpdate, update::float_field),
+        "OCLUpdateModuleData" => class!(OCLUpdate, update::ocl_update_field),
+        "PowerPlantUpdateModuleData" => class!(PowerPlantUpdate, update::power_plant_field),
+        "SpectreGunshipDeploymentUpdateModuleData" => class!(
+            SpectreGunshipDeploymentUpdate,
+            superweapon::spectre_gunship_deployment_field
+        ),
+        "VeterancyCrateCollideModuleData" => {
+            class!(VeterancyCrateCollide, collide::veterancy_crate_field)
+        }
         _ => return None,
     };
     Some(parser)

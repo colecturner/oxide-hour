@@ -1,15 +1,17 @@
 // Based on EA's ParticleUplinkCannonUpdate.cpp and .h,
-// SpectreGunshipUpdate.cpp and .h and MissileLauncherBuildingUpdate.cpp and
-// .h; see reference/game_data.json.
+// SpectreGunshipUpdate.cpp and .h, MissileLauncherBuildingUpdate.cpp and
+// .h and SpectreGunshipDeploymentUpdate.cpp and .h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Superweapon update module data: the particle uplink cannon, the Spectre
-//! gunship and missile launcher buildings.
+//! gunship, its deployment and missile launcher buildings.
 use super::{particle_system, ModuleRefs};
 use crate::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use crate::fields::{parse_audio_event_rts, parse_duration_unsigned_int};
 use crate::radius_decal::{self, RadiusDecalTemplate};
+use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult};
 
@@ -328,6 +330,82 @@ pub(crate) fn missile_launcher_building_field(
         b"DoorClosingFX" => data.closing_fx = refs.fx_list(ini)?,
         b"DoorClosedFX" => data.closed_fx = refs.fx_list(ini)?,
         b"DoorOpenIdleAudio" => parse_audio_event_rts(ini, &mut data.open_idle_audio)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `TheGunshipCreateLocTypeNames`, in `GunshipCreateLocType` order.
+pub const GUNSHIP_CREATE_LOC_NAMES: [&str; 4] = [
+    "CREATE_AT_EDGE_NEAR_SOURCE",
+    "CREATE_AT_EDGE_FARTHEST_FROM_SOURCE",
+    "CREATE_AT_EDGE_NEAR_TARGET",
+    "CREATE_AT_EDGE_FARTHEST_FROM_TARGET",
+];
+
+/// `SpectreGunshipDeploymentUpdateModuleData`. Fields its table and
+/// constructor leave alone start at zero or empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpectreGunshipDeploymentUpdateModuleData {
+    /// Looked up by exact name; a name not found is nothing.
+    pub special_power: Option<Vec<u8>>,
+    /// `RequiredScience`.
+    pub extra_required_science: ScienceType,
+    /// Never read.
+    pub howitzer_weapon: Option<NameKey>,
+    /// An object name, kept as written.
+    pub gunship_template_name: Vec<u8>,
+    /// Never read.
+    pub gattling_template_name: Vec<u8>,
+    pub attack_area_decal: RadiusDecalTemplate,
+    pub targeting_reticle_decal: RadiusDecalTemplate,
+    pub orbit_frames: u32,
+    pub attack_area_radius: f32,
+    pub targeting_reticle_radius: f32,
+    pub gunship_orbit_radius: f32,
+    /// `CreateLocation`: an index into [`GUNSHIP_CREATE_LOC_NAMES`].
+    pub create_loc: usize,
+    pub gattling_strafe_fx_particle_system: Vec<u8>,
+}
+
+impl Default for SpectreGunshipDeploymentUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            special_power: None,
+            extra_required_science: SCIENCE_INVALID,
+            howitzer_weapon: None,
+            gunship_template_name: Vec::new(),
+            gattling_template_name: Vec::new(),
+            attack_area_decal: RadiusDecalTemplate::default(),
+            targeting_reticle_decal: RadiusDecalTemplate::default(),
+            orbit_frames: 0,
+            attack_area_radius: 200.0,
+            targeting_reticle_radius: 0.0,
+            gunship_orbit_radius: 0.0,
+            create_loc: 3,
+            gattling_strafe_fx_particle_system: Vec::new(),
+        }
+    }
+}
+
+/// `SpectreGunshipDeploymentUpdateModuleData`: `ModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn spectre_gunship_deployment_field(
+    ini: &mut Ini<'_>,
+    data: &mut SpectreGunshipDeploymentUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"GunshipTemplateName" => data.gunship_template_name = ini.ascii_string(),
+        b"RequiredScience" => {
+            // `INI::parseScience`.
+            let token = ini.owned_token()?;
+            data.extra_required_science = scan_science(ini, &token, refs.sciences, refs.name_keys)?
+        }
+        b"SpecialPowerTemplate" => data.special_power = refs.special_power(ini)?,
+        b"AttackAreaRadius" => data.attack_area_radius = ini.parse_real()?,
+        b"CreateLocation" => data.create_loc = ini.parse_index_list(&GUNSHIP_CREATE_LOC_NAMES)?,
         _ => return Ok(false),
     }
     Ok(true)

@@ -1,5 +1,6 @@
 // Based on EA's CrateCollide.cpp and .h, CollideModule.h and
-// ConvertToCarBombCrateCollide.cpp and .h; see reference/game_data.json.
+// ConvertToCarBombCrateCollide.cpp and .h and VeterancyCrateCollide.cpp and
+// .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -92,5 +93,20 @@ data_class! {
     }
     |ini, data, refs| {
         b"FXList" => data.fx_list = refs.fx_list(ini)?,
+    }
+}
+
+data_class! {
+    /// `VeterancyCrateCollideModuleData`.
+    VeterancyCrateCollideModuleData, veterancy_crate_field: crate_collide: CrateCollideModuleData = crate_collide_field {
+        /// `EffectRange`.
+        range_of_effect: u32 = 0,
+        adds_owner_veterancy: bool = false,
+        is_pilot: bool = false,
+    }
+    |ini, data, _refs| {
+        b"EffectRange" => data.range_of_effect = ini.parse_unsigned_int()?,
+        b"AddsOwnerVeterancy" => data.adds_owner_veterancy = ini.parse_bool()?,
+        b"IsPilot" => data.is_pilot = ini.parse_bool()?,
     }
 }
