@@ -165,6 +165,8 @@ impl GameData {
                 let mut refs = module::ModuleRefs {
                     fx_lists: &self.fx_lists,
                     weapons: &self.weapons,
+                    ocls: &self.ocls,
+                    special_powers: &self.special_powers,
                     armor: &self.armor,
                     damage_fxs: &self.damage_fxs,
                     locomotors: &self.locomotors,

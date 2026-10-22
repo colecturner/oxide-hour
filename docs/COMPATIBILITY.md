@@ -140,8 +140,8 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
 `OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate`,
 `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
 `DamageFX` and `Armor`): every block type before the Object directory.
-`Object` and `ObjectReskin` are ported with five of the 218 module types'
-data, enough for `Default\Object.ini`.
+`Object` and `ObjectReskin` are ported with the data of the module types
+`Default\Object.ini` uses, every body and every die module.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -340,6 +340,27 @@ data, enough for `Default\Object.ini`.
     them. `ModuleData` itself reads no fields (any field dereferences a
     null table in the original). The two trees differ only in Generals-only
     branches and code after loading.
+21. Module data: a class reads its base classes' tables first, and the
+    first table naming a field wins. Bodies (`ActiveBody`, `HighlanderBody`,
+    `ImmortalBody`, `StructureBody`, `HiveStructureBody`, `UndeadBody`) and
+    die modules (`DestroyDie`, `KeepObjectDie`, `DamDie`, `FXListDie`,
+    `CrushDie`, `CreateCrateDie`, `CreateObjectDie`, `EjectPilotDie`,
+    `SpecialPowerCompletionDie`, `RebuildHoleExposeDie`, `UpgradeDie`,
+    `InstantDeathBehavior` and the five `SlowDeathBehavior` variants) are
+    ported. The `FX`, `OCL` and `Weapon` lists of instant and slow deaths
+    take one or more names, each looked up (and keyed unless `None`) and
+    kept even when not found; a slow death names a phase first, and marks
+    an effect kind as loaded only when a name in it is found. Damage type
+    flags start with every type set, take `ALL`, `NONE` and `+`/`-` names
+    only, and an unknown name makes the original's bit set throw. Audio
+    events keep their previous name for `NoSound`; special powers match by
+    exact name and keep nothing when not found; particle system names are
+    kept as written. `FXListDie` starts active, as the original's comment
+    explains. The community tree adds `TransferSelection` to
+    `CreateObjectDie`, which retail data does not use; the port follows
+    EA's table. With every module type not yet ported skipped, 2,064 of the
+    2,103 stock `Object` and `ObjectReskin` blocks parse without error (the
+    rest defeat the skipping, not the parser).
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

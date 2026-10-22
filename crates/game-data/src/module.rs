@@ -14,12 +14,19 @@ use crate::fields::{
 };
 use crate::fx_list::FxListStore;
 use crate::locomotor::LocomotorStore;
+use crate::ocl::ObjectCreationListStore;
 use crate::player_template::VETERANCY_NAMES;
 use crate::science::ScienceStore;
+use crate::special_power::SpecialPowerStore;
 use crate::thing::KIND_OF_NAMES;
 use crate::weapon::{WeaponStore, OBJECT_STATUS_NAMES};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_index_list, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEPS};
+
+mod body;
+mod death;
+pub use body::*;
+pub use death::*;
 
 /// `ModuleType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +302,8 @@ pub fn find_module(name: &[u8], module_type: ModuleType) -> Option<&'static Modu
 pub struct ModuleRefs<'s> {
     pub fx_lists: &'s FxListStore,
     pub weapons: &'s WeaponStore,
+    pub ocls: &'s ObjectCreationListStore,
+    pub special_powers: &'s SpecialPowerStore,
     pub armor: &'s ArmorStore,
     pub damage_fxs: &'s DamageFxStore,
     pub locomotors: &'s LocomotorStore,
@@ -307,6 +316,12 @@ impl ModuleRefs<'_> {
     pub fn fx_list(&mut self, ini: &mut Ini<'_>) -> IniResult<Option<NameKey>> {
         let name = ini.token(SEPS)?;
         Ok(self.fx_lists.find(name, self.name_keys))
+    }
+
+    /// `INI::parseObjectCreationList`.
+    pub fn ocl(&mut self, ini: &mut Ini<'_>) -> IniResult<Option<NameKey>> {
+        let name = ini.token(SEPS)?;
+        Ok(self.ocls.find(name, self.name_keys))
     }
 }
 
@@ -530,9 +545,29 @@ impl Default for StealthUpdateModuleData {
 pub enum ModuleData {
     /// `ModuleData` itself, which reads no fields.
     Base,
+    /// `DieModuleData`, and `DamDieModuleData`, which adds nothing.
     Die(DieModuleData),
     AutoHealBehavior(AutoHealBehaviorModuleData),
     StealthUpdate(StealthUpdateModuleData),
+    /// `ActiveBodyModuleData`, and `StructureBodyModuleData`, which adds
+    /// nothing.
+    ActiveBody(ActiveBodyModuleData),
+    HiveStructureBody(HiveStructureBodyModuleData),
+    UndeadBody(UndeadBodyModuleData),
+    FxListDie(FxListDieModuleData),
+    CrushDie(CrushDieModuleData),
+    CreateCrateDie(CreateCrateDieModuleData),
+    CreateObjectDie(CreateObjectDieModuleData),
+    EjectPilotDie(EjectPilotDieModuleData),
+    SpecialPowerCompletionDie(SpecialPowerCompletionDieModuleData),
+    RebuildHoleExposeDie(RebuildHoleExposeDieModuleData),
+    UpgradeDie(UpgradeDieModuleData),
+    InstantDeath(InstantDeathBehaviorModuleData),
+    SlowDeath(SlowDeathBehaviorModuleData),
+    JetSlowDeath(JetSlowDeathBehaviorModuleData),
+    HelicopterSlowDeath(HelicopterSlowDeathBehaviorModuleData),
+    BattleBusSlowDeath(BattleBusSlowDeathBehaviorModuleData),
+    NeutronMissileSlowDeath(NeutronMissileSlowDeathBehaviorModuleData),
 }
 
 impl ModuleData {
@@ -547,15 +582,94 @@ impl ModuleData {
 /// `End`.
 pub type ModuleDataParser = fn(&mut Ini<'_>, &mut ModuleRefs<'_>) -> IniResult<ModuleData>;
 
+/// A module data class's fields: reads `field` into the data, or returns
+/// `Ok(false)` for a field none of the class's tables names. Tables are
+/// tried in the order the class adds them, so the first one naming a field
+/// wins.
+pub(crate) type DataField<T> =
+    fn(&mut Ini<'_>, &mut T, &mut ModuleRefs<'_>, &[u8]) -> IniResult<bool>;
+
+/// A module data block being read.
+struct Block<'r, 's, T> {
+    data: T,
+    refs: &'r mut ModuleRefs<'s>,
+    field: DataField<T>,
+}
+
+fn block_field<T>(ini: &mut Ini<'_>, block: &mut Block<'_, '_, T>, name: &[u8]) -> IniResult<()> {
+    if (block.field)(ini, &mut block.data, block.refs, name)? {
+        return Ok(());
+    }
+    let detail = format!("unknown field {}", String::from_utf8_lossy(name));
+    Err(ini.error(IniErrorKind::UnknownToken, detail))
+}
+
+/// `INI::initFromINIMulti` over a class's tables, starting from its
+/// constructor's values.
+fn read<T: Default>(
+    ini: &mut Ini<'_>,
+    refs: &mut ModuleRefs<'_>,
+    field: DataField<T>,
+) -> IniResult<T> {
+    let mut block = Block {
+        data: T::default(),
+        refs,
+        field,
+    };
+    ini.init_from_ini_any(&mut block, block_field::<T>)?;
+    Ok(block.data)
+}
+
 /// The parser for a module data class, if it is ported.
 pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
-    Some(match class {
+    macro_rules! class {
+        ($variant:ident, $field:expr) => {
+            |ini, refs| Ok(ModuleData::$variant(read(ini, refs, $field)?))
+        };
+    }
+    let parser: ModuleDataParser = match class {
         "ModuleData" => base,
-        "DieModuleData" => die,
-        "AutoHealBehaviorModuleData" => auto_heal,
-        "StealthUpdateModuleData" => stealth_update,
+        "DieModuleData" | "DamDieModuleData" => class!(Die, die_field),
+        "AutoHealBehaviorModuleData" => class!(AutoHealBehavior, auto_heal_field),
+        "StealthUpdateModuleData" => class!(StealthUpdate, stealth_update_field),
+        "ActiveBodyModuleData" | "StructureBodyModuleData" => {
+            class!(ActiveBody, body::active_body_field)
+        }
+        "HiveStructureBodyModuleData" => class!(HiveStructureBody, body::hive_structure_field),
+        "UndeadBodyModuleData" => class!(UndeadBody, body::undead_field),
+        "FXListDieModuleData" => class!(FxListDie, death::fx_list_die_field),
+        "CrushDieModuleData" => class!(CrushDie, death::crush_die_field),
+        "CreateCrateDieModuleData" => class!(CreateCrateDie, death::create_crate_die_field),
+        "CreateObjectDieModuleData" => class!(CreateObjectDie, death::create_object_die_field),
+        "EjectPilotDieModuleData" => class!(EjectPilotDie, death::eject_pilot_die_field),
+        "SpecialPowerCompletionDieModuleData" => {
+            class!(
+                SpecialPowerCompletionDie,
+                death::special_power_completion_die_field
+            )
+        }
+        "RebuildHoleExposeDieModuleData" => {
+            class!(RebuildHoleExposeDie, death::rebuild_hole_expose_die_field)
+        }
+        "UpgradeDieModuleData" => class!(UpgradeDie, death::upgrade_die_field),
+        "InstantDeathBehaviorModuleData" => class!(InstantDeath, death::instant_death_field),
+        "SlowDeathBehaviorModuleData" => class!(SlowDeath, death::slow_death_field),
+        "JetSlowDeathBehaviorModuleData" => class!(JetSlowDeath, death::jet_slow_death_field),
+        "HelicopterSlowDeathBehaviorModuleData" => {
+            class!(HelicopterSlowDeath, death::helicopter_slow_death_field)
+        }
+        "BattleBusSlowDeathBehaviorModuleData" => {
+            class!(BattleBusSlowDeath, death::battle_bus_slow_death_field)
+        }
+        "NeutronMissileSlowDeathBehaviorModuleData" => {
+            class!(
+                NeutronMissileSlowDeath,
+                death::neutron_missile_slow_death_field
+            )
+        }
         _ => return None,
-    })
+    };
+    Some(parser)
 }
 
 /// `Module::friend_newModuleData`: `initFromINI` with a null field table,
@@ -566,123 +680,61 @@ fn base(ini: &mut Ini<'_>, _: &mut ModuleRefs<'_>) -> IniResult<ModuleData> {
     Ok(ModuleData::Base)
 }
 
-/// A module data class being read, with the stores its fields look up.
-struct With<'r, 's, T> {
-    data: T,
-    refs: &'r mut ModuleRefs<'s>,
-}
-
-/// Reads one module data block with `fields` (the class's tables
-/// concatenated base first: the first table naming a field wins).
-fn read<'r, 's, T>(
-    ini: &mut Ini<'_>,
-    refs: &'r mut ModuleRefs<'s>,
-    data: T,
-    fields: &[(&[u8], FieldParser<With<'r, 's, T>>)],
-) -> IniResult<T> {
-    let mut with = With { data, refs };
-    ini.init_from_ini(&mut with, fields)?;
-    Ok(with.data)
-}
-
 /// `ObjectStatusMaskType::parseFromINI` into a field already holding bits.
-fn object_status_into(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
+pub(crate) fn object_status_into(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
     parse_bit_flags(ini, &OBJECT_STATUS_NAMES, bits)
 }
 
-/// The `DieMuxData` fields, for any data class embedding it as `die_mux`.
-macro_rules! die_mux_fields {
-    ($ty:ty, $($path:ident).+) => {{
-        fn death_types(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.$($path).+.death_types = parse_all_or_none_flags(ini, &DEATH_NAMES)?;
-            Ok(())
+/// `DieMuxData::getFieldParse`.
+pub(crate) fn die_mux_field(
+    ini: &mut Ini<'_>,
+    mux: &mut DieMuxData,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DeathTypes" => mux.death_types = parse_all_or_none_flags(ini, &DEATH_NAMES)?,
+        b"VeterancyLevels" => {
+            mux.veterancy_levels = parse_all_or_none_flags(ini, &VETERANCY_NAMES)?
         }
-        fn veterancy_levels(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.$($path).+.veterancy_levels = parse_all_or_none_flags(ini, &VETERANCY_NAMES)?;
-            Ok(())
-        }
-        fn exempt_status(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            object_status_into(ini, &mut with.data.$($path).+.exempt_status)
-        }
-        fn required_status(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            object_status_into(ini, &mut with.data.$($path).+.required_status)
-        }
-        [
-            (&b"DeathTypes"[..], death_types as FieldParser<$ty>),
-            (b"VeterancyLevels", veterancy_levels),
-            (b"ExemptStatus", exempt_status),
-            (b"RequiredStatus", required_status),
-        ]
-    }};
+        b"ExemptStatus" => object_status_into(ini, &mut mux.exempt_status)?,
+        b"RequiredStatus" => object_status_into(ini, &mut mux.required_status)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// `DieModuleData`: `BehaviorModuleData`'s (empty) table, then
 /// `DieMuxData`'s.
-fn die(ini: &mut Ini<'_>, refs: &mut ModuleRefs<'_>) -> IniResult<ModuleData> {
-    let fields = die_mux_fields!(With<'_, '_, DieModuleData>, die_mux);
-    Ok(ModuleData::Die(read(
-        ini,
-        refs,
-        DieModuleData::default(),
-        &fields,
-    )?))
+pub(crate) fn die_field(
+    ini: &mut Ini<'_>,
+    data: &mut DieModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    die_mux_field(ini, &mut data.die_mux, field)
 }
 
-/// `UpgradeMuxData::getFieldParse`, for any data class embedding it as
-/// `upgrade_mux`.
-macro_rules! upgrade_mux_fields {
-    ($ty:ty) => {{
-        fn names(ini: &mut Ini<'_>) -> Vec<Vec<u8>> {
-            std::iter::from_fn(|| ini.token_or_none(SEPS).map(<[u8]>::to_vec)).collect()
-        }
-        fn triggered_by(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.upgrade_mux.activation_upgrade_names = names(ini);
-            Ok(())
-        }
-        fn conflicts_with(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.upgrade_mux.conflicting_upgrade_names = names(ini);
-            Ok(())
-        }
-        fn removes_upgrades(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.upgrade_mux.removal_upgrade_names = names(ini);
-            Ok(())
-        }
-        fn fx_list_upgrade(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.upgrade_mux.fx_list_upgrade = with.refs.fx_list(ini)?;
-            Ok(())
-        }
-        fn requires_all_triggers(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.upgrade_mux.requires_all_triggers = ini.parse_bool()?;
-            Ok(())
-        }
-        [
-            (&b"TriggeredBy"[..], triggered_by as FieldParser<$ty>),
-            (b"ConflictsWith", conflicts_with),
-            (b"RemovesUpgrades", removes_upgrades),
-            (b"FXListUpgrade", fx_list_upgrade),
-            (b"RequiresAllTriggers", requires_all_triggers),
-        ]
-    }};
+/// The rest of the line's tokens.
+fn names(ini: &mut Ini<'_>) -> Vec<Vec<u8>> {
+    std::iter::from_fn(|| ini.token_or_none(SEPS).map(<[u8]>::to_vec)).collect()
 }
 
-/// A field parser storing `$parse(ini)?` into `with.data.$field`.
-macro_rules! data_field {
-    ($name:ident, $ty:ty, $field:ident, $parse:expr) => {
-        fn $name(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.$field = $parse(ini)?;
-            Ok(())
-        }
-    };
-}
-
-/// A field parser storing an FX list lookup into `with.data.$field`.
-macro_rules! fx_field {
-    ($name:ident, $ty:ty, $field:ident) => {
-        fn $name(ini: &mut Ini<'_>, with: &mut $ty) -> IniResult<()> {
-            with.data.$field = with.refs.fx_list(ini)?;
-            Ok(())
-        }
-    };
+/// `UpgradeMuxData::getFieldParse`.
+pub(crate) fn upgrade_mux_field(
+    ini: &mut Ini<'_>,
+    mux: &mut UpgradeMuxData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"TriggeredBy" => mux.activation_upgrade_names = names(ini),
+        b"ConflictsWith" => mux.conflicting_upgrade_names = names(ini),
+        b"RemovesUpgrades" => mux.removal_upgrade_names = names(ini),
+        b"FXListUpgrade" => mux.fx_list_upgrade = refs.fx_list(ini)?,
+        b"RequiresAllTriggers" => mux.requires_all_triggers = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn kind_of(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
@@ -690,75 +742,36 @@ fn kind_of(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
 }
 
 /// `INI::parseParticleSystemTemplate`: the name is kept; it keys nothing.
-fn particle_system(ini: &mut Ini<'_>) -> IniResult<Vec<u8>> {
+pub(crate) fn particle_system(ini: &mut Ini<'_>) -> IniResult<Vec<u8>> {
     ini.token(SEPS).map(<[u8]>::to_vec)
 }
 
 /// `AutoHealBehaviorModuleData`: `UpdateModuleData`'s (empty) table, its
 /// own, then `UpgradeMuxData`'s.
-fn auto_heal(ini: &mut Ini<'_>, refs: &mut ModuleRefs<'_>) -> IniResult<ModuleData> {
-    type W<'r, 's> = With<'r, 's, AutoHealBehaviorModuleData>;
-    data_field!(starts_active, W<'_, '_>, initially_active, Ini::parse_bool);
-    data_field!(single_burst, W<'_, '_>, single_burst, Ini::parse_bool);
-    data_field!(healing_amount, W<'_, '_>, healing_amount, Ini::parse_int);
-    data_field!(
-        healing_delay,
-        W<'_, '_>,
-        healing_delay,
-        parse_duration_unsigned_int
-    );
-    data_field!(radius, W<'_, '_>, radius, Ini::parse_real);
-    data_field!(
-        radius_ps,
-        W<'_, '_>,
-        radius_particle_system,
-        particle_system
-    );
-    data_field!(
-        pulse_ps,
-        W<'_, '_>,
-        unit_heal_pulse_particle_system,
-        particle_system
-    );
-    data_field!(
-        start_delay,
-        W<'_, '_>,
-        start_healing_delay,
-        parse_duration_unsigned_int
-    );
-    data_field!(
-        whole_player,
-        W<'_, '_>,
-        affects_whole_player,
-        Ini::parse_bool
-    );
-    data_field!(skip_self, W<'_, '_>, skip_self_for_healing, Ini::parse_bool);
-    fn kinds(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        kind_of(ini, &mut with.data.kind_of)
+fn auto_heal_field(
+    ini: &mut Ini<'_>,
+    data: &mut AutoHealBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"StartsActive" => data.initially_active = ini.parse_bool()?,
+        b"SingleBurst" => data.single_burst = ini.parse_bool()?,
+        b"HealingAmount" => data.healing_amount = ini.parse_int()?,
+        b"HealingDelay" => data.healing_delay = parse_duration_unsigned_int(ini)?,
+        b"Radius" => data.radius = ini.parse_real()?,
+        b"KindOf" => kind_of(ini, &mut data.kind_of)?,
+        b"ForbiddenKindOf" => kind_of(ini, &mut data.forbidden_kind_of)?,
+        b"RadiusParticleSystemName" => data.radius_particle_system = particle_system(ini)?,
+        b"UnitHealPulseParticleSystemName" => {
+            data.unit_heal_pulse_particle_system = particle_system(ini)?
+        }
+        b"StartHealingDelay" => data.start_healing_delay = parse_duration_unsigned_int(ini)?,
+        b"AffectsWholePlayer" => data.affects_whole_player = ini.parse_bool()?,
+        b"SkipSelfForHealing" => data.skip_self_for_healing = ini.parse_bool()?,
+        _ => return upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field),
     }
-    fn forbidden(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        kind_of(ini, &mut with.data.forbidden_kind_of)
-    }
-    let own: [(&[u8], FieldParser<W<'_, '_>>); 12] = [
-        (b"StartsActive", starts_active),
-        (b"SingleBurst", single_burst),
-        (b"HealingAmount", healing_amount),
-        (b"HealingDelay", healing_delay),
-        (b"Radius", radius),
-        (b"KindOf", kinds),
-        (b"ForbiddenKindOf", forbidden),
-        (b"RadiusParticleSystemName", radius_ps),
-        (b"UnitHealPulseParticleSystemName", pulse_ps),
-        (b"StartHealingDelay", start_delay),
-        (b"AffectsWholePlayer", whole_player),
-        (b"SkipSelfForHealing", skip_self),
-    ];
-    let fields: Vec<_> = own
-        .into_iter()
-        .chain(upgrade_mux_fields!(W<'_, '_>))
-        .collect();
-    let data = read(ini, refs, AutoHealBehaviorModuleData::default(), &fields)?;
-    Ok(ModuleData::AutoHealBehavior(data))
+    Ok(true)
 }
 
 /// `Eva::parseEvaMessageFromIni`: a name from [`EVA_MESSAGE_NAMES`] (any
@@ -776,102 +789,46 @@ fn eva_message(ini: &mut Ini<'_>) -> IniResult<Option<usize>> {
 
 /// `StealthUpdateModuleData`: `UpdateModuleData`'s (empty) table, then its
 /// own.
-fn stealth_update(ini: &mut Ini<'_>, refs: &mut ModuleRefs<'_>) -> IniResult<ModuleData> {
-    type W<'r, 's> = With<'r, 's, StealthUpdateModuleData>;
-    data_field!(delay, W<'_, '_>, stealth_delay, parse_duration_unsigned_int);
-    data_field!(speed, W<'_, '_>, stealth_speed, parse_velocity_real);
-    fn level(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        parse_bit_string32(ini, &STEALTH_LEVEL_NAMES, &mut with.data.stealth_level)
+fn stealth_update_field(
+    ini: &mut Ini<'_>,
+    data: &mut StealthUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"StealthDelay" => data.stealth_delay = parse_duration_unsigned_int(ini)?,
+        b"MoveThresholdSpeed" => data.stealth_speed = parse_velocity_real(ini)?,
+        b"StealthForbiddenConditions" => {
+            parse_bit_string32(ini, &STEALTH_LEVEL_NAMES, &mut data.stealth_level)?
+        }
+        b"HintDetectableConditions" => object_status_into(ini, &mut data.hint_detectable_states)?,
+        b"RequiredStatus" => object_status_into(ini, &mut data.required_status)?,
+        b"ForbiddenStatus" => object_status_into(ini, &mut data.forbidden_status)?,
+        b"FriendlyOpacityMin" => data.friendly_opacity_min = ini.parse_percent_to_real()?,
+        b"FriendlyOpacityMax" => data.friendly_opacity_max = ini.parse_percent_to_real()?,
+        b"PulseFrequency" => data.pulse_frames = parse_duration_unsigned_int(ini)?,
+        b"DisguisesAsTeam" => data.team_disguised = ini.parse_bool()?,
+        b"RevealDistanceFromTarget" => data.reveal_distance_from_target = ini.parse_real()?,
+        b"OrderIdleEnemiesToAttackMeUponReveal" => {
+            data.order_idle_enemies_to_attack_me_upon_reveal = ini.parse_bool()?
+        }
+        b"DisguiseFX" => data.disguise_fx = refs.fx_list(ini)?,
+        b"DisguiseRevealFX" => data.disguise_reveal_fx = refs.fx_list(ini)?,
+        b"DisguiseTransitionTime" => {
+            data.disguise_transition_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"DisguiseRevealTransitionTime" => {
+            data.disguise_reveal_transition_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"InnateStealth" => data.innate_stealth = ini.parse_bool()?,
+        b"UseRiderStealth" => data.use_rider_stealth = ini.parse_bool()?,
+        b"EnemyDetectionEvaEvent" => data.enemy_detection_eva_event = eva_message(ini)?,
+        b"OwnDetectionEvaEvent" => data.own_detection_eva_event = eva_message(ini)?,
+        b"BlackMarketCheckDelay" => {
+            data.black_market_check_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"GrantedBySpecialPower" => data.granted_by_special_power = ini.parse_bool()?,
+        _ => return Ok(false),
     }
-    fn hint(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        object_status_into(ini, &mut with.data.hint_detectable_states)
-    }
-    fn required(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        object_status_into(ini, &mut with.data.required_status)
-    }
-    fn forbidden(ini: &mut Ini<'_>, with: &mut W<'_, '_>) -> IniResult<()> {
-        object_status_into(ini, &mut with.data.forbidden_status)
-    }
-    data_field!(
-        opacity_min,
-        W<'_, '_>,
-        friendly_opacity_min,
-        Ini::parse_percent_to_real
-    );
-    data_field!(
-        opacity_max,
-        W<'_, '_>,
-        friendly_opacity_max,
-        Ini::parse_percent_to_real
-    );
-    data_field!(pulse, W<'_, '_>, pulse_frames, parse_duration_unsigned_int);
-    data_field!(as_team, W<'_, '_>, team_disguised, Ini::parse_bool);
-    data_field!(
-        reveal_distance,
-        W<'_, '_>,
-        reveal_distance_from_target,
-        Ini::parse_real
-    );
-    data_field!(
-        order_idle,
-        W<'_, '_>,
-        order_idle_enemies_to_attack_me_upon_reveal,
-        Ini::parse_bool
-    );
-    fx_field!(disguise_fx, W<'_, '_>, disguise_fx);
-    fx_field!(disguise_reveal_fx, W<'_, '_>, disguise_reveal_fx);
-    data_field!(
-        transition,
-        W<'_, '_>,
-        disguise_transition_frames,
-        parse_duration_unsigned_int
-    );
-    data_field!(
-        reveal_transition,
-        W<'_, '_>,
-        disguise_reveal_transition_frames,
-        parse_duration_unsigned_int
-    );
-    data_field!(innate, W<'_, '_>, innate_stealth, Ini::parse_bool);
-    data_field!(rider, W<'_, '_>, use_rider_stealth, Ini::parse_bool);
-    data_field!(enemy_eva, W<'_, '_>, enemy_detection_eva_event, eva_message);
-    data_field!(own_eva, W<'_, '_>, own_detection_eva_event, eva_message);
-    data_field!(
-        black_market,
-        W<'_, '_>,
-        black_market_check_frames,
-        parse_duration_unsigned_int
-    );
-    data_field!(
-        granted,
-        W<'_, '_>,
-        granted_by_special_power,
-        Ini::parse_bool
-    );
-    let fields: [(&[u8], FieldParser<W<'_, '_>>); 22] = [
-        (b"StealthDelay", delay),
-        (b"MoveThresholdSpeed", speed),
-        (b"StealthForbiddenConditions", level),
-        (b"HintDetectableConditions", hint),
-        (b"RequiredStatus", required),
-        (b"ForbiddenStatus", forbidden),
-        (b"FriendlyOpacityMin", opacity_min),
-        (b"FriendlyOpacityMax", opacity_max),
-        (b"PulseFrequency", pulse),
-        (b"DisguisesAsTeam", as_team),
-        (b"RevealDistanceFromTarget", reveal_distance),
-        (b"OrderIdleEnemiesToAttackMeUponReveal", order_idle),
-        (b"DisguiseFX", disguise_fx),
-        (b"DisguiseRevealFX", disguise_reveal_fx),
-        (b"DisguiseTransitionTime", transition),
-        (b"DisguiseRevealTransitionTime", reveal_transition),
-        (b"InnateStealth", innate),
-        (b"UseRiderStealth", rider),
-        (b"EnemyDetectionEvaEvent", enemy_eva),
-        (b"OwnDetectionEvaEvent", own_eva),
-        (b"BlackMarketCheckDelay", black_market),
-        (b"GrantedBySpecialPower", granted),
-    ];
-    let data = read(ini, refs, StealthUpdateModuleData::default(), &fields)?;
-    Ok(ModuleData::StealthUpdate(data))
+    Ok(true)
 }

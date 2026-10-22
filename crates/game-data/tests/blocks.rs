@@ -4,7 +4,7 @@ use iron_dunes_data::damage_fx::Dfx;
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::module::{ModuleData, HAS_FX, HAS_OCL};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
@@ -1568,10 +1568,7 @@ fn object_errors_follow_the_original() {
         ),
         ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
         ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
-        (
-            "Behavior = SlowDeathBehavior X\n  End",
-            IniErrorKind::NotPorted,
-        ),
+        ("Draw = W3DModelDraw X\n  End", IniErrorKind::NotPorted),
         (
             "Draw = W3DDefaultDraw X\n    Bogus = 1\n  End",
             IniErrorKind::UnknownToken,
@@ -1642,6 +1639,258 @@ fn object_errors_follow_the_original() {
             .map_err(|error| error.kind),
         Err(IniErrorKind::NotPorted)
     );
+}
+
+const DEATH_REFS: &str = "\
+FXList FX_A
+End
+ObjectCreationList OCL_A
+End
+Weapon W_A
+End
+SpecialPower SP_A
+End
+";
+
+fn module_data<'d>(data: &'d GameData, name: &[u8], index: usize) -> &'d ModuleData {
+    let template = data.things.find(name).unwrap();
+    &data.things.module_data[template.behavior_modules[index].data].data
+}
+
+#[test]
+fn body_and_death_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = "\
+Object Thing
+  Body = UndeadBody ModuleTag_01
+    MaxHealth = 200
+    InitialHealth = 100
+    SubdualDamageHealRate = 500
+    SecondLifeMaxHealth = 50
+  End
+  Behavior = SlowDeathBehavior ModuleTag_02
+    DeathTypes = NONE +CRUSHED
+    ProbabilityModifier = 5
+    SinkRate = 30
+    DestructionDelay = 1000
+    FX = initial FX_A None FX_Missing
+    OCL = FINAL OCL_A
+    Weapon = MIDPOINT W_Missing
+  End
+  Behavior = InstantDeathBehavior ModuleTag_03
+    FX = None
+    Weapon = W_A W_A
+  End
+  Behavior = FXListDie ModuleTag_04
+    DeathFX = FX_A
+    TriggeredBy = Upgrade_A
+    StartsActive = No
+  End
+  Behavior = CrushDie ModuleTag_05
+    TotalCrushSound = Crush
+    FrontEndCrushSound = NoSound
+    BackEndCrushSoundPercent = 50
+  End
+  Behavior = CreateCrateDie ModuleTag_06
+    CrateData = Crate1
+    CrateData = Crate2
+  End
+  Behavior = SpecialPowerCompletionDie ModuleTag_07
+    SpecialPowerTemplate = SP_A
+  End
+  Behavior = NeutronMissileSlowDeathBehavior ModuleTag_08
+    Blast3Enabled = Yes
+    Blast3Delay = 100
+    FXList = FX_A
+  End
+  Behavior = HelicopterSlowDeathBehavior ModuleTag_09
+    MaxBraking = 900
+    AttachParticleLoc = X:1 Y:2 Z:3
+    OCL = INITIAL OCL_A
+  End
+End
+Object Hive
+  Body = HiveStructureBody ModuleTag_01
+    PropagateDamageTypesToSlavesWhenExisting = NONE +SNIPER +POISON
+    SwallowDamageTypesIfSlavesNotExisting = -SNIPER
+  End
+End
+";
+    load(&mut data, DEATH_REFS).unwrap();
+    assert_eq!(load(&mut data, text), Ok(()));
+    let fx_a = data.name_keys.name_to_key(b"FX_A");
+    let ocl_a = data.name_keys.name_to_key(b"OCL_A");
+    let w_a = data.name_keys.name_to_key(b"W_A");
+    // Missing names are keyed as read, before the block's tag.
+    let fx_missing = data.name_keys.name_to_key(b"FX_Missing");
+    let tag_02 = data.name_keys.name_to_key(b"ModuleTag_02");
+    assert_eq!((fx_missing, tag_02), (5, 7));
+    assert_eq!(data.name_keys.next_id(), 15);
+
+    let ModuleData::UndeadBody(undead) = module_data(&data, b"Thing", 0) else {
+        panic!("not undead body data")
+    };
+    assert_eq!(
+        (
+            undead.body.max_health,
+            undead.body.initial_health,
+            undead.body.subdual_damage_heal_rate,
+            undead.second_life_max_health
+        ),
+        (200.0, 100.0, 15, 50.0)
+    );
+    let ModuleData::SlowDeath(slow) = module_data(&data, b"Thing", 1) else {
+        panic!("not slow death data")
+    };
+    let crushed = DEATH_NAMES
+        .iter()
+        .position(|name| *name == "CRUSHED")
+        .unwrap();
+    assert_eq!(slow.die_mux.death_types, 1 << crushed);
+    assert_eq!(slow.die_mux.veterancy_levels, u32::MAX);
+    assert_eq!(
+        (
+            slow.probability_modifier,
+            slow.sink_rate,
+            slow.destruction_delay
+        ),
+        (5, fields::velocity_secs_to_frames(30.0), 30)
+    );
+    assert_eq!(slow.destruction_altitude, -10.0);
+    assert_eq!(slow.fx[0], [Some(fx_a), None, None]);
+    assert_eq!(slow.ocls[2], [Some(ocl_a)]);
+    assert_eq!(slow.weapons[1], [None]);
+    assert_eq!(slow.mask_of_loaded_effects, HAS_FX | HAS_OCL);
+    let ModuleData::InstantDeath(instant) = module_data(&data, b"Thing", 2) else {
+        panic!("not instant death data")
+    };
+    assert_eq!(instant.fx, [None]);
+    assert_eq!(instant.weapons, [Some(w_a), Some(w_a)]);
+    let ModuleData::FxListDie(fx_die) = module_data(&data, b"Thing", 3) else {
+        panic!("not FX list die data")
+    };
+    assert_eq!(fx_die.default_death_fx, Some(fx_a));
+    assert_eq!(
+        fx_die.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    assert!(!fx_die.initially_active && fx_die.orient_to_object);
+    let ModuleData::CrushDie(crush) = module_data(&data, b"Thing", 4) else {
+        panic!("not crush die data")
+    };
+    assert_eq!(
+        crush.crush_sounds,
+        [b"Crush".to_vec(), Vec::new(), Vec::new()]
+    );
+    assert_eq!(crush.crush_sound_percent, [100, 50, 100]);
+    let ModuleData::CreateCrateDie(crates) = module_data(&data, b"Thing", 5) else {
+        panic!("not crate die data")
+    };
+    assert_eq!(crates.crate_names, [b"Crate1".to_vec(), b"Crate2".to_vec()]);
+    let ModuleData::SpecialPowerCompletionDie(power) = module_data(&data, b"Thing", 6) else {
+        panic!("not special power completion data")
+    };
+    assert_eq!(power.special_power.as_deref(), Some(b"SP_A".as_slice()));
+    let ModuleData::NeutronMissileSlowDeath(neutron) = module_data(&data, b"Thing", 7) else {
+        panic!("not neutron missile data")
+    };
+    assert!(neutron.blast_info[2].enabled);
+    assert_eq!(neutron.blast_info[2].delay, 3.0);
+    assert!(!neutron.blast_info[1].enabled);
+    assert_eq!(neutron.fx_list, Some(fx_a));
+    assert_eq!(neutron.slow_death.probability_modifier, 10);
+    let ModuleData::HelicopterSlowDeath(heli) = module_data(&data, b"Thing", 8) else {
+        panic!("not helicopter data")
+    };
+    let per_frame = fields::SECONDS_PER_LOGICFRAME_REAL;
+    assert_eq!(heli.max_braking, 900.0 * (per_frame * per_frame));
+    assert_eq!(
+        heli.attach_particle_loc,
+        Coord3D {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0
+        }
+    );
+    assert_eq!(heli.slow_death.ocls[0], [Some(ocl_a)]);
+    assert_eq!(heli.slow_death.mask_of_loaded_effects, HAS_OCL);
+    assert_eq!(heli.spiral_orbit_forward_speed_damping, 1.0);
+
+    let ModuleData::HiveStructureBody(hive) = module_data(&data, b"Hive", 0) else {
+        panic!("not hive body data")
+    };
+    let bit = |name: &[u8]| 1u64 << damage_type_from_name(name).unwrap();
+    assert_eq!(
+        hive.damage_types_to_propagate_to_slaves,
+        bit(b"SNIPER") | bit(b"POISON")
+    );
+    assert_eq!(
+        hive.damage_types_to_swallow,
+        fields::ALL_DAMAGE_TYPES & !bit(b"SNIPER")
+    );
+}
+
+#[test]
+fn body_and_death_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    for (module, line, kind) in [
+        (
+            "SlowDeathBehavior",
+            "FX = LATE FX_A",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "SlowDeathBehavior",
+            "OCL = INITIAL",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "SlowDeathBehavior",
+            "DeathTypes = CRUSHED",
+            IniErrorKind::UnknownToken,
+        ),
+        ("InstantDeathBehavior", "Weapon", IniErrorKind::InvalidData),
+        (
+            "HiveStructureBody",
+            "SwallowDamageTypesIfSlavesNotExisting = SNIPER",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "HiveStructureBody",
+            "SwallowDamageTypesIfSlavesNotExisting = +BOGUS",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "CreateObjectDie",
+            "TransferSelection = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "NeutronMissileSlowDeathBehavior",
+            "Blast0Enabled = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "NeutronMissileSlowDeathBehavior",
+            "Blast10Enabled = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        ("DestroyDie", "MaxHealth = 1", IniErrorKind::UnknownToken),
+        (
+            "StructureBody",
+            "SecondLifeMaxHealth = 1",
+            IniErrorKind::UnknownToken,
+        ),
+    ] {
+        let field = if module.ends_with("Body") {
+            "Body"
+        } else {
+            "Behavior"
+        };
+        let text = format!("Object O\n  {field} = {module} T\n    {line}\n  End\nEnd\n");
+        assert_eq!(load(&mut data, &text), Err((kind, 3)), "{module}: {line}");
+    }
 }
 
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {

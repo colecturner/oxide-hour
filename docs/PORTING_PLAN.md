@@ -72,9 +72,10 @@ and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
 parsing the stock files: every CRC-tracked block before the Object
 directory. `Object` and `ObjectReskin` are ported (`ThingTemplate`, the
 module add, remove, replace and inherit rules, and the registry of all 218
-module types) with the five modules `Default\Object.ini` uses. Next, port
-the remaining module data classes in groups until the `Data\INI\Object`
-directory parses, checking them against both upstream parsers and the
+module types) with the modules `Default\Object.ini` uses and every body
+and die module. Next, port the remaining module data classes in groups
+(the W3D draw modules, which nearly every object uses, first) until the
+`Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

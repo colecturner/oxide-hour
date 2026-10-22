@@ -4,6 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Field types and unit conversions that many block parsers share.
+use crate::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_formats::ini::{
     scan_index_list, scan_real, scan_unsigned_int, Ini, IniErrorKind, IniResult, SEPS,
 };
@@ -267,11 +268,25 @@ pub fn parse_bit_flags(ini: &mut Ini<'_>, names: &[&str], bits: &mut u128) -> In
 /// or clear every bit, `+NAME` and `-NAME` change one, and anything else
 /// is `INI_UNKNOWN_TOKEN`.
 pub fn parse_all_or_none_flags(ini: &mut Ini<'_>, names: &[&str]) -> IniResult<u32> {
-    let mut flags = u32::MAX;
+    all_or_none_flags(ini, names, u32::MAX.into()).map(|flags| flags as u32)
+}
+
+/// `INI::parseDamageTypeFlags`: as [`parse_all_or_none_flags`] over one bit
+/// per damage type. An unknown `+` or `-` name makes the original's
+/// `std::bitset` throw, which the field reader reports.
+pub fn parse_damage_type_flags(ini: &mut Ini<'_>) -> IniResult<u64> {
+    all_or_none_flags(ini, &DAMAGE_TYPE_NAMES, ALL_DAMAGE_TYPES)
+}
+
+/// Every damage type bit (`DAMAGE_TYPE_FLAGS_ALL`).
+pub const ALL_DAMAGE_TYPES: u64 = (1 << DAMAGE_TYPE_NAMES.len()) - 1;
+
+fn all_or_none_flags(ini: &mut Ini<'_>, names: &[&str], all: u64) -> IniResult<u64> {
+    let mut flags = all;
     let mut token = Some(ini.token(SEPS)?.to_vec());
     while let Some(word) = token {
         if word.eq_ignore_ascii_case(b"ALL") {
-            flags = u32::MAX;
+            flags = all;
         } else if word.eq_ignore_ascii_case(b"NONE") {
             flags = 0;
         } else if let Some((&op @ (b'+' | b'-'), name)) = word.split_first() {
