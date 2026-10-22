@@ -1,3 +1,4 @@
+use iron_dunes_data::ai_data::{AiData, BuildListInfo, MAX_AI_UPGRADES};
 use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
 use iron_dunes_data::coverage::object_coverage;
@@ -1383,6 +1384,184 @@ fn upgrade_errors_follow_the_original() {
 }
 
 #[test]
+fn ai_data_follows_the_original_defaults_and_lists() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    let next_key = data.name_keys.next_id();
+    let text = "\
+AIData
+  Wealthy = 7000
+  ForceIdleMSEC = 67
+  GuardEnemyScanRate = 500
+  AttackUsesLineOfSight = No
+  SideInfo America
+    ResourceGatherersEasy = 3
+    BaseDefenseStructure1 = AmericaPatriotBattery
+    SkillSet1
+      Science = SCIENCE_B
+      Science = SCIENCE_A
+      Science = SCIENCE_B
+    End
+  End
+  SideInfo China
+  End
+  SideInfo America
+    ResourceGatherersHard = 5
+    SkillSet2
+      Science = SCIENCE_B
+    End
+  End
+  SkirmishBuildList America
+    Structure AmericaCommandCenter
+      Location = X:501.22 Y:546.25
+      Rebuilds = -1
+      Angle = -135.00
+      InitiallyBuilt = Yes
+    END
+    Structure AmericaPowerPlant
+      Name = Power
+      RallyPointOffset = X:1 Y:2
+      AutomaticallyBuild = No
+    END
+  End
+  SkirmishBuildList China
+  End
+  SkirmishBuildList America
+    Structure AmericaBarracks
+    End
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    // Sciences are keyed when named, and all were keyed already.
+    assert_eq!(data.name_keys.next_id(), next_key);
+    let ai = &data.ai_data;
+    assert_eq!(
+        *ai,
+        AiData {
+            resources_wealthy: 7000,
+            force_idle_frames_count: 3,
+            guard_enemy_scan_rate: 15,
+            attack_uses_line_of_sight: false,
+            side_info: ai.side_info.clone(),
+            side_build_lists: ai.side_build_lists.clone(),
+            ..AiData::default()
+        }
+    );
+    assert_eq!(
+        (
+            AiData::default().guard_enemy_return_scan_rate,
+            AiData::default().max_retaliate_distance
+        ),
+        (30, 210.0)
+    );
+    // A side named again is read into the same info; a science that cannot
+    // be purchased is dropped.
+    assert_eq!(ai.side_info.len(), 2);
+    let america = ai.side_info(b"America").unwrap();
+    assert_eq!((america.easy, america.normal, america.hard), (3, 1, 5));
+    assert_eq!(america.base_defense_structure1, b"AmericaPatriotBattery");
+    let b = data.sciences.sciences[1].science;
+    assert_eq!(america.skill_sets[0], [b, b]);
+    assert_eq!(america.skill_sets[1], [b]);
+    assert!(america.skill_sets[2].is_empty());
+    // A side's build list named again is replaced in its place.
+    assert_eq!(ai.side_build_lists.len(), 2);
+    assert_eq!(ai.side_build_lists[0].side, b"America");
+    let america = ai.build_list(b"America").unwrap();
+    assert_eq!(
+        america.build_list,
+        [BuildListInfo {
+            template_name: b"AmericaBarracks".to_vec(),
+            ..BuildListInfo::default()
+        }]
+    );
+    load(
+        &mut data,
+        "AIData\n  SkirmishBuildList GLA\n    Structure A\n      Location = X:501.22 Y:546.25\n      Rebuilds = -1\n      Angle = -135.00\n      InitiallyBuilt = Yes\n    End\n    Structure B\n      Name = Power\n      RallyPointOffset = X:1 Y:2\n      AutomaticallyBuild = No\n    End\n  End\nEnd\n",
+    )
+    .unwrap();
+    let gla = &data.ai_data.build_list(b"GLA").unwrap().build_list;
+    assert_eq!(
+        gla[0],
+        BuildListInfo {
+            template_name: b"A".to_vec(),
+            location: Coord3D {
+                x: 501.22,
+                y: 546.25,
+                z: 0.0
+            },
+            angle: -135.0 * fields::RADS_PER_DEGREE,
+            is_initially_built: true,
+            num_rebuilds: u32::MAX,
+            ..BuildListInfo::default()
+        }
+    );
+    assert_eq!(
+        gla[1],
+        BuildListInfo {
+            building_name: b"Power".to_vec(),
+            template_name: b"B".to_vec(),
+            rally_point_offset: Coord2D { x: 1.0, y: 2.0 },
+            automatically_build: false,
+            ..BuildListInfo::default()
+        }
+    );
+}
+
+#[test]
+fn ai_data_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    // A full skill set ignores further lines without reading them.
+    let sciences: String = (0..=MAX_AI_UPGRADES)
+        .map(|_| "      Science = SCIENCE_B\n")
+        .collect();
+    let text = format!(
+        "AIData\n  SideInfo S\n    SkillSet3\n{sciences}      Science = BOGUS\n    End\n  End\nEnd\n"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let side = data.ai_data.side_info(b"S").unwrap();
+    assert_eq!(side.skill_sets[2].len(), MAX_AI_UPGRADES);
+    // Naming a skill set empties it before it is read.
+    assert_eq!(
+        load(
+            &mut data,
+            "AIData\n  SideInfo S\n    ResourceGatherersEasy = 9\n    SkillSet3\n      Science = BOGUS\n    End\n  End\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 5))
+    );
+    let side = data.ai_data.side_info(b"S").unwrap();
+    assert_eq!((side.easy, side.skill_sets[2].len()), (9, 0));
+    // A side info is kept when its block fails; a build list is not.
+    assert_eq!(
+        load(
+            &mut data,
+            "AIData\n  SideInfo T\n    Bogus = 1\n  End\nEnd\n"
+        ),
+        Err((IniErrorKind::UnknownToken, 3))
+    );
+    assert!(data.ai_data.side_info(b"T").is_some());
+    assert_eq!(
+        load(
+            &mut data,
+            "AIData\n  SkirmishBuildList T\n    Structure A\n    End\n    Structure B\n      Rebuilds = x\n    End\n  End\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 6))
+    );
+    assert!(data.ai_data.build_list(b"T").is_none());
+    assert_eq!(
+        load(&mut data, "AIData\n  SideInfo\n  End\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 2))
+    );
+    assert_eq!(
+        data.load_ini(b"AIData\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
+#[test]
 fn damage_fxs_follow_the_original_targets_and_lookups() {
     let mut data = GameData::default();
     let text = "\
@@ -2092,4 +2271,41 @@ fn parses_stock_files_in_engine_order() {
         (1, 10.0, 500, 1)
     );
     assert_eq!(radar.button_image_name, b"SARadarUpgrade");
+
+    let next_key = data.name_keys.next_id();
+    for name in [
+        b"Data\\INI\\Default\\AIData.ini".as_slice(),
+        b"Data\\INI\\AIData.ini",
+    ] {
+        let bytes = read(&mut fs, name);
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {result:?}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    // Every science the skill sets name is keyed already.
+    assert_eq!(data.name_keys.next_id(), next_key);
+    let ai = &data.ai_data;
+    assert_eq!((ai.side_info.len(), ai.side_build_lists.len()), (12, 12));
+    assert_eq!(
+        (
+            ai.resources_wealthy,
+            ai.force_idle_frames_count,
+            ai.guard_enemy_scan_rate
+        ),
+        (7000, 3, 15)
+    );
+    let structures: usize = ai
+        .side_build_lists
+        .iter()
+        .map(|list| list.build_list.len())
+        .sum();
+    assert_eq!(structures, 214);
+    let america = ai.side_info(b"America").unwrap();
+    assert!(america.skill_sets[..2].iter().all(|set| set.len() == 7));
+    let center = &ai.build_list(b"America").unwrap().build_list[0];
+    assert_eq!(center.template_name, b"AmericaCommandCenter");
+    assert_eq!((center.location.x, center.location.y), (501.22, 546.25));
 }

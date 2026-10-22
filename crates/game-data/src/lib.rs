@@ -18,6 +18,7 @@ macro_rules! field {
     };
 }
 
+pub mod ai_data;
 pub mod armor;
 pub mod color;
 pub mod coverage;
@@ -135,6 +136,7 @@ pub struct GameData {
     pub damage_fxs: damage_fx::DamageFxStore,
     pub things: thing::ThingFactory,
     pub upgrades: upgrade::UpgradeCenter,
+    pub ai_data: ai_data::AiData,
 }
 
 impl GameData {
@@ -153,6 +155,12 @@ impl GameData {
     ) -> IniResult<()> {
         let mut ini = Ini::new(data, load_type, crc);
         ini.parse_blocks(|block, ini| match block {
+            b"AIData" => ai_data::parse_definition(
+                ini,
+                &mut self.ai_data,
+                &self.sciences,
+                &mut self.name_keys,
+            ),
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
             b"DamageFX" => damage_fx::parse_definition(

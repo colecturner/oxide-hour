@@ -611,6 +611,23 @@ parse completely. The installation test checks this.
     The original keeps its list newest first; the store keeps creation
     order, and lookups take the newest match. Display names, sounds and
     button images are kept as written.
+38. AI data: the `AIData` block has no name and reads into the one
+    `TAiData`, with the original constructor values (an idle wait of one
+    frame, guard scans every 15 and 30 frames, line-of-sight attacks, and
+    so on). `SideInfo <side>` reads again into a side already listed
+    (matched with case) and otherwise adds one before its block is read,
+    so a failed block keeps it. Its memory pool zeroes a new side, so its
+    five skill sets start empty; naming a skill set empties it first. A
+    skill set holds `MAX_AI_UPGRADES` (20) sciences: a further `Science`
+    line is ignored unread. Each science is keyed and must exist; one that
+    cannot be purchased is not kept (the original crashes there in debug
+    builds only). `SkirmishBuildList <side>` is stored only once its block
+    is read, replacing a list already given for that side in its place.
+    Each `Structure <template>` joins its list once read. `Location` sets
+    only `X` and `Y`; `Rebuilds` is read as a signed int into an unsigned
+    field, so -1 is unlimited; `Angle` is degrees stored as radians. The
+    original links side infos and build lists newest first; the store keeps
+    creation order. Both trees have the same tables and constructor values.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
