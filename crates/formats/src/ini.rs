@@ -432,6 +432,63 @@ impl Ini<'_> {
     pub fn parse_bool(&mut self) -> IniResult<bool> {
         self.scan_token(scan_bool, SEPS)
     }
+
+    /// `INI::getNextSubToken`: a `Name:value` pair split at ':' (or the
+    /// default separators), where the name must match in any case.
+    pub fn sub_token(&mut self, expected: &[u8]) -> IniResult<&[u8]> {
+        if !self.token(SEPS_COLON)?.eq_ignore_ascii_case(expected) {
+            let detail = format!("expected {}", String::from_utf8_lossy(expected));
+            return Err(self.error(IniErrorKind::InvalidData, detail));
+        }
+        self.token(SEPS_COLON)
+    }
+
+    /// `INI::getNextAsciiString` (`parseAsciiString`): one token, or, when
+    /// it starts with '"', the text up to the next '"'. A missing token gives
+    /// an empty string. The original joins the two halves of a quoted string
+    /// with a space only when the second half is longer than one character.
+    pub fn ascii_string(&mut self) -> Vec<u8> {
+        let Some(first) = self.token_or_none(SEPS) else {
+            return Vec::new();
+        };
+        if first.first() != Some(&b'"') {
+            return first.to_vec();
+        }
+        let mut text = first[1..].to_vec();
+        match self.token_or_none(SEPS_QUOTE) {
+            Some(rest) => {
+                if rest.len() > 1 && rest[1] != b'\t' {
+                    text.push(b' ');
+                }
+                text.extend_from_slice(rest);
+            }
+            None => {
+                if text.last() == Some(&b'"') {
+                    text.pop();
+                }
+            }
+        }
+        text
+    }
+
+    /// `INI::parseIndexList`: the next token's position in `names`.
+    pub fn parse_index_list(&mut self, names: &[&str]) -> IniResult<usize> {
+        let token = self.token(SEPS)?;
+        match scan_index_list(token, names) {
+            Some(index) => Ok(index),
+            None => {
+                let detail = format!("unknown name {}", String::from_utf8_lossy(token));
+                Err(self.error(IniErrorKind::InvalidData, detail))
+            }
+        }
+    }
+}
+
+/// `INI::scanIndexList`: the position of `token` in `names`, ignoring case.
+pub fn scan_index_list(token: &[u8], names: &[&str]) -> Option<usize> {
+    names
+        .iter()
+        .position(|name| name.as_bytes().eq_ignore_ascii_case(token))
 }
 
 /// The INI loads in `GameEngine::init` that pass the CRC, in order.

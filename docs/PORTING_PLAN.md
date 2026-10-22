@@ -65,12 +65,15 @@ are done, tested against synthetic archives and a Steam 1.04 installation
 on `.map` files; RefPack is ported and decodes all 166 RefPack maps. The INI
 line reader and INI CRC are ported and reproduce two retail checkpoints. INI
 block parsing has its core (`strtok` tokens, block dispatch, `initFromINI`,
-scalar field parsers), name keys, and the `Science`, `Rank` and `Armor`
+scalar field parsers, checked against both C++ tokenizers), name keys,
+and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank` and `Armor`
 blocks in `crates/game-data`, all parsing the stock files. Next, port the
-remaining CRC-tracked blocks in engine order (`Multiplayer`, `Terrain`,
-`Roads`, `PlayerTemplate`, ... `Object`) until the name key count matches
-the retail 2,265, checking each against both upstream parsers and the stock
-INI files. Decide separately whether zlib
+remaining CRC-tracked blocks in engine order (`PlayerTemplate`, `FXList`,
+`Weapon`, ... `Object`), checking each against both upstream parsers and the
+stock INI files. Matching the retail name key count (2,265 after the Object
+directory) also needs the keys allocated outside these files in between:
+the audio settings, the community `syncNameKeyID` names, the function
+lexicon and the module factory. Decide separately whether zlib
 (one base-game map, `ZL5`) is worth a dependency-free inflate. Keep assets outside
 version control; never write into the install.
 

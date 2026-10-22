@@ -4,7 +4,9 @@
 // See LICENSE.md.
 //! `Armor` blocks: per-damage-type damage multipliers.
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_percent_to_real, Ini, IniErrorKind, IniResult, SEPS};
+use iron_dunes_formats::ini::{
+    scan_index_list, scan_percent_to_real, Ini, IniErrorKind, IniResult, SEPS,
+};
 use std::collections::BTreeMap;
 
 /// `DamageTypeFlags::s_bitNameList`, in `DamageType` order.
@@ -51,9 +53,7 @@ pub const DAMAGE_TYPE_NAMES: [&str; 38] = [
 
 /// `DamageTypeFlags::getSingleBitFromName`: case-insensitive.
 pub fn damage_type_from_name(name: &[u8]) -> Option<usize> {
-    DAMAGE_TYPE_NAMES
-        .iter()
-        .position(|candidate| candidate.as_bytes().eq_ignore_ascii_case(name))
+    scan_index_list(name, &DAMAGE_TYPE_NAMES)
 }
 
 /// `ArmorTemplate`.

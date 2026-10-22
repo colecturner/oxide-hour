@@ -70,5 +70,197 @@
     "path": "GeneralsMD/Code/GameEngine/Include/Common/BitFlags.h",
     "snapshot": "ea-BitFlags.h",
     "sha256": "5feadd26388bf45a21f2caaa44030afc2368c5feac8d62f2ead4b11b7f661801"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIMultiplayer.cpp",
+    "snapshot": "ea-INIMultiplayer.cpp",
+    "sha256": "beb88ac4812aa50fe4d6c0e1741f7650d1ea890e9e59e6e46396945b301403dc"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIMultiplayer.cpp",
+    "snapshot": "community-INIMultiplayer.cpp",
+    "sha256": "66bbed1b6a81073ce24e89c6b127a84a3b2c60c53ddca8159be6221761349b69"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/MultiplayerSettings.cpp",
+    "snapshot": "ea-MultiplayerSettings.cpp",
+    "sha256": "e3e163ee3dfeba04c152266b9783f56da2b8222562aeb06a236f3859330fad0a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/MultiplayerSettings.cpp",
+    "snapshot": "community-MultiplayerSettings.cpp",
+    "sha256": "616ad7e76644892a00f84cc30c02075f47055c9c76afe35d8d02bf520ad7f8ea"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameNetwork/GameSpy/Chat.cpp",
+    "snapshot": "ea-Chat.cpp",
+    "sha256": "f04bfde16bf337dbd3ba221e71508ee040a7307c11c99e518393be5653a18b6c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameNetwork/GameSpy/Chat.cpp",
+    "snapshot": "community-Chat.cpp",
+    "sha256": "4c486d7f1b6b4385235e9c14a3bbf7cff9a163096293181c63df5710d42b9c5e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INITerrain.cpp",
+    "snapshot": "ea-INITerrain.cpp",
+    "sha256": "527d5c98cef9b7f0716393aede6a606ac0dfa759ab4153f6c0de1e367f79ce38"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INITerrain.cpp",
+    "snapshot": "community-INITerrain.cpp",
+    "sha256": "e6e15d4d48055fbf938cf4646e843b7edfed6d48e3ebefd3dfa0b050fd3d3965"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/TerrainTypes.cpp",
+    "snapshot": "ea-TerrainTypes.cpp",
+    "sha256": "f701bc8bc9866867c75ae9a2e9c23228b92379a371c178953ca3c32f7060f617"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/TerrainTypes.cpp",
+    "snapshot": "community-TerrainTypes.cpp",
+    "sha256": "9b7fa1ac673a03de2cb48004e18f24acf49bb7bbdcf99ddaab345db84e03bb4e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/TerrainTypes.h",
+    "snapshot": "ea-TerrainTypes.h",
+    "sha256": "f23c6a6bb63f64c0b8cb0c151fb2b27778625c504e6f88086e8c66d92f8e07d5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/TerrainTypes.h",
+    "snapshot": "community-TerrainTypes.h",
+    "sha256": "dc7443e888291c79cfe847fb1cd487cf5a5d1f0b024dfa98429c50da351b4e74"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INITerrainRoad.cpp",
+    "snapshot": "ea-INITerrainRoad.cpp",
+    "sha256": "608b642f5264d3a90ca2cc1c543675ec4742321d28be176c01de4d512af6280a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INITerrainRoad.cpp",
+    "snapshot": "community-INITerrainRoad.cpp",
+    "sha256": "70d04a69f71346243c3bb4c233c837be11df1947185d3d3f8173338990eefa3d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INITerrainBridge.cpp",
+    "snapshot": "ea-INITerrainBridge.cpp",
+    "sha256": "4d6be6ac2faa7b982bfad32c966303a2a64ed727625cd031cf77685285bea830"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INITerrainBridge.cpp",
+    "snapshot": "community-INITerrainBridge.cpp",
+    "sha256": "7c94b8c9f60dc92e9fed5cb39b53980df3d6cd14cc6f592ac03aab9b6abe553c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Terrain/TerrainRoads.cpp",
+    "snapshot": "ea-TerrainRoads.cpp",
+    "sha256": "fe234d95caa089a44be1688aa6733f441ff3a46c637e294d98d24fe8a9d1b311"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/Terrain/TerrainRoads.cpp",
+    "snapshot": "community-TerrainRoads.cpp",
+    "sha256": "ce1db335bd6e391c652069f6bd6ff3dc061b0c7141262a4934d6622f5a06f7d7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/TerrainRoads.h",
+    "snapshot": "ea-TerrainRoads.h",
+    "sha256": "a6ee52afc86c077774d5be2ff73cabf84641eaa947d3953a681e36abf9399ed1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/TerrainRoads.h",
+    "snapshot": "community-TerrainRoads.h",
+    "sha256": "8400b664f2db39c4cfe42349c077295557a855ac2813b63d3c7ccefdda6ee70d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BodyModule.h",
+    "snapshot": "ea-BodyModule.h",
+    "sha256": "07da25f9dbbe581717c1cf90dfad5a239a3783c63ddddb6f2a636f5bf04fc371"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Include/Lib/BaseType.h",
+    "snapshot": "ea-BaseType.h",
+    "sha256": "d19d53e93022dd91bf68b365e129f7958d4b539cab7dbcff71e703bc332ef8dd"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Color.h",
+    "snapshot": "ea-Color.h",
+    "sha256": "4c05e1c96b61ea4f817aa2d704dbf8e4a02e02689ab1241dfbcf342f8a50ecc4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/Money.cpp",
+    "snapshot": "ea-Money.cpp",
+    "sha256": "dc1ebd216f4f3ccbf3b31ac1175d6274536f8dffd33a7229f0fbf42bfba1fa3a"
   }
 ]

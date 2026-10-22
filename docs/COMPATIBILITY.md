@@ -133,9 +133,11 @@ bodies differ only in whitespace, and both chunk-file loaders are identical.
 ## Findings on INI block parsing
 
 Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
-`NameKeyGenerator.cpp`, `Science.cpp`, `RankInfo.cpp`, `Armor.cpp` and
-`Damage.cpp` from both pinned trees; see `reference/game_data.json` and
-`reference/name_key.json`. Ported so far: `Science`, `Rank` and `Armor`.
+`NameKeyGenerator.cpp`, the block parsers named below and the files they
+use, from both pinned trees; see `reference/game_data.json` and
+`reference/name_key.json`. Ported so far: every CRC-tracked file between
+the first retail checkpoint and `PlayerTemplate` (`Science`, `Multiplayer`
+with `OnlineChatColors`, `Terrain`, `Roads` and `Rank`), plus `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -151,7 +153,15 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
    divides by 100 in single precision (`setFPMode` sets the x87 unit to
    24-bit precision). MSVC's `%f` converts through an 80-bit intermediate
    while Rust rounds correctly, so a value within about 2^-40 of an `f32`
-   rounding boundary could differ; no stock value is known to.
+   rounding boundary could differ; no stock value is known to. The
+   community tree parses with `std::from_chars` when built as C++17; the
+   oracle builds its `sscanf` path, which is the retail one.
+   An exponent marker without digits (`2e`) is read as `2` by the port;
+   glibc's `sscanf` rejects it, as the C standard requires, and MSVC's
+   behavior is unverified. Neither appears in stock data.
+   `getNextAsciiString` takes one token, or for a token starting with '"'
+   the text up to the next '"', joining the two halves with a space only
+   when the second is longer than one character (`"a b"` gives `ab`).
 3. `NameKeyGenerator` hands out keys 1, 2, 3, ... in order of first use, so
    key values depend on load order. `nameToLowercaseKey` hashes the
    lowercased name but stores and matches differently from `nameToKey`;
@@ -172,15 +182,34 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
    table lacks its terminator and an unknown damage type writes before the
    array (both undefined behavior); the community tree fixes both, and the
    port treats them as errors as the community tree does.
-7. `parseAndTranslateLabel` looks labels up in the string table at once. The
+7. `Multiplayer.ini`: `MultiplayerColor` looks for an existing color whose
+   tooltip (not block name) equals the block name, so stock blocks always
+   add colors; the packed color is `getAsInt` of the parsed components,
+   exact for every 0-255 value. Only the last `Default` starting money
+   choice counts (more asserts in debug builds). None of these blocks reads
+   the load type. `OnlineChatColors` uses Zero Hour's defaults.
+8. `Terrain`: a redefinition continues from the existing type (stock
+   Terrain.ini redefines some names); a new type copies `DefaultTerrain`.
+9. `Road` and `Bridge`: defining the same road, or the same bridge, twice is
+   `INI_INVALID_DATA`; a road and a bridge may share a name. Roads and
+   bridges share one id counter starting at 1. New roads copy texture and
+   widths from `DefaultRoad`; new bridges copy texture, scale, models,
+   damage textures, effect height and effect count from `DefaultBridge`.
+   The original's loop meant to copy sounds and effects copies the new
+   bridge's own empty values, so those are never inherited. `DamagedToSound`
+   and `RepairedToSound` both store the `DAMAGED` state only.
+10. `parseAndTranslateLabel` looks labels up in the string table at once. The
    string table is not ported, so the port keeps the label key.
-8. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) are not ported and are
-   reported as such.
+11. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+    not ported and are reported as such.
 
-On a Steam 1.04 installation `Default\Science.ini`, `Science.ini`,
-`Rank.ini` and `Armor.ini` parse without error: 96 sciences, 5 ranks and 53
-armors, with spot-checked values (for example `HumanArmor` takes 200% from
-`CRUSH`).
+A token fixture runs `getNextToken`, `getNextSubToken`,
+`getNextAsciiString` and the scan functions extracted from both trees over 40
+lines, and the port reproduces it. On a Steam 1.04 installation all the
+ported files parse without error in engine order: 96 sciences, 8 player
+colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
+ranks and 53 armors, with spot-checked values (for example `HumanArmor`
+takes 200% from `CRUSH`).
 
 ## Evidence and limitations
 

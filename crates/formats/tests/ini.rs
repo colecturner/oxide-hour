@@ -1,7 +1,7 @@
 use iron_dunes_formats::ini::{
-    crc_file, engine_ini_crc, ini_directory_files, scan_bool, scan_int, scan_percent_to_real,
-    scan_real, scan_unsigned_int, Ini, IniErrorKind, IniResult, LineReader, LoadType, XferCrc,
-    MAX_CHARS_PER_LINE, SEPS, SEPS_COLON, SEPS_PERCENT, SEPS_QUOTE,
+    crc_file, engine_ini_crc, ini_directory_files, scan_bool, scan_index_list, scan_int,
+    scan_percent_to_real, scan_real, scan_unsigned_int, Ini, IniErrorKind, IniResult, LineReader,
+    LoadType, XferCrc, MAX_CHARS_PER_LINE, SEPS, SEPS_COLON, SEPS_PERCENT, SEPS_QUOTE,
 };
 use iron_dunes_formats::vfs::FileSystem;
 use std::fs;
@@ -95,6 +95,92 @@ fn tokens_follow_strtok_with_changing_separators() {
     assert_eq!(ini.token_or_none(SEPS), None);
     let error = ini.token(SEPS).unwrap_err();
     assert_eq!((error.kind, error.line), (IniErrorKind::InvalidData, 1));
+}
+
+fn show(token: Option<&[u8]>) -> String {
+    match token {
+        None => "-".into(),
+        Some([]) => ".".into(),
+        Some(token) => token.iter().map(|b| format!("{b:02x}")).collect(),
+    }
+}
+
+/// One fixture operation; `None` where the original throws.
+fn token_op(ini: &mut Ini<'_>, op: &str) -> Option<String> {
+    let value = match op.as_bytes()[0] {
+        b't' => show(Some(ini.token(SEPS).ok()?)),
+        b'o' => show(ini.token_or_none(SEPS)),
+        b'c' => show(Some(ini.token(SEPS_COLON).ok()?)),
+        b'p' => show(Some(ini.token(SEPS_PERCENT).ok()?)),
+        b'q' => show(Some(ini.token(SEPS_QUOTE).ok()?)),
+        b's' => show(Some(ini.sub_token(&op.as_bytes()[2..]).ok()?)),
+        b'a' => show(Some(&ini.ascii_string())),
+        b'i' => ini.scan_token(scan_int, SEPS).ok()?.to_string(),
+        b'u' => ini.scan_token(scan_unsigned_int, SEPS).ok()?.to_string(),
+        b'r' => format!("{:08x}", ini.scan_token(scan_real, SEPS).ok()?.to_bits()),
+        b'P' => format!(
+            "{:08x}",
+            ini.scan_token(scan_percent_to_real, SEPS).ok()?.to_bits()
+        ),
+        b'b' => u8::from(ini.scan_token(scan_bool, SEPS).ok()?).to_string(),
+        other => panic!("unknown operation {other}"),
+    };
+    Some(value)
+}
+
+#[test]
+fn tokens_and_scanners_match_both_upstream_cpp_tokenizers() {
+    let mut count = 0;
+    for row in include_str!("fixtures/ini_tokens.txt").lines() {
+        let mut fields = row.split('|');
+        let line = hex(fields.next().unwrap());
+        let ops = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        let mut ini = Ini::new(&line, LoadType::Overwrite, None);
+        ini.read_line();
+        let mut actual = vec![show(ini.token_or_none(SEPS))];
+        for op in ops.split(' ') {
+            match token_op(&mut ini, op) {
+                Some(value) => actual.push(value),
+                None => {
+                    actual.push("!".into());
+                    break;
+                }
+            }
+        }
+        assert_eq!(actual.join(" "), expected, "{row}");
+        count += 1;
+    }
+    assert_eq!(count, 40);
+}
+
+#[test]
+fn sub_tokens_and_index_lists() {
+    let mut ini = Ini::new(b"x:1 Y=2 z 3 W:", LoadType::Overwrite, None);
+    ini.read_line();
+    assert_eq!(ini.sub_token(b"X").unwrap(), b"1");
+    assert_eq!(ini.sub_token(b"y").unwrap(), b"2");
+    assert_eq!(ini.sub_token(b"Z").unwrap(), b"3");
+    assert_eq!(
+        ini.sub_token(b"W").unwrap_err().kind,
+        IniErrorKind::InvalidData
+    );
+    let mut ini = Ini::new(b"A:1", LoadType::Overwrite, None);
+    ini.read_line();
+    assert_eq!(
+        ini.sub_token(b"B").unwrap_err().kind,
+        IniErrorKind::InvalidData
+    );
+
+    assert_eq!(scan_index_list(b"second", &["FIRST", "SECOND"]), Some(1));
+    assert_eq!(scan_index_list(b"third", &["FIRST", "SECOND"]), None);
+    let mut ini = Ini::new(b"Second Third", LoadType::Overwrite, None);
+    ini.read_line();
+    assert_eq!(ini.parse_index_list(&["FIRST", "SECOND"]).unwrap(), 1);
+    assert_eq!(
+        ini.parse_index_list(&["FIRST", "SECOND"]).unwrap_err().kind,
+        IniErrorKind::InvalidData
+    );
 }
 
 #[test]

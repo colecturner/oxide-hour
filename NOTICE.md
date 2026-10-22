@@ -14,8 +14,8 @@ verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp`,
 `reference/community-BIGFileSystem.cpp`, and the `ea-` and `community-`
 `ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files and the `refdecode.cpp`
 and `refencode.cpp` files, and the `INI.cpp`, `XferCRC.cpp`,
-`GameEngine.cpp`, `NameKeyGenerator.cpp`, `Science.cpp`, `RankInfo.cpp`,
-`Armor.cpp`, `Damage.cpp` and `BitFlags.h` files in `reference/`. RefPack code is also
+`GameEngine.cpp` and `NameKeyGenerator.cpp` files, and the block parser
+sources listed in `reference/game_data.json`, all in `reference/`. RefPack code is also
 (c) Electronic Arts Canada Inc. 1995-2002. `crates/engine-core/src/random.rs` is
 a modified Rust translation of the original generator and integer mapping, and
 `crates/formats/src/big.rs` is a modified Rust implementation of the BIG

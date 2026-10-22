@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run both upstream INI::readLine and XferCRC bodies over test files; require agreement.
+"""Run both upstream INI readers, tokenizers and scanners; require agreement.
 
 Each readLine result and the running INI CRC after it are recorded, as
-INI::load would produce them. Requires Python 3 and a GCC/Clang-compatible C++
+INI::load would produce them. Token cases replay getNextToken,
+getNextSubToken, getNextAsciiString and the scan functions over one line. Requires Python 3 and a GCC/Clang-compatible C++
 compiler (CXX, default c++). No game assets, network access, or full engine
 build required.
 """
@@ -140,6 +141,212 @@ struct INI {
 '''
 
 
+def token_cases():
+    """(line, operations): a line starts with strtok(m_buffer, seps), as
+    INI::load and initFromINI do, then runs the operations in order; the
+    first error ends the line. Numbers stay where MSVC's and glibc's sscanf
+    agree: no overflow, inf, nan, hex, or exponent without digits ("2e"),
+    which glibc rejects."""
+    yield b'Key = value next', 't o o'
+    yield b'  =Key==a=b  ', 't t o'
+    yield b'Key = "two words" 50%:x  =a', 'q q p c t o'
+    yield b'Field R:12 G:0 B:255 A:7', 's:R s:g s:B c c o'
+    yield b'Field X:1', 's:Y'
+    yield b'Field X', 's:X'
+    yield b'Field X:', 's:X'
+    yield b'Field a:b:c', 'c c c o'
+    yield b'Field plain next', 'a a a'
+    yield b'Field "two words" after', 'a a a'
+    yield b'Field "one"', 'a a'
+    yield b'Field "a b"', 'a a'
+    yield b'Field "a  bc" x', 'a a a'
+    yield b'Field " word"', 'a a'
+    yield b'Field "open ended', 'a a'
+    yield b'Field "', 'a a'
+    yield b'Field ""', 'a a'
+    yield b'Field "x"y" z', 'a a a'
+    yield b'Field "=q" r', 'a a'
+    yield b'Field', 'a t'
+    ints = [b'0', b'-12abc', b'+7', b'2147483647', b'-2147483648', b'4294967295', b'007', b'-0']
+    yield b'Field ' + b' '.join(ints), ' '.join('i' * len(ints))
+    for bad in (b'x1', b'-', b'+', b'+-1'):
+        yield b'Field ' + bad, 'i'
+    unsigned = [b'0', b'-1', b'+5', b'4294967295', b'12x']
+    yield b'Field ' + b' '.join(unsigned), ' '.join('u' * len(unsigned))
+    yield b'Field q', 'u'
+    reals = [b'1', b'1.5e2x', b'.25', b'3.', b'-0', b'1e-3', b'0.1', b'16777217', b'16777219',
+             b'3.4028235e38', b'1e-45', b'1.17549435e-38', b'123456.789e-2', b'00012.5', b'7f',
+             b'+.5', b'-2.5E+1', b'1.5.5', b'0.333333333333333333333', b'5%']
+    yield b'Field ' + b' '.join(reals), ' '.join('r' * len(reals))
+    for bad in (b'-.e1', b'.', b'e5', b'%'):
+        yield b'Field ' + bad, 'r'
+    yield b'Field 50% 12.5 10 0.1% 1e1%', 'P P P P P'
+    yield b'Field x%', 'P'
+    yield b'Field 50% 12.5%x', 'p p'
+    yield b'Field yes NO Yes nO', 'b b b b'
+    for bad in (b'1', b'true', b'yess'):
+        yield b'Field ' + bad, 'b'
+    yield b'', 'o t'
+
+
+TOKEN_DRIVER = r'''
+static void show(const char *text) {
+    if (!text) { printf(" -"); return; }
+    printf(" ");
+    if (!*text) printf(".");
+    for (; *text; ++text) printf("%02x", (unsigned char)*text);
+}
+static unsigned bits(Real value) { unsigned out; memcpy(&out, &value, 4); return out; }
+int main() {
+    static char line[2 * INI_MAX_CHARS_PER_LINE + 2], ops[4096];
+    while (scanf("%s %4095[^\n]", line, ops) == 2) {
+        INI ini;
+        size_t length = strcmp(line, "-") ? strlen(line) / 2 : 0;
+        for (size_t i = 0; i < length; ++i)
+            sscanf(line + 2 * i, "%2hhx", (unsigned char *)&ini.m_buffer[i]);
+        ini.m_buffer[length] = 0;
+        show(strtok(ini.m_buffer, ini.getSeps()));
+        // Split the operations by hand: strtok's state belongs to the line.
+        for (char *op = ops; *op;) {
+            char *end = strchr(op, ' ');
+            if (end) *end = 0;
+            try {
+                switch (op[0]) {
+                case 't': show(ini.getNextToken(ini.getSeps())); break;
+                case 'o': show(ini.getNextTokenOrNull(ini.getSeps())); break;
+                case 'c': show(ini.getNextToken(ini.getSepsColon())); break;
+                case 'p': show(ini.getNextToken(ini.getSepsPercent())); break;
+                case 'q': show(ini.getNextToken(ini.getSepsQuote())); break;
+                case 's': show(ini.getNextSubToken(op + 2)); break;
+                case 'a': show(ini.getNextAsciiString().str()); break;
+                case 'i': printf(" %d", INI::scanInt(ini.getNextToken(ini.getSeps()))); break;
+                case 'u': printf(" %u", INI::scanUnsignedInt(ini.getNextToken(ini.getSeps()))); break;
+                case 'r': printf(" %08x", bits(INI::scanReal(ini.getNextToken(ini.getSeps())))); break;
+                case 'P': printf(" %08x", bits(INI::scanPercentToReal(ini.getNextToken(ini.getSeps())))); break;
+                case 'b': printf(" %d", (int)INI::scanBool(ini.getNextToken(ini.getSeps()))); break;
+                }
+            } catch (...) {
+                printf(" !");
+                break;
+            }
+            if (!end) break;
+            op = end + 1;
+        }
+        printf("\n");
+    }
+}
+'''
+
+TOKEN_COMMON = r'''#include <cstdio>
+#include <cstring>
+#include <strings.h>
+typedef int Int;
+typedef unsigned int UnsignedInt;
+typedef float Real;
+typedef bool Bool;
+#define TRUE true
+#define FALSE false
+#define DEBUG_ASSERTCRASH(...) ((void)0)
+#define DEBUG_CRASH(...) ((void)0)
+#define USE_STD_FROM_CHARS_PARSING 0
+#define stricmp strcasecmp
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+static size_t iron_strlcpy(char *out, const char *in, size_t size) {
+    size_t length = strlen(in);
+    if (size) { size_t n = length < size - 1 ? length : size - 1; memcpy(out, in, n); out[n] = 0; }
+    return length;
+}
+static size_t iron_strlcat(char *out, const char *in, size_t size) {
+    size_t used = strnlen(out, size);
+    return used + iron_strlcpy(out + used, in, size - used);
+}
+#define strlcpy iron_strlcpy
+#define strlcat iron_strlcat
+enum { INI_MAX_CHARS_PER_LINE = 1028, INI_INVALID_DATA = 1 };
+struct AsciiString {
+    char text[2 * INI_MAX_CHARS_PER_LINE] = "";
+    void set(const char *in) { strcpy(text, in); }
+    const char *str() const { return text; }
+};
+'''
+
+# EA's tokenizer functions are members reading separator members; the
+# community's are static with separators in static functions.
+EA_TOKEN_INI = r'''
+struct INI {
+    char m_buffer[INI_MAX_CHARS_PER_LINE + 1];
+    const char *m_seps = " \n\r\t=", *m_sepsPercent = " \n\r\t=%%";
+    const char *m_sepsColon = " \n\r\t=:", *m_sepsQuote = "\"\n=";
+    const char *getSeps() const { return m_seps; }
+    const char *getSepsPercent() const { return m_sepsPercent; }
+    const char *getSepsColon() const { return m_sepsColon; }
+    const char *getSepsQuote() { return m_sepsQuote; }
+    const char *getNextToken(const char *seps = NULL);
+    const char *getNextTokenOrNull(const char *seps = NULL);
+    const char *getNextSubToken(const char *expected);
+    AsciiString getNextAsciiString();
+    static Int scanInt(const char *token);
+    static UnsignedInt scanUnsignedInt(const char *token);
+    static Real scanReal(const char *token);
+    static Real scanPercentToReal(const char *token);
+    static Bool scanBool(const char *token);
+};
+'''
+
+COMMUNITY_TOKEN_INI = r'''
+struct INI {
+    char m_buffer[INI_MAX_CHARS_PER_LINE + 1];
+    static const char *getSeps() { return " \n\r\t="; }
+    static const char *getSepsPercent() { return " \n\r\t=%%"; }
+    static const char *getSepsColon() { return " \n\r\t=:"; }
+    static const char *getSepsQuote() { return "\"\n="; }
+    static const char *getNextToken(const char *seps = getSeps());
+    static const char *getNextTokenOrNull(const char *seps = getSeps());
+    static const char *getNextSubToken(const char *expected);
+    AsciiString getNextAsciiString();
+    static Int scanInt(const char *token);
+    static UnsignedInt scanUnsignedInt(const char *token);
+    static Real scanReal(const char *token);
+    static Real scanPercentToReal(const char *token);
+    static Bool scanBool(const char *token);
+};
+'''
+
+TOKEN_FUNCTIONS = ['const char* INI::getNextToken(', 'const char* INI::getNextTokenOrNull(',
+                   'const char* INI::getNextSubToken(', 'AsciiString INI::getNextAsciiString(',
+                   'Int INI::scanInt(', 'UnsignedInt INI::scanUnsignedInt(', 'Real INI::scanReal(',
+                   'Real INI::scanPercentToReal(', 'Bool INI::scanBool(']
+
+
+def compile_and_run(directory, unit, args, stdin=None):
+    cpp = Path(directory) / 'oracle.cpp'
+    exe = Path(directory) / 'oracle'
+    cpp.write_text(unit, encoding='latin-1')
+    # MSVC's char is signed; readLine's `*p>0` test depends on it.
+    subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-O2', '-fsigned-char',
+                    str(cpp), '-o', str(exe)], check=True)
+    return subprocess.run([str(exe)] + args, input=stdin, check=True,
+                          capture_output=True).stdout.decode()
+
+
+def token_fixture(directory):
+    all_cases = list(token_cases())
+    stdin = ''.join(f'{line.hex() or "-"} {ops}\n' for line, ops in all_cases).encode()
+    outputs = []
+    for name, shim in (('ea', EA_TOKEN_INI), ('community', COMMUNITY_TOKEN_INI)):
+        ini = snapshot(f'{name}-INI.cpp')
+        unit = TOKEN_COMMON + shim + '\n'.join(function(ini, f) for f in TOKEN_FUNCTIONS)
+        outputs.append(compile_and_run(directory, unit + TOKEN_DRIVER, [], stdin))
+    if outputs[0] != outputs[1]:
+        raise RuntimeError('EA and community INI tokenizers disagree')
+    rows = outputs[0].splitlines()
+    lines = [f'{line.hex() or "-"}|{ops}|{row.strip()}' for (line, ops), row in zip(all_cases, rows)]
+    fixture = ROOT / 'crates/formats/tests/fixtures/ini_tokens.txt'
+    fixture.write_text('\n'.join(lines) + '\n')
+    print(f'Both upstream tokenizers agree: {len(lines)} lines -> {fixture}')
+
+
+
 def main():
     all_cases = list(cases())
     outputs = []
@@ -158,13 +365,8 @@ def main():
                 function(xfer, 'UnsignedInt XferCRC::getCRC('),
                 function(ini, 'void INI::readLine('),
             ]) + DRIVER
-            cpp = Path(directory) / 'oracle.cpp'
-            exe = Path(directory) / 'oracle'
-            cpp.write_text(unit, encoding='latin-1')
-            # MSVC's char is signed; readLine's `*p>0` test depends on it.
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-O2', '-fsigned-char',
-                            str(cpp), '-o', str(exe)], check=True)
-            outputs.append(subprocess.check_output([str(exe)] + inputs).decode())
+            outputs.append(compile_and_run(directory, unit, inputs))
+        token_fixture(directory)
     if outputs[0] != outputs[1]:
         raise RuntimeError('EA and community INI readers disagree')
     lines = [f'{name} {data.hex() or "-"}{row}'

@@ -8,8 +8,12 @@
 //! types the original knows but this crate does not yet parse are reported as
 //! `NotPorted` rather than skipped, so no file is half-loaded silently.
 pub mod armor;
+pub mod color;
+pub mod multiplayer;
 pub mod rank;
+pub mod roads;
 pub mod science;
+pub mod terrain;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
@@ -94,6 +98,10 @@ pub struct GameData {
     pub armor: armor::ArmorStore,
     pub sciences: science::ScienceStore,
     pub ranks: rank::RankStore,
+    pub multiplayer: multiplayer::MultiplayerSettings,
+    pub chat_colors: multiplayer::OnlineChatColors,
+    pub terrain: terrain::TerrainTypes,
+    pub roads: roads::TerrainRoads,
 }
 
 impl GameData {
@@ -107,10 +115,19 @@ impl GameData {
         let mut ini = Ini::new(data, load_type, crc);
         ini.parse_blocks(|block, ini| match block {
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
+            b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
+            b"MultiplayerColor" => multiplayer::parse_color(ini, &mut self.multiplayer),
+            b"MultiplayerSettings" => multiplayer::parse_settings(ini, &mut self.multiplayer),
+            b"MultiplayerStartingMoneyChoice" => {
+                multiplayer::parse_starting_money(ini, &mut self.multiplayer)
+            }
+            b"OnlineChatColors" => multiplayer::parse_chat_colors(ini, &mut self.chat_colors),
             b"Rank" => {
                 rank::parse_definition(ini, &mut self.ranks, &self.sciences, &mut self.name_keys)
             }
+            b"Road" => roads::parse_road(ini, &mut self.roads),
             b"Science" => science::parse_definition(ini, &mut self.sciences, &mut self.name_keys),
+            b"Terrain" => terrain::parse_definition(ini, &mut self.terrain),
             other => {
                 let kind = if BLOCK_TYPES.contains(&other) {
                     IniErrorKind::NotPorted
