@@ -73,8 +73,10 @@ parsing the stock files: every CRC-tracked block before the Object
 directory. `Object` and `ObjectReskin` are ported (`ThingTemplate`, the
 module add, remove, replace and inherit rules, and the registry of all 218
 module types) with the modules `Default\Object.ini` uses and every body,
-die and W3D draw module. Next, port the remaining module data classes in
-groups (AI updates and physics, which most units use, first) until the
+die, W3D draw, AI update and physics module. Next, port the remaining
+module data classes in groups (the contain modules and the most used
+updates, such as `GarrisonContain`, `FlammableUpdate` and
+`LifetimeUpdate`, first) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

@@ -141,8 +141,8 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
 `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
 `DamageFX` and `Armor`): every block type before the Object directory.
 `Object` and `ObjectReskin` are ported with the data of the module types
-`Default\Object.ini` uses, every body, every die module and every W3D
-draw module.
+`Default\Object.ini` uses, every body, every die module, every W3D
+draw module, every AI update and `PhysicsBehavior`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -379,9 +379,29 @@ draw module.
     `WaitForStateToFinishIfPossible`, which elsewhere are keyed even when
     `None`. Turret bones are lowercased and keyed unless `None`; bones
     become public bones once each. Both trees parse these classes alike.
-    With every module type not yet ported skipped, 2,073 of the 2,103
-    stock `Object` and `ObjectReskin` blocks parse without error (the rest
-    defeat the skipping, not the parser).
+23. AI and physics: `AIUpdateModuleData` (read by `AIUpdateInterface`,
+    `TransportAIUpdate` and `WanderAIUpdate`) and its eleven subclasses,
+    `TurretAIData` and `PhysicsBehavior` are ported. A `Turret` or
+    `AltTurret` is a sub-block up to `End`, at most once each per module;
+    `ControlledWeaponSlots` adds to the slots already set. A module with AI
+    data drops any earlier one, and the object's `Locomotor` field goes to
+    the first behavior module with AI data (invalid without one, and not a
+    reskin field): a set name, then locomotor names that must exist, each
+    keyed, `None` skipped. Naming a set twice is invalid except when
+    creating overrides. Copied templates share module data, as the
+    original's pointers do. `PhysicsBehavior`'s constructor looks up the two
+    vehicle crash weapons by name, and its frictions per second become per
+    frame while the defaults are per frame already. Two values depend on
+    `GameData.ini`'s gravity, which is not yet ported: the minimum falling
+    speed for damage (kept as the height read, 40 by default, with the
+    original's `heightToSpeed` as a method) and the Chinook's default
+    rappel speed (kept as `None` unless read, with the default as a
+    method). Jet aircraft keep the constructor's lock-on spin of 720 as
+    written, unconverted. Both trees have the same tables and constructor
+    values. With every module type not yet ported skipped and every
+    `Locomotor` line read, 2,075 of the 2,103 stock `Object` and
+    `ObjectReskin` blocks parse without error (the rest defeat the
+    skipping, not the parser).
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

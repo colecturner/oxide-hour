@@ -1163,10 +1163,22 @@ fn object_field(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>, field: &[u8]) -> I
         b"OverrideableByLikeKind" => {
             module_block(ini, parse, ModuleParseMode::OverrideableByLikeKind)?
         }
+        // `AIUpdateModuleData::parseLocomotorSet` on the first behavior
+        // module with AI data (`friend_getAIModuleInfo`). Copied
+        // templates share module data, as the original's pointers do.
         b"Locomotor" => {
-            // `AIUpdateModuleData::parseLocomotorSet` needs the template's
-            // AI module; no AI module data is ported, so none has one.
-            return Err(invalid(ini, "Locomotor without an AIUpdate module"));
+            let ai = t
+                .behavior_modules
+                .iter()
+                .find(|nugget| parse.module_data[nugget.data].data.is_ai_module_data());
+            let Some(index) = ai.map(|nugget| nugget.data) else {
+                return Err(invalid(ini, "Locomotor without an AIUpdate module"));
+            };
+            let ai = parse.module_data[index]
+                .data
+                .ai_update_mut()
+                .expect("AI data");
+            ai.parse_locomotor_set(ini, parse.refs)?;
         }
         b"InstanceScaleFuzziness" => t.instance_scale_fuzziness = ini.parse_real()?,
         b"StructureRubbleHeight" => t.structure_rubble_height = ranged(ini, 255)? as u8,

@@ -6,8 +6,8 @@ use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
 use iron_dunes_data::module::{
-    ModelConditionInfo, ModuleData, ANIMS_COPIED_FROM_DEFAULT_STATE, ANIM_MODE_ONCE_BACKWARDS,
-    HAS_FX, HAS_OCL,
+    ChinookAiUpdateModuleData, ModelConditionInfo, ModuleData, ANIMS_COPIED_FROM_DEFAULT_STATE,
+    ANIM_MODE_ONCE_BACKWARDS, HAS_FX, HAS_OCL,
 };
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
@@ -1573,7 +1573,7 @@ fn object_errors_follow_the_original() {
         ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
         ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
         (
-            "Behavior = PhysicsBehavior X\n  End",
+            "Behavior = FlammableUpdate X\n  End",
             IniErrorKind::NotPorted,
         ),
         (
@@ -2116,6 +2116,188 @@ fn draw_module_errors_follow_the_original() {
     // Idle animations that play once are fine.
     let text = "Object Ok\n  Draw = W3DModelDraw ModuleTag_01\nConditionState = NONE\nModel = A\nIdleAnimation = Y\nEnd\n  End\nEnd\n";
     assert_eq!(load(&mut data, text), Ok(()));
+}
+
+const AI_REFS: &str = "\
+FXList FX_A
+End
+Weapon VehicleCrashesIntoBuildingWeapon
+End
+Weapon W_A
+End
+Locomotor L_A
+End
+Locomotor L_B
+End
+";
+
+#[test]
+fn ai_and_physics_modules_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, AI_REFS).unwrap();
+    let text = "\
+Object Tank
+  Behavior = PhysicsBehavior ModuleTag_01
+    Mass = 50
+    ForwardFriction = 30
+    MinFallHeightForDamage = 10
+    VehicleCrashesIntoNonBuildingWeaponTemplate = W_A
+  End
+  Behavior = AIUpdateInterface ModuleTag_02
+    AutoAcquireEnemiesWhenIdle = Yes Stealthed
+    MoodAttackCheckRate = 1000
+    Turret
+      TurretTurnRate = 30
+      ControlledWeaponSlots = PRIMARY
+      ControlledWeaponSlots = TERTIARY
+      TurretFireAngleSweep = SECONDARY 90
+      RecenterTime = 500
+    End
+  End
+  Locomotor = SET_NORMAL L_A None L_B
+  Locomotor = SET_PANIC None
+End
+Object Jet
+  Behavior = AIUpdateInterface ModuleTag_01
+  End
+  Behavior = JetAIUpdate ModuleTag_02
+    AttackLocomotorType = SET_SUPERSONIC
+    OutOfAmmoDamagePerSecond = 10%
+  End
+  Locomotor = SET_NORMAL L_B
+End
+Object Chinook
+  Behavior = ChinookAIUpdate ModuleTag_01
+    MaxBoxes = 8
+    SuppliesDepletedVoice = NoSound
+    RappelSpeed = 30
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::PhysicsBehavior(physics) = module_data(&data, b"Tank", 0) else {
+        panic!()
+    };
+    assert_eq!((physics.mass, physics.forward_friction), (50.0, 1.0));
+    // Defaults are per frame already; the fall height is kept as read.
+    assert_eq!((physics.lateral_friction, physics.z_friction), (0.15, 0.8));
+    assert_eq!(physics.min_fall_height_for_damage, 10.0);
+    assert_eq!(physics.min_fall_speed_for_damage(-0.2), 2.0);
+    // The constructor looks up the crash weapons by name.
+    let building = name_key(&data, b"VehicleCrashesIntoBuildingWeapon");
+    assert_eq!(physics.vehicle_crashes_into_building_weapon, Some(building));
+    assert_eq!(
+        physics.vehicle_crashes_into_non_building_weapon,
+        Some(name_key(&data, b"W_A"))
+    );
+    name_key(&data, b"VehicleCrashesIntoNonBuildingWeapon");
+
+    let ModuleData::AiUpdate(ai) = module_data(&data, b"Tank", 1) else {
+        panic!()
+    };
+    assert_eq!(
+        (ai.auto_acquire_enemies_when_idle, ai.mood_attack_check_rate),
+        (3, 30)
+    );
+    let turret = ai.turrets[0].as_ref().unwrap();
+    assert!(ai.turrets[1].is_none());
+    assert_eq!(turret.weapon_slots, 0b101);
+    assert_eq!(turret.fire_angle_sweep[1], 90f32.to_radians());
+    assert_eq!(
+        (turret.recenter_time, turret.min_idle_scan_interval),
+        (15, 9_999_999)
+    );
+    assert_eq!(turret.sweep_speed_modifier, [1.0; 3]);
+    // Locomotor sets skip `None`.
+    let (a, b) = (name_key(&data, b"L_A"), name_key(&data, b"L_B"));
+    assert_eq!(ai.locomotor_sets[0], [a, b]);
+    assert!(ai.locomotor_sets[4].is_empty());
+
+    // A second AI module replaces the first, and takes the locomotors.
+    let jet = data.things.find(b"Jet").unwrap();
+    assert_eq!(jet.behavior_modules.len(), 1);
+    let ModuleData::JetAiUpdate(jet) = module_data(&data, b"Jet", 0) else {
+        panic!()
+    };
+    assert_eq!(jet.ai.locomotor_sets[0], [b]);
+    assert_eq!((jet.attacking_locomotor, jet.returning_locomotor), (6, 0));
+    assert_eq!(jet.out_of_ammo_damage_per_second, 0.1);
+    assert!(jet.needs_runway && jet.keeps_parking_space_when_airborne);
+    assert_eq!(jet.lockon_angle_spin, 720.0);
+
+    let ModuleData::ChinookAiUpdate(chinook) = module_data(&data, b"Chinook", 0) else {
+        panic!()
+    };
+    assert!(chinook.supply.supplies_depleted_voice.is_empty());
+    assert_eq!(chinook.supply.max_boxes, 8);
+    assert_eq!(chinook.supply.warehouse_scan_distance, 100.0);
+    assert_eq!(
+        (chinook.rappel_speed, chinook.rappel_speed(-0.2)),
+        (Some(1.0), 1.0)
+    );
+    assert_eq!(ChinookAiUpdateModuleData::default().rappel_speed(-0.2), 3.0);
+    assert_eq!(chinook.rope_name, b"GenericRope");
+    assert!(data.things.find(b"Chinook").unwrap().behavior_modules[0].interfaces & 1 != 0);
+}
+
+#[test]
+fn ai_and_physics_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, AI_REFS).unwrap();
+    for (i, (body, kind)) in [
+        ("Locomotor = SET_NORMAL L_A", IniErrorKind::InvalidData),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_NORMAL L_Missing",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_BOGUS L_A",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_NORMAL L_A\n  Locomotor = SET_NORMAL L_B",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n    End\n    Turret\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n      Bogus = 1\n    End\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n      ControlledWeaponSlots = PRIMARY BOGUS\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = PhysicsBehavior M\n    Mass = 0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = JetAIUpdate M\n    AttackLocomotorType = SET_BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object A{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+    // Reskins cannot name locomotors.
+    load(
+        &mut data,
+        "Object O\n  Behavior = AIUpdateInterface M\n  End\nEnd\n",
+    )
+    .unwrap();
+    assert_eq!(
+        load(
+            &mut data,
+            "ObjectReskin R O\n  Locomotor = SET_NORMAL L_B\nEnd\n"
+        ),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
 }
 
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {

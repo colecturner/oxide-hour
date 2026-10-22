@@ -23,12 +23,16 @@ use crate::weapon::{WeaponStore, OBJECT_STATUS_NAMES};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
 use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEPS};
 
+mod ai;
 mod body;
 mod death;
 mod draw;
+mod physics;
+pub use ai::*;
 pub use body::*;
 pub use death::*;
 pub use draw::*;
+pub use physics::*;
 
 /// `ModuleType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -585,13 +589,65 @@ pub enum ModuleData {
     W3DLaserDraw(W3DLaserDrawModuleData),
     W3DProjectileStreamDraw(W3DProjectileStreamDrawModuleData),
     W3DTreeDraw(W3DTreeDrawModuleData),
+    /// `AIUpdateModuleData`, which `AIUpdateInterface`, `TransportAIUpdate`
+    /// and `WanderAIUpdate` read.
+    AiUpdate(AiUpdateModuleData),
+    DeployStyleAiUpdate(DeployStyleAiUpdateModuleData),
+    AssaultTransportAiUpdate(AssaultTransportAiUpdateModuleData),
+    MissileAiUpdate(MissileAiUpdateModuleData),
+    SupplyTruckAiUpdate(SupplyTruckAiUpdateModuleData),
+    ChinookAiUpdate(ChinookAiUpdateModuleData),
+    JetAiUpdate(JetAiUpdateModuleData),
+    DeliverPayloadAiUpdate(DeliverPayloadAiUpdateModuleData),
+    HackInternetAiUpdate(HackInternetAiUpdateModuleData),
+    DozerAiUpdate(DozerAiUpdateModuleData),
+    RailedTransportAiUpdate(RailedTransportAiUpdateModuleData),
+    WorkerAiUpdate(WorkerAiUpdateModuleData),
+    PhysicsBehavior(PhysicsBehaviorModuleData),
 }
 
 impl ModuleData {
     /// `ModuleData::isAiModuleData`: true only for `AIUpdateModuleData`
-    /// and its subclasses, none of which is ported yet.
+    /// and its subclasses.
     pub fn is_ai_module_data(&self) -> bool {
-        false
+        self.ai_update().is_some()
+    }
+
+    /// The `AIUpdateModuleData` part of AI module data.
+    pub fn ai_update(&self) -> Option<&AiUpdateModuleData> {
+        Some(match self {
+            Self::AiUpdate(data) => data,
+            Self::DeployStyleAiUpdate(data) => &data.ai,
+            Self::AssaultTransportAiUpdate(data) => &data.ai,
+            Self::MissileAiUpdate(data) => &data.ai,
+            Self::SupplyTruckAiUpdate(data) => &data.ai,
+            Self::ChinookAiUpdate(data) => &data.supply.ai,
+            Self::JetAiUpdate(data) => &data.ai,
+            Self::DeliverPayloadAiUpdate(data) => &data.ai,
+            Self::HackInternetAiUpdate(data) => &data.ai,
+            Self::DozerAiUpdate(data) => &data.ai,
+            Self::RailedTransportAiUpdate(data) => &data.ai,
+            Self::WorkerAiUpdate(data) => &data.ai,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn ai_update_mut(&mut self) -> Option<&mut AiUpdateModuleData> {
+        Some(match self {
+            Self::AiUpdate(data) => data,
+            Self::DeployStyleAiUpdate(data) => &mut data.ai,
+            Self::AssaultTransportAiUpdate(data) => &mut data.ai,
+            Self::MissileAiUpdate(data) => &mut data.ai,
+            Self::SupplyTruckAiUpdate(data) => &mut data.ai,
+            Self::ChinookAiUpdate(data) => &mut data.supply.ai,
+            Self::JetAiUpdate(data) => &mut data.ai,
+            Self::DeliverPayloadAiUpdate(data) => &mut data.ai,
+            Self::HackInternetAiUpdate(data) => &mut data.ai,
+            Self::DozerAiUpdate(data) => &mut data.ai,
+            Self::RailedTransportAiUpdate(data) => &mut data.ai,
+            Self::WorkerAiUpdate(data) => &mut data.ai,
+            _ => return None,
+        })
     }
 }
 
@@ -628,11 +684,17 @@ fn read<T: Default>(
     refs: &mut ModuleRefs<'_>,
     field: DataField<T>,
 ) -> IniResult<T> {
-    let mut block = Block {
-        data: T::default(),
-        refs,
-        field,
-    };
+    read_from(ini, refs, T::default(), field)
+}
+
+/// [`read`] from values a constructor needing the references made.
+fn read_from<T>(
+    ini: &mut Ini<'_>,
+    refs: &mut ModuleRefs<'_>,
+    data: T,
+    field: DataField<T>,
+) -> IniResult<T> {
+    let mut block = Block { data, refs, field };
     ini.init_from_ini_any(&mut block, block_field::<T>)?;
     Ok(block.data)
 }
@@ -707,6 +769,29 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
             class!(W3DProjectileStreamDraw, draw::projectile_stream_draw_field)
         }
         "W3DTreeDrawModuleData" => class!(W3DTreeDraw, draw::tree_draw_field),
+        "AIUpdateModuleData" => class!(AiUpdate, ai::ai_update_field),
+        "DeployStyleAIUpdateModuleData" => class!(DeployStyleAiUpdate, ai::deploy_style_field),
+        "AssaultTransportAIUpdateModuleData" => {
+            class!(AssaultTransportAiUpdate, ai::assault_transport_field)
+        }
+        "MissileAIUpdateModuleData" => class!(MissileAiUpdate, ai::missile_field),
+        "SupplyTruckAIUpdateModuleData" => class!(SupplyTruckAiUpdate, ai::supply_truck_field),
+        "ChinookAIUpdateModuleData" => class!(ChinookAiUpdate, ai::chinook_field),
+        "JetAIUpdateModuleData" => class!(JetAiUpdate, ai::jet_field),
+        "DeliverPayloadAIUpdateModuleData" => {
+            class!(DeliverPayloadAiUpdate, ai::deliver_payload_field)
+        }
+        "HackInternetAIUpdateModuleData" => class!(HackInternetAiUpdate, ai::hack_internet_field),
+        "DozerAIUpdateModuleData" => class!(DozerAiUpdate, ai::dozer_field),
+        "RailedTransportAIUpdateModuleData" => {
+            class!(RailedTransportAiUpdate, ai::railed_transport_field)
+        }
+        "WorkerAIUpdateModuleData" => class!(WorkerAiUpdate, ai::worker_field),
+        "PhysicsBehaviorModuleData" => |ini, refs| {
+            let data = PhysicsBehaviorModuleData::new(refs);
+            let data = read_from(ini, refs, data, physics::physics_field)?;
+            Ok(ModuleData::PhysicsBehavior(data))
+        },
         _ => return None,
     };
     Some(parser)
@@ -777,7 +862,7 @@ pub(crate) fn upgrade_mux_field(
     Ok(true)
 }
 
-fn kind_of(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
+pub(crate) fn kind_of(ini: &mut Ini<'_>, bits: &mut u128) -> IniResult<()> {
     parse_bit_flags(ini, &KIND_OF_NAMES, bits)
 }
 

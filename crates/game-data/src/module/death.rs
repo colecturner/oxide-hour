@@ -22,7 +22,7 @@ use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
 
 /// `INI::parseAudioEventRTS`: `NoSound` (any case) leaves the event's name
 /// as it was. The audio lookup it then makes keys nothing.
-fn audio_event(ini: &mut Ini<'_>, event: &mut Vec<u8>) -> IniResult<()> {
+pub(crate) fn audio_event(ini: &mut Ini<'_>, event: &mut Vec<u8>) -> IniResult<()> {
     let token = ini.token(SEPS)?;
     if !token.eq_ignore_ascii_case(b"NoSound") {
         *event = token.to_vec();

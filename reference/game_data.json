@@ -2326,5 +2326,325 @@
     "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTreeDraw.h",
     "snapshot": "community-W3DTreeDraw.h",
     "sha256": "abb83fb9668a96b35c3b577960f7c65b668135f03080f359b671fa1559532d54"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp",
+    "snapshot": "ea-AIUpdate.cpp",
+    "sha256": "2396a845dc3d8dd749b480126610c523c5ac5ec1ac586fff2718b38ead771d56"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp",
+    "snapshot": "ea-TurretAI.cpp",
+    "sha256": "ef73a8180b233e87122fc16cbaef8234c86547720726fd4a6bba73d666852e8a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/TurretAI.h",
+    "snapshot": "ea-TurretAI.h",
+    "sha256": "e2d679a171196e6e2c0bd939e1ca6efdf35662fbd91c9a9b0d515396df55e98e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PhysicsUpdate.cpp",
+    "snapshot": "ea-PhysicsUpdate.cpp",
+    "sha256": "6a31bbf5915d1697309d40c085d0dfc471f79382de58ae4a61061ec502eabbc4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PhysicsUpdate.h",
+    "snapshot": "ea-PhysicsUpdate.h",
+    "sha256": "908d0bb84760b4cb705dbf2b516c32973d938f8da1d08f57125d6ffab048a3a6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp",
+    "snapshot": "ea-DozerAIUpdate.cpp",
+    "sha256": "5c3b6705c59b8bc5d18df7979700f49733cfc2bbdc83d53c62703a2d6ce64799"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailedTransportAIUpdate.cpp",
+    "snapshot": "ea-RailedTransportAIUpdate.cpp",
+    "sha256": "3cab33994d2d366a92bee3982637c98de4027830f9e78431ef2e9a94564b8b64"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp",
+    "snapshot": "ea-JetAIUpdate.cpp",
+    "sha256": "168b413c27bb8a3f8f06f0a5b709c08b2d54f01c9a2c51195a803e9202d18459"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp",
+    "snapshot": "ea-ChinookAIUpdate.cpp",
+    "sha256": "de84dfd0eb2877d376ab7950ae64ccb5d8152126274b41faa7531a92b6cf6828"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp",
+    "snapshot": "ea-MissileAIUpdate.cpp",
+    "sha256": "9bf8d947e0abf7688c432d63c55cc30fb9c494375db6500a788d7c7a54f1d27a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DeployStyleAIUpdate.h",
+    "snapshot": "ea-DeployStyleAIUpdate.h",
+    "sha256": "2d0742e1b57adb7cf8a7cd3510a08e82b242a7cab022ea19c520df590dd9b44e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AssaultTransportAIUpdate.h",
+    "snapshot": "ea-AssaultTransportAIUpdate.h",
+    "sha256": "de99ce04de7529834d3267107c0bcb68bc63d432caa13979fe6df6789e861ac4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/MissileAIUpdate.h",
+    "snapshot": "ea-MissileAIUpdate.h",
+    "sha256": "772c3699ab50d9f1a657a53994eedf088930d8cbd833d877201a9802bc1cf8ae"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ChinookAIUpdate.h",
+    "snapshot": "ea-ChinookAIUpdate.h",
+    "sha256": "7562249f875e2ab039f30ffdc801a541df0f65c6f2db57914c747738eb04d74d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/JetAIUpdate.h",
+    "snapshot": "ea-JetAIUpdate.h",
+    "sha256": "e842b14a5bd07711a22737a5a083f3c7631124f36001032df3c119a9f55da4d4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SupplyTruckAIUpdate.h",
+    "snapshot": "ea-SupplyTruckAIUpdate.h",
+    "sha256": "915cbe083523ceecce2a5baf6c1e8b3b14bc1332ba102d2da729828546737704"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/HackInternetAIUpdate.h",
+    "snapshot": "ea-HackInternetAIUpdate.h",
+    "sha256": "09ded1062aa7ea9d363d1114d14b7c924c4664d93e64bfb240cca9961e2a99a0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DozerAIUpdate.h",
+    "snapshot": "ea-DozerAIUpdate.h",
+    "sha256": "c0d8d95bec38a5b84887567cc6cd16de5eb7d02430674a653394eb805f172761"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailedTransportAIUpdate.h",
+    "snapshot": "ea-RailedTransportAIUpdate.h",
+    "sha256": "3399719a0575a501823f42beb0a5e9b0aacda73f8634b9352b55b2c2a023e681"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/WorkerAIUpdate.h",
+    "snapshot": "ea-WorkerAIUpdate.h",
+    "sha256": "fae00569d18ec48ca89e179d00b7f9741bea29ab3fd5a4cad63318f6c5e6bdf0"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp",
+    "snapshot": "community-AIUpdate.cpp",
+    "sha256": "de532b67e5209e99151883a009d395a989df969122ba81c8ba6b818ac394b00c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp",
+    "snapshot": "community-TurretAI.cpp",
+    "sha256": "68cfdd0b9e55d2ee0c5f2116da040e4c9975ce7dd691a633d0ec2fcdbce0e827"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/TurretAI.h",
+    "snapshot": "community-TurretAI.h",
+    "sha256": "fa35402d98d0446573f18a915f73be29dda75880e6565e8ebbf660e371e9dbd7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/PhysicsUpdate.cpp",
+    "snapshot": "community-PhysicsUpdate.cpp",
+    "sha256": "d50f52195141316c14501f4a6aacec182fa3661c770337196656be4f604af3fd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/PhysicsUpdate.h",
+    "snapshot": "community-PhysicsUpdate.h",
+    "sha256": "5ea995d1f48909deaf96d92d62485e770c61aa3246d1943c05e6cac535c49942"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp",
+    "snapshot": "community-DozerAIUpdate.cpp",
+    "sha256": "d27212af3483e704fea40fce28b8903d0d9d87bfdb36d1a74a3c86ffcac0fbd3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailedTransportAIUpdate.cpp",
+    "snapshot": "community-RailedTransportAIUpdate.cpp",
+    "sha256": "6cb638d260e444cc8c6c9eeb501317a203d3e46af6d2b6e998993885900fe30d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp",
+    "snapshot": "community-JetAIUpdate.cpp",
+    "sha256": "602e4e732ddfb74514ab6834ddef61d10d73f67a182c2efe74f42f7f619f97f2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp",
+    "snapshot": "community-ChinookAIUpdate.cpp",
+    "sha256": "85c8af6b877558c168a7492f3d533e17d20f67670fee5e35e5a78dc5355eac45"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/MissileAIUpdate.cpp",
+    "snapshot": "community-MissileAIUpdate.cpp",
+    "sha256": "7a08e1c16d0492c891d37c7ea848389f8c2e9ee1591c8c0dd5209b038818af70"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DeployStyleAIUpdate.h",
+    "snapshot": "community-DeployStyleAIUpdate.h",
+    "sha256": "866be172fceb2a1a23b90c4db3f30d0ae85c79e8283cf654c945e15a0b4ca7a8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AssaultTransportAIUpdate.h",
+    "snapshot": "community-AssaultTransportAIUpdate.h",
+    "sha256": "69c197c7b9f5a10eea58024b53e0e5bd999dc8d42cb90921207903a623799b2e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/MissileAIUpdate.h",
+    "snapshot": "community-MissileAIUpdate.h",
+    "sha256": "bde041170f5f7201306f38b40ca7db4f130c9fbeb2364ab852ad881cc271d39e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ChinookAIUpdate.h",
+    "snapshot": "community-ChinookAIUpdate.h",
+    "sha256": "33b9b7c724ab602dace0612f49d3db04544fa9f15d4c1b7014fac9d6b7c13dbf"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/JetAIUpdate.h",
+    "snapshot": "community-JetAIUpdate.h",
+    "sha256": "7617e4b90cac4376ae4a33507c5f143f9b51a4c54d434ee82b972b9799c9fef5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SupplyTruckAIUpdate.h",
+    "snapshot": "community-SupplyTruckAIUpdate.h",
+    "sha256": "42be148b3817dc0b1699ce4c731d63181327312368c990b923d6cf7fe5aa15f4"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/HackInternetAIUpdate.h",
+    "snapshot": "community-HackInternetAIUpdate.h",
+    "sha256": "6924d315fa1b3aa97689068047fd163c3acac066c671e35def50e0f18e0d34e2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DozerAIUpdate.h",
+    "snapshot": "community-DozerAIUpdate.h",
+    "sha256": "299e496b6c6eaa1b61558ca9d9bd4d7ba625e3990aecfb928a76987729633de6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailedTransportAIUpdate.h",
+    "snapshot": "community-RailedTransportAIUpdate.h",
+    "sha256": "904f4d0f91b92c6da8bc9906b027f0bdff4da2d1e9e4f0734db3cdee49161393"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/WorkerAIUpdate.h",
+    "snapshot": "community-WorkerAIUpdate.h",
+    "sha256": "c3716bb20cb5432970b48b50d648bcc19c55f9e058092e02ac720fdc1b8343ff"
   }
 ]
