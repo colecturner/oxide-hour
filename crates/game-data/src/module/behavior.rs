@@ -1,12 +1,14 @@
-// Based on EA's PoisonedBehavior.cpp and .h, FireWeaponWhenDeadBehavior.h and
-// CountermeasuresBehavior.h; see reference/game_data.json.
+// Based on EA's PoisonedBehavior.cpp and .h, FireWeaponWhenDeadBehavior.h,
+// CountermeasuresBehavior.h, DumbProjectileBehavior.cpp and .h,
+// GenerateMinefieldBehavior.cpp and .h and GlobalData.cpp (the minefield
+// defaults); see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Behavior module data: poisoning, weapons fired on death and
-//! countermeasures.
-use super::{die_mux_field, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
-use crate::fields::{parse_angle_real, parse_duration_unsigned_int};
+//! Behavior module data: poisoning, weapons fired on death,
+//! countermeasures, unguided projectiles and minefields.
+use super::{die_mux_field, kind_of, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
+use crate::fields::{parse_angle_real, parse_duration_unsigned_int, parse_velocity_real};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult};
 
@@ -126,6 +128,174 @@ pub(crate) fn countermeasures_field(
         b"MissileDecoyDelay" => data.missile_decoy_frames = parse_duration_unsigned_int(ini)?,
         b"ReactionLaunchLatency" => {
             data.countermeasure_reaction_frames = parse_duration_unsigned_int(ini)?
+        }
+        _ => return upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field),
+    }
+    Ok(true)
+}
+
+/// `DumbProjectileBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DumbProjectileBehaviorModuleData {
+    /// The Bezier control points between firer and victim: heights above
+    /// the highest terrain in between, and fractions along the line.
+    pub first_height: f32,
+    pub second_height: f32,
+    pub first_percent_indent: f32,
+    pub second_percent_indent: f32,
+    /// Frames.
+    pub max_lifespan: u32,
+    pub tumble_randomly: bool,
+    pub orient_to_flight_path: bool,
+    pub detonate_calls_kill: bool,
+    /// Read as unsigned into the original's `Int`.
+    pub garrison_hit_kill_count: u32,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub garrison_hit_kill_kind_of: u128,
+    pub garrison_hit_kill_kind_of_not: u128,
+    /// An FX list name key; `None` when not found.
+    pub garrison_hit_kill_fx: Option<NameKey>,
+    /// Per frame.
+    pub flight_path_adjust_dist_per_frame: f32,
+}
+
+impl Default for DumbProjectileBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            first_height: 0.0,
+            second_height: 0.0,
+            first_percent_indent: 0.0,
+            second_percent_indent: 0.0,
+            // `DEFAULT_MAX_LIFESPAN`: `10 * LOGICFRAMES_PER_SECOND`.
+            max_lifespan: 300,
+            tumble_randomly: false,
+            orient_to_flight_path: true,
+            detonate_calls_kill: false,
+            garrison_hit_kill_count: 0,
+            garrison_hit_kill_kind_of: 0,
+            garrison_hit_kill_kind_of_not: 0,
+            garrison_hit_kill_fx: None,
+            flight_path_adjust_dist_per_frame: 0.0,
+        }
+    }
+}
+
+/// `DumbProjectileBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn dumb_projectile_field(
+    ini: &mut Ini<'_>,
+    data: &mut DumbProjectileBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MaxLifespan" => data.max_lifespan = parse_duration_unsigned_int(ini)?,
+        b"TumbleRandomly" => data.tumble_randomly = ini.parse_bool()?,
+        b"DetonateCallsKill" => data.detonate_calls_kill = ini.parse_bool()?,
+        b"OrientToFlightPath" => data.orient_to_flight_path = ini.parse_bool()?,
+        b"FirstHeight" => data.first_height = ini.parse_real()?,
+        b"SecondHeight" => data.second_height = ini.parse_real()?,
+        b"FirstPercentIndent" => data.first_percent_indent = ini.parse_percent_to_real()?,
+        b"SecondPercentIndent" => data.second_percent_indent = ini.parse_percent_to_real()?,
+        b"GarrisonHitKillRequiredKindOf" => kind_of(ini, &mut data.garrison_hit_kill_kind_of)?,
+        b"GarrisonHitKillForbiddenKindOf" => kind_of(ini, &mut data.garrison_hit_kill_kind_of_not)?,
+        b"GarrisonHitKillCount" => data.garrison_hit_kill_count = ini.parse_unsigned_int()?,
+        b"GarrisonHitKillFX" => data.garrison_hit_kill_fx = refs.fx_list(ini)?,
+        b"FlightPathAdjustDistPerSecond" => {
+            data.flight_path_adjust_dist_per_frame = parse_velocity_real(ini)?
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `GenerateMinefieldBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenerateMinefieldBehaviorModuleData {
+    pub upgrade_mux: UpgradeMuxData,
+    pub mine_name: Vec<u8>,
+    pub mine_name_upgraded: Vec<u8>,
+    pub mine_upgrade_trigger: Vec<u8>,
+    /// An FX list name key; `None` when not found.
+    pub gen_fx: Option<NameKey>,
+    /// `DistanceAroundObject` and `MinesPerSquareFoot` as read. The
+    /// constructor copies `GameData.ini`'s standard minefield distance and
+    /// density, which is not yet ported; see
+    /// [`GenerateMinefieldBehaviorModuleData::distance_around_object`] and
+    /// [`GenerateMinefieldBehaviorModuleData::mines_per_square_foot`].
+    pub distance_around_object: Option<f32>,
+    pub mines_per_square_foot: Option<f32>,
+    pub random_jitter: f32,
+    pub skip_if_this_much_under_structure: f32,
+    /// `GenerateOnlyOnDeath`.
+    pub on_death: bool,
+    pub border_only: bool,
+    pub always_circular: bool,
+    pub upgradable: bool,
+    pub smart_border: bool,
+    pub smart_border_skip_interior: bool,
+}
+
+impl Default for GenerateMinefieldBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            upgrade_mux: UpgradeMuxData::default(),
+            mine_name: Vec::new(),
+            mine_name_upgraded: Vec::new(),
+            mine_upgrade_trigger: Vec::new(),
+            gen_fx: None,
+            distance_around_object: None,
+            mines_per_square_foot: None,
+            random_jitter: 0.0,
+            skip_if_this_much_under_structure: 0.33,
+            on_death: false,
+            border_only: true,
+            always_circular: false,
+            upgradable: false,
+            smart_border: false,
+            smart_border_skip_interior: true,
+        }
+    }
+}
+
+impl GenerateMinefieldBehaviorModuleData {
+    /// The distance around the object, given
+    /// `GlobalData::m_standardMinefieldDistance` (40 by default).
+    pub fn distance_around_object(&self, standard_distance: f32) -> f32 {
+        self.distance_around_object.unwrap_or(standard_distance)
+    }
+
+    /// The mine density, given `GlobalData::m_standardMinefieldDensity`
+    /// (0.01 by default).
+    pub fn mines_per_square_foot(&self, standard_density: f32) -> f32 {
+        self.mines_per_square_foot.unwrap_or(standard_density)
+    }
+}
+
+/// `GenerateMinefieldBehaviorModuleData`: `BehaviorModuleData`'s (empty)
+/// table, its own, then `UpgradeMuxData`'s.
+pub(crate) fn generate_minefield_field(
+    ini: &mut Ini<'_>,
+    data: &mut GenerateMinefieldBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MineName" => data.mine_name = ini.ascii_string(),
+        b"UpgradedMineName" => data.mine_name_upgraded = ini.ascii_string(),
+        b"UpgradedTriggeredBy" => data.mine_upgrade_trigger = ini.ascii_string(),
+        b"GenerationFX" => data.gen_fx = refs.fx_list(ini)?,
+        b"DistanceAroundObject" => data.distance_around_object = Some(ini.parse_real()?),
+        b"MinesPerSquareFoot" => data.mines_per_square_foot = Some(ini.parse_real()?),
+        b"GenerateOnlyOnDeath" => data.on_death = ini.parse_bool()?,
+        b"BorderOnly" => data.border_only = ini.parse_bool()?,
+        b"SmartBorder" => data.smart_border = ini.parse_bool()?,
+        b"SmartBorderSkipInterior" => data.smart_border_skip_interior = ini.parse_bool()?,
+        b"AlwaysCircular" => data.always_circular = ini.parse_bool()?,
+        b"Upgradable" => data.upgradable = ini.parse_bool()?,
+        b"RandomJitter" => data.random_jitter = ini.parse_percent_to_real()?,
+        b"SkipIfThisMuchUnderStructure" => {
+            data.skip_if_this_much_under_structure = ini.parse_percent_to_real()?
         }
         _ => return upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field),
     }

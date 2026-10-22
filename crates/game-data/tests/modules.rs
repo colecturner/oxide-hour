@@ -1600,3 +1600,181 @@ fn ability_countermeasure_railroad_and_slave_module_errors_follow_the_original()
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn dock_exit_projectile_and_minefield_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Depot
+  Behavior = RepairDockUpdate ModuleTag_01
+    NumberApproachPositions = -1
+    TimeForFullHeal = 1500
+  End
+  Behavior = SupplyWarehouseDockUpdate ModuleTag_02
+    AllowsPassthrough = No
+    StartingBoxes = 40
+  End
+  Behavior = RailedTransportDockUpdate ModuleTag_03
+    PullInsideDuration = 100
+  End
+  Behavior = SupplyCenterDockUpdate ModuleTag_04
+  End
+  Behavior = QueueProductionExitUpdate ModuleTag_05
+    UnitCreatePoint = X:1 Y:2 Z:0
+    ExitDelay = 300
+    InitialBurst = 2
+  End
+  Behavior = SupplyCenterProductionExitUpdate ModuleTag_06
+    GrantTemporaryStealth = 1000
+  End
+  Behavior = SpawnPointProductionExitUpdate ModuleTag_07
+    SpawnPointBoneName = Spawn
+  End
+  Behavior = DumbProjectileBehavior ModuleTag_08
+    FirstPercentIndent = 30%
+    GarrisonHitKillFX = FX_A
+    FlightPathAdjustDistPerSecond = 60
+  End
+  Behavior = GenerateMinefieldBehavior ModuleTag_09
+    MineName = Mine
+    MinesPerSquareFoot = 0.02
+    RandomJitter = 10%
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = PointDefenseLaserUpdate ModuleTag_10
+    WeaponTemplate = W_A
+    PrimaryTargetTypes = INFANTRY
+    ScanRate = 100
+  End
+  Behavior = MobMemberSlavedUpdate ModuleTag_11
+    CatchUpCrisisBailTime = 20
+  End
+  Behavior = DumbProjectileBehavior ModuleTag_12
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::RepairDockUpdate(repair) = module_data(&data, b"Depot", 0) else {
+        panic!()
+    };
+    assert_eq!(repair.dock.number_approach_positions, -1);
+    assert!(repair.dock.is_allow_passthrough);
+    assert_eq!(repair.frames_for_full_heal, 45.0);
+    let ModuleData::SupplyWarehouseDockUpdate(warehouse) = module_data(&data, b"Depot", 1) else {
+        panic!()
+    };
+    assert!(!warehouse.dock.is_allow_passthrough);
+    assert_eq!(
+        (warehouse.starting_boxes, warehouse.delete_when_empty),
+        (40, false)
+    );
+    let ModuleData::RailedTransportDockUpdate(railed) = module_data(&data, b"Depot", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        (railed.pull_inside_duration, railed.tolerance_distance),
+        (3, 50.0)
+    );
+    let ModuleData::SupplyCenterDockUpdate(center) = module_data(&data, b"Depot", 3) else {
+        panic!()
+    };
+    assert_eq!(center.grant_temporary_stealth_frames, 0);
+    let ModuleData::QueueProductionExitUpdate(queue) = module_data(&data, b"Depot", 4) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            queue.unit_create_point.x,
+            queue.exit_delay,
+            queue.initial_burst
+        ),
+        (1.0, 9, 2)
+    );
+    let ModuleData::SupplyCenterProductionExitUpdate(exit) = module_data(&data, b"Depot", 5) else {
+        panic!()
+    };
+    assert_eq!(exit.grant_temporary_stealth_frames, 30);
+    let ModuleData::SpawnPointProductionExitUpdate(spawn) = module_data(&data, b"Depot", 6) else {
+        panic!()
+    };
+    assert_eq!(spawn.spawn_point_bone_name, b"Spawn");
+    let ModuleData::DumbProjectileBehavior(projectile) = module_data(&data, b"Depot", 7) else {
+        panic!()
+    };
+    assert_eq!(projectile.first_percent_indent, 0.3);
+    assert_eq!(
+        projectile.garrison_hit_kill_fx,
+        Some(name_key(&data, b"FX_A"))
+    );
+    assert_eq!(projectile.flight_path_adjust_dist_per_frame, 2.0);
+    let ModuleData::GenerateMinefieldBehavior(minefield) = module_data(&data, b"Depot", 8) else {
+        panic!()
+    };
+    assert_eq!(minefield.mine_name, b"Mine");
+    // Values from `GameData.ini` apply only when the block leaves them out.
+    assert_eq!(minefield.mines_per_square_foot(0.01), 0.02);
+    assert_eq!(minefield.distance_around_object(40.0), 40.0);
+    assert_eq!(minefield.random_jitter, 0.1);
+    assert!(minefield.border_only && minefield.smart_border_skip_interior);
+    assert_eq!(
+        minefield.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    let ModuleData::PointDefenseLaserUpdate(laser) = module_data(&data, b"Depot", 9) else {
+        panic!()
+    };
+    assert_eq!(laser.weapon, Some(name_key(&data, b"W_A")));
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(
+        (laser.primary_target_kind_of, laser.scan_frames),
+        (infantry, 3)
+    );
+    let ModuleData::MobMemberSlavedUpdate(mob) = module_data(&data, b"Depot", 10) else {
+        panic!()
+    };
+    // Read as a plain count, not a duration.
+    assert_eq!(
+        (
+            mob.catch_up_crisis_bail_time,
+            mob.must_catch_up_radius,
+            mob.no_need_to_catch_up_radius
+        ),
+        (20, 50, 25)
+    );
+    let ModuleData::DumbProjectileBehavior(projectile) = module_data(&data, b"Depot", 11) else {
+        panic!()
+    };
+    assert_eq!(projectile.max_lifespan, 300);
+    assert!(projectile.orient_to_flight_path);
+}
+
+#[test]
+fn dock_exit_projectile_and_minefield_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = QueueProductionExitUpdate M\n    NaturalRallyPoint = X:1 Z:2 Y:0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = RepairDockUpdate M\n    StartingBoxes = 4\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = GenerateMinefieldBehavior M\n    DeathTypes = ALL\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = PointDefenseLaserUpdate M\n    SecondaryTargetTypes = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object D{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

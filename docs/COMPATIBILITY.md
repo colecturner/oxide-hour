@@ -485,9 +485,25 @@ container.
     `ReactionLaunchLatency`, slaves' `RepairRange`) start at zero; slaves
     read their repair times as unsigned durations into `Int` fields.
     Both trees have the same tables and constructor values.
+30. Docks, exits, projectiles, minefields and mobs: `DockUpdateModuleData`
+    and its repair, railed transport, supply center and supply warehouse
+    subclasses; the queue, supply center and spawn point production
+    exits; `PointDefenseLaserUpdate` (which extends `ModuleData`
+    directly); `DumbProjectileBehavior`; `GenerateMinefieldBehavior`; and
+    `MobMemberSlavedUpdate` are ported. Docks allow passing through by
+    default; repair docks heal in one frame unless told otherwise.
+    Unguided projectiles live 300 frames by default. The minefield's
+    default distance and density come from `GameData.ini`
+    (`StandardMinefieldDistance`, 40, and `StandardMinefieldDensity`,
+    0.01), which is not yet ported: they are kept as `None` unless read,
+    with the defaults as methods. The minefield reads the upgrade
+    conditions after its own fields. A mob member's crisis bail time is a
+    plain frame count, not a duration. The supply center exit's stealth
+    time, which its constructor leaves unset, starts at zero. Both trees
+    have the same tables and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,711 parse
+`ObjectReskin` blocks on its own after the files before them: 1,798 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

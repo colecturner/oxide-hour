@@ -4,13 +4,16 @@
 // ToppleUpdate.cpp and .h, DefaultProductionExitUpdate.h,
 // FireWeaponUpdate.cpp and .h, AutoFindHealingUpdate.cpp and .h,
 // SpecialAbilityUpdate.h, HeightDieUpdate.cpp and .h, LaserUpdate.cpp and
-// .h and SlavedUpdate.h; see reference/game_data.json.
+// .h, SlavedUpdate.h, PointDefenseLaserUpdate.cpp and .h,
+// MobMemberSlavedUpdate.h, SupplyCenterProductionExitUpdate.h,
+// SpawnPointProductionExitUpdate.h and QueueProductionExitUpdate.h; see
+// reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Update module data: burning, limited lifetimes, production and its
 //! exits, stealth detection, hunting, toppling, firing, finding healing,
-//! special abilities, dying at a height, lasers and slaves.
+//! special abilities, dying at a height, lasers, point defense and slaves.
 use super::{kind_of, particle_system, ModuleRefs};
 use crate::fields::{
     parse_audio_event_rts, parse_bit_flags, parse_coord3d, parse_duration_unsigned_int,
@@ -740,6 +743,164 @@ pub(crate) fn slaved_field(
         b"RepairWeldingSys" => data.welding_sys_name = ini.ascii_string(),
         b"RepairWeldingFXBone" => data.welding_fx_bone = ini.ascii_string(),
         b"StayOnSameLayerAsMaster" => data.stay_on_same_layer_as_master = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `PointDefenseLaserUpdateModuleData`, which extends `ModuleData` rather
+/// than `UpdateModuleData`; both tables are empty.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PointDefenseLaserUpdateModuleData {
+    /// A weapon name key; `None` when not found.
+    pub weapon: Option<NameKey>,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub primary_target_kind_of: u128,
+    pub secondary_target_kind_of: u128,
+    /// Frames.
+    pub scan_frames: u32,
+    pub scan_range: f32,
+    /// `PredictTargetVelocityFactor`.
+    pub velocity_factor: f32,
+}
+
+/// `PointDefenseLaserUpdateModuleData`: `ModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn point_defense_laser_field(
+    ini: &mut Ini<'_>,
+    data: &mut PointDefenseLaserUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"WeaponTemplate" => data.weapon = refs.weapon(ini)?,
+        b"PrimaryTargetTypes" => kind_of(ini, &mut data.primary_target_kind_of)?,
+        b"SecondaryTargetTypes" => kind_of(ini, &mut data.secondary_target_kind_of)?,
+        b"ScanRate" => data.scan_frames = parse_duration_unsigned_int(ini)?,
+        b"ScanRange" => data.scan_range = ini.parse_real()?,
+        b"PredictTargetVelocityFactor" => data.velocity_factor = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `MobMemberSlavedUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MobMemberSlavedUpdateModuleData {
+    pub must_catch_up_radius: i32,
+    pub no_need_to_catch_up_radius: i32,
+    /// `Squirrelliness`.
+    pub squirrelliness_ratio: f32,
+    /// Frames, read as a plain unsigned integer.
+    pub catch_up_crisis_bail_time: u32,
+}
+
+impl Default for MobMemberSlavedUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            // `CATCH_UP_RADIUS_MAX` and `CATCH_UP_RADIUS_MIN`.
+            must_catch_up_radius: 50,
+            no_need_to_catch_up_radius: 25,
+            squirrelliness_ratio: 0.0,
+            catch_up_crisis_bail_time: 999_999,
+        }
+    }
+}
+
+/// `MobMemberSlavedUpdateModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn mob_member_slaved_field(
+    ini: &mut Ini<'_>,
+    data: &mut MobMemberSlavedUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MustCatchUpRadius" => data.must_catch_up_radius = ini.parse_int()?,
+        b"CatchUpCrisisBailTime" => data.catch_up_crisis_bail_time = ini.parse_unsigned_int()?,
+        b"NoNeedToCatchUpRadius" => data.no_need_to_catch_up_radius = ini.parse_int()?,
+        b"Squirrelliness" => data.squirrelliness_ratio = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SupplyCenterProductionExitUpdateModuleData`.
+/// `GrantTemporaryStealth`, which the constructor leaves unset, starts at
+/// zero: module data comes from the original's zeroing `operator new`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SupplyCenterProductionExitUpdateModuleData {
+    pub unit_create_point: Coord3D,
+    pub natural_rally_point: Coord3D,
+    /// Frames.
+    pub grant_temporary_stealth_frames: u32,
+}
+
+/// `SupplyCenterProductionExitUpdateModuleData`: `UpdateModuleData`'s
+/// (empty) table, then its own.
+pub(crate) fn supply_center_production_exit_field(
+    ini: &mut Ini<'_>,
+    data: &mut SupplyCenterProductionExitUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"UnitCreatePoint" => data.unit_create_point = parse_coord3d(ini)?,
+        b"NaturalRallyPoint" => data.natural_rally_point = parse_coord3d(ini)?,
+        b"GrantTemporaryStealth" => {
+            data.grant_temporary_stealth_frames = parse_duration_unsigned_int(ini)?
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SpawnPointProductionExitUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpawnPointProductionExitUpdateModuleData {
+    pub spawn_point_bone_name: Vec<u8>,
+}
+
+/// `SpawnPointProductionExitUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn spawn_point_production_exit_field(
+    ini: &mut Ini<'_>,
+    data: &mut SpawnPointProductionExitUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"SpawnPointBoneName" => data.spawn_point_bone_name = ini.ascii_string(),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `QueueProductionExitUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QueueProductionExitUpdateModuleData {
+    pub unit_create_point: Coord3D,
+    pub natural_rally_point: Coord3D,
+    /// Frames.
+    pub exit_delay: u32,
+    pub allow_airborne_creation: bool,
+    pub initial_burst: u32,
+}
+
+/// `QueueProductionExitUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn queue_production_exit_field(
+    ini: &mut Ini<'_>,
+    data: &mut QueueProductionExitUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"UnitCreatePoint" => data.unit_create_point = parse_coord3d(ini)?,
+        b"NaturalRallyPoint" => data.natural_rally_point = parse_coord3d(ini)?,
+        b"ExitDelay" => data.exit_delay = parse_duration_unsigned_int(ini)?,
+        b"AllowAirborneCreation" => data.allow_airborne_creation = ini.parse_bool()?,
+        b"InitialBurst" => data.initial_burst = ini.parse_unsigned_int()?,
         _ => return Ok(false),
     }
     Ok(true)

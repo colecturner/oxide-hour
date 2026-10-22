@@ -93,6 +93,7 @@ mod contain;
 mod create;
 mod damage;
 mod death;
+mod dock;
 mod draw;
 mod physics;
 mod power;
@@ -105,6 +106,7 @@ pub use contain::*;
 pub use create::*;
 pub use damage::*;
 pub use death::*;
+pub use dock::*;
 pub use draw::*;
 pub use physics::*;
 pub use power::*;
@@ -763,6 +765,17 @@ pub enum ModuleData {
     RailroadBehavior(RailroadBehaviorModuleData),
     LaserUpdate(LaserUpdateModuleData),
     SlavedUpdate(SlavedUpdateModuleData),
+    PointDefenseLaserUpdate(PointDefenseLaserUpdateModuleData),
+    RepairDockUpdate(RepairDockUpdateModuleData),
+    RailedTransportDockUpdate(RailedTransportDockUpdateModuleData),
+    SupplyCenterDockUpdate(SupplyCenterDockUpdateModuleData),
+    SupplyWarehouseDockUpdate(SupplyWarehouseDockUpdateModuleData),
+    DumbProjectileBehavior(DumbProjectileBehaviorModuleData),
+    GenerateMinefieldBehavior(GenerateMinefieldBehaviorModuleData),
+    MobMemberSlavedUpdate(MobMemberSlavedUpdateModuleData),
+    SupplyCenterProductionExitUpdate(SupplyCenterProductionExitUpdateModuleData),
+    SpawnPointProductionExitUpdate(SpawnPointProductionExitUpdateModuleData),
+    QueueProductionExitUpdate(QueueProductionExitUpdateModuleData),
 }
 
 impl ModuleData {
@@ -1066,6 +1079,51 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         },
         "LaserUpdateModuleData" => class!(LaserUpdate, update::laser_update_field),
         "SlavedUpdateModuleData" => class!(SlavedUpdate, update::slaved_field),
+        "PointDefenseLaserUpdateModuleData" => {
+            class!(PointDefenseLaserUpdate, update::point_defense_laser_field)
+        }
+        "RepairDockUpdateModuleData" => {
+            class!(RepairDockUpdate, dock::repair_dock_field)
+        }
+        "RailedTransportDockUpdateModuleData" => {
+            class!(RailedTransportDockUpdate, dock::railed_transport_dock_field)
+        }
+        "SupplyCenterDockUpdateModuleData" => {
+            class!(SupplyCenterDockUpdate, dock::supply_center_dock_field)
+        }
+        "SupplyWarehouseDockUpdateModuleData" => {
+            class!(SupplyWarehouseDockUpdate, dock::supply_warehouse_dock_field)
+        }
+        "DumbProjectileBehaviorModuleData" => {
+            class!(DumbProjectileBehavior, behavior::dumb_projectile_field)
+        }
+        "GenerateMinefieldBehaviorModuleData" => {
+            class!(
+                GenerateMinefieldBehavior,
+                behavior::generate_minefield_field
+            )
+        }
+        "MobMemberSlavedUpdateModuleData" => {
+            class!(MobMemberSlavedUpdate, update::mob_member_slaved_field)
+        }
+        "SupplyCenterProductionExitUpdateModuleData" => {
+            class!(
+                SupplyCenterProductionExitUpdate,
+                update::supply_center_production_exit_field
+            )
+        }
+        "SpawnPointProductionExitUpdateModuleData" => {
+            class!(
+                SpawnPointProductionExitUpdate,
+                update::spawn_point_production_exit_field
+            )
+        }
+        "QueueProductionExitUpdateModuleData" => {
+            class!(
+                QueueProductionExitUpdate,
+                update::queue_production_exit_field
+            )
+        }
         _ => return None,
     };
     Some(parser)

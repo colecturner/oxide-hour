@@ -73,17 +73,19 @@ parsing the stock files: every CRC-tracked block before the Object
 directory. `Object` and `ObjectReskin` are ported (`ThingTemplate`, the
 module add, remove, replace and inherit rules, and the registry of all 218
 module types) with the modules `Default\Object.ini` uses and every body,
-die, W3D draw, AI update, physics, upgrade, container, create and special
-power module, and `FlammableUpdate`, `TransitionDamageFX`,
+die, W3D draw, AI update, physics, upgrade, container, create, special
+power, dock and production exit module, and `FlammableUpdate`, `TransitionDamageFX`,
 `ProductionUpdate`, `LifetimeUpdate`, `StealthDetectorUpdate`,
 `CommandButtonHuntUpdate`, `ToppleUpdate`, `PoisonedBehavior`,
 `FireWeaponWhenDeadBehavior`, `DefaultProductionExitUpdate`,
 `FireWeaponUpdate`, `AutoFindHealingUpdate`, `BaseRegenerateUpdate`,
 `SpecialAbilityUpdate`, `CountermeasuresBehavior`, `HeightDieUpdate`,
-`RailroadBehavior`, `LaserUpdate` and `SlavedUpdate`.
+`RailroadBehavior`, `LaserUpdate`, `SlavedUpdate`,
+`PointDefenseLaserUpdate`, `DumbProjectileBehavior`,
+`GenerateMinefieldBehavior` and `MobMemberSlavedUpdate`.
 Next, port the remaining module data classes in groups (the most used,
-such as `PointDefenseLaserUpdate`, `RepairDockUpdate`,
-`DumbProjectileBehavior` and `GenerateMinefieldBehavior`, first; `object-coverage` ranks what remains by use) until the
+such as `SpawnBehavior`, `PropagandaTowerBehavior`, `DeletionUpdate`
+and `HordeUpdate`, first; `object-coverage` ranks what remains by use) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
