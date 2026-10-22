@@ -333,6 +333,17 @@ impl WeaponStore {
     pub fn get(&self, key: NameKey) -> Option<&WeaponTemplate> {
         self.templates.iter().find(|weapon| weapon.name_key == key)
     }
+
+    /// `WeaponStore::findWeaponTemplate` (`INI::parseWeaponTemplate`):
+    /// `None` (any case) keys nothing; any other name is keyed, even when no
+    /// weapon has it.
+    pub fn find(&self, name: &[u8], name_keys: &mut NameKeyGenerator) -> Option<NameKey> {
+        if name.eq_ignore_ascii_case(b"None") {
+            return None;
+        }
+        let key = name_keys.name_to_key(name);
+        self.get(key).map(|weapon| weapon.name_key)
+    }
 }
 
 struct Parse<'s> {
@@ -755,11 +766,11 @@ fn weapon_bonus(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
 /// name is keyed and looked up, the weapon being defined included.
 fn historic_weapon(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
     let name = ini.token(SEPS)?;
-    parse.weapon.historic_bonus_weapon = if name.eq_ignore_ascii_case(b"None") {
-        None
+    let own = parse.weapon.name_key;
+    parse.weapon.historic_bonus_weapon = if parse.name_keys.key_to_name(own) == Some(name) {
+        Some(own)
     } else {
-        let key = parse.name_keys.name_to_key(name);
-        (key == parse.weapon.name_key || parse.store.get(key).is_some()).then_some(key)
+        parse.store.find(name, parse.name_keys)
     };
     Ok(())
 }

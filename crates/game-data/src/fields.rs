@@ -131,6 +131,25 @@ pub fn parse_velocity_real(ini: &mut Ini<'_>) -> IniResult<f32> {
     Ok(velocity_secs_to_frames(ini.parse_real()?))
 }
 
+/// `INI::parseAngularVelocityReal`: degrees per second, stored as radians
+/// per frame, multiplying by the product of the two factors.
+pub fn parse_angular_velocity_real(ini: &mut Ini<'_>) -> IniResult<f32> {
+    Ok(ini.parse_real()? * (SECONDS_PER_LOGICFRAME_REAL * RADS_PER_DEGREE))
+}
+
+/// `INI::parsePositiveNonZeroReal`: a value not above zero is
+/// `INI_INVALID_DATA`.
+pub fn parse_positive_non_zero_real(ini: &mut Ini<'_>) -> IniResult<f32> {
+    let value = ini.parse_real()?;
+    if value <= 0.0 {
+        return Err(ini.error(
+            IniErrorKind::InvalidData,
+            format!("{value} is not above zero"),
+        ));
+    }
+    Ok(value)
+}
+
 /// `INI::parseDurationReal`: milliseconds, stored as fractional frames.
 pub fn parse_duration_real(ini: &mut Ini<'_>) -> IniResult<f32> {
     Ok(duration_msecs_to_frames(ini.parse_real()?))

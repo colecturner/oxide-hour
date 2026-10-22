@@ -3,6 +3,7 @@ use iron_dunes_data::color::{make_color, RgbColor};
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::multiplayer::OnlineChatColors;
+use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
@@ -865,6 +866,202 @@ fn weapon_errors_and_redefinitions_follow_the_original() {
     );
 }
 
+const OCLS: &str = "\
+FXList FX_Hit
+End
+Weapon Bomb
+End
+ObjectCreationList OCL_A
+  CreateDebris
+    ModelNames = M1 M2 M3 M4 M5
+    Mass = 2.5
+    Disposition = SEND_IT_FLYING floating
+    SpinRate = 180
+    ExtraFriction = 30
+    AnimationSet = Fly Fall
+    FXFinal = FX_Hit
+    MinLODRequired = medium
+    Shadow = SHADOW_VOLUME
+    BounceSound = Clang
+    BounceSound = NoSound
+  End
+  CreateObject
+    ObjectNames = Crate
+    Count = 3
+    MinHealth = 50%
+    MinLifetime = 1000
+  End
+  DeliverPayload
+    Transport = Plane
+    Payload = Bomblet 4
+    Payload = Flare
+    DropDelay = 100
+    StrafingWeaponSlot = secondary
+    VisiblePayloadWeaponTemplate = Bomb
+    StrafeWeaponFX = FX_Missing
+    FireWeapon = Yes
+    DeliveryDecal
+      Texture = Circle
+      Style = SHADOW_ADDITIVE_DECAL
+      OpacityMin = 25%
+      Color = R:255 G:0 B:0 A:128
+    End
+    DeliveryDecalRadius = 50
+  End
+  FireWeapon
+    Weapon = Bomb
+  End
+  ApplyRandomForce
+    MinForcePitch = 45
+  End
+  Attack
+    NumberOfShots = 3
+    WeaponSlot = TERTIARY
+  End
+End
+";
+
+#[test]
+fn ocls_follow_the_original_defaults_lookups_and_name_skipping() {
+    let mut data = GameData::default();
+    load(&mut data, OCLS).unwrap();
+    let key = data.name_keys.name_to_key(b"OCL_A");
+    let nuggets = &data.ocls.lists[&key].nuggets;
+    assert_eq!(nuggets.len(), 6);
+    let OclNugget::Create(debris) = &nuggets[0] else {
+        panic!("{:?}", nuggets[0])
+    };
+    // Every other name is skipped, as in retail.
+    assert_eq!(
+        debris.names,
+        [b"M1".to_vec(), b"M3".to_vec(), b"M5".to_vec()]
+    );
+    assert!(!debris.names_are_objects);
+    assert_eq!(debris.mass, 2.5);
+    assert_eq!(debris.disposition, 0x04 | 0x40);
+    let per_frame = (1.0_f32 / 30.0) * (fields::PI / 180.0);
+    assert_eq!(debris.spin_rate, 180.0 * per_frame);
+    assert_eq!(debris.yaw_rate, -1.0);
+    assert_eq!(debris.extra_friction, 30.0 * (1.0 / 30.0));
+    assert_eq!(debris.anim_sets.len(), 1);
+    assert_eq!(debris.anim_sets[0].flying, b"Fall");
+    assert!(debris.anim_sets[0].final_.is_empty());
+    // FX_Hit, Bomb, OCL_A, then FX_Missing.
+    assert_eq!(debris.fx_final, Some(1));
+    assert_eq!((debris.min_lod_required, debris.shadow_type), (1, 0x02));
+    assert_eq!(debris.bounce_sound, b"Clang");
+    let OclNugget::Create(object) = &nuggets[1] else {
+        panic!("{:?}", nuggets[1])
+    };
+    assert!(object.names_are_objects);
+    assert_eq!(object.names, [b"Crate".to_vec()]);
+    assert_eq!(
+        (
+            object.debris_to_generate,
+            object.min_health,
+            object.max_health
+        ),
+        (3, 0.5, 1.0)
+    );
+    assert_eq!((object.min_frames, object.max_frames), (30, 0));
+    assert_eq!(object.disposition, 0x02);
+    let OclNugget::DeliverPayload(deliver) = &nuggets[2] else {
+        panic!("{:?}", nuggets[2])
+    };
+    assert_eq!(deliver.transport_name, b"Plane");
+    assert_eq!(
+        deliver.payload,
+        [
+            Payload {
+                name: b"Bomblet".to_vec(),
+                count: 4
+            },
+            Payload {
+                name: b"Flare".to_vec(),
+                count: 1
+            }
+        ]
+    );
+    assert_eq!(
+        (deliver.formation_size, deliver.formation_spacing),
+        (1, 25.0)
+    );
+    assert!(deliver.start_at_preferred_height && deliver.data.fire_weapon);
+    assert_eq!(deliver.data.drop_delay, 3);
+    assert_eq!(deliver.data.strafing_weapon_slot, 1);
+    assert_eq!(deliver.data.visible_payload_weapon_template, Some(2));
+    assert_eq!(deliver.data.strafe_fx, None);
+    assert_eq!(
+        data.name_keys.key_to_name(4),
+        Some(b"FX_Missing".as_slice())
+    );
+    let decal = &deliver.data.delivery_decal;
+    assert_eq!(decal.name, b"Circle");
+    assert_eq!(decal.shadow_type, 0x40);
+    assert_eq!((decal.min_opacity, decal.max_opacity), (0.25, 1.0));
+    assert_eq!(decal.color, make_color(255, 0, 0, 128));
+    assert_eq!(decal.opacity_throb_time, 30);
+    assert_eq!(deliver.data.delivery_decal_radius, 50.0);
+    assert_eq!(
+        nuggets[3],
+        OclNugget::FireWeapon(FireWeaponNugget { weapon: Some(2) })
+    );
+    let OclNugget::ApplyRandomForce(force) = &nuggets[4] else {
+        panic!("{:?}", nuggets[4])
+    };
+    assert_eq!(force.min_pitch, 45.0 * (fields::PI / 180.0));
+    let OclNugget::Attack(attack) = &nuggets[5] else {
+        panic!("{:?}", nuggets[5])
+    };
+    assert_eq!((attack.number_of_shots, attack.weapon_slot), (3, 2));
+    assert_eq!(attack.delivery_decal.shadow_type, 0x20);
+    assert_eq!(data.name_keys.next_id(), 5);
+}
+
+#[test]
+fn ocl_errors_follow_the_original() {
+    for (text, kind, line) in [
+        (
+            "ObjectCreationList X\n CreateDebris\n  Mass = 0\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            3,
+        ),
+        (
+            "ObjectCreationList X\n CreateDebris\n  Disposition = SIDEWAYS\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            3,
+        ),
+        (
+            "ObjectCreationList X\n CreateDebris\n  MinLODRequired = VeryHigh\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            3,
+        ),
+        (
+            "ObjectCreationList X\n CreateObject\n  Mass = 1\n End\nEnd\n",
+            IniErrorKind::UnknownToken,
+            3,
+        ),
+        (
+            "ObjectCreationList X\n DeliverPayload\n  Payload = A lots\n End\nEnd\n",
+            IniErrorKind::InvalidData,
+            3,
+        ),
+        (
+            "ObjectCreationList X\n Attack\n  DeliveryDecal\n   Texture = T\n End\nEnd\n",
+            IniErrorKind::MissingEndToken,
+            7,
+        ),
+    ] {
+        let mut data = GameData::default();
+        assert_eq!(load(&mut data, text), Err((kind, line)), "{text}");
+        let x = data.name_keys.name_to_key(b"X");
+        // The decal's `End` is taken by the decal and the list's by the
+        // attack, so only that case keeps a nugget.
+        let kept = usize::from(kind == IniErrorKind::MissingEndToken);
+        assert_eq!(data.ocls.lists[&x].nuggets.len(), kept, "{text}");
+    }
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -898,6 +1095,8 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Default\\FXList.ini",
         b"Data\\INI\\FXList.ini",
         b"Data\\INI\\Weapon.ini",
+        b"Data\\INI\\Default\\ObjectCreationList.ini",
+        b"Data\\INI\\ObjectCreationList.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -911,11 +1110,12 @@ fn parses_stock_files_in_engine_order() {
     }
     let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
     eprintln!(
-        "{} sciences, {} ranks, {} FX lists, {} weapons, {} armors, next name key {}",
+        "{} sciences, {} ranks, {} FX lists, {} weapons, {} OCLs, {} armors, next name key {}",
         data.sciences.sciences.len(),
         data.ranks.ranks.len(),
         data.fx_lists.lists.len(),
         data.weapons.templates.len(),
+        data.ocls.lists.len(),
         data.armor.templates.len(),
         data.name_keys.next_id()
     );
@@ -964,7 +1164,11 @@ fn parses_stock_files_in_engine_order() {
     // Object.ini and the subsystems between them add the rest of the retail
     // 2265.
     assert_eq!(data.weapons.templates.len(), 363);
-    assert_eq!(data.name_keys.next_id(), 969);
+    // ObjectCreationList.ini adds one key per list: 295 blocks define 294
+    // names (Nuke_SUPERWEAPON_ChinaCarpetBomb twice), and every FX list and
+    // weapon they name is already keyed.
+    assert_eq!(data.ocls.lists.len(), 294);
+    assert_eq!(data.name_keys.next_id(), 1263);
     let weapon = |data: &GameData, name: &[u8]| {
         data.weapons
             .templates
@@ -1002,6 +1206,34 @@ fn parses_stock_files_in_engine_order() {
         (scud.min_delay_between_shots, scud.max_delay_between_shots),
         (3, 30)
     );
+    let ocl = |data: &mut GameData, name: &[u8]| {
+        let key = data.name_keys.name_to_key(name);
+        data.ocls.lists[&key].nuggets.clone()
+    };
+    let OclNugget::Create(debris) = &ocl(&mut data, b"OCL_SmallStructureDebris")[0] else {
+        panic!("not a debris nugget")
+    };
+    // Ten names listed, every other one kept.
+    let kept: Vec<_> = (1..=9)
+        .step_by(2)
+        .map(|i| format!("ABPwrPlant_d{i:02}").into_bytes())
+        .collect();
+    assert_eq!(debris.names, kept);
+    let OclNugget::DeliverPayload(daisy) = &ocl(&mut data, b"SUPERWEAPON_DaisyCutter")[0] else {
+        panic!("not a payload nugget")
+    };
+    assert_eq!(daisy.transport_name, b"AmericaJetB52");
+    assert_eq!(daisy.data.drop_offset.z, -10.0);
+    let decal = &daisy.data.delivery_decal;
+    assert_eq!(
+        (
+            decal.min_opacity,
+            decal.max_opacity,
+            decal.opacity_throb_time
+        ),
+        (0.25, 0.5, 15)
+    );
+    assert_eq!(decal.color, make_color(255, 0, 0, 255));
     let inferno = weapon(&data, b"InfernoCannonGun");
     let firestorm = weapon(&data, b"FirestormSmallCreationWeapon");
     assert_eq!(inferno.historic_bonus_weapon, Some(firestorm.name_key));

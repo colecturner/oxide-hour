@@ -23,7 +23,9 @@ pub mod color;
 pub mod fields;
 pub mod fx_list;
 pub mod multiplayer;
+pub mod ocl;
 pub mod player_template;
+pub mod radius_decal;
 pub mod rank;
 pub mod roads;
 pub mod science;
@@ -120,6 +122,7 @@ pub struct GameData {
     pub roads: roads::TerrainRoads,
     pub player_templates: player_template::PlayerTemplateStore,
     pub weapons: weapon::WeaponStore,
+    pub ocls: ocl::ObjectCreationListStore,
 }
 
 impl GameData {
@@ -140,6 +143,13 @@ impl GameData {
             b"MultiplayerStartingMoneyChoice" => {
                 multiplayer::parse_starting_money(ini, &mut self.multiplayer)
             }
+            b"ObjectCreationList" => ocl::parse_definition(
+                ini,
+                &mut self.ocls,
+                &self.fx_lists,
+                &self.weapons,
+                &mut self.name_keys,
+            ),
             b"OnlineChatColors" => multiplayer::parse_chat_colors(ini, &mut self.chat_colors),
             b"PlayerTemplate" => player_template::parse_definition(
                 ini,
