@@ -12,12 +12,16 @@ see the pinned upstream repository history for contributor attribution.
 `reference/ea-RandomValue.cpp` and `reference/community-RandomValue.cpp` are
 verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp`,
 `reference/community-BIGFileSystem.cpp`, and the `ea-` and `community-`
-`ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files in `reference/`. `crates/engine-core/src/random.rs` is
+`ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files and the `refdecode.cpp`
+and `refencode.cpp` files in `reference/`. RefPack code is also
+(c) Electronic Arts Canada Inc. 1995-2002. `crates/engine-core/src/random.rs` is
 a modified Rust translation of the original generator and integer mapping, and
 `crates/formats/src/big.rs` is a modified Rust implementation of the BIG
 archive index reader. `crates/formats/src/vfs.rs` is a modified Rust
-implementation of the original archive and loose-file resolution. The Python
-oracle harness extracts those original functions for development-time tests.
+implementation of the original archive and loose-file resolution, and
+`crates/formats/src/compression.rs` is a modified Rust implementation of the
+compressed-file wrapper and RefPack decoder. The Python oracle harnesses
+extract original functions for development-time tests.
 The project preserves upstream's GPL version 3 or later notices and the
 additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to
 retain those additional terms rather than representing the license as bare GPL.
@@ -32,5 +36,5 @@ Upstreams:
 - https://github.com/electronicarts/CnC_Generals_Zero_Hour
 - https://github.com/TheSuperHackers/GeneralsGameCode
 
-Exact commits and snapshot hashes are recorded in `reference/sources.json`
-and `reference/archives.json`.
+Exact commits and snapshot hashes are recorded in `reference/sources.json`,
+`reference/archives.json` and `reference/compression.json`.

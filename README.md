@@ -22,9 +22,12 @@ included. The eventual engine will load assets from a user's own installation.
 - Read-only virtual file resolution following EA's original rules: archive
   load order, case-insensitive paths with `\` or `/`, first archive wins,
   loose files override archives, and the original path walk's quirks.
+- RefPack decompression for compressed maps, checked against EA's and the
+  community's C++ decoders and against all 166 RefPack maps of a Steam 1.04
+  install.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No decompression, INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
+No zlib decompression (one base-game map), INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
 saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -45,7 +48,7 @@ To also check against your own installation (read-only):
 
 ```sh
 IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
-  cargo test -p iron-dunes-formats --test vfs -- --nocapture
+  cargo test -p iron-dunes-formats -- --nocapture
 ```
 
 The Rust crates have no third-party dependencies. To independently regenerate
@@ -53,13 +56,14 @@ the fixtures, install Python 3 and a GCC/Clang-compatible C++ compiler, then run
 
 ```sh
 python3 tools/generate_rng_fixtures.py
+python3 tools/generate_refpack_fixtures.py
 cargo test --workspace
 ```
 
-The generator verifies reference hashes, compiles unmodified upstream function
-bodies with a small standalone harness, and requires both outputs to agree.
+The generators verify reference hashes, compile unmodified upstream function
+bodies with a small standalone harness, and require both outputs to agree.
 C++ is only a development-time oracle; it is not linked into the Rust runtime.
-On Windows, use WSL or a compatible C++ toolchain for this generator.
+On Windows, use WSL or a compatible C++ toolchain for these generators.
 
 ## Project guide
 
@@ -68,7 +72,7 @@ On Windows, use WSL or a compatible C++ toolchain for this generator.
 - [Exact upstream revisions and source hashes](reference/sources.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: survey which compression formats stock data uses and port only those, then original
-INI parsing and override rules. Build one verified subsystem
+Next milestone: original INI parsing and override rules, then map chunk
+loading on top of RefPack. Build one verified subsystem
 at a time before joining them into a headless simulation and then a graphical
 client.

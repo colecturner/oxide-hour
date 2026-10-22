@@ -1,0 +1,26 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/Compression/EAC/refdecode.cpp",
+    "snapshot": "ea-refdecode.cpp",
+    "sha256": "78d42d712d1601b365676456fb67160b2101cf2e76235ac644e463e3abaf25c1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/Compression/EAC/refdecode.cpp",
+    "snapshot": "community-refdecode.cpp",
+    "sha256": "ec8d2f163c48679f43df13b3f138e82fed78d7e6881d0695bbfbefe357afd867"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/Compression/EAC/refencode.cpp",
+    "snapshot": "ea-refencode.cpp",
+    "sha256": "6abff8a56182372b7bf3b1df079bd15bff2a84237887610c0914049bf36baa5c"
+  }
+]

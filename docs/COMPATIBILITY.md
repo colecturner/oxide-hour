@@ -69,6 +69,31 @@ from both pinned trees (see `reference/archives.json`), plus EA's
    the bytewise-smallest name. Windows 8.3 short-name matching of `*.big` is
    not modelled. The registry is not read; callers pass both directories.
 
+## Findings on compressed files
+
+Sources: `CompressionManager.cpp`, `refdecode.cpp` and `DataChunk.cpp` from
+both pinned trees; see `reference/compression.json`. The two `REF_decode`
+bodies differ only in whitespace, and both chunk-file loaders are identical.
+
+1. Only `CachedFileInputStream` (maps and other chunk files) decompresses
+   stock data; INI, textures, models and audio are read as stored. Network
+   transfer also decompresses `.tga` files.
+2. The wrapper is a four-byte tag (`EAR\0` RefPack, `ZL1\0`-`ZL9\0` zlib,
+   `NOX\0`, `EAB\0`, `EAH\0`) and a little-endian size. Data under 8 bytes
+   is never compressed.
+3. The loader keeps decoded data only when the decoder's result equals the
+   wrapper size. For RefPack, that result is the size in the RefPack header,
+   not the bytes actually written; the original never checks the stream. On
+   mismatch it silently keeps the compressed bytes. The port does the same,
+   but also treats any truncated, overrunning or short stream as a mismatch,
+   where the original would read or write out of bounds.
+4. Survey of a Steam 1.04 installation: 166 `.map` entries use RefPack and one
+   base-game map (`maps\Woodcrest Circle\Woodcrest Circle.map`) uses `ZL5`;
+   all other entries are stored uncompressed. Every RefPack map decodes to its
+   declared size with no trailing bytes and begins with `CkMp`.
+5. zlib, NoxLZH, BTree and Huffman are not ported. Loading them reports an
+   unsupported error rather than returning compressed bytes.
+
 ## Evidence and limitations
 
 The committed fixture contains 2,656 complete transitions from extracted C++

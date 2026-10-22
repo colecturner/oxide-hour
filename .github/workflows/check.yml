@@ -10,6 +10,7 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --workspace --all-targets -- -D warnings
       - run: python3 tools/generate_rng_fixtures.py
-      - run: git diff --exit-code -- crates/engine-core/tests/fixtures/
+      - run: python3 tools/generate_refpack_fixtures.py
+      - run: git diff --exit-code -- crates/engine-core/tests/fixtures/ crates/formats/tests/fixtures/
       - run: cargo +stable test --workspace
       - run: cargo +stable test --workspace --release
