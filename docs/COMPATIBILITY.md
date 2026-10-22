@@ -130,6 +130,45 @@ bodies differ only in whitespace, and both chunk-file loaders are identical.
 5. zlib, NoxLZH, BTree and Huffman are not ported. Loading them reports an
    unsupported error rather than returning compressed bytes.
 
+## Findings on chunk files
+
+Sources: `DataChunk.cpp` and `.h` and `Dict.cpp` and `.h` from both trees
+(`reference/chunk.json`); the input side has the same logic in both.
+
+1. A chunk file starts with `CkMp`, a count and each label with its id (a
+   length byte, the label, a 32-bit id). Without the tag the table stays
+   empty and `parse` returns false, as for legacy files. The table counts
+   as open only with a positive count and data after it. Later entries win
+   lookups, an unknown id has an empty label, and `m_nextID` is one past
+   the largest id.
+2. A chunk is a 32-bit id, a 16-bit version, a 32-bit size and its data,
+   little-endian. Reading a header counts its 10 bytes against the open
+   chunks, but a parent with fewer than 4 bytes left (`CHUNK_HEADER_BYTES`)
+   holds no more chunks. Header bytes past the end of the file read as
+   zero. A chunk whose header ends exactly at the end of the file is opened
+   but neither parsed nor closed.
+3. `parse` hands each chunk to the most recently registered parser whose
+   label and parent label (empty at the top level) match, then closes it,
+   skipping any unread data, clamped to the end of the file. Values are
+   read from the file whatever chunk they belong to, so a read may run
+   past its chunk; only the counts go negative. A read past the end of the
+   file copies what is left, leaving the original's value or buffer partly
+   uninitialized; that is an error here.
+4. Strings are a 16-bit length and the bytes (or UTF-16 units) and end at
+   the first NUL, as `AsciiString` and `UnicodeString` measure them. A name
+   key is a label id above a type byte, keyed by its label. A `Dict` is a
+   16-bit count of such keys, each keyed before its value is read, with a
+   byte (any non-zero is true), int, real or string by type; another type
+   is an error, as is a count above `Dict::MAX_LEN` (32,767), where the
+   original throws allocating. Pairs are kept sorted by key, and a key set
+   again takes the new value and type.
+5. Survey of a Steam 1.04 installation: all 170 `.map` entries but the one
+   zlib map have a table of contents and top-level chunks ending exactly at
+   the end of the file: `HeightMapData` v4, `BlendTileData` v6 to v8,
+   `WorldInfo` v1, `SidesList` v3, `ObjectsList` v3, `PolygonTriggers` v3
+   or v4, `GlobalLighting` v3 and `WaypointsList` v1. The installation test
+   checks this.
+
 ## Findings on INI block parsing
 
 Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),

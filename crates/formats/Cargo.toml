@@ -5,5 +5,8 @@ edition.workspace = true
 license-file = "../../LICENSE.md"
 publish.workspace = true
 
+[dependencies]
+iron-dunes-core = { path = "../engine-core" }
+
 [lints]
 workspace = true

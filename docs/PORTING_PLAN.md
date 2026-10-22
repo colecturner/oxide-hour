@@ -76,8 +76,10 @@ module types) with every module's data, so the whole `Data\INI\Object`
 directory parses: all 2,103 stock object definitions, checked against both
 upstream parsers and the stock INI files. `Upgrade` is ported, with
 `UpgradeCenter::init`'s veterancy upgrades, and so are `AIData` and
-`CrateData`, so every CRC-tracked INI file parses. Next, map chunk
-loading.
+`CrateData`, so every CRC-tracked INI file parses. The chunk file reader
+(`DataChunkInput` and `Dict`) is ported and walks every stock map. Next,
+the map chunk parsers, starting with `HeightMapData`, `BlendTileData` and
+`WorldInfo`.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

@@ -1,0 +1,66 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/DataChunk.h",
+    "snapshot": "ea-DataChunk.h",
+    "sha256": "d59707bcace2ed484d7afbd12b4a2d1b0af970c751d312d3f5feaa30d7310fd3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/DataChunk.cpp",
+    "snapshot": "ea-DataChunk.cpp",
+    "sha256": "1920b8f1fdc34963325be601674d6ea0f2091892275eba9312f741eee134e71d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Dict.h",
+    "snapshot": "ea-Dict.h",
+    "sha256": "e51fe5d6d7e45814c56e935f8935b699f95dbdfb6498aa9e96110b6cdb3d11a1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Dict.cpp",
+    "snapshot": "ea-Dict.cpp",
+    "sha256": "dad24db8004d3737f09e4b7646345ffc20aff7979c13153b5e2411c2f3086a99"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/DataChunk.h",
+    "snapshot": "community-DataChunk.h",
+    "sha256": "11860b766348ba30090f140827f14d18ec5839c329f39b7a3ff72850df3e18d9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/DataChunk.cpp",
+    "snapshot": "community-DataChunk.cpp",
+    "sha256": "94fbe3d100fe708409d3c066456f9f2dd151610b3ae9cf5fd434636c4663573f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/Dict.h",
+    "snapshot": "community-Dict.h",
+    "sha256": "4ba42d3180a394e0480275ae54c3837fc19456b6e26f5c15bed6aac0a2701b6f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/Dict.cpp",
+    "snapshot": "community-Dict.cpp",
+    "sha256": "017ed39a51a01b78d3a8ffe53a1836005ed9ac5a46d95d7a6794c69ed23ab67d"
+  }
+]

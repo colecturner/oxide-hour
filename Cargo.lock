@@ -17,6 +17,9 @@ dependencies = [
 [[package]]
 name = "iron-dunes-formats"
 version = "0.1.0"
+dependencies = [
+ "iron-dunes-core",
+]
 
 [[package]]
 name = "iron-dunes-tools"
