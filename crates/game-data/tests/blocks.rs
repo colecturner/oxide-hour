@@ -1,9 +1,10 @@
-use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES};
+use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
-use iron_dunes_data::fields::{self, Coord3D, RandomVariable, UNIFORM};
+use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::science::SCIENCE_INVALID;
+use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
 use iron_dunes_formats::vfs::FileSystem;
@@ -194,7 +195,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "Weapon X\nEnd\n"),
+        load(&mut data, "Locomotor X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -662,6 +663,208 @@ fn shared_field_constants_match_the_original_floats() {
     assert_eq!(fields::SECONDS_PER_LOGICFRAME_REAL, 1.0_f32 / 30.0);
 }
 
+const WEAPONS: &str = "\
+FXList FX_Fire
+End
+Weapon Gun
+  PrimaryDamage = 20.5
+  DamageType = armor_piercing
+  DeathType = BURNED
+  DamageStatusType = FAERIE_FIRE
+  WeaponSpeed = 600
+  AcceptableAimDelta = 180
+  DelayBetweenShots = 1
+  ClipReloadTime = 1000
+  ProjectileObject = none
+  FireSound = GunShot
+  FireSound = NoSound
+  FireFX = FX_Fire
+  VeterancyFireFX = HEROIC FX_Missing
+  VeterancyFireOCL = ELITE OCL_Elite
+  ProjectileExhaust = Smoke
+  RadiusDamageAffects = SELF ENEMIES
+  ProjectileCollidesWith = +WALLS -STRUCTURES
+  AntiAirborneVehicle = Yes
+  AntiGround = No
+  AutoReloadsClip = return_to_base
+  PreAttackType = PER_CLIP
+  WeaponBonus = PLAYER_UPGRADE DAMAGE 125%
+  WeaponBonus = HORDE RATE_OF_FIRE 150
+  ScatterTarget = X: 0.5 Y:-1
+  ScatterTarget = X:2 Y:3
+  HistoricBonusWeapon = Gun
+End
+Weapon Cannon
+  DelayBetweenShots = Min:100 Max:1000
+  HistoricBonusWeapon = Later
+  RadiusDamageAffects = NONE
+End
+Weapon Mortar
+  DelayBetweenShots = Min:-100 Min:5
+  HistoricBonusWeapon = NONE
+  FireFX = None
+End
+";
+
+#[test]
+fn weapons_follow_the_original_defaults_units_and_lookups() {
+    let mut data = GameData::default();
+    load(&mut data, WEAPONS).unwrap();
+    let weapons = &data.weapons.templates;
+    assert_eq!(weapons.len(), 3);
+    let gun = &weapons[0];
+    assert_eq!(gun.name, b"Gun");
+    assert_eq!(gun.primary_damage, 20.5);
+    assert_eq!(
+        gun.damage_type,
+        damage_type_from_name(b"ARMOR_PIERCING").unwrap()
+    );
+    assert_eq!(DEATH_NAMES[gun.death_type], "BURNED");
+    assert_eq!(OBJECT_STATUS_NAMES[gun.damage_status_type], "FAERIE_FIRE");
+    assert_eq!(gun.weapon_speed, 600.0 * (1.0 / 30.0));
+    assert_eq!(gun.aim_delta, fields::PI);
+    // 1 ms rounds up to one frame; 1000 ms is 30 frames.
+    assert_eq!(
+        (gun.min_delay_between_shots, gun.max_delay_between_shots),
+        (1, 1)
+    );
+    assert_eq!(gun.clip_reload_time, 30);
+    assert!(gun.projectile_name.is_empty());
+    assert_eq!(gun.fire_sound, b"GunShot");
+    // FX_Fire, Gun, FX_Missing, then Cannon, Later and Mortar.
+    let fire = data.name_keys.key_to_name(1).map(<[u8]>::to_vec);
+    assert_eq!(fire.as_deref(), Some(b"FX_Fire".as_slice()));
+    assert_eq!(gun.fire_fxs, [Some(1), Some(1), Some(1), None]);
+    assert_eq!(
+        data.name_keys.key_to_name(3),
+        Some(b"FX_Missing".as_slice())
+    );
+    assert_eq!(gun.fire_ocl_names[2], b"OCL_Elite");
+    assert!(gun.fire_ocl_names[1].is_empty());
+    assert_eq!(
+        gun.projectile_exhausts,
+        [
+            b"Smoke".to_vec(),
+            b"Smoke".to_vec(),
+            b"Smoke".to_vec(),
+            b"Smoke".to_vec()
+        ]
+    );
+    assert_eq!(gun.affects_mask, 0x01 | 0x04);
+    assert_eq!(gun.collide_mask, 0x20);
+    assert_eq!(gun.anti_mask, WEAPON_ANTI_AIRBORNE_VEHICLE);
+    assert_eq!((gun.reload_type, gun.prefire_type), (2, 2));
+    let bonus = gun.extra_bonus.as_ref().unwrap();
+    assert_eq!(bonus[5][0], 1.25);
+    assert_eq!(bonus[1][3], 1.5);
+    assert_eq!(bonus[0], [1.0; 5]);
+    assert_eq!(
+        gun.scatter_targets,
+        [Coord2D { x: 0.5, y: -1.0 }, Coord2D { x: 2.0, y: 3.0 }]
+    );
+    // A weapon finds itself while it is being defined.
+    assert_eq!(gun.historic_bonus_weapon, Some(gun.name_key));
+
+    let cannon = &weapons[1];
+    assert_eq!(
+        (
+            cannon.min_delay_between_shots,
+            cannon.max_delay_between_shots
+        ),
+        (3, 30)
+    );
+    assert_eq!(cannon.historic_bonus_weapon, None);
+    assert_eq!(cannon.affects_mask, 0);
+    assert_eq!(data.name_keys.key_to_name(5), Some(b"Later".as_slice()));
+    let mortar = &weapons[2];
+    // Anything but Max after the minimum repeats the minimum.
+    assert_eq!(
+        (
+            mortar.min_delay_between_shots,
+            mortar.max_delay_between_shots
+        ),
+        (-3, -3)
+    );
+    assert_eq!(mortar.historic_bonus_weapon, None);
+    assert_eq!(mortar.fire_fxs, [None; 4]);
+    assert_eq!(data.name_keys.next_id(), 7);
+
+    let default = WeaponTemplate::default();
+    assert_eq!(default.min_target_pitch, -fields::PI);
+    assert_eq!(default.continuous_fire_one_shots_needed, i32::MAX);
+    assert_eq!(
+        (
+            default.affects_mask,
+            default.collide_mask,
+            default.anti_mask
+        ),
+        (0x0E, 0x04, 0x02)
+    );
+}
+
+#[test]
+fn weapon_errors_and_redefinitions_follow_the_original() {
+    for (text, kind, line) in [
+        (
+            "Weapon W\n  DelayBetweenShots =\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  DelayBetweenShots = Min:5\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  RadiusDamageAffects = SELF +ALLIES\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  RadiusDamageAffects = +SELF NONE\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  WeaponBonus = HORDE SPEED 10%\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  VeterancyFireFX = ROOKIE FX\nEnd\n",
+            IniErrorKind::InvalidData,
+            2,
+        ),
+        (
+            "Weapon W\n  ClipSize = 3\n  Range = 4\nEnd\n",
+            IniErrorKind::UnknownToken,
+            3,
+        ),
+        // A second definition returns at once; its fields are then read as
+        // block types.
+        (
+            "Weapon W\nEnd\nWeapon W\n  ClipSize = 3\nEnd\n",
+            IniErrorKind::UnknownToken,
+            4,
+        ),
+    ] {
+        let mut data = GameData::default();
+        assert_eq!(load(&mut data, text), Err((kind, line)), "{text}");
+        // The weapon is added before its fields, and kept when they fail.
+        assert_eq!(data.weapons.templates.len(), 1, "{text}");
+    }
+    let mut data = GameData::default();
+    load(&mut data, "Weapon W\n  ClipSize = 3\n  Range = 4\nEnd\n").unwrap_err();
+    assert_eq!(data.weapons.templates[0].clip_size, 3);
+    // A redefinition with an empty body is ignored, `End` included... as a
+    // block type, `End` is unknown too.
+    let mut data = GameData::default();
+    assert_eq!(
+        load(&mut data, "Weapon W\nEnd\nWeapon W\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 4))
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -694,6 +897,7 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\PlayerTemplate.ini",
         b"Data\\INI\\Default\\FXList.ini",
         b"Data\\INI\\FXList.ini",
+        b"Data\\INI\\Weapon.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -707,10 +911,11 @@ fn parses_stock_files_in_engine_order() {
     }
     let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
     eprintln!(
-        "{} sciences, {} ranks, {} FX lists, {} armors, next name key {}",
+        "{} sciences, {} ranks, {} FX lists, {} weapons, {} armors, next name key {}",
         data.sciences.sciences.len(),
         data.ranks.ranks.len(),
         data.fx_lists.lists.len(),
+        data.weapons.templates.len(),
         data.armor.templates.len(),
         data.name_keys.next_id()
     );
@@ -754,9 +959,52 @@ fn parses_stock_files_in_engine_order() {
             nugget,
             FxNugget::FxListAtBonePos(bone) if bone.fx == Some(single)
         )));
-    // FXList.ini keys 429 names after the 177 earlier files key; Object.ini
-    // and the subsystems between them add the rest of the retail 2265.
-    assert_eq!(data.name_keys.next_id(), 606);
+    // FXList.ini keys 429 names after the 177 earlier files key, and
+    // Weapon.ini its 363 weapon names (every FX it names is defined);
+    // Object.ini and the subsystems between them add the rest of the retail
+    // 2265.
+    assert_eq!(data.weapons.templates.len(), 363);
+    assert_eq!(data.name_keys.next_id(), 969);
+    let weapon = |data: &GameData, name: &[u8]| {
+        data.weapons
+            .templates
+            .iter()
+            .find(|weapon| weapon.name == name)
+            .unwrap()
+            .clone()
+    };
+    let gattling = weapon(&data, b"GattlingTankGun");
+    assert_eq!(
+        gattling.damage_type,
+        damage_type_from_name(b"GATTLING").unwrap()
+    );
+    assert!(gattling.projectile_name.is_empty());
+    assert_eq!(
+        (
+            gattling.min_delay_between_shots,
+            gattling.continuous_fire_coast_frames
+        ),
+        (12, 30)
+    );
+    let fire = key(&mut data, b"WeaponFX_GattlingTankMachineGunFire");
+    let red = key(
+        &mut data,
+        b"WeaponFX_GattlingTankMachineGunFireWithRedTracers",
+    );
+    assert_eq!(
+        gattling.fire_fxs,
+        [Some(fire), Some(fire), Some(fire), Some(red)]
+    );
+    let bonus = gattling.extra_bonus.unwrap();
+    assert_eq!((bonus[2][3], bonus[3][3], bonus[5][0]), (2.0, 3.0, 1.25));
+    let scud = weapon(&data, b"ScudStormWeapon");
+    assert_eq!(
+        (scud.min_delay_between_shots, scud.max_delay_between_shots),
+        (3, 30)
+    );
+    let inferno = weapon(&data, b"InfernoCannonGun");
+    let firestorm = weapon(&data, b"FirestormSmallCreationWeapon");
+    assert_eq!(inferno.historic_bonus_weapon, Some(firestorm.name_key));
 
     let human = key(&mut data, b"HumanArmor");
     let human = &data.armor.templates[&human];

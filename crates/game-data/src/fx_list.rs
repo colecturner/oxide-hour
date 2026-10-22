@@ -242,16 +242,6 @@ fn nugget<T: Default>(
     Ok(())
 }
 
-/// A field parser storing `$parse(ini)?` into `$field`.
-macro_rules! field {
-    ($name:ident, $ty:ty, $field:ident, $parse:expr) => {
-        fn $name(ini: &mut Ini<'_>, nugget: &mut $ty) -> IniResult<()> {
-            nugget.$field = $parse(ini)?;
-            Ok(())
-        }
-    };
-}
-
 fn ascii(ini: &mut Ini<'_>) -> IniResult<Vec<u8>> {
     Ok(ini.ascii_string())
 }

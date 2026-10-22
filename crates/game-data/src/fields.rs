@@ -158,3 +158,81 @@ pub fn parse_lookup_list<T: Copy>(ini: &mut Ini<'_>, list: &[(&str, T)]) -> IniR
         }
     }
 }
+
+/// `Coord2D`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Coord2D {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// `INI::parseCoord2D`: `X:<real> Y:<real>`.
+pub fn parse_coord2d(ini: &mut Ini<'_>) -> IniResult<Coord2D> {
+    let mut values = [0.0; 2];
+    for (value, name) in values.iter_mut().zip([b"X", b"Y"]) {
+        let token = ini.sub_token(name)?.to_vec();
+        *value = scan_or_invalid(ini, &token, scan_real)?;
+    }
+    let [x, y] = values;
+    Ok(Coord2D { x, y })
+}
+
+/// `INI::parseBitString32`: every remaining token names a bit in `names`.
+/// Plain names replace the bits, `+NAME` and `-NAME` set and clear them,
+/// and `NONE` (any case) clears all and stops; mixing plain names with
+/// `+`/`-`, or `NONE` after either, is `INI_INVALID_NAME_LIST`, which like
+/// every INI error code is `ERROR_BAD_INI` and is reported as invalid data.
+/// No tokens leave the bits unchanged.
+pub fn parse_bit_string32(ini: &mut Ini<'_>, names: &[&str], bits: &mut u32) -> IniResult<()> {
+    let (mut found_normal, mut found_add_or_sub) = (false, false);
+    while let Some(token) = ini.token_or_none(SEPS) {
+        let token = token.to_vec();
+        let mixed = |ini: &Ini<'_>| {
+            ini.error(
+                IniErrorKind::InvalidData,
+                "mixed plain and +/- names in a bit list",
+            )
+        };
+        if token.eq_ignore_ascii_case(b"NONE") {
+            if found_normal || found_add_or_sub {
+                return Err(mixed(ini));
+            }
+            *bits = 0;
+            break;
+        }
+        let (op, name) = match token[0] {
+            b'+' | b'-' => (Some(token[0]), &token[1..]),
+            _ => (None, &token[..]),
+        };
+        if (op.is_some() && found_normal) || (op.is_none() && found_add_or_sub) {
+            return Err(mixed(ini));
+        }
+        let Some(index) = scan_index_list(name, names) else {
+            let detail = format!("unknown name {}", String::from_utf8_lossy(name));
+            return Err(ini.error(IniErrorKind::InvalidData, detail));
+        };
+        match op {
+            Some(b'+') => *bits |= 1 << index,
+            Some(_) => *bits &= !(1 << index),
+            None => {
+                if !found_normal {
+                    *bits = 0;
+                }
+                *bits |= 1 << index;
+            }
+        }
+        found_add_or_sub |= op.is_some();
+        found_normal |= op.is_none();
+    }
+    Ok(())
+}
+
+/// `INI::parseBitInInt32`: `Yes` sets `mask` in `bits`, `No` clears it.
+pub fn parse_bit_in_int32(ini: &mut Ini<'_>, mask: u32, bits: &mut u32) -> IniResult<()> {
+    if ini.parse_bool()? {
+        *bits |= mask;
+    } else {
+        *bits &= !mask;
+    }
+    Ok(())
+}

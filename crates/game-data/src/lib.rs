@@ -7,6 +7,17 @@
 //! Each module ports one original block parser and the store it fills. Block
 //! types the original knows but this crate does not yet parse are reported as
 //! `NotPorted` rather than skipped, so no file is half-loaded silently.
+/// A field parser named `$name` storing `$parse(ini)?` into the field path
+/// `$field` of a `$ty`.
+macro_rules! field {
+    ($name:ident, $ty:ty, $($field:ident).+, $parse:expr) => {
+        fn $name(ini: &mut Ini<'_>, target: &mut $ty) -> IniResult<()> {
+            target.$($field).+ = $parse(ini)?;
+            Ok(())
+        }
+    };
+}
+
 pub mod armor;
 pub mod color;
 pub mod fields;
@@ -17,6 +28,7 @@ pub mod rank;
 pub mod roads;
 pub mod science;
 pub mod terrain;
+pub mod weapon;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
@@ -107,6 +119,7 @@ pub struct GameData {
     pub terrain: terrain::TerrainTypes,
     pub roads: roads::TerrainRoads,
     pub player_templates: player_template::PlayerTemplateStore,
+    pub weapons: weapon::WeaponStore,
 }
 
 impl GameData {
@@ -140,6 +153,12 @@ impl GameData {
             b"Road" => roads::parse_road(ini, &mut self.roads),
             b"Science" => science::parse_definition(ini, &mut self.sciences, &mut self.name_keys),
             b"Terrain" => terrain::parse_definition(ini, &mut self.terrain),
+            b"Weapon" => weapon::parse_definition(
+                ini,
+                &mut self.weapons,
+                &self.fx_lists,
+                &mut self.name_keys,
+            ),
             other => {
                 let kind = if BLOCK_TYPES.contains(&other) {
                     IniErrorKind::NotPorted

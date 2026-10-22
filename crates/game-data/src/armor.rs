@@ -1,4 +1,4 @@
-// Based on EA's Armor.cpp and Damage.cpp; see reference/game_data.json.
+// Based on EA's Armor.cpp, Damage.cpp and Damage.h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -49,6 +49,31 @@ pub const DAMAGE_TYPE_NAMES: [&str; 38] = [
     "MICROWAVE",
     "KILL_GARRISONED",
     "STATUS",
+];
+
+/// `TheDeathNames`, in `DeathType` order.
+pub const DEATH_NAMES: [&str; 21] = [
+    "NORMAL",
+    "NONE",
+    "CRUSHED",
+    "BURNED",
+    "EXPLODED",
+    "POISONED",
+    "TOPPLED",
+    "FLOODED",
+    "SUICIDED",
+    "LASERED",
+    "DETONATED",
+    "SPLATTED",
+    "POISONED_BETA",
+    "EXTRA_2",
+    "EXTRA_3",
+    "EXTRA_4",
+    "EXTRA_5",
+    "EXTRA_6",
+    "EXTRA_7",
+    "EXTRA_8",
+    "POISONED_GAMMA",
 ];
 
 /// `DamageTypeFlags::getSingleBitFromName`: case-insensitive.

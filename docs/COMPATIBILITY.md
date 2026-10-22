@@ -136,9 +136,9 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
 `reference/name_key.json`. Ported so far: every CRC-tracked file from the
-first retail checkpoint through `FXList` (`Science`, `Multiplayer` with
-`OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate` and
-`FXList`), plus `Armor`.
+first retail checkpoint through `Weapon` (`Science`, `Multiplayer` with
+`OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate`, `FXList`
+and `Weapon`), plus `Armor`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -220,17 +220,38 @@ first retail checkpoint through `FXList` (`Science`, `Multiplayer` with
     yet defined is stored as null even if defined later. Both trees parse
     identically. `ParticleSystem`'s `Ricochet` has no constructor default;
     pool blocks are zeroed, so it starts false.
-12. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
+12. `Weapon`: the name is keyed and a new weapon added before its fields are
+    read, so it can name itself as `HistoricBonusWeapon` and a failed parse
+    leaves it partly read. Defining a weapon again outside a map override
+    returns at once in retail builds, so the second block's lines are read
+    as block types (and fail as unknown). `HistoricBonusWeapon`, `FireFX`
+    and the other FX fields look up at once like `FXListAtBonePos`;
+    object, OCL and particle system names are kept as written (the
+    original looks particle systems up at once, in `ParticleSystem.ini`,
+    which loads earlier outside the CRC and keys nothing).
+    `ProjectileObject = None` (any case) is cleared after the block.
+    `FireSound = NoSound` leaves any earlier sound in place.
+    `DelayBetweenShots` is `<msec>` or `Min:<msec> Max:<msec>`, any token
+    but `Max` after the minimum repeating it; both are rounded up to frames
+    and stored as `Int`. EA reads a missing token there as a null pointer
+    and crashes; the community tree and the port report invalid data.
+    `WeaponBonus` creates the bonus set (all 100%) before reading its line,
+    whose percent is split at the default separators. Both trees parse
+    identically otherwise.
+13. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
     `3.14159265359f`); durations are milliseconds times `30 / 1000`, rounded
     up for whole frames; velocities are per second times `1 / 30`, all in
     `float`. A random variable is `<low> <high> [distribution]`, `UNIFORM`
     when the name is missing. EA's distribution name table lacks its
     terminator, so an unknown name reads past it; the port reports it as
     invalid data, as the community tree does. Lookup lists (shake and
-    scorch types) match in any case.
-13. `parseAndTranslateLabel` looks labels up in the string table at once. The
+    scorch types) match in any case. Bit lists take plain names (replacing
+    the bits) or `+`/`-` names (changing them), not both; `NONE` clears
+    them. Every INI error code the original throws is the same value,
+    `ERROR_BAD_INI`; the port's error kinds only add detail.
+14. `parseAndTranslateLabel` looks labels up in the string table at once. The
     string table is not ported, so the port keeps the label key.
-14. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+15. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -238,10 +259,11 @@ A token fixture runs `getNextToken`, `getNextSubToken`,
 lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
-ranks, 15 player templates, 429 FX lists and 53 armors, with spot-checked
-values (for example `HumanArmor` takes 200% from `CRUSH`). Loading
-`FXList` before `Armor`, as the engine does, leaves the next name key at
-606.
+ranks, 15 player templates, 429 FX lists, 363 weapons and 53 armors, with
+spot-checked values (for example `HumanArmor` takes 200% from `CRUSH`, and
+`GattlingTankGun` fires every 12 frames). Loading them in engine order
+leaves the next name key at 969: 177 before `FXList`, then one per FX list
+and one per weapon.
 
 ## Evidence and limitations
 
