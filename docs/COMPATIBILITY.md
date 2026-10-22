@@ -35,6 +35,40 @@ separately versioned ruleset. There is no community gameplay mode implemented ye
    selection. Test raw float bit patterns against the target executable before
    promising replay determinism.
 
+## Findings from both ArchiveFileSystem.cpp implementations
+
+Sources: `ArchiveFileSystem.cpp`, `ArchiveFile.cpp` and `Win32BIGFileSystem.cpp`
+from both pinned trees (see `reference/archives.json`), plus EA's
+`Win32LocalFileSystem.cpp` and `FileSystem.cpp`. The Rust port follows EA.
+
+1. Read order: a loose file relative to the game directory always wins; the
+   archive tree is consulted only when no loose file opens.
+2. Archives load from the Zero Hour directory, then from the base Generals
+   `InstallPath`. Each pass collects `*.big` recursively, entering only
+   subdirectories with no '.' (Windows `*.` search), into one set ordered by
+   `_stricmp` of the full name. `_stricmp` lowercases, so `_` sorts before
+   letters. The first archive to provide a name keeps it; `-mod`/`-modDir`
+   archives load afterward with overwrite.
+3. Inside one archive, a later directory record replaces an earlier one with
+   the same lowercased name. Names ending in a separator have an empty
+   filename that never matches the `*` listing and so never becomes reachable.
+4. Path walk ("dot rule"): a token is a directory while it contains no '.' or
+   while a '.' remains later in the path. So `Data\v1.0\readme` is recorded in
+   the merged tree as file `v1.0` of `data`, which its archive then cannot open,
+   and names with no '.' at all are unreachable. Tokenizer details matter: an
+   exhausted path leaves the previous token in place.
+5. The community tree replaced the dot rule with "the last token is the
+   filename" and keeps every shadowed archive instance. Both change which names
+   resolve; neither is adopted.
+6. Deliberate differences: lowercasing is ASCII-only (the original passes
+   high bytes to `tolower`); a BIG name without separators is taken whole
+   (the original reads one byte before its buffer); names longer than
+   `_MAX_PATH` are bounded by the reader instead of overflowing a stack
+   buffer; loose lookups refuse absolute paths, drive letters and `..`.
+   Off Windows, loose names matching only by case pick an exact match, then
+   the bytewise-smallest name. Windows 8.3 short-name matching of `*.big` is
+   not modelled. The registry is not read; callers pass both directories.
+
 ## Evidence and limitations
 
 The committed fixture contains 2,656 complete transitions from extracted C++
@@ -46,8 +80,10 @@ of presentation streams.
 
 These tests do not execute either full C++ engine or the retail binary. They do
 not prove whole-game parity, old replay compatibility, multiplayer protocol
-compatibility, save compatibility, or identical floating-point behavior. No
-licensed game installation was inspected during setup.
+compatibility, save compatibility, or identical floating-point behavior. The
+BIG reader has listed the archives of a local Steam 1.04 installation; file
+resolution has so far been tested only against synthetic archives, and no
+installation data is committed.
 
 ## Required future parity measurements
 

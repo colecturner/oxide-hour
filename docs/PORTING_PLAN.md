@@ -45,7 +45,7 @@ a retail oracle.
 | Stage | Deliverable | Required evidence |
 | --- | --- | --- |
 | 0 — done | Provenance, compatibility policy, integer RNG, oracle harness | Both pinned C++ sources and Rust agree on committed fixtures |
-| 1 — started | BIG archive reader, virtual file resolution, decompression where required, INI loader | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
+| 1 — started | BIG archive reader and virtual file resolution (done), decompression where required, INI loader | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
 | 2 | Map chunks, terrain data, W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
 | 3 | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 | Movement, pathfinding, combat, economy, construction, upgrades and powers | One complete faction can finish a skirmish with reference scenario outcomes |
@@ -59,13 +59,13 @@ if full toolchain replacement becomes part of the intended scope.
 
 ## Next concrete task
 
-The read-only BIG index reader is done and lists every archive in a Steam 1.04
-installation. Next, port virtual file resolution from `ArchiveFileSystem.cpp`,
-`LocalFileSystem`, and `Win32BIGFileSystem::init`: lowercase paths, `\` and `/`
-handling, archive load order (game directory, then the registry `InstallPath`
-base game), and loose files overriding archives. Add an opt-in test that runs
-against a local installation, then identify which compression formats stock
-data uses. Keep assets outside version control; never write into the install.
+The read-only BIG reader and virtual file resolution (`crates/formats/src/vfs.rs`)
+are done and tested against synthetic archives. Next, run the opt-in
+installation test (`IRON_DUNES_INSTALL`, see README) against a Steam 1.04
+install, then identify which compression formats stock data uses (for example
+RefPack headers on map, texture or INI payloads) and port only those, with C++
+oracle fixtures as for the RNG. Then begin INI parsing. Keep assets outside
+version control; never write into the install.
 
 ## Dependency replacement inventory
 
@@ -83,5 +83,5 @@ For each subsystem, record the exact upstream symbols, inspect community changes
 create reference traces, port the smallest coherent interface, and compare
 output and state. Record unresolved differences rather than weakening expected
 results. Add new crates when a real boundary emerges: formats, simulation,
-rendering, platform services, and the game executable. Currently only the core
-and diagnostic tool exist.
+rendering, platform services, and the game executable. Currently the core, file
+formats and diagnostic tool crates exist.

@@ -1,0 +1,393 @@
+// Based on EA ArchiveFileSystem.cpp, ArchiveFile.cpp, Win32BIGFileSystem.cpp
+// and Win32LocalFileSystem.cpp; see reference/archives.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Read-only virtual file resolution: loose files first, then BIG archives.
+//!
+//! Lookup follows EA's original path walk, including its "dot rule": a token is
+//! treated as a directory while it has no '.' or while any '.' remains later in
+//! the path. Some archived names are therefore unreachable, exactly as in the
+//! original. See docs/COMPATIBILITY.md.
+use crate::big::{Archive, Entry};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+fn is_separator(byte: u8) -> bool {
+    byte == b'\\' || byte == b'/'
+}
+
+/// `AsciiString::toLower`: ASCII only, and the C string ends at the first NUL.
+fn lower(path: &[u8]) -> Vec<u8> {
+    let end = path.iter().position(|&b| b == 0).unwrap_or(path.len());
+    path[..end].to_ascii_lowercase()
+}
+
+/// `AsciiString::nextToken(&token, "\\/")`. An already empty input returns
+/// false and leaves `token` unchanged; input holding only separators is
+/// consumed and clears `token`. Both behaviors are observable in lookups.
+fn next_token<'a>(rest: &mut &'a [u8], token: &mut &'a [u8]) -> bool {
+    if rest.is_empty() {
+        return false;
+    }
+    let start = rest
+        .iter()
+        .position(|&b| !is_separator(b))
+        .unwrap_or(rest.len());
+    let end = rest[start..]
+        .iter()
+        .position(|&b| is_separator(b))
+        .map_or(rest.len(), |len| start + len);
+    if end == start {
+        *rest = &[];
+        *token = &[];
+        return false;
+    }
+    *token = &rest[start..end];
+    *rest = &rest[end..];
+    true
+}
+
+/// `while (!token.find('.') || path.find('.'))` from the original lookups.
+fn continues_as_directory(token: &[u8], rest: &[u8]) -> bool {
+    !token.contains(&b'.') || rest.contains(&b'.')
+}
+
+#[derive(Debug)]
+struct Directory<T> {
+    directories: BTreeMap<Vec<u8>, Directory<T>>,
+    files: BTreeMap<Vec<u8>, T>,
+}
+
+impl<T> Default for Directory<T> {
+    fn default() -> Self {
+        Self {
+            directories: BTreeMap::new(),
+            files: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> Directory<T> {
+    /// `ArchiveFileSystem::getArchiveFilenameForFile` and
+    /// `ArchiveFile::getArchivedFileInfo`, which share one walk.
+    fn lookup(&self, path: &[u8]) -> Option<&T> {
+        let path = lower(path);
+        let mut rest = path.as_slice();
+        let mut token: &[u8] = &[];
+        next_token(&mut rest, &mut token);
+        let mut directory = self;
+        // Terminates: each step descends one level of a finite tree.
+        while continues_as_directory(token, rest) {
+            directory = directory.directories.get(token)?;
+            next_token(&mut rest, &mut token);
+        }
+        directory.files.get(token)
+    }
+}
+
+/// One archive's own directory tree (`ArchiveFile::addFile`), mapping names to
+/// entry indexes. Duplicate names keep the last directory record.
+#[derive(Debug, Default)]
+pub struct ArchiveIndex {
+    root: Directory<usize>,
+}
+
+impl ArchiveIndex {
+    pub fn new(entries: &[Entry]) -> Self {
+        let mut root = Directory::default();
+        for (index, entry) in entries.iter().enumerate() {
+            // Win32BIGFileSystem::openArchiveFile splits at the last separator.
+            // With no separator the original scans one byte before its buffer;
+            // this treats the whole name as the filename.
+            let split = entry
+                .name
+                .iter()
+                .rposition(|&b| is_separator(b))
+                .map_or(0, |i| i + 1);
+            let (directory_path, filename) = entry.name.split_at(split);
+            let directory_path = lower(directory_path);
+            let mut rest = directory_path.as_slice();
+            let mut token: &[u8] = &[];
+            next_token(&mut rest, &mut token);
+            let mut directory = &mut root;
+            while !token.is_empty() {
+                directory = directory.directories.entry(token.to_vec()).or_default();
+                next_token(&mut rest, &mut token);
+            }
+            directory.files.insert(lower(filename), index);
+        }
+        Self { root }
+    }
+
+    /// The entry index the original would open for `path`, if any.
+    pub fn lookup(&self, path: &[u8]) -> Option<usize> {
+        self.root.lookup(path).copied()
+    }
+
+    /// `ArchiveFile::getFileListInDirectory("", "", "*", list, TRUE)`: lowercase
+    /// `\`-joined names. Empty filenames do not match "*" and are omitted.
+    fn listing(&self) -> BTreeSet<Vec<u8>> {
+        fn walk(directory: &Directory<usize>, prefix: &[u8], out: &mut BTreeSet<Vec<u8>>) {
+            let join = |name: &[u8]| {
+                let mut path = prefix.to_vec();
+                if !path.is_empty() && !path.ends_with(b"\\") {
+                    path.push(b'\\');
+                }
+                path.extend_from_slice(name);
+                path
+            };
+            for (name, child) in &directory.directories {
+                walk(child, &join(name), out);
+            }
+            for name in directory.files.keys().filter(|name| !name.is_empty()) {
+                out.insert(join(name));
+            }
+        }
+        let mut out = BTreeSet::new();
+        walk(&self.root, b"", &mut out);
+        out
+    }
+}
+
+/// The merged archive tree (`ArchiveFileSystem::loadIntoDirectoryTree`),
+/// mapping each reachable name to the position of the archive that owns it.
+#[derive(Debug, Default)]
+pub struct ArchiveTree {
+    root: Directory<usize>,
+}
+
+impl ArchiveTree {
+    /// Without `overwrite`, archives added earlier keep their files; stock
+    /// archives load this way. Mod archives load with `overwrite`.
+    pub fn add(&mut self, archive: usize, index: &ArchiveIndex, overwrite: bool) {
+        for path in index.listing() {
+            let mut rest = path.as_slice();
+            let mut token: &[u8] = &[];
+            let mut more = next_token(&mut rest, &mut token);
+            let mut directory = &mut self.root;
+            while more && continues_as_directory(token, rest) {
+                directory = directory.directories.entry(token.to_vec()).or_default();
+                more = next_token(&mut rest, &mut token);
+            }
+            if overwrite || !directory.files.contains_key(token) {
+                directory.files.insert(token.to_vec(), archive);
+            }
+        }
+    }
+
+    pub fn lookup(&self, path: &[u8]) -> Option<usize> {
+        self.root.lookup(path).copied()
+    }
+}
+
+/// `_stricmp` ordering of the original `FilenameList` set.
+fn compare_no_case(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    a.iter()
+        .map(u8::to_ascii_lowercase)
+        .cmp(b.iter().map(u8::to_ascii_lowercase))
+}
+
+fn name_bytes(name: &std::ffi::OsStr) -> &[u8] {
+    name.as_encoded_bytes()
+}
+
+/// `loadBigFilesFromDirectory(dir, "*.big")`: every `*.big` file below `dir`,
+/// in case-insensitive order of its `\`-joined relative name. Like Windows'
+/// `*.` subdirectory search, only directories without a '.' are entered.
+/// Symbolic links to directories are not followed. Names differing only in
+/// case (possible off Windows) keep the bytewise-smallest, as one set entry.
+pub fn find_archives(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    fn walk(dir: &Path, prefix: &[u8], out: &mut Vec<(Vec<u8>, PathBuf)>) -> io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let mut relative = prefix.to_vec();
+            relative.extend_from_slice(name_bytes(&name));
+            if entry.file_type()?.is_dir() {
+                if !name_bytes(&name).contains(&b'.') {
+                    relative.push(b'\\');
+                    walk(&entry.path(), &relative, out)?;
+                }
+            } else if relative.to_ascii_lowercase().ends_with(b".big") && entry.path().is_file() {
+                out.push((relative, entry.path()));
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    walk(dir, b"", &mut found)?;
+    found.sort_by(|a, b| compare_no_case(&a.0, &b.0).then_with(|| a.0.cmp(&b.0)));
+    found.dedup_by(|a, b| compare_no_case(&a.0, &b.0).is_eq());
+    Ok(found.into_iter().map(|(_, path)| path).collect())
+}
+
+/// Case-insensitive loose-file lookup below `root`, standing in for the
+/// Windows filesystem the original relied on. Unlike the original, absolute
+/// paths, drive letters and `..` are refused so lookups never leave `root`.
+/// If several names differ only in case, an exact match wins, then the
+/// bytewise-smallest name.
+pub fn find_loose(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let name = &name[..end];
+    if name.is_empty() || name.contains(&b':') || is_separator(name[0]) {
+        return Ok(None);
+    }
+    let components: Vec<&[u8]> = name
+        .split(|&b| is_separator(b))
+        .filter(|part| !part.is_empty() && *part != b".")
+        .collect();
+    if components.is_empty() || components.contains(&b"..".as_slice()) {
+        return Ok(None);
+    }
+    let mut path = root.to_path_buf();
+    for (position, wanted) in components.iter().enumerate() {
+        let mut best: Option<std::ffi::OsString> = None;
+        let entries = match std::fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let candidate = entry?.file_name();
+            let bytes = name_bytes(&candidate);
+            if !bytes.eq_ignore_ascii_case(wanted) {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some(current) => {
+                    bytes == *wanted
+                        || (name_bytes(current) != *wanted && bytes < name_bytes(current))
+                }
+            };
+            if better {
+                best = Some(candidate);
+            }
+        }
+        let Some(found) = best else {
+            return Ok(None);
+        };
+        path.push(found);
+        let last = position + 1 == components.len();
+        if !last && !path.is_dir() {
+            return Ok(None);
+        }
+        if last && !path.is_file() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(path))
+}
+
+/// Where a resolved name comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Loose(PathBuf),
+    Archive { archive: usize, entry: usize },
+}
+
+struct Mounted {
+    path: PathBuf,
+    index: ArchiveIndex,
+    archive: Archive<File>,
+}
+
+/// The original read path (`FileSystem::openFile`): loose files under the game
+/// directory override every archive; then the merged archive tree is used.
+/// Nothing here writes to an installation.
+pub struct FileSystem {
+    game_dir: PathBuf,
+    mounted: Vec<Mounted>,
+    tree: ArchiveTree,
+    skipped: Vec<(PathBuf, io::Error)>,
+}
+
+impl FileSystem {
+    /// `Win32BIGFileSystem::init`: archives below the Zero Hour directory, then
+    /// archives below the base Generals directory (the registry `InstallPath`).
+    /// Earlier archives win. Unreadable archives are skipped and reported, as
+    /// the original skipped archives it failed to open.
+    pub fn open(game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<Self> {
+        let mut system = Self {
+            game_dir: game_dir.to_path_buf(),
+            mounted: Vec::new(),
+            tree: ArchiveTree::default(),
+            skipped: Vec::new(),
+        };
+        system.load_directory(game_dir, false)?;
+        if let Some(base) = base_game_dir {
+            system.load_directory(base, false)?;
+        }
+        Ok(system)
+    }
+
+    /// `ArchiveFileSystem::loadMods` for `-modDir`: later archives override.
+    pub fn load_mod_directory(&mut self, dir: &Path) -> io::Result<()> {
+        self.load_directory(dir, true)
+    }
+
+    /// `ArchiveFileSystem::loadMods` for `-mod <file.big>`.
+    pub fn load_mod_archive(&mut self, path: &Path) -> io::Result<()> {
+        self.mount(path.to_path_buf(), true)
+    }
+
+    fn load_directory(&mut self, dir: &Path, overwrite: bool) -> io::Result<()> {
+        for path in find_archives(dir)? {
+            if let Err(error) = self.mount(path.clone(), overwrite) {
+                self.skipped.push((path, error));
+            }
+        }
+        Ok(())
+    }
+
+    fn mount(&mut self, path: PathBuf, overwrite: bool) -> io::Result<()> {
+        let archive = Archive::open(File::open(&path)?)?;
+        let index = ArchiveIndex::new(archive.entries());
+        self.tree.add(self.mounted.len(), &index, overwrite);
+        self.mounted.push(Mounted {
+            path,
+            index,
+            archive,
+        });
+        Ok(())
+    }
+
+    /// Archive paths in load order; `Source::Archive::archive` indexes this.
+    pub fn archives(&self) -> impl Iterator<Item = &Path> {
+        self.mounted.iter().map(|m| m.path.as_path())
+    }
+
+    pub fn skipped(&self) -> &[(PathBuf, io::Error)] {
+        &self.skipped
+    }
+
+    pub fn archive_entry(&self, archive: usize, entry: usize) -> Option<&Entry> {
+        self.mounted.get(archive)?.archive.entries().get(entry)
+    }
+
+    pub fn resolve(&self, name: &[u8]) -> io::Result<Option<Source>> {
+        if let Some(path) = find_loose(&self.game_dir, name)? {
+            return Ok(Some(Source::Loose(path)));
+        }
+        // The merged tree names an archive; that archive's own tree then picks
+        // the entry, and may not find one.
+        Ok(self.tree.lookup(name).and_then(|archive| {
+            let entry = self.mounted[archive].index.lookup(name)?;
+            Some(Source::Archive { archive, entry })
+        }))
+    }
+
+    /// Copy the resolved file's stored bytes; returns `None` if not found.
+    pub fn copy(&mut self, name: &[u8], output: &mut impl Write) -> io::Result<Option<u64>> {
+        Ok(Some(match self.resolve(name)? {
+            None => return Ok(None),
+            Some(Source::Loose(path)) => io::copy(&mut File::open(path)?, output)?,
+            Some(Source::Archive { archive, entry }) => {
+                self.mounted[archive].archive.copy_stored(entry, output)?
+            }
+        }))
+    }
+}

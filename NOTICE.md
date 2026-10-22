@@ -10,11 +10,13 @@ The community snapshot includes modifications by TheSuperHackers contributors;
 see the pinned upstream repository history for contributor attribution.
 
 `reference/ea-RandomValue.cpp` and `reference/community-RandomValue.cpp` are
-verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp` and
-`reference/community-BIGFileSystem.cpp`. `crates/engine-core/src/random.rs` is
+verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp`,
+`reference/community-BIGFileSystem.cpp`, and the `ea-` and `community-`
+`ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files in `reference/`. `crates/engine-core/src/random.rs` is
 a modified Rust translation of the original generator and integer mapping, and
 `crates/formats/src/big.rs` is a modified Rust implementation of the BIG
-archive index reader. The Python
+archive index reader. `crates/formats/src/vfs.rs` is a modified Rust
+implementation of the original archive and loose-file resolution. The Python
 oracle harness extracts those original functions for development-time tests.
 The project preserves upstream's GPL version 3 or later notices and the
 additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to

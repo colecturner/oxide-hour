@@ -19,9 +19,12 @@ included. The eventual engine will load assets from a user's own installation.
   **both** pinned upstream sources, including overflow and unusual bounds.
 - Read-only BIG archive reader (`BIGF`), tested against synthetic malformed
   archives and successfully listing all 36 archives of a Steam 1.04 install.
+- Read-only virtual file resolution following EA's original rules: archive
+  load order, case-insensitive paths with `\` or `/`, first archive wins,
+  loose files override archives, and the original path walk's quirks.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No virtual file system, decompression, INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
+No decompression, INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
 saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -35,6 +38,14 @@ cargo test --workspace
 cargo test --workspace --release
 cargo run -p iron-dunes-tools -- rng 42 10
 cargo run -p iron-dunes-tools -- big-list path/to/INIZH.big
+cargo run -p iron-dunes-tools -- vfs-find path/to/ZeroHour 'Data\INI\GameData.ini' path/to/Generals
+```
+
+To also check against your own installation (read-only):
+
+```sh
+IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
+  cargo test -p iron-dunes-formats --test vfs -- --nocapture
 ```
 
 The Rust crates have no third-party dependencies. To independently regenerate
@@ -57,8 +68,8 @@ On Windows, use WSL or a compatible C++ toolchain for this generator.
 - [Exact upstream revisions and source hashes](reference/sources.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: virtual file resolution (archive load order, path
-normalization, loose-file overrides), decompression where stock data requires
-it, then original INI parsing and override rules. Build one verified subsystem
+Next milestone: verify file resolution against a local installation, survey
+which compression formats stock data uses and port only those, then original
+INI parsing and override rules. Build one verified subsystem
 at a time before joining them into a headless simulation and then a graphical
 client.

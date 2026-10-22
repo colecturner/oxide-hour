@@ -14,5 +14,37 @@
     "path": "Core/GameEngine/Source/Common/System/BIGFileSystem.cpp",
     "snapshot": "community-BIGFileSystem.cpp",
     "sha256": "7ac1bfc7c34131d96c933343231a489df74e9d5589ef47084cad7ed76905cef2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/ArchiveFileSystem.cpp",
+    "snapshot": "ea-ArchiveFileSystem.cpp",
+    "sha256": "539ec180b93c83ec2344d2d4a904a249187126ed3a21947a9da2591f41948bff"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/ArchiveFileSystem.cpp",
+    "snapshot": "community-ArchiveFileSystem.cpp",
+    "sha256": "4e70c34b26d7f5b484703503fb14d5dec35e2b61e4590721e0e79ca19c0bd170"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/ArchiveFile.cpp",
+    "snapshot": "ea-ArchiveFile.cpp",
+    "sha256": "c8bb18e9047b0676b52d5c67c2bbae0e2ba21bb54476184d1960fa3523eae693"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/ArchiveFile.cpp",
+    "snapshot": "community-ArchiveFile.cpp",
+    "sha256": "d0384c77e1225cd5fc4bbfb04690e01f0f5bbd971b613e0f0228c3415b0b339a"
   }
 ]
