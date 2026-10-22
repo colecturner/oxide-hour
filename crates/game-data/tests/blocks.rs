@@ -1,10 +1,14 @@
+use iron_dunes_core::name_key::NAMEKEY_INVALID;
 use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
 use iron_dunes_data::damage_fx::Dfx;
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
-use iron_dunes_data::module::{ModuleData, HAS_FX, HAS_OCL};
+use iron_dunes_data::module::{
+    ModelConditionInfo, ModuleData, ANIMS_COPIED_FROM_DEFAULT_STATE, ANIM_MODE_ONCE_BACKWARDS,
+    HAS_FX, HAS_OCL,
+};
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
@@ -1568,7 +1572,10 @@ fn object_errors_follow_the_original() {
         ),
         ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
         ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
-        ("Draw = W3DModelDraw X\n  End", IniErrorKind::NotPorted),
+        (
+            "Behavior = PhysicsBehavior X\n  End",
+            IniErrorKind::NotPorted,
+        ),
         (
             "Draw = W3DDefaultDraw X\n    Bogus = 1\n  End",
             IniErrorKind::UnknownToken,
@@ -1891,6 +1898,224 @@ fn body_and_death_module_errors_follow_the_original() {
         let text = format!("Object O\n  {field} = {module} T\n    {line}\n  End\nEnd\n");
         assert_eq!(load(&mut data, &text), Err((kind, 3)), "{module}: {line}");
     }
+}
+
+fn draw_data<'d>(data: &'d GameData, name: &[u8], index: usize) -> &'d ModuleData {
+    let template = data.things.find(name).unwrap();
+    &data.things.module_data[template.draw_modules[index].data].data
+}
+
+/// The key already given to `name`.
+fn name_key(data: &GameData, name: &[u8]) -> u32 {
+    (1..data.name_keys.next_id())
+        .find(|&key| data.name_keys.key_to_name(key) == Some(name))
+        .unwrap_or_else(|| panic!("{} was not keyed", String::from_utf8_lossy(name)))
+}
+
+fn animation_names(state: &ModelConditionInfo) -> Vec<&[u8]> {
+    state.animations.iter().map(|a| &a.name[..]).collect()
+}
+
+fn hide_show(state: &ModelConditionInfo) -> Vec<(&[u8], bool)> {
+    state
+        .hide_show
+        .iter()
+        .map(|h| (&h.name[..], h.hide))
+        .collect()
+}
+
+#[test]
+fn draw_modules_follow_the_original_condition_states() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    let text = "\
+Object Tank
+  Draw = W3DTankDraw ModuleTag_01
+    OkToChangeModelColor = Yes
+    TreadAnimationRate = 30
+    DefaultConditionState
+      Model = TankBody
+      Turret = TurretBone
+      WeaponFireFXBone = PRIMARY Muzzle
+      WeaponLaunchBone = SECONDARY None
+      HideSubObject = Light1 Light2
+      Animation = Idle1
+      Animation = Idle2 10 2
+      TransitionKey = None
+    End
+    ConditionState = DAMAGED
+      ShowSubObject = LIGHT1
+      Animation = Damaged
+    End
+    AliasConditionState = DAMAGED SNOW
+    ConditionState = REALLYDAMAGED
+      Model = None
+    End
+    TransitionState = Up DOWN
+      AnimationMode = ONCE_BACKWARDS
+      Animation = Fold
+    End
+  End
+End
+Object Tree
+  Draw = W3DTreeDraw ModuleTag_01
+    ModelName = PTree
+    ToppleFX = FX_A
+    InitialVelocityPercent = 50%
+  End
+  Draw = W3DLaserDraw ModuleTag_02
+    NumBeams = 3
+    FadeLifetime = 100
+  End
+  Draw = W3DPoliceCarDraw ModuleTag_03
+    CabBone = Cab
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::W3DTankDraw(tank) = draw_data(&data, b"Tank", 0) else {
+        panic!()
+    };
+    // The tread keeps its defaults besides the rate (per frame).
+    assert_eq!(tank.tread.animation_rate, 1.0);
+    assert_eq!(tank.tread.debris_name_left, b"TrackDebrisDirtLeft");
+    let model = &tank.model;
+    assert!(model.ok_to_change_model_color && model.animations_require_power);
+    assert_eq!(model.default_state, Some(0));
+    assert_eq!(model.condition_states.len(), 3);
+    let default = &model.condition_states[0];
+    assert_eq!(default.conditions_yes, [0]);
+    assert_eq!(default.model_name, b"tankbody");
+    assert_eq!(
+        default.public_bones,
+        [b"turretbone".to_vec(), b"muzzle".to_vec()]
+    );
+    assert_eq!(default.turrets[0].angle_key, name_key(&data, b"turretbone"));
+    assert_eq!(default.weapon_fire_fx_bone[0], b"muzzle");
+    assert!(default.weapon_launch_bone[1].is_empty() && !default.has_projectile_bones);
+    assert_eq!(
+        hide_show(default),
+        [(&b"light1"[..], true), (b"light2", true)]
+    );
+    assert_eq!(
+        animation_names(default),
+        [&b"idle1"[..], b"idle2", b"idle2"]
+    );
+    assert_eq!(default.animations[1].distance_covered, 10.0);
+    // `None` is keyed like any other name.
+    assert_eq!(default.transition_key, name_key(&data, b"none"));
+    // A state copies the default; its first animation replaces the copied
+    // ones, and show/hide updates the copied entries.
+    let damaged = &model.condition_states[1];
+    assert_eq!(damaged.conditions_yes, [1 << 3, (1 << 3) | (1 << 8)]);
+    assert_eq!(damaged.model_name, b"tankbody");
+    assert_eq!(damaged.transition_key, default.transition_key);
+    assert_eq!(animation_names(damaged), [b"damaged"]);
+    assert_eq!(
+        hide_show(damaged),
+        [(&b"light1"[..], false), (b"light2", true)]
+    );
+    // `None` is no model; untouched animations stay marked as copied.
+    let really = &model.condition_states[2];
+    assert!(really.model_name.is_empty());
+    assert_eq!(animation_names(really), animation_names(default));
+    assert_ne!(really.ini_read_flags & ANIMS_COPIED_FROM_DEFAULT_STATE, 0);
+    // Transitions are keyed by lowercased names, source first, and drop
+    // the copied keys.
+    let (sig, transition) = model.transition_map.iter().next().unwrap();
+    let (up, down) = (name_key(&data, b"up"), name_key(&data, b"down"));
+    assert_eq!(*sig, (u64::from(up) << 32) | u64::from(down));
+    assert_eq!(transition.mode, ANIM_MODE_ONCE_BACKWARDS);
+    assert_eq!(animation_names(transition), [b"fold"]);
+    assert_eq!(transition.transition_key, NAMEKEY_INVALID);
+
+    let ModuleData::W3DTreeDraw(tree) = draw_data(&data, b"Tree", 0) else {
+        panic!()
+    };
+    assert_eq!(tree.model_name, b"PTree");
+    assert!(tree.topple_fx.is_some() && tree.kill_when_toppled && !tree.do_topple);
+    assert_eq!(tree.initial_velocity_percent, 0.5);
+    assert_eq!((tree.sink_frames, tree.sink_distance), (300, 20.0));
+    let ModuleData::W3DLaserDraw(laser) = draw_data(&data, b"Tree", 1) else {
+        panic!()
+    };
+    assert_eq!(
+        (laser.num_beams, laser.fade_frames, laser.segments),
+        (3, 3, 1)
+    );
+    assert_eq!((laser.outer_beam_width, laser.tiling_scalar), (1.0, 1.0));
+    // The police car reads the truck's data.
+    let ModuleData::W3DTruckDraw(car) = draw_data(&data, b"Tree", 2) else {
+        panic!()
+    };
+    assert_eq!(car.cab_bone, b"Cab");
+}
+
+#[test]
+fn draw_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        // A second default, or one after another state or with conditions.
+        (
+            "DefaultConditionState\nModel = A\nEnd\nDefaultConditionState\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nDefaultConditionState\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("DefaultConditionState DAMAGED\nModel = A\nEnd", IniErrorKind::InvalidData),
+        // Without a default the first state is NONE; with one, never.
+        ("ConditionState = DAMAGED\nModel = A\nEnd", IniErrorKind::InvalidData),
+        (
+            "DefaultConditionState\nModel = A\nEnd\nConditionState = NONE\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nConditionState = NONE\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nAliasConditionState = NONE",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "IgnoreConditionStates = DAMAGED\nConditionState = NONE\nModel = A\nEnd\nConditionState = DAMAGED\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("AliasConditionState = DAMAGED", IniErrorKind::InvalidData),
+        ("ConditionState = NONE\nEnd", IniErrorKind::InvalidData),
+        (
+            "ConditionState = NONE\nModel = A\nAnimation = X\nIdleAnimation = Y\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nIdleAnimation = Y\nAnimationMode = LOOP\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "TransitionState = A B\nModel = X\nTransitionKey = K\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("TransitionState = A a\nModel = X\nEnd", IniErrorKind::InvalidData),
+        (
+            "TransitionState = A B\nModel = X\nAnimationMode = LOOP\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nBogus = 1\nEnd",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object D{i}\n  Draw = W3DModelDraw ModuleTag_01\n{body}\n  End\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+    // Idle animations that play once are fine.
+    let text = "Object Ok\n  Draw = W3DModelDraw ModuleTag_01\nConditionState = NONE\nModel = A\nIdleAnimation = Y\nEnd\n  End\nEnd\n";
+    assert_eq!(load(&mut data, text), Ok(()));
 }
 
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {

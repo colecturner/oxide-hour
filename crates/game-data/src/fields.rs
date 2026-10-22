@@ -80,7 +80,13 @@ impl Default for RandomVariable {
     }
 }
 
-fn scan_or_invalid<T>(ini: &Ini<'_>, token: &[u8], scan: fn(&[u8]) -> Option<T>) -> IniResult<T> {
+/// `INI::scanInt`, `INI::scanReal` and the like: a token that does not
+/// scan is `INI_INVALID_DATA`.
+pub(crate) fn scan_or_invalid<T>(
+    ini: &Ini<'_>,
+    token: &[u8],
+    scan: fn(&[u8]) -> Option<T>,
+) -> IniResult<T> {
     scan(token).ok_or_else(|| {
         let detail = format!("cannot scan {}", String::from_utf8_lossy(token));
         ini.error(IniErrorKind::InvalidData, detail)

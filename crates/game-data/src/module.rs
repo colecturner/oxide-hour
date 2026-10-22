@@ -25,8 +25,10 @@ use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEP
 
 mod body;
 mod death;
+mod draw;
 pub use body::*;
 pub use death::*;
+pub use draw::*;
 
 /// `ModuleType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,6 +570,21 @@ pub enum ModuleData {
     HelicopterSlowDeath(HelicopterSlowDeathBehaviorModuleData),
     BattleBusSlowDeath(BattleBusSlowDeathBehaviorModuleData),
     NeutronMissileSlowDeath(NeutronMissileSlowDeathBehaviorModuleData),
+    /// `W3DModelDrawModuleData`, and `W3DOverlordAircraftDrawModuleData`,
+    /// which adds nothing.
+    W3DModelDraw(W3DModelDrawModuleData),
+    /// `W3DTankDrawModuleData`, and `W3DOverlordTankDrawModuleData`.
+    W3DTankDraw(W3DTankDrawModuleData),
+    /// `W3DTruckDrawModuleData`, and `W3DOverlordTruckDrawModuleData`.
+    W3DTruckDraw(W3DTruckDrawModuleData),
+    W3DTankTruckDraw(W3DTankTruckDrawModuleData),
+    W3DDependencyModelDraw(W3DDependencyModelDrawModuleData),
+    W3DScienceModelDraw(W3DScienceModelDrawModuleData),
+    W3DSupplyDraw(W3DSupplyDrawModuleData),
+    W3DPropDraw(W3DPropDrawModuleData),
+    W3DLaserDraw(W3DLaserDrawModuleData),
+    W3DProjectileStreamDraw(W3DProjectileStreamDrawModuleData),
+    W3DTreeDraw(W3DTreeDrawModuleData),
 }
 
 impl ModuleData {
@@ -667,6 +684,29 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
                 death::neutron_missile_slow_death_field
             )
         }
+        "W3DModelDrawModuleData" | "W3DOverlordAircraftDrawModuleData" => {
+            class!(W3DModelDraw, draw::model_draw_field)
+        }
+        "W3DTankDrawModuleData" | "W3DOverlordTankDrawModuleData" => {
+            class!(W3DTankDraw, draw::tank_draw_field)
+        }
+        "W3DTruckDrawModuleData" | "W3DOverlordTruckDrawModuleData" => {
+            class!(W3DTruckDraw, draw::truck_draw_field)
+        }
+        "W3DTankTruckDrawModuleData" => class!(W3DTankTruckDraw, draw::tank_truck_draw_field),
+        "W3DDependencyModelDrawModuleData" => {
+            class!(W3DDependencyModelDraw, draw::dependency_model_draw_field)
+        }
+        "W3DScienceModelDrawModuleData" => {
+            class!(W3DScienceModelDraw, draw::science_model_draw_field)
+        }
+        "W3DSupplyDrawModuleData" => class!(W3DSupplyDraw, draw::supply_draw_field),
+        "W3DPropDrawModuleData" => class!(W3DPropDraw, draw::prop_draw_field),
+        "W3DLaserDrawModuleData" => class!(W3DLaserDraw, draw::laser_draw_field),
+        "W3DProjectileStreamDrawModuleData" => {
+            class!(W3DProjectileStreamDraw, draw::projectile_stream_draw_field)
+        }
+        "W3DTreeDrawModuleData" => class!(W3DTreeDraw, draw::tree_draw_field),
         _ => return None,
     };
     Some(parser)

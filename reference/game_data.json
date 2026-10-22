@@ -1830,5 +1830,501 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BehaviorModule.h",
     "snapshot": "community-BehaviorModule.h",
     "sha256": "704dc4b37f9fd2fa8c1c0a0da5f272dba1f80c8339f9cfbbbb4c1b9b0d05503b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp",
+    "snapshot": "ea-W3DModelDraw.cpp",
+    "sha256": "6c0e6dc2c9800d8f23d78252a7f84fc7bb587713511944a6b7d0bd5d94d9fcba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DModelDraw.h",
+    "snapshot": "ea-W3DModelDraw.h",
+    "sha256": "5c170ac15559cc873a76bee5bfd35fd3b375ea391f7a5db2206f45be05c5a415"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/rendobj.h",
+    "snapshot": "ea-rendobj.h",
+    "sha256": "81934c8b3b7972e805c242b0ec98b7a5ee21f27883ac625e4738b419af656a81"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ModelState.h",
+    "snapshot": "ea-ModelState.h",
+    "sha256": "11b21e1919cc311bae8dbaa78f5aa9d72e2f2b3deec4e8a61ca3ccb2bebbf28a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DPoliceCarDraw.cpp",
+    "snapshot": "ea-W3DPoliceCarDraw.cpp",
+    "sha256": "a8dfbae3442763241dd9d8e59aaf2543cdf992f1901fda335758a2666bd693d6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTankDraw.cpp",
+    "snapshot": "ea-W3DTankDraw.cpp",
+    "sha256": "dc46fe020f39b0445e36e6737faab099d791eda80f22ef3df29b4b64aaf6471b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTankDraw.h",
+    "snapshot": "ea-W3DTankDraw.h",
+    "sha256": "028e55cbfb7400b6e9e01a6088ec991096cfa12c32ad59eadb211ba93ed9ed42"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTruckDraw.cpp",
+    "snapshot": "ea-W3DTruckDraw.cpp",
+    "sha256": "97fe4b2f30fa3886d74bc453e485f54b408ac2b2be218b028be7efe47bbc66e0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTruckDraw.h",
+    "snapshot": "ea-W3DTruckDraw.h",
+    "sha256": "dd0bd0f1439446f1c2ac736ba7c90b83b4fce661da892f810adb42b5e67c5652"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTankTruckDraw.cpp",
+    "snapshot": "ea-W3DTankTruckDraw.cpp",
+    "sha256": "761d19a70c400bd010e4fb3908b6fd62b65fd8e262ee550138154f63149ab740"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTankTruckDraw.h",
+    "snapshot": "ea-W3DTankTruckDraw.h",
+    "sha256": "4176bdcd53042cef20df60b8a461ffcacbc2702c5016da0efbac2216e97087ba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordTankDraw.cpp",
+    "snapshot": "ea-W3DOverlordTankDraw.cpp",
+    "sha256": "6247f457e0e21bc2e6115c828bc86a0b1dd810daabbb1f51db6c9dd352b889d8"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordTankDraw.h",
+    "snapshot": "ea-W3DOverlordTankDraw.h",
+    "sha256": "72e9088b731322e177b739845ce859c1bc27139a53bf9fedaec268ea10236c50"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordTruckDraw.cpp",
+    "snapshot": "ea-W3DOverlordTruckDraw.cpp",
+    "sha256": "25313e121ee04f9f926915ec90572962a9a1111d79936413b4dd585ecb20411b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordTruckDraw.h",
+    "snapshot": "ea-W3DOverlordTruckDraw.h",
+    "sha256": "6f41dea0e89e1a8ec82a6f19b04387829f807704900bf3804dcf657584e2e209"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordAircraftDraw.cpp",
+    "snapshot": "ea-W3DOverlordAircraftDraw.cpp",
+    "sha256": "3fc807be115ced75d2bdc0cb03214d09808b340bbab4200b3d3d5826b5f4a6f4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordAircraftDraw.h",
+    "snapshot": "ea-W3DOverlordAircraftDraw.h",
+    "sha256": "2452f961f098cad5e634433e2e660fcf26e4b5e6051796f845e3da58d4f9fe65"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DDependencyModelDraw.cpp",
+    "snapshot": "ea-W3DDependencyModelDraw.cpp",
+    "sha256": "a1162c38b2e33ced5d21dc5610d704b53758d7d5bf4b1b91fbcb36bdaa78c946"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DDependencyModelDraw.h",
+    "snapshot": "ea-W3DDependencyModelDraw.h",
+    "sha256": "276b6496728c5cc0f124b7ff6801ceb90035e3a001ea10b1ec98cc215d8f3065"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DScienceModelDraw.cpp",
+    "snapshot": "ea-W3DScienceModelDraw.cpp",
+    "sha256": "188f77560f3b065f0fe78c9ee2fa8e06fca410d0cbb4eb4f49e26f076e78e8a6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DScienceModelDraw.h",
+    "snapshot": "ea-W3DScienceModelDraw.h",
+    "sha256": "397dea564491b15d3480ca1a74b4375310c76bc9941ca3c2a0919eb796a5d805"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DSupplyDraw.cpp",
+    "snapshot": "ea-W3DSupplyDraw.cpp",
+    "sha256": "10b78e8a7b3694476217802c2b5c37d9d60a69aee0f6135357732b2501912dba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DSupplyDraw.h",
+    "snapshot": "ea-W3DSupplyDraw.h",
+    "sha256": "cc6f2db5ae8247987612d2d2c05414f23ae1fdef71236fee7a06bb7867408353"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DPropDraw.cpp",
+    "snapshot": "ea-W3DPropDraw.cpp",
+    "sha256": "3fa14cc70462736b946221f08daa4972affa2419085e09761792d53318889cc2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DPropDraw.h",
+    "snapshot": "ea-W3DPropDraw.h",
+    "sha256": "cd259f135cbdbbc1e377a457418c91fd80c7a43286edc68656e67408688327bf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.cpp",
+    "snapshot": "ea-W3DLaserDraw.cpp",
+    "sha256": "a843f0a784740bb63007024f5a93ef2ad66c4bb082d5655d2f29b047c0b692e6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DLaserDraw.h",
+    "snapshot": "ea-W3DLaserDraw.h",
+    "sha256": "229e10ce12f0d8162dd0534e41b633fa47afba6a28d77d0c4cde7eff54cebc2c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DProjectileStreamDraw.cpp",
+    "snapshot": "ea-W3DProjectileStreamDraw.cpp",
+    "sha256": "c7f2d894b7ae715d2dad21e4b3ae225d5552250c135f9816252955f227edf1e3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DProjectileStreamDraw.h",
+    "snapshot": "ea-W3DProjectileStreamDraw.h",
+    "sha256": "be9b8840f61dec28c4a1c1b94b9468c9e3c7ef4095537ab2b14e969920485b82"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.cpp",
+    "snapshot": "ea-W3DTreeDraw.cpp",
+    "sha256": "6a42bb2a1137442878aeef389fc16bb13a73636d1fc3f2f2b48150326f19cb54"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTreeDraw.h",
+    "snapshot": "ea-W3DTreeDraw.h",
+    "sha256": "0d657301a8b30ee42a590a889b8961c05be059f8421c9eab23968e302cc173c8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp",
+    "snapshot": "community-W3DModelDraw.cpp",
+    "sha256": "30306cfa469856a7a94a4c2d5cca4a67a8625b1f21deb1feea3867d3653e01c1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DModelDraw.h",
+    "snapshot": "community-W3DModelDraw.h",
+    "sha256": "a795a1872348b10f2a42c9ce3cf6b4acc62890c3235a6af892b9424641d7a4ae"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WW3D2/rendobj.h",
+    "snapshot": "community-rendobj.h",
+    "sha256": "8347d69cc7cfb8ae2eaf4caf2a2b3eeebb1361eade10a7957ea5dc036c1b377d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ModelState.h",
+    "snapshot": "community-ModelState.h",
+    "sha256": "d0e4fdb0035cffc67ed36acf3da86b7e63f492969ce789c74b335a00852c9eaa"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DPoliceCarDraw.cpp",
+    "snapshot": "community-W3DPoliceCarDraw.cpp",
+    "sha256": "9d894540adb430ba3870ac15d0c99d87296b9d401c5f846408fe4f9c19feb2cf"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTankDraw.cpp",
+    "snapshot": "community-W3DTankDraw.cpp",
+    "sha256": "e5663aa92605dbc982d060e3acd0890492cdfc83b5d111c8455493e0db6f37ab"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTankDraw.h",
+    "snapshot": "community-W3DTankDraw.h",
+    "sha256": "9c011b9cf796e2fdb95eaa931e10a177d1d203735ed54d56fa16add0d2ebe1cd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTruckDraw.cpp",
+    "snapshot": "community-W3DTruckDraw.cpp",
+    "sha256": "e701612b307aad21104d7dc6c2902df3105c8ae5b512e7e3fcfab0b75677f625"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTruckDraw.h",
+    "snapshot": "community-W3DTruckDraw.h",
+    "sha256": "e9b52f295aaf4a3c085a06d56efc21373a3a71018c6176f45857c96c09080324"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTankTruckDraw.cpp",
+    "snapshot": "community-W3DTankTruckDraw.cpp",
+    "sha256": "9a7bb178878c961bc58bbaa885279603a0905c69ceefbd826bfb18e9227bdfe7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTankTruckDraw.h",
+    "snapshot": "community-W3DTankTruckDraw.h",
+    "sha256": "f94fcff5ffdee42d74b2334271e7b5c3aa9b88f6635205278c4ab9d96a762024"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordTankDraw.cpp",
+    "snapshot": "community-W3DOverlordTankDraw.cpp",
+    "sha256": "2bc7e8259974d86274c9f225047ce193e8de46433fe765e28f250c9709a7c9a5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordTankDraw.h",
+    "snapshot": "community-W3DOverlordTankDraw.h",
+    "sha256": "601562d5b5b89d4608167d87e847ffffcf19de0211e06fd312afa8e09030fc14"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordTruckDraw.cpp",
+    "snapshot": "community-W3DOverlordTruckDraw.cpp",
+    "sha256": "e4af80bcf5da9400549ddaf94d772df44571192e9091d1c336e5a6146f75be2e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordTruckDraw.h",
+    "snapshot": "community-W3DOverlordTruckDraw.h",
+    "sha256": "4a58a93e5ec6ccef2b6328c481a7eb04ea958dacf9bcef347d5ea86cd1fcb83d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DOverlordAircraftDraw.cpp",
+    "snapshot": "community-W3DOverlordAircraftDraw.cpp",
+    "sha256": "0d7f53de9c872c96da16b30025b68b0d87b7d8818aa2cfcdbc238dce325f3e14"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DOverlordAircraftDraw.h",
+    "snapshot": "community-W3DOverlordAircraftDraw.h",
+    "sha256": "10f64939b7c6b3f25d29bbf494645c92dcdac526ab8631f114823fe103d510b5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DDependencyModelDraw.cpp",
+    "snapshot": "community-W3DDependencyModelDraw.cpp",
+    "sha256": "97e55877b0e235091292bcbf31323529d494bfd9428b227e98a63cfd22f1a809"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DDependencyModelDraw.h",
+    "snapshot": "community-W3DDependencyModelDraw.h",
+    "sha256": "d0d95e045c8b5801303a3b5077af7807bd5a40869b533e00774d69fd9340b47d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DScienceModelDraw.cpp",
+    "snapshot": "community-W3DScienceModelDraw.cpp",
+    "sha256": "ab0849a06d9f57cf2c5ac1d2424dec46527e7cae11eac4cca5f76496d171f074"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DScienceModelDraw.h",
+    "snapshot": "community-W3DScienceModelDraw.h",
+    "sha256": "e8d4c0de108c097f7d00b114ef536e69de6927559d410339fa83770c6209981c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DSupplyDraw.cpp",
+    "snapshot": "community-W3DSupplyDraw.cpp",
+    "sha256": "10256ed8f10f7ebc656fbea89a8915dcf8e12fa7f947b5732b648fca37127764"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DSupplyDraw.h",
+    "snapshot": "community-W3DSupplyDraw.h",
+    "sha256": "18d2a56fb291e1cd8829bcd339c06909e28436903bc7c69ca1b84b102fb9e26b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DPropDraw.cpp",
+    "snapshot": "community-W3DPropDraw.cpp",
+    "sha256": "4cb591ce0cced0d1655068215c3a2a72d4ef2fc31b5479290d2a633937efea40"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DPropDraw.h",
+    "snapshot": "community-W3DPropDraw.h",
+    "sha256": "73ecb8f969fa04d6d84e5e3ab8f3b7011ac84c090cdd9884cd4ae4f06bb59c7a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DLaserDraw.cpp",
+    "snapshot": "community-W3DLaserDraw.cpp",
+    "sha256": "e459239b42f78d85835fa62c8ba8c3bdd6c6d6f175fdaf3395204ebef17d1db0"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DLaserDraw.h",
+    "snapshot": "community-W3DLaserDraw.h",
+    "sha256": "afba2e52f8acfdd1d8ba6d059a647a0da938c16d266c24c3a2094c7bbbfd9a14"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DProjectileStreamDraw.cpp",
+    "snapshot": "community-W3DProjectileStreamDraw.cpp",
+    "sha256": "44af0a2b97c0e5a8d10a8faf49cebecae19c8a8bb6d4b1c0557eb2a201f0f1b9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DProjectileStreamDraw.h",
+    "snapshot": "community-W3DProjectileStreamDraw.h",
+    "sha256": "71dd0f2a4d57a2098e56c85c27d5dcb3aae9cb8ef901998d530408c036689d64"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DTreeDraw.cpp",
+    "snapshot": "community-W3DTreeDraw.cpp",
+    "sha256": "a0b8c5e7202e904617766aeb96dcacbe6edebb2e13503d58d30d11d5164bfe5e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/Module/W3DTreeDraw.h",
+    "snapshot": "community-W3DTreeDraw.h",
+    "sha256": "abb83fb9668a96b35c3b577960f7c65b668135f03080f359b671fa1559532d54"
   }
 ]

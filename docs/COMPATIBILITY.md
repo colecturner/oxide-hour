@@ -141,7 +141,8 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
 `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
 `DamageFX` and `Armor`): every block type before the Object directory.
 `Object` and `ObjectReskin` are ported with the data of the module types
-`Default\Object.ini` uses, every body and every die module.
+`Default\Object.ini` uses, every body, every die module and every W3D
+draw module.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -358,9 +359,29 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
     kept as written. `FXListDie` starts active, as the original's comment
     explains. The community tree adds `TransferSelection` to
     `CreateObjectDie`, which retail data does not use; the port follows
-    EA's table. With every module type not yet ported skipped, 2,064 of the
-    2,103 stock `Object` and `ObjectReskin` blocks parse without error (the
-    rest defeat the skipping, not the parser).
+    EA's table.
+22. Draw modules: `W3DModelDraw` and the twelve other draw data classes
+    (tank, truck, tank-truck, the three Overlord draws, police car,
+    dependency, science, supply, prop, laser, projectile stream and tree)
+    are ported. `DefaultConditionState` must come first, at most once and
+    with nothing after it; every later `ConditionState` and
+    `TransitionState` starts as a copy of it, with its animations marked
+    as copied so that the first `Animation` or `IdleAnimation` replaces
+    them, and show/hide entries updated by name in any case. Without a
+    default the first state must be `NONE`; with one, no state may be
+    `NONE`. Conditions may not repeat any state's (aliases included) or
+    use `IgnoreConditionStates` bits. `AliasConditionState` adds
+    conditions to the previous state and reads no block. Every state
+    needs a `Model` (`None` is no model); idle and normal animations do
+    not mix, and idle animations and transitions must play `ONCE` or
+    `ONCE_BACKWARDS`. A transition's two names are lowercased and keyed,
+    source first, and it may not set `TransitionKey` or
+    `WaitForStateToFinishIfPossible`, which elsewhere are keyed even when
+    `None`. Turret bones are lowercased and keyed unless `None`; bones
+    become public bones once each. Both trees parse these classes alike.
+    With every module type not yet ported skipped, 2,073 of the 2,103
+    stock `Object` and `ObjectReskin` blocks parse without error (the rest
+    defeat the skipping, not the parser).
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
