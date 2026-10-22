@@ -41,12 +41,12 @@ included. The eventual engine will load assets from a user's own installation.
     special power, dock, collide, damage, update and behavior module. All
     2,103 stock object definitions parse completely;
   - `Upgrade`, with the veterancy upgrades `UpgradeCenter::init` makes
-    before the upgrade files load, and `AIData` with its side info, skill
-    sets and skirmish build lists.
+    before the upgrade files load, `AIData` with its side info, skill
+    sets and skirmish build lists, and `CrateData`: with these every
+    CRC-tracked INI file of a Steam 1.04 install parses.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), `Crate` blocks,
-rendering, game loop, map loading, units, AI, audio,
+No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,
 networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -97,6 +97,6 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [name keys](reference/name_key.json) and [game data](reference/game_data.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: `Crate`, the last CRC-tracked INI block type, then map
+Next milestone: map
 chunk loading on top of RefPack. Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

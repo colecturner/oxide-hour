@@ -22,6 +22,7 @@ pub mod ai_data;
 pub mod armor;
 pub mod color;
 pub mod coverage;
+pub mod crate_data;
 pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
@@ -137,6 +138,7 @@ pub struct GameData {
     pub things: thing::ThingFactory,
     pub upgrades: upgrade::UpgradeCenter,
     pub ai_data: ai_data::AiData,
+    pub crates: crate_data::CrateSystem,
 }
 
 impl GameData {
@@ -163,6 +165,12 @@ impl GameData {
             ),
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
+            b"CrateData" => crate_data::parse_definition(
+                ini,
+                &mut self.crates,
+                &self.sciences,
+                &mut self.name_keys,
+            ),
             b"DamageFX" => damage_fx::parse_definition(
                 ini,
                 &mut self.damage_fxs,

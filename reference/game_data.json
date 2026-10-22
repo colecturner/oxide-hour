@@ -6774,5 +6774,53 @@
     "path": "Core/GameEngine/Source/GameLogic/Map/SidesList.cpp",
     "snapshot": "community-SidesList.cpp",
     "sha256": "92c60686c28b06125a748047682a9aa718039c5ca2149fc3df1f35856c74e52c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/CrateSystem.h",
+    "snapshot": "ea-CrateSystem.h",
+    "sha256": "01ef5f7007a84253c18cabf16a558ce08141d9dc1c7c0b02a1488530aa4f68c3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/System/CrateSystem.cpp",
+    "snapshot": "ea-CrateSystem.cpp",
+    "sha256": "9b40f1c643fa2e7b0516f048dfd1bae19ecd8a9ab85b1daa36bf64857a0dbbfd"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INICrate.cpp",
+    "snapshot": "ea-INICrate.cpp",
+    "sha256": "c058cd007217a8ebef21d57c04b7611eeaa5b4b33dd51324de287a22a60be2d4"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameLogic/CrateSystem.h",
+    "snapshot": "community-CrateSystem.h",
+    "sha256": "515f22e236c2151eaa1439bd3e2e4c887ae594e090b6b17d57e2fb896b5cb526"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameLogic/System/CrateSystem.cpp",
+    "snapshot": "community-CrateSystem.cpp",
+    "sha256": "4f5c70ae8d29ef4be28ddac8cab1e7a896e734c287e16ae20b9ba0b71239be2d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INICrate.cpp",
+    "snapshot": "community-INICrate.cpp",
+    "sha256": "e7a02a85e73846d0622478caf37c215fe2944c2281cdc170ae86ada44576e117"
   }
 ]

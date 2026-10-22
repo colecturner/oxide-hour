@@ -628,6 +628,16 @@ parse completely. The installation test checks this.
     field, so -1 is unlimited; `Angle` is degrees stored as radians. The
     original links side infos and build lists newest first; the store keeps
     creation order. Both trees have the same tables and constructor values.
+39. Crates: `CrateData <name>` copies `DefaultCrate` when that exists (names
+    match with case and are not keyed) and is stored before its block is
+    read. A name already defined is read again into the same template,
+    adding to its crate objects (the original crashes there in debug
+    builds only). The veterancy level starts at `LEVEL_INVALID` and the
+    killer science at `SCIENCE_INVALID`. `CrateObject = <crate> <chance>`
+    reads the chance with `sscanf("%f")`, so a trailing `%` is ignored and
+    not a percentage. `Crate.ini` also defines the 11 crate objects, read
+    as ordinary `Object` blocks. Both trees have the same tables and
+    constructor values.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

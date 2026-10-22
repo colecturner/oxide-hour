@@ -2,6 +2,7 @@ use iron_dunes_data::ai_data::{AiData, BuildListInfo, MAX_AI_UPGRADES};
 use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
 use iron_dunes_data::coverage::object_coverage;
+use iron_dunes_data::crate_data::{CrateCreationEntry, CrateTemplate};
 use iron_dunes_data::damage_fx::Dfx;
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
@@ -11,7 +12,7 @@ use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::special_power::SpecialPowerTemplate;
-use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate};
+use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate, KIND_OF_NAMES};
 use iron_dunes_data::upgrade::{UpgradeTemplate, UPGRADE_MAX_COUNT};
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
@@ -1562,6 +1563,101 @@ fn ai_data_errors_follow_the_original() {
 }
 
 #[test]
+fn crates_copy_the_default_and_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    let next_key = data.name_keys.next_id();
+    let text = "\
+CrateData DefaultCrate
+  CreationChance = 0.5
+  OwnedByMaker = Yes
+End
+CrateData C
+  KilledByType = INFANTRY VEHICLE
+  KillerScience = SCIENCE_C
+  VeterancyLevel = ELITE
+  CrateObject = SmallCrate .75
+  CrateObject = 100DollarCrate 25%
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    // Crate names are not keyed; the killer science was keyed already.
+    assert_eq!(data.name_keys.next_id(), next_key);
+    let default = data.crates.find(b"DefaultCrate").unwrap();
+    assert_eq!(
+        (default.veterancy_level, default.killer_science),
+        (None, SCIENCE_INVALID)
+    );
+    let kind_of =
+        |name: &str| 1u128 << KIND_OF_NAMES.iter().position(|kind| *kind == name).unwrap();
+    assert_eq!(
+        *data.crates.find(b"C").unwrap(),
+        CrateTemplate {
+            name: b"C".to_vec(),
+            creation_chance: 0.5,
+            veterancy_level: Some(2),
+            killed_by_type_kind_of: kind_of("INFANTRY") | kind_of("VEHICLE"),
+            killer_science: data.sciences.sciences[2].science,
+            possible_crates: vec![
+                CrateCreationEntry {
+                    crate_name: b"SmallCrate".to_vec(),
+                    crate_chance: 0.75
+                },
+                CrateCreationEntry {
+                    crate_name: b"100DollarCrate".to_vec(),
+                    crate_chance: 25.0
+                },
+            ],
+            is_owned_by_maker: true,
+        }
+    );
+    // A name defined again is read into the same template, keeping its
+    // crate objects; names match with case.
+    load(
+        &mut data,
+        "CrateData C\n  CrateObject = Big 1\nEnd\nCrateData c\nEnd\n",
+    )
+    .unwrap();
+    assert_eq!(data.crates.find(b"C").unwrap().possible_crates.len(), 3);
+    assert_eq!(data.crates.templates.len(), 3);
+}
+
+#[test]
+fn crate_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    // A failed block keeps the template and the fields read before it.
+    assert_eq!(
+        load(
+            &mut data,
+            "CrateData C\n  CreationChance = 1\n  CrateObject = A x\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 3))
+    );
+    assert_eq!(data.crates.find(b"C").unwrap().creation_chance, 1.0);
+    for line in [
+        "  CrateObject = A",
+        "  KillerScience = SCIENCE_Z",
+        "  VeterancyLevel = REGULAR2",
+    ] {
+        assert_eq!(
+            load(&mut data, &format!("CrateData D\n{line}\nEnd\n")),
+            Err((IniErrorKind::InvalidData, 2)),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        load(&mut data, "CrateData\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert_eq!(
+        data.load_ini(b"CrateData E\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
+#[test]
 fn damage_fxs_follow_the_original_targets_and_lookups() {
     let mut data = GameData::default();
     let text = "\
@@ -2308,4 +2404,34 @@ fn parses_stock_files_in_engine_order() {
     let center = &ai.build_list(b"America").unwrap().build_list[0];
     assert_eq!(center.template_name, b"AmericaCommandCenter");
     assert_eq!((center.location.x, center.location.y), (501.22, 546.25));
+
+    // Crate.ini also defines the 11 crate objects.
+    for name in [
+        b"Data\\INI\\Default\\Crate.ini".as_slice(),
+        b"Data\\INI\\Crate.ini",
+    ] {
+        let bytes = read(&mut fs, name);
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {result:?}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    assert_eq!(data.crates.templates.len(), 9);
+    let salvage = data.crates.find(b"SalvageCrateData").unwrap();
+    let salvager = KIND_OF_NAMES
+        .iter()
+        .position(|kind| *kind == "SALVAGER")
+        .unwrap();
+    assert_eq!(salvage.killed_by_type_kind_of, 1 << salvager);
+    let gla = data.name_keys.name_to_key(b"SCIENCE_GLA");
+    assert_eq!(salvage.killer_science, gla);
+    let heroic = data.crates.find(b"HeroicTankCrateData").unwrap();
+    assert_eq!(
+        (heroic.veterancy_level, heroic.possible_crates.len()),
+        (Some(3), 3)
+    );
+    assert_eq!(heroic.possible_crates[0].crate_chance, 0.5);
+    assert!(data.things.find(b"SalvageCrate").is_some());
 }

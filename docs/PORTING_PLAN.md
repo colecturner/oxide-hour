@@ -75,9 +75,9 @@ module add, remove, replace and inherit rules, and the registry of all 218
 module types) with every module's data, so the whole `Data\INI\Object`
 directory parses: all 2,103 stock object definitions, checked against both
 upstream parsers and the stock INI files. `Upgrade` is ported, with
-`UpgradeCenter::init`'s veterancy upgrades, and so is `AIData`; the stock
-files of both parse. Next, port `Crate`, the remaining INI block type in
-load order, then map chunk loading.
+`UpgradeCenter::init`'s veterancy upgrades, and so are `AIData` and
+`CrateData`, so every CRC-tracked INI file parses. Next, map chunk
+loading.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
