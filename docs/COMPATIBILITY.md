@@ -81,9 +81,22 @@ of presentation streams.
 These tests do not execute either full C++ engine or the retail binary. They do
 not prove whole-game parity, old replay compatibility, multiplayer protocol
 compatibility, save compatibility, or identical floating-point behavior. The
-BIG reader has listed the archives of a local Steam 1.04 installation; file
-resolution has so far been tested only against synthetic archives, and no
+BIG reader and file resolution have been run against a local Steam 1.04
+installation (Zero Hour folder, base game in its `ZH_Generals` subfolder): all
+36 archives opened, and of 40,347 directory records only PatchZH.big's empty
+`Data\*` record fails to resolve by its own name, as finding 4 predicts. No
 installation data is committed.
+
+Observations from that installation, all following from the rules above:
+
+- `Data\INI\INIZH.big` (99 entries) sorts before the root `INIZH.big` and
+  so supplies the INI files they share, including `Data\INI\GameData.ini`.
+- The first pass recurses into `ZH_Generals` and mounts the base archives
+  after the Zero Hour ones; the `InstallPath` pass then mounts them again and
+  they supply nothing new. This matches the original whenever `InstallPath`
+  points inside the Zero Hour folder.
+- Loose files exist under `Data\` (for example cursors) but none shadow an
+  archived name.
 
 ## Required future parity measurements
 

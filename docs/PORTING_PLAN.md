@@ -60,9 +60,8 @@ if full toolchain replacement becomes part of the intended scope.
 ## Next concrete task
 
 The read-only BIG reader and virtual file resolution (`crates/formats/src/vfs.rs`)
-are done and tested against synthetic archives. Next, run the opt-in
-installation test (`IRON_DUNES_INSTALL`, see README) against a Steam 1.04
-install, then identify which compression formats stock data uses (for example
+are done, tested against synthetic archives and a Steam 1.04 installation
+(see `COMPATIBILITY.md`). Next, identify which compression formats stock data uses (for example
 RefPack headers on map, texture or INI payloads) and port only those, with C++
 oracle fixtures as for the RNG. Then begin INI parsing. Keep assets outside
 version control; never write into the install.

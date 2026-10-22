@@ -68,8 +68,7 @@ On Windows, use WSL or a compatible C++ toolchain for this generator.
 - [Exact upstream revisions and source hashes](reference/sources.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: verify file resolution against a local installation, survey
-which compression formats stock data uses and port only those, then original
+Next milestone: survey which compression formats stock data uses and port only those, then original
 INI parsing and override rules. Build one verified subsystem
 at a time before joining them into a headless simulation and then a graphical
 client.
