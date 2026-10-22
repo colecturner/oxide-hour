@@ -6,21 +6,24 @@
 // SpecialAbilityUpdate.h, HeightDieUpdate.cpp and .h, LaserUpdate.cpp and
 // .h, SlavedUpdate.h, PointDefenseLaserUpdate.cpp and .h,
 // MobMemberSlavedUpdate.h, SupplyCenterProductionExitUpdate.h,
-// SpawnPointProductionExitUpdate.h and QueueProductionExitUpdate.h; see
-// reference/game_data.json.
+// SpawnPointProductionExitUpdate.h, QueueProductionExitUpdate.h,
+// DeletionUpdate.h, HordeUpdate.cpp and .h, AnimationSteeringUpdate.cpp and
+// .h, AutoDepositUpdate.cpp and .h, StructureCollapseUpdate.cpp and .h and
+// RadarUpdate.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Update module data: burning, limited lifetimes, production and its
 //! exits, stealth detection, hunting, toppling, firing, finding healing,
-//! special abilities, dying at a height, lasers, point defense and slaves.
-use super::{kind_of, particle_system, ModuleRefs};
+//! special abilities, dying at a height, lasers, point defense, slaves,
+//! deletion, hordes, steering, auto deposits, collapsing and radar.
+use super::{die_mux_field, kind_of, particle_system, DieMuxData, ModuleRefs};
 use crate::fields::{
-    parse_audio_event_rts, parse_bit_flags, parse_coord3d, parse_duration_unsigned_int,
-    scan_or_invalid, Coord3D,
+    parse_ascii_string_vector_append, parse_audio_event_rts, parse_bit_flags, parse_coord3d,
+    parse_duration_real, parse_duration_unsigned_int, scan_or_invalid, Coord3D,
 };
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{scan_int, Ini, IniResult, SEPS};
+use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS, SEPS_COLON};
 
 /// `DisabledMaskType::s_bitNameList`, in `DisabledType` order.
 pub const DISABLED_NAMES: [&str; 13] = [
@@ -901,6 +904,311 @@ pub(crate) fn queue_production_exit_field(
         b"ExitDelay" => data.exit_delay = parse_duration_unsigned_int(ini)?,
         b"AllowAirborneCreation" => data.allow_airborne_creation = ini.parse_bool()?,
         b"InitialBurst" => data.initial_burst = ini.parse_unsigned_int()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `DeletionUpdateModuleData`, in frames.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DeletionUpdateModuleData {
+    /// `MinLifetime`.
+    pub min_frames: u32,
+    /// `MaxLifetime`.
+    pub max_frames: u32,
+}
+
+/// `DeletionUpdateModuleData`: `UpdateModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn deletion_field(
+    ini: &mut Ini<'_>,
+    data: &mut DeletionUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MinLifetime" => data.min_frames = parse_duration_unsigned_int(ini)?,
+        b"MaxLifetime" => data.max_frames = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `TheHordeActionTypeNames`, in `HordeActionType` order.
+pub const HORDE_ACTION_NAMES: [&str; 1] = ["HORDE"];
+
+/// `HordeUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HordeUpdateModuleData {
+    /// Frames; `DEFAULT_UPDATE_RATE`, a second, by default.
+    pub update_rate: u32,
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`].
+    pub kind_of: u128,
+    /// `Count`.
+    pub min_count: i32,
+    /// `Radius`.
+    pub min_dist: f32,
+    pub rub_off_radius: f32,
+    pub allies_only: bool,
+    pub exact_match: bool,
+    /// An index into [`HORDE_ACTION_NAMES`].
+    pub action: usize,
+    pub allowed_nationalism: bool,
+    /// `FlagSubObjectNames`: each line replaces the names.
+    pub flag_sub_obj_names: Vec<Vec<u8>>,
+}
+
+impl Default for HordeUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            update_rate: 30,
+            kind_of: 0,
+            min_count: 0,
+            min_dist: 0.0,
+            rub_off_radius: 20.0,
+            allies_only: true,
+            exact_match: false,
+            action: 0,
+            allowed_nationalism: true,
+            flag_sub_obj_names: Vec::new(),
+        }
+    }
+}
+
+/// `HordeUpdateModuleData`: `ModuleData`'s (empty) table, then its own.
+pub(crate) fn horde_field(
+    ini: &mut Ini<'_>,
+    data: &mut HordeUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"UpdateRate" => data.update_rate = parse_duration_unsigned_int(ini)?,
+        b"KindOf" => kind_of(ini, &mut data.kind_of)?,
+        b"Count" => data.min_count = ini.parse_int()?,
+        b"Radius" => data.min_dist = ini.parse_real()?,
+        b"RubOffRadius" => data.rub_off_radius = ini.parse_real()?,
+        b"AlliesOnly" => data.allies_only = ini.parse_bool()?,
+        b"ExactMatch" => data.exact_match = ini.parse_bool()?,
+        b"Action" => data.action = ini.parse_index_list(&HORDE_ACTION_NAMES)?,
+        b"FlagSubObjectNames" => {
+            // `INI::parseAsciiStringVector` clears the list first.
+            data.flag_sub_obj_names.clear();
+            parse_ascii_string_vector_append(ini, &mut data.flag_sub_obj_names)
+        }
+        b"AllowedNationalism" => data.allowed_nationalism = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `AnimationSteeringUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnimationSteeringUpdateModuleData {
+    /// Frames.
+    pub transition_frames: u32,
+}
+
+/// `AnimationSteeringUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, then its own.
+pub(crate) fn animation_steering_field(
+    ini: &mut Ini<'_>,
+    data: &mut AnimationSteeringUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MinTransitionTime" => data.transition_frames = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `upgradePair`: extra money once an upgrade is complete.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpgradePair {
+    /// The upgrade name, kept as written.
+    pub upgrade_type: Vec<u8>,
+    pub amount: i32,
+}
+
+/// `AutoDepositUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoDepositUpdateModuleData {
+    /// `DepositTiming`, in frames.
+    pub deposit_frame: u32,
+    pub deposit_amount: i32,
+    pub initial_capture_bonus: i32,
+    /// `ActualMoney`.
+    pub is_actual_money: bool,
+    /// `UpgradedBoost = UpgradeType:<name> Boost:<amount>`, each line
+    /// adding one.
+    pub upgrade_boost: Vec<UpgradePair>,
+}
+
+impl Default for AutoDepositUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            deposit_frame: 0,
+            deposit_amount: 0,
+            initial_capture_bonus: 0,
+            is_actual_money: true,
+            upgrade_boost: Vec::new(),
+        }
+    }
+}
+
+/// `AutoDepositUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn auto_deposit_field(
+    ini: &mut Ini<'_>,
+    data: &mut AutoDepositUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"DepositTiming" => data.deposit_frame = parse_duration_unsigned_int(ini)?,
+        b"DepositAmount" => data.deposit_amount = ini.parse_int()?,
+        b"InitialCaptureBonus" => data.initial_capture_bonus = ini.parse_int()?,
+        b"ActualMoney" => data.is_actual_money = ini.parse_bool()?,
+        b"UpgradedBoost" => {
+            let pair = upgrade_pair(ini)?;
+            data.upgrade_boost.push(pair)
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `parseUpgradePair`: the labels match in any case. EA reads a missing
+/// `Boost` label as a null string and crashes; it is invalid data here.
+fn upgrade_pair(ini: &mut Ini<'_>) -> IniResult<UpgradePair> {
+    fn label(ini: &mut Ini<'_>, label: &[u8], token: Option<&[u8]>) -> IniResult<()> {
+        if token.is_some_and(|token| token.eq_ignore_ascii_case(label)) {
+            return Ok(());
+        }
+        let detail = format!("expected {}", String::from_utf8_lossy(label));
+        Err(ini.error(IniErrorKind::InvalidData, detail))
+    }
+    let token = ini.token(SEPS_COLON)?.to_vec();
+    label(ini, b"UpgradeType", Some(&token))?;
+    let Some(upgrade_type) = ini.token_or_none(SEPS_COLON).map(<[u8]>::to_vec) else {
+        return Err(ini.error(IniErrorKind::InvalidData, "missing upgrade type"));
+    };
+    let token = ini.token_or_none(SEPS_COLON).map(<[u8]>::to_vec);
+    label(ini, b"Boost", token.as_deref())?;
+    let token = ini.token(SEPS_COLON)?.to_vec();
+    let amount = scan_or_invalid(ini, &token, scan_int)?;
+    Ok(UpgradePair {
+        upgrade_type,
+        amount,
+    })
+}
+
+/// `TheStructureCollapsePhaseNames`, in `StructureCollapsePhaseType` order.
+pub const STRUCTURE_COLLAPSE_PHASE_NAMES: [&str; 4] = ["INITIAL", "DELAY", "BURST", "FINAL"];
+
+/// `StructureCollapseUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructureCollapseUpdateModuleData {
+    /// Frames, read as unsigned durations into the original's `Int`s.
+    pub min_collapse_delay: u32,
+    pub max_collapse_delay: u32,
+    pub min_burst_delay: u32,
+    pub max_burst_delay: u32,
+    pub big_burst_frequency: i32,
+    pub collapse_damping: f32,
+    pub max_shudder: f32,
+    /// Object creation list name keys by phase (indexed as
+    /// [`STRUCTURE_COLLAPSE_PHASE_NAMES`]); `None` when not found.
+    pub ocls: [Vec<Option<NameKey>>; 4],
+    /// FX list name keys by phase; `None` when not found.
+    pub fxs: [Vec<Option<NameKey>>; 4],
+    /// How many of each phase's lists play; one, and never read.
+    pub ocl_count: [u32; 4],
+    pub fx_count: [u32; 4],
+    pub die_mux: DieMuxData,
+}
+
+impl Default for StructureCollapseUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            min_collapse_delay: 0,
+            max_collapse_delay: 0,
+            min_burst_delay: 9999,
+            max_burst_delay: 0,
+            big_burst_frequency: 0,
+            collapse_damping: 0.0,
+            max_shudder: 0.0,
+            ocls: Default::default(),
+            fxs: Default::default(),
+            ocl_count: [1; 4],
+            fx_count: [1; 4],
+            die_mux: DieMuxData::default(),
+        }
+    }
+}
+
+/// `StructureCollapseUpdateModuleData`: `UpdateModuleData`'s (empty)
+/// table, its own, then `DieMuxData`'s.
+pub(crate) fn structure_collapse_field(
+    ini: &mut Ini<'_>,
+    data: &mut StructureCollapseUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MinCollapseDelay" => data.min_collapse_delay = parse_duration_unsigned_int(ini)?,
+        b"MaxCollapseDelay" => data.max_collapse_delay = parse_duration_unsigned_int(ini)?,
+        b"MinBurstDelay" => data.min_burst_delay = parse_duration_unsigned_int(ini)?,
+        b"MaxBurstDelay" => data.max_burst_delay = parse_duration_unsigned_int(ini)?,
+        b"CollapseDamping" => data.collapse_damping = ini.parse_real()?,
+        b"MaxShudder" => data.max_shudder = ini.parse_real()?,
+        b"BigBurstFrequency" => data.big_burst_frequency = ini.parse_int()?,
+        b"OCL" => {
+            let phase = ini.parse_index_list(&STRUCTURE_COLLAPSE_PHASE_NAMES)?;
+            for name in phase_names(ini)? {
+                let found = refs.ocls.find(&name, refs.name_keys);
+                data.ocls[phase].push(found);
+            }
+        }
+        b"FXList" => {
+            let phase = ini.parse_index_list(&STRUCTURE_COLLAPSE_PHASE_NAMES)?;
+            for name in phase_names(ini)? {
+                let found = refs.fx_lists.find(&name, refs.name_keys);
+                data.fxs[phase].push(found);
+            }
+        }
+        _ => return die_mux_field(ini, &mut data.die_mux, field),
+    }
+    Ok(true)
+}
+
+/// `parseOCL` and `parseFX`: one or more names, each added even when not
+/// found.
+fn phase_names(ini: &mut Ini<'_>) -> IniResult<Vec<Vec<u8>>> {
+    let mut names = vec![ini.owned_token()?];
+    parse_ascii_string_vector_append(ini, &mut names);
+    Ok(names)
+}
+
+/// `RadarUpdateModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RadarUpdateModuleData {
+    /// Frames.
+    pub radar_extend_time: f32,
+}
+
+/// `RadarUpdateModuleData`: `UpdateModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn radar_field(
+    ini: &mut Ini<'_>,
+    data: &mut RadarUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"RadarExtendTime" => data.radar_extend_time = parse_duration_real(ini)?,
         _ => return Ok(false),
     }
     Ok(true)

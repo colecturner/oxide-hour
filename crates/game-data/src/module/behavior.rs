@@ -1,14 +1,19 @@
 // Based on EA's PoisonedBehavior.cpp and .h, FireWeaponWhenDeadBehavior.h,
 // CountermeasuresBehavior.h, DumbProjectileBehavior.cpp and .h,
-// GenerateMinefieldBehavior.cpp and .h and GlobalData.cpp (the minefield
-// defaults); see reference/game_data.json.
+// GenerateMinefieldBehavior.cpp and .h, GlobalData.cpp (the minefield
+// defaults), SpawnBehavior.h, PropagandaTowerBehavior.cpp and .h and
+// ParkingPlaceBehavior.h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Behavior module data: poisoning, weapons fired on death,
-//! countermeasures, unguided projectiles and minefields.
+//! countermeasures, unguided projectiles, minefields, spawning, propaganda
+//! and parking.
 use super::{die_mux_field, kind_of, upgrade_mux_field, DieMuxData, ModuleRefs, UpgradeMuxData};
-use crate::fields::{parse_angle_real, parse_duration_unsigned_int, parse_velocity_real};
+use crate::fields::{
+    parse_angle_real, parse_ascii_string_vector_append, parse_damage_type_flags,
+    parse_duration_unsigned_int, parse_velocity_real,
+};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult};
 
@@ -298,6 +303,149 @@ pub(crate) fn generate_minefield_field(
             data.skip_if_this_much_under_structure = ini.parse_percent_to_real()?
         }
         _ => return upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field),
+    }
+    Ok(true)
+}
+
+/// `SpawnBehaviorModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpawnBehaviorModuleData {
+    pub spawn_number: i32,
+    pub spawn_start_number: i32,
+    /// Frames, read as an unsigned duration into the original's `Int`.
+    pub spawn_replace_delay: u32,
+    pub initial_burst: i32,
+    /// `OneShot`.
+    pub is_one_shot: bool,
+    pub can_reclaim_orphans: bool,
+    pub aggregate_health: bool,
+    pub exit_by_budding: bool,
+    pub spawned_require_spawner: bool,
+    pub slaves_have_free_will: bool,
+    /// `PropagateDamageTypesToSlavesWhenExisting`: bits indexed by
+    /// [`crate::armor::DAMAGE_TYPE_NAMES`], none by default.
+    pub damage_types_to_propagate_to_slaves: u64,
+    /// `SpawnTemplateName`, each line adding its names.
+    pub spawn_template_names: Vec<Vec<u8>>,
+    pub die_mux: DieMuxData,
+}
+
+/// `SpawnBehaviorModuleData`: `BehaviorModuleData`'s (empty) table, its
+/// own, then `DieMuxData`'s.
+pub(crate) fn spawn_field(
+    ini: &mut Ini<'_>,
+    data: &mut SpawnBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"SpawnNumber" => data.spawn_number = ini.parse_int()?,
+        b"SpawnReplaceDelay" => data.spawn_replace_delay = parse_duration_unsigned_int(ini)?,
+        b"OneShot" => data.is_one_shot = ini.parse_bool()?,
+        b"CanReclaimOrphans" => data.can_reclaim_orphans = ini.parse_bool()?,
+        b"AggregateHealth" => data.aggregate_health = ini.parse_bool()?,
+        b"ExitByBudding" => data.exit_by_budding = ini.parse_bool()?,
+        b"SpawnTemplateName" => {
+            parse_ascii_string_vector_append(ini, &mut data.spawn_template_names)
+        }
+        b"SpawnedRequireSpawner" => data.spawned_require_spawner = ini.parse_bool()?,
+        b"PropagateDamageTypesToSlavesWhenExisting" => {
+            data.damage_types_to_propagate_to_slaves = parse_damage_type_flags(ini)?
+        }
+        b"InitialBurst" => data.initial_burst = ini.parse_int()?,
+        b"SlavesHaveFreeWill" => data.slaves_have_free_will = ini.parse_bool()?,
+        _ => return die_mux_field(ini, &mut data.die_mux, field),
+    }
+    Ok(true)
+}
+
+/// `PropagandaTowerBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropagandaTowerBehaviorModuleData {
+    pub scan_radius: f32,
+    /// Frames.
+    pub scan_delay: u32,
+    /// Fractions of maximum health.
+    pub auto_heal_percent_per_second: f32,
+    pub upgraded_auto_heal_percent_per_second: f32,
+    /// FX list name keys; `None` when not found.
+    pub pulse_fx: Option<NameKey>,
+    pub upgraded_pulse_fx: Option<NameKey>,
+    pub upgrade_required: Vec<u8>,
+    pub affects_self: bool,
+}
+
+impl Default for PropagandaTowerBehaviorModuleData {
+    fn default() -> Self {
+        Self {
+            scan_radius: 1.0,
+            scan_delay: 100,
+            auto_heal_percent_per_second: 0.01,
+            upgraded_auto_heal_percent_per_second: 0.02,
+            pulse_fx: None,
+            upgraded_pulse_fx: None,
+            upgrade_required: Vec::new(),
+            affects_self: false,
+        }
+    }
+}
+
+/// `PropagandaTowerBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn propaganda_tower_field(
+    ini: &mut Ini<'_>,
+    data: &mut PropagandaTowerBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"Radius" => data.scan_radius = ini.parse_real()?,
+        b"DelayBetweenUpdates" => data.scan_delay = parse_duration_unsigned_int(ini)?,
+        b"HealPercentEachSecond" => {
+            data.auto_heal_percent_per_second = ini.parse_percent_to_real()?
+        }
+        b"UpgradedHealPercentEachSecond" => {
+            data.upgraded_auto_heal_percent_per_second = ini.parse_percent_to_real()?
+        }
+        b"PulseFX" => data.pulse_fx = refs.fx_list(ini)?,
+        b"UpgradeRequired" => data.upgrade_required = ini.ascii_string(),
+        b"UpgradedPulseFX" => data.upgraded_pulse_fx = refs.fx_list(ini)?,
+        b"AffectsSelf" => data.affects_self = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `ParkingPlaceBehaviorModuleData`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParkingPlaceBehaviorModuleData {
+    /// `HealAmountPerSecond`.
+    pub heal_amount: f32,
+    pub num_rows: i32,
+    pub num_cols: i32,
+    pub approach_height: f32,
+    pub landing_deck_height_offset: f32,
+    pub has_runways: bool,
+    pub park_in_hangars: bool,
+}
+
+/// `ParkingPlaceBehaviorModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own.
+pub(crate) fn parking_place_field(
+    ini: &mut Ini<'_>,
+    data: &mut ParkingPlaceBehaviorModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"NumRows" => data.num_rows = ini.parse_int()?,
+        b"NumCols" => data.num_cols = ini.parse_int()?,
+        b"ApproachHeight" => data.approach_height = ini.parse_real()?,
+        b"LandingDeckHeightOffset" => data.landing_deck_height_offset = ini.parse_real()?,
+        b"HasRunways" => data.has_runways = ini.parse_bool()?,
+        b"ParkInHangars" => data.park_in_hangars = ini.parse_bool()?,
+        b"HealAmountPerSecond" => data.heal_amount = ini.parse_real()?,
+        _ => return Ok(false),
     }
     Ok(true)
 }

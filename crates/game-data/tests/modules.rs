@@ -1778,3 +1778,241 @@ fn dock_exit_projectile_and_minefield_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn spawn_horde_collapse_and_bone_fx_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Tower
+  Behavior = SpawnBehavior ModuleTag_01
+    SpawnNumber = 3
+    SpawnReplaceDelay = 1000
+    SpawnTemplateName = Slave_A Slave_B
+    SpawnTemplateName = Slave_C
+    PropagateDamageTypesToSlavesWhenExisting = NONE +FLAME
+    DeathTypes = NONE +BURNED
+  End
+  Behavior = PropagandaTowerBehavior ModuleTag_02
+    Radius = 150
+    HealPercentEachSecond = 2%
+    PulseFX = FX_A
+    UpgradedPulseFX = Missing
+  End
+  Behavior = DeletionUpdate ModuleTag_03
+    MinLifetime = 1000
+    MaxLifetime = 2000
+  End
+  Behavior = HordeUpdate ModuleTag_04
+    KindOf = INFANTRY
+    Count = 5
+    Action = horde
+    FlagSubObjectNames = Flag_A Flag_B
+    FlagSubObjectNames = Flag_C
+  End
+  Behavior = AnimationSteeringUpdate ModuleTag_05
+    MinTransitionTime = 100
+  End
+  Behavior = AutoDepositUpdate ModuleTag_06
+    DepositTiming = 2000
+    DepositAmount = 20
+    UpgradedBoost = UpgradeType:Upgrade_A Boost:10
+    UpgradedBoost = upgradetype:Upgrade_B boost:-5
+  End
+  Behavior = StructureCollapseUpdate ModuleTag_07
+    MinBurstDelay = 100
+    OCL = INITIAL OCL_A Missing
+    FXList = final FX_A
+    FXList = FINAL FX_A
+  End
+  Behavior = ParkingPlaceBehavior ModuleTag_08
+    NumRows = 2
+    NumCols = 3
+    HasRunways = Yes
+    HealAmountPerSecond = 25
+  End
+  Behavior = RadarUpdate ModuleTag_09
+    RadarExtendTime = 100
+  End
+  Behavior = BoneFXUpdate ModuleTag_10
+    DamageParticleTypes = NONE +FLAME
+    PristineParticleSystem1 = Bone:Smoke01 OnlyOnce:No 100 200 PSys:SmokeSmall
+    RubbleFXList8 = bone:Boom OnlyOnce:Yes 0 0 FXList:FX_A
+    DamagedOCL2 = Bone:Debris OnlyOnce:Yes 0 0 OCL:Missing
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let flame = damage_type_from_name(b"FLAME").unwrap();
+    let ModuleData::SpawnBehavior(spawn) = module_data(&data, b"Tower", 0) else {
+        panic!()
+    };
+    assert_eq!((spawn.spawn_number, spawn.spawn_replace_delay), (3, 30));
+    assert_eq!(
+        spawn.spawn_template_names,
+        [
+            b"Slave_A".to_vec(),
+            b"Slave_B".to_vec(),
+            b"Slave_C".to_vec()
+        ]
+    );
+    assert_eq!(spawn.damage_types_to_propagate_to_slaves, 1 << flame);
+    let burned = DEATH_NAMES.iter().position(|n| *n == "BURNED").unwrap();
+    assert_eq!(spawn.die_mux.death_types, 1 << burned);
+    let ModuleData::PropagandaTowerBehavior(tower) = module_data(&data, b"Tower", 1) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            tower.scan_radius,
+            tower.scan_delay,
+            tower.auto_heal_percent_per_second,
+            tower.upgraded_auto_heal_percent_per_second
+        ),
+        (150.0, 100, 0.02, 0.02)
+    );
+    assert_eq!(tower.pulse_fx, Some(name_key(&data, b"FX_A")));
+    assert_eq!(tower.upgraded_pulse_fx, None);
+    let ModuleData::DeletionUpdate(deletion) = module_data(&data, b"Tower", 2) else {
+        panic!()
+    };
+    assert_eq!((deletion.min_frames, deletion.max_frames), (30, 60));
+    let ModuleData::HordeUpdate(horde) = module_data(&data, b"Tower", 3) else {
+        panic!()
+    };
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(
+        (
+            horde.kind_of,
+            horde.min_count,
+            horde.update_rate,
+            horde.action
+        ),
+        (infantry, 5, 30, 0)
+    );
+    assert!(horde.allies_only && horde.allowed_nationalism && !horde.exact_match);
+    // Each line replaces the names.
+    assert_eq!(horde.flag_sub_obj_names, [b"Flag_C".to_vec()]);
+    let ModuleData::AnimationSteeringUpdate(steering) = module_data(&data, b"Tower", 4) else {
+        panic!()
+    };
+    assert_eq!(steering.transition_frames, 3);
+    let ModuleData::AutoDepositUpdate(deposit) = module_data(&data, b"Tower", 5) else {
+        panic!()
+    };
+    assert_eq!((deposit.deposit_frame, deposit.deposit_amount), (60, 20));
+    assert!(deposit.is_actual_money);
+    let boosts: Vec<_> = deposit
+        .upgrade_boost
+        .iter()
+        .map(|pair| (pair.upgrade_type.as_slice(), pair.amount))
+        .collect();
+    assert_eq!(
+        boosts,
+        [(b"Upgrade_A".as_slice(), 10), (b"Upgrade_B".as_slice(), -5)]
+    );
+    let ModuleData::StructureCollapseUpdate(collapse) = module_data(&data, b"Tower", 6) else {
+        panic!()
+    };
+    assert_eq!((collapse.min_burst_delay, collapse.max_burst_delay), (3, 0));
+    assert_eq!(collapse.ocls[0], [Some(name_key(&data, b"OCL_A")), None]);
+    let fx = Some(name_key(&data, b"FX_A"));
+    assert_eq!(collapse.fxs[3], [fx, fx]);
+    assert_eq!(collapse.fx_count, [1; 4]);
+    let ModuleData::ParkingPlaceBehavior(parking) = module_data(&data, b"Tower", 7) else {
+        panic!()
+    };
+    assert_eq!(
+        (parking.num_rows, parking.num_cols, parking.heal_amount),
+        (2, 3, 25.0)
+    );
+    assert!(parking.has_runways && !parking.park_in_hangars);
+    let ModuleData::RadarUpdate(radar) = module_data(&data, b"Tower", 8) else {
+        panic!()
+    };
+    assert_eq!(radar.radar_extend_time, 3.0);
+    let ModuleData::BoneFXUpdate(bone) = module_data(&data, b"Tower", 9) else {
+        panic!()
+    };
+    assert_eq!(bone.damage_particle_types, 1 << flame);
+    assert_eq!(bone.damage_fx_types, fields::ALL_DAMAGE_TYPES);
+    let smoke = &bone.particle_system[0][0];
+    assert_eq!(
+        (
+            smoke.effect.as_slice(),
+            smoke.bone_name.as_slice(),
+            smoke.only_once
+        ),
+        (b"SmokeSmall".as_slice(), b"Smoke01".as_slice(), false)
+    );
+    assert_eq!(
+        smoke.delay,
+        fields::RandomVariable {
+            low: 3.0,
+            high: 6.0,
+            distribution: fields::UNIFORM
+        }
+    );
+    assert_eq!(bone.fx_list[3][7].effect, fx);
+    assert_eq!(bone.fx_list[3][7].bone_name, b"Boom");
+    assert_eq!(bone.ocl[1][1].effect, None);
+    assert_eq!(bone.ocl[1][1].bone_name, b"Debris");
+    // Slots left out keep their defaults.
+    assert!(bone.ocl[0][0].only_once);
+    assert_eq!(bone.ocl[0][0].delay, fields::RandomVariable::default());
+}
+
+#[test]
+fn spawn_horde_collapse_and_bone_fx_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = StructureCollapseUpdate M\n    OCL = MIDDLE OCL_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AutoDepositUpdate M\n    UpgradedBoost = Upgrade:Upgrade_A Boost:10\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // EA crashes on the missing label.
+        (
+            "Behavior = AutoDepositUpdate M\n    UpgradedBoost = UpgradeType:Upgrade_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AutoDepositUpdate M\n    UpgradedBoost = UpgradeType:Upgrade_A Boost:lots\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = HordeUpdate M\n    Action = MOB\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BoneFXUpdate M\n    PristineFXList1 = Loc: X:0 Y:0 Z:0 OnlyOnce:Yes 0 0 FXList:FX_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BoneFXUpdate M\n    PristineFXList1 = Bone:A OnlyOnce:Yes 0 0 OCL:FX_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = BoneFXUpdate M\n    PristineFXList9 = Bone:A OnlyOnce:Yes 0 0 FXList:FX_A\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = BoneFXUpdate M\n    PristineFXList01 = Bone:A OnlyOnce:Yes 0 0 FXList:FX_A\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = PropagandaTowerBehavior M\n    DeathTypes = ALL\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object T{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

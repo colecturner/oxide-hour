@@ -776,6 +776,16 @@ pub enum ModuleData {
     SupplyCenterProductionExitUpdate(SupplyCenterProductionExitUpdateModuleData),
     SpawnPointProductionExitUpdate(SpawnPointProductionExitUpdateModuleData),
     QueueProductionExitUpdate(QueueProductionExitUpdateModuleData),
+    SpawnBehavior(SpawnBehaviorModuleData),
+    PropagandaTowerBehavior(PropagandaTowerBehaviorModuleData),
+    DeletionUpdate(DeletionUpdateModuleData),
+    HordeUpdate(HordeUpdateModuleData),
+    AnimationSteeringUpdate(AnimationSteeringUpdateModuleData),
+    AutoDepositUpdate(AutoDepositUpdateModuleData),
+    StructureCollapseUpdate(StructureCollapseUpdateModuleData),
+    ParkingPlaceBehavior(ParkingPlaceBehaviorModuleData),
+    RadarUpdate(RadarUpdateModuleData),
+    BoneFXUpdate(BoneFxUpdateModuleData),
 }
 
 impl ModuleData {
@@ -1124,6 +1134,24 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
                 update::queue_production_exit_field
             )
         }
+        "SpawnBehaviorModuleData" => class!(SpawnBehavior, behavior::spawn_field),
+        "PropagandaTowerBehaviorModuleData" => {
+            class!(PropagandaTowerBehavior, behavior::propaganda_tower_field)
+        }
+        "DeletionUpdateModuleData" => class!(DeletionUpdate, update::deletion_field),
+        "HordeUpdateModuleData" => class!(HordeUpdate, update::horde_field),
+        "AnimationSteeringUpdateModuleData" => {
+            class!(AnimationSteeringUpdate, update::animation_steering_field)
+        }
+        "AutoDepositUpdateModuleData" => class!(AutoDepositUpdate, update::auto_deposit_field),
+        "StructureCollapseUpdateModuleData" => {
+            class!(StructureCollapseUpdate, update::structure_collapse_field)
+        }
+        "ParkingPlaceBehaviorModuleData" => {
+            class!(ParkingPlaceBehavior, behavior::parking_place_field)
+        }
+        "RadarUpdateModuleData" => class!(RadarUpdate, update::radar_field),
+        "BoneFXUpdateModuleData" => class!(BoneFXUpdate, damage::bone_fx_update_field),
         _ => return None,
     };
     Some(parser)

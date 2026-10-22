@@ -501,9 +501,28 @@ container.
     plain frame count, not a duration. The supply center exit's stealth
     time, which its constructor leaves unset, starts at zero. Both trees
     have the same tables and constructor values.
+31. Spawners, hordes, collapses and bone effects: `SpawnBehavior`,
+    `PropagandaTowerBehavior`, `DeletionUpdate`, `HordeUpdate`,
+    `AnimationSteeringUpdate`, `AutoDepositUpdate`,
+    `StructureCollapseUpdate`, `ParkingPlaceBehavior`, `RadarUpdate` and
+    `BoneFXUpdate` are ported. Values their constructors leave unset
+    (the spawner's damage types to pass on, the collapse's
+    `MaxBurstDelay`) start empty or at zero. `SpawnTemplateName` adds
+    names on each line, while `HordeUpdate`'s `FlagSubObjectNames`
+    replaces them. A collapse's `OCL` and `FXList` lines name a phase,
+    then one or more lists, each kept even when not found; its per-phase
+    counts are always one. `UpgradedBoost` reads
+    `UpgradeType:<name> Boost:<amount>`, the labels in any case; EA
+    crashes when the `Boost` label is missing, which is invalid data here
+    as in the community tree. Bone effects (`<state><kind><1 to 8>`,
+    the states including `Pristine`) read `Bone:<name> OnlyOnce:<bool>
+    <min> <max>`, the two delays durations set as a uniform range, then
+    a label and the effect; only bones are accepted. Every slot plays
+    once by default, and all three damage type masks start full. Both
+    trees otherwise have the same tables and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,798 parse
+`ObjectReskin` blocks on its own after the files before them: 1,925 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 
