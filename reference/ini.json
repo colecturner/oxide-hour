@@ -1,0 +1,50 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INI.cpp",
+    "snapshot": "ea-INI.cpp",
+    "sha256": "829d874d2b9073cf23b220426a7c5eafb887204da370abc59f6df65e8f9615a5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INI.cpp",
+    "snapshot": "community-INI.cpp",
+    "sha256": "c6d06704dc882dc1187766dc0113692ad5154761f3b918cb3993e397d645aac0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/XferCRC.cpp",
+    "snapshot": "ea-XferCRC.cpp",
+    "sha256": "1126ef8a8349e12e530c5d47933725d3d10490ea80cf4d48139a5ecd3704ddc3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/XferCRC.cpp",
+    "snapshot": "community-XferCRC.cpp",
+    "sha256": "7c732961130902a86d246e36bee86981835429e65c847d4427cd3f8111802e52"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/GameEngine.cpp",
+    "snapshot": "ea-GameEngine.cpp",
+    "sha256": "5128da94fc592840a6e5f917d5a63fbffac55bf78f7cb7c0658b3d84fce83540"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/GameEngine.cpp",
+    "snapshot": "community-GameEngine.cpp",
+    "sha256": "fcc9de097a1db8fc32323c5c5018b52599f0002c9d7a38db4615a8c1a5d09c8d"
+  }
+]

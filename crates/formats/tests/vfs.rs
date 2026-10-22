@@ -255,3 +255,31 @@ fn resolves_files_in_a_local_installation() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn duplicate_ini_archive_in_data_ini_is_never_mounted() {
+    let root = scratch("duplicate");
+    let game = root.join("ZeroHour");
+    write(
+        &game.join("INIZH.big"),
+        &archive(&[(b"Data\\INI\\a.ini", b"root")]),
+    );
+    write(
+        &game.join("data/Ini/iniZH.BIG"),
+        &archive(&[(b"Data\\INI\\a.ini", b"stale")]),
+    );
+    write(
+        &game.join("Data/INI/Other.big"),
+        &archive(&[(b"Data\\INI\\b.ini", b"kept")]),
+    );
+    let mut system = FileSystem::open(&game, None).unwrap();
+    assert_eq!(system.archives().count(), 2);
+    assert_eq!(
+        read(&mut system, b"Data\\INI\\a.ini").as_deref(),
+        Some(b"root".as_slice())
+    );
+    assert_eq!(
+        read(&mut system, b"Data\\INI\\b.ini").as_deref(),
+        Some(b"kept".as_slice())
+    );
+}

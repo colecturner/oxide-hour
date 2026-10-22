@@ -22,12 +22,15 @@ included. The eventual engine will load assets from a user's own installation.
 - Read-only virtual file resolution following EA's original rules: archive
   load order, case-insensitive paths with `\` or `/`, first archive wins,
   loose files override archives, and the original path walk's quirks.
+- INI line reading and the INI CRC multiplayer uses to compare game data,
+  checked against both upstream C++ readers and matching two retail Zero Hour
+  CRC checkpoints on a Steam 1.04 install.
 - RefPack decompression for compressed maps, checked against EA's and the
   community's C++ decoders and against all 166 RefPack maps of a Steam 1.04
   install.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), INI parsing, rendering, game loop, map loading, units, AI, audio, networking,
+No zlib decompression (one base-game map), INI block parsing, rendering, game loop, map loading, units, AI, audio, networking,
 saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -42,6 +45,7 @@ cargo test --workspace --release
 cargo run -p iron-dunes-tools -- rng 42 10
 cargo run -p iron-dunes-tools -- big-list path/to/INIZH.big
 cargo run -p iron-dunes-tools -- vfs-find path/to/ZeroHour 'Data\INI\GameData.ini' path/to/Generals
+cargo run -p iron-dunes-tools -- ini-crc path/to/ZeroHour path/to/Generals
 ```
 
 To also check against your own installation (read-only):
@@ -57,6 +61,7 @@ the fixtures, install Python 3 and a GCC/Clang-compatible C++ compiler, then run
 ```sh
 python3 tools/generate_rng_fixtures.py
 python3 tools/generate_refpack_fixtures.py
+python3 tools/generate_ini_fixtures.py
 cargo test --workspace
 ```
 
@@ -72,7 +77,7 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
 - [Exact upstream revisions and source hashes](reference/sources.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: original INI parsing and override rules, then map chunk
-loading on top of RefPack. Build one verified subsystem
+Next milestone: original INI block parsing (field tables, inheritance and
+override rules), then map chunk loading on top of RefPack. Build one verified subsystem
 at a time before joining them into a headless simulation and then a graphical
 client.

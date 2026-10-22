@@ -150,6 +150,90 @@ impl ArchiveIndex {
         walk(&self.root, b"", &mut out);
         out
     }
+
+    /// `ArchiveFile::getFileListInDirectory("", directory, pattern, list, TRUE)`.
+    /// Names keep `directory` as given, followed by lowercase archive names.
+    fn list_directory(&self, directory: &[u8], pattern: &[u8], out: &mut FilenameList) {
+        fn walk(dir: &Directory<usize>, prefix: &[u8], pattern: &[u8], out: &mut FilenameList) {
+            let join = |name: &[u8]| {
+                let mut path = prefix.to_vec();
+                if !path.is_empty() && !path.ends_with(b"\\") {
+                    path.push(b'\\');
+                }
+                path.extend_from_slice(name);
+                path
+            };
+            for (name, child) in &dir.directories {
+                walk(child, &join(name), pattern, out);
+            }
+            for name in dir.files.keys() {
+                if search_string_matches(name, pattern) {
+                    out.insert(join(name));
+                }
+            }
+        }
+        let lowered = lower(directory);
+        let mut rest = lowered.as_slice();
+        let mut token: &[u8] = &[];
+        next_token(&mut rest, &mut token);
+        let mut dir = &self.root;
+        while !token.is_empty() {
+            let Some(child) = dir.directories.get(token) else {
+                return;
+            };
+            dir = child;
+            next_token(&mut rest, &mut token);
+        }
+        walk(dir, directory, pattern, out);
+    }
+}
+
+/// `SearchStringMatches` from ArchiveFile.cpp: case-sensitive `*` and `?`
+/// wildcards, where an empty name matches only an empty pattern.
+fn search_string_matches(name: &[u8], pattern: &[u8]) -> bool {
+    let at = |text: &[u8], i: usize| text.get(i).copied().unwrap_or(0);
+    if name.is_empty() {
+        return pattern.is_empty();
+    }
+    if pattern.is_empty() {
+        return false;
+    }
+    let (mut i, mut j) = (0, 0);
+    while at(name, i) == at(pattern, j) || at(pattern, j) == b'?' || at(pattern, j) == b'*' {
+        if at(name, i) == at(pattern, j) || at(pattern, j) == b'?' {
+            i += 1;
+            j += 1;
+        } else {
+            j += 1;
+            if at(pattern, j) == 0 {
+                return true;
+            }
+            while at(name, i) != 0 {
+                if search_string_matches(&name[i..], &pattern[j..]) {
+                    return true;
+                }
+                i += 1;
+            }
+        }
+        if at(name, i) == 0 {
+            return at(pattern, j) == 0;
+        }
+        if at(pattern, j) == 0 {
+            return false;
+        }
+    }
+    false
+}
+
+/// The original `FilenameList`: a set ordered and deduplicated by `_stricmp`,
+/// keeping the spelling inserted first.
+#[derive(Default)]
+struct FilenameList(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl FilenameList {
+    fn insert(&mut self, name: Vec<u8>) {
+        self.0.entry(name.to_ascii_lowercase()).or_insert(name);
+    }
 }
 
 /// The merged archive tree (`ArchiveFileSystem::loadIntoDirectoryTree`),
@@ -230,6 +314,10 @@ pub fn find_archives(dir: &Path) -> io::Result<Vec<PathBuf>> {
 /// If several names differ only in case, an exact match wins, then the
 /// bytewise-smallest name.
 pub fn find_loose(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
+    resolve_loose(root, name, false)
+}
+
+fn resolve_loose(root: &Path, name: &[u8], directory: bool) -> io::Result<Option<PathBuf>> {
     let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
     let name = &name[..end];
     if name.is_empty() || name.contains(&b':') || is_separator(name[0]) {
@@ -275,11 +363,50 @@ pub fn find_loose(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
         if !last && !path.is_dir() {
             return Ok(None);
         }
-        if last && !path.is_file() {
+        if last && path.is_dir() != directory {
             return Ok(None);
         }
     }
     Ok(Some(path))
+}
+
+/// `Win32LocalFileSystem::getFileListInDirectory("", directory, pattern, list,
+/// TRUE)`: loose files below `root`, matched case-insensitively as Windows
+/// does, entering only subdirectories without a '.'.
+fn list_loose(
+    root: &Path,
+    directory: &[u8],
+    pattern: &[u8],
+    out: &mut FilenameList,
+) -> io::Result<()> {
+    fn walk(dir: &Path, prefix: &[u8], pattern: &[u8], out: &mut FilenameList) -> io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let mut path = prefix.to_vec();
+            path.extend_from_slice(name_bytes(&name));
+            if entry.file_type()?.is_dir() {
+                if !name_bytes(&name).contains(&b'.') {
+                    path.push(b'\\');
+                    walk(&entry.path(), &path, pattern, out)?;
+                }
+            } else if search_string_matches(&lower(name_bytes(&name)), pattern)
+                && entry.path().is_file()
+            {
+                out.insert(path);
+            }
+        }
+        Ok(())
+    }
+    let resolved = if directory.iter().all(|&b| is_separator(b)) {
+        Some(root.to_path_buf())
+    } else {
+        resolve_loose(root, directory, true)?
+    };
+    match resolved {
+        Some(dir) => walk(&dir, directory, &lower(pattern), out),
+        None => Ok(()),
+    }
 }
 
 /// Where a resolved name comes from.
@@ -310,6 +437,10 @@ impl FileSystem {
     /// archives below the base Generals directory (the registry `InstallPath`).
     /// Earlier archives win. Unreadable archives are skipped and reported, as
     /// the original skipped archives it failed to open.
+    ///
+    /// Before this, `GameEngine::init` deletes `Data\INI\INIZH.big` from the
+    /// Zero Hour directory: a stale duplicate some SKUs shipped. It is skipped
+    /// here instead, since nothing may write to an installation.
     pub fn open(game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<Self> {
         let mut system = Self {
             game_dir: game_dir.to_path_buf(),
@@ -317,7 +448,23 @@ impl FileSystem {
             tree: ArchiveTree::default(),
             skipped: Vec::new(),
         };
-        system.load_directory(game_dir, false)?;
+        let duplicate = |path: &PathBuf| {
+            path.strip_prefix(game_dir).is_ok_and(|relative| {
+                let relative = relative.as_os_str().as_encoded_bytes();
+                relative.len() == 18
+                    && relative.iter().zip(b"data/ini/inizh.big").all(|(&a, &b)| {
+                        a.to_ascii_lowercase() == b || (is_separator(a) && b == b'/')
+                    })
+            })
+        };
+        for path in find_archives(game_dir)?
+            .into_iter()
+            .filter(|p| !duplicate(p))
+        {
+            if let Err(error) = system.mount(path.clone(), false) {
+                system.skipped.push((path, error));
+            }
+        }
         if let Some(base) = base_game_dir {
             system.load_directory(base, false)?;
         }
@@ -366,6 +513,18 @@ impl FileSystem {
 
     pub fn archive_entry(&self, archive: usize, entry: usize) -> Option<&Entry> {
         self.mounted.get(archive)?.archive.entries().get(entry)
+    }
+
+    /// `FileSystem::getFileListInDirectory(directory, pattern, list, TRUE)`:
+    /// loose files, then every archive, merged in `_stricmp` order. Pass
+    /// `directory` with its trailing `\\`, as the original callers do.
+    pub fn list_files(&self, directory: &[u8], pattern: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+        let mut list = FilenameList::default();
+        list_loose(&self.game_dir, directory, pattern, &mut list)?;
+        for mounted in &self.mounted {
+            mounted.index.list_directory(directory, pattern, &mut list);
+        }
+        Ok(list.0.into_values().collect())
     }
 
     pub fn resolve(&self, name: &[u8]) -> io::Result<Option<Source>> {

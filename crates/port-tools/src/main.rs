@@ -1,5 +1,6 @@
 use iron_dunes_core::random::Random;
 use iron_dunes_formats::big::Archive;
+use iron_dunes_formats::ini::engine_ini_crc;
 use iron_dunes_formats::vfs::{FileSystem, Source};
 use std::io::{self, Write};
 
@@ -10,12 +11,14 @@ Usage:
   iron-dunes-tools big-read <archive.big> <entry index>
   iron-dunes-tools vfs-find <game dir> <name> [base game dir]
   iron-dunes-tools vfs-read <game dir> <name> [base game dir]
+  iron-dunes-tools ini-crc <game dir> [base game dir]
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
-vfs-find reports which loose file or archive entry the original would open.";
+vfs-find reports which loose file or archive entry the original would open.
+ini-crc recomputes the INI CRC the engine uses to compare game data.";
 
-fn open_vfs(args: &[std::ffi::OsString]) -> std::io::Result<FileSystem> {
-    let base = args.get(3).map(std::path::Path::new);
+fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
+    let base = args.get(base).map(std::path::Path::new);
     let system = FileSystem::open(std::path::Path::new(&args[1]), base)?;
     for (path, error) in system.skipped() {
         eprintln!("skipped {}: {error}", path.display());
@@ -66,7 +69,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             archive.copy_stored(index, &mut stdout)?;
         }
         Some("vfs-find") if (3..=4).contains(&args.len()) => {
-            let system = open_vfs(&args)?;
+            let system = open_vfs(&args, 3)?;
             match system.resolve(args[2].as_encoded_bytes())? {
                 None => return Err("Not found".into()),
                 Some(Source::Loose(path)) => writeln!(stdout, "loose\t{}", path.display())?,
@@ -85,13 +88,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("vfs-read") if (3..=4).contains(&args.len()) => {
-            let mut system = open_vfs(&args)?;
+            let mut system = open_vfs(&args, 3)?;
             if system
                 .copy(args[2].as_encoded_bytes(), &mut stdout)?
                 .is_none()
             {
                 return Err("Not found".into());
             }
+        }
+        Some("ini-crc") if (2..=3).contains(&args.len()) => {
+            let report = engine_ini_crc(&mut open_vfs(&args, 2)?)?;
+            for name in &report.files {
+                writeln!(stdout, "file\t{}", String::from_utf8_lossy(name))?;
+            }
+            writeln!(
+                stdout,
+                "after GameData, Water, Weather\t{:08X}",
+                report.after_weather
+            )?;
+            writeln!(stdout, "after Object\t{:08X}", report.after_objects)?;
+            writeln!(stdout, "INI CRC\t{:08X}", report.total)?;
         }
         _ => return Err(USAGE.into()),
     }

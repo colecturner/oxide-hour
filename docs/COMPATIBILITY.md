@@ -68,6 +68,42 @@ from both pinned trees (see `reference/archives.json`), plus EA's
    Off Windows, loose names matching only by case pick an exact match, then
    the bytewise-smallest name. Windows 8.3 short-name matching of `*.big` is
    not modelled. The registry is not read; callers pass both directories.
+7. Before mounting archives, `GameEngine::init` deletes `Data\INI\INIZH.big`
+   from the Zero Hour directory: English, Chinese and Korean SKUs shipped a
+   stale duplicate there, and patch 1.01 removes it at startup. The port skips
+   that one path instead of deleting it, as the community tree now does for
+   installs where the folder is read-only.
+
+## Findings on the INI reader and INI CRC
+
+Sources: `INI.cpp`, `XferCRC.cpp` and `GameEngine.cpp` from both pinned trees;
+see `reference/ini.json`. Block parsing is not ported yet.
+
+1. `INI::readLine` ends a line at '\n', at end of file, or after 1,028 bytes
+   (the rest continues as the next line). Bytes 1-31, including '\r' and tab,
+   become spaces; ';' and NUL end the C string, so comments vanish. With a
+   signed `char`, bytes 0x80-0xFF are kept.
+2. Every line read is added to `XferCRC` while a CRC-tracked file loads,
+   whichever parser reads it, and empty lines add nothing. `addCRC` doubles
+   the value and adds the old high bit. Whole words add big-endian; 1-3
+   trailing bytes add little-endian (swapped twice). `getCRC` byte-swaps.
+3. `GameEngine::init` passes the CRC to GameData, Water, Weather, Science,
+   Multiplayer, Terrain, Roads, Rank, PlayerTemplate, FXList, Weapon,
+   ObjectCreationList, Locomotor, SpecialPower, DamageFX, Armor, Object
+   (`Default\Object.ini`, then the `Object` directory), Upgrade, AIData and
+   Crate, `Default\` file first where one exists. The result is
+   `GlobalData::m_iniCRC`, which multiplayer compares between players.
+4. `INI::loadDirectory` lists `*.ini` from loose files and every archive,
+   merged in `_stricmp` order, and loads files directly in the directory
+   before those in subdirectories.
+5. `s_xfer` is a single static: a nested `INI::load` would stop CRC tracking
+   for the rest of the outer file. No CRC-tracked load nests one in stock data.
+6. The community tree hard-codes two retail Zero Hour checkpoints:
+   `0xA1E7F8E6` after GameData, Water and Weather, and `0x6209AF6E` after the
+   Object directory. On a Steam 1.04 installation the port reproduces both
+   (78 files; full INI CRC `0xFEAAE3F3`). Mounting the duplicate
+   `Data\INI\INIZH.big` changes the second, which is how finding 7 of the
+   file system was found.
 
 ## Findings on compressed files
 
@@ -114,8 +150,10 @@ installation data is committed.
 
 Observations from that installation, all following from the rules above:
 
-- `Data\INI\INIZH.big` (99 entries) sorts before the root `INIZH.big` and
-  so supplies the INI files they share, including `Data\INI\GameData.ini`.
+- The installation still contains the stale `Data\INI\INIZH.big` (99
+  entries). Retail deletes it before loading (file-system finding 7); had it
+  loaded, it would sort before the root `INIZH.big` and supply the INI files
+  they share. The retail INI CRC checkpoints confirm it must not load.
 - The first pass recurses into `ZH_Generals` and mounts the base archives
   after the Zero Hour ones; the `InstallPath` pass then mounts them again and
   they supply nothing new. This matches the original whenever `InstallPath`
