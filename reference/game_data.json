@@ -4054,5 +4054,149 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CleanupAreaPower.cpp",
     "snapshot": "community-CleanupAreaPower.cpp",
     "sha256": "27c1d3de6ef7713df86ff59fcd42c82cb520577616d13b662f16add76ba6e5d0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialAbilityUpdate.h",
+    "snapshot": "ea-SpecialAbilityUpdate.h",
+    "sha256": "e48397f4b8bd4b4d393c0c568d542d1f0f80b5e9373d63f2ffbf3c1aadc3b2d9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CountermeasuresBehavior.h",
+    "snapshot": "ea-CountermeasuresBehavior.h",
+    "sha256": "25bd3efc9d33851fbe2b27a9b3cc5fdb5ffcf086209499552e296e6039beaa29"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/HeightDieUpdate.h",
+    "snapshot": "ea-HeightDieUpdate.h",
+    "sha256": "4a4ecd31a1f6e58caa4a7d1e17b019f34d4bbca31bf1ff0c184ccc0c2fa1cf5a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HeightDieUpdate.cpp",
+    "snapshot": "ea-HeightDieUpdate.cpp",
+    "sha256": "73f8fd9bbe9f07a28c4aaab1edd92d8ae2855062376f3c8b1571e24297a0eb98"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/LaserUpdate.h",
+    "snapshot": "ea-LaserUpdate.h",
+    "sha256": "4beb2d96fa691e4d3adb2fdd6c4790f0fac04c257f57cbce775f5cf3965b3c82"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LaserUpdate.cpp",
+    "snapshot": "ea-LaserUpdate.cpp",
+    "sha256": "c860cbfbbcc1a35f2c028f1f44a79f576fd2efcbf4a873eab99713c716767c38"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SlavedUpdate.h",
+    "snapshot": "ea-SlavedUpdate.h",
+    "sha256": "547c6483695eb13540b3ea34ef6fb9e8645410e71843a30e5e6ae398b9f680cd"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailroadGuideAIUpdate.h",
+    "snapshot": "ea-RailroadGuideAIUpdate.h",
+    "sha256": "9b401b6a3db037a10b3cb18d6642b9cd255b3e7c7e1cb4f1d08bb23a484c723b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp",
+    "snapshot": "ea-RailroadGuideAIUpdate.cpp",
+    "sha256": "9d5c12155802de7ae4ed6b1743d22fc9f7dac24685de9a608847f613dba04830"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialAbilityUpdate.h",
+    "snapshot": "community-SpecialAbilityUpdate.h",
+    "sha256": "5b650be41fd5c2c934accb70dd593dacb5fb8b5e52e4e32d9a19a6495bb5e8e6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CountermeasuresBehavior.h",
+    "snapshot": "community-CountermeasuresBehavior.h",
+    "sha256": "188c7b79dba4e355bee472364fdeb75c9ebb78aee43520b1aec292f19de46ae1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/HeightDieUpdate.h",
+    "snapshot": "community-HeightDieUpdate.h",
+    "sha256": "4de2bfae90bf16f3ed51500e469127dd5dcbee07d0aaac650dc4169e477751a3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/HeightDieUpdate.cpp",
+    "snapshot": "community-HeightDieUpdate.cpp",
+    "sha256": "f70f87dfa3f123afafeee20583f0e61881619bb7c9dabb7719444a9e48a091fa"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/LaserUpdate.h",
+    "snapshot": "community-LaserUpdate.h",
+    "sha256": "c0444327a7b63a38997de789f9f54769f7d7de71a20d271fede537b667e1fb33"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/LaserUpdate.cpp",
+    "snapshot": "community-LaserUpdate.cpp",
+    "sha256": "adf4ccc8c5d78c4afa435ea43d2c89b61e4636a57685ea9bc047d43b33ac9d10"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SlavedUpdate.h",
+    "snapshot": "community-SlavedUpdate.h",
+    "sha256": "20f26e1200b41af7ef403d268289edd8eaf5773181b2ff6fbf91d0dbdba5377d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailroadGuideAIUpdate.h",
+    "snapshot": "community-RailroadGuideAIUpdate.h",
+    "sha256": "61191840a449b3ceccfd242e10c7f28065561dec1d38cc70cc4de2cd93991a5d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp",
+    "snapshot": "community-RailroadGuideAIUpdate.cpp",
+    "sha256": "4f0d05b71e1bfdaed2ef8f7c935cf4c7c334c6d106b1f28154c06a5da2df1a0c"
   }
 ]

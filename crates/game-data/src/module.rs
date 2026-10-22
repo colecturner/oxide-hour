@@ -757,6 +757,12 @@ pub enum ModuleData {
     SpyVisionSpecialPower(SpyVisionSpecialPowerModuleData),
     CashBountyPower(CashBountyPowerModuleData),
     CleanupAreaPower(CleanupAreaPowerModuleData),
+    SpecialAbilityUpdate(SpecialAbilityUpdateModuleData),
+    CountermeasuresBehavior(CountermeasuresBehaviorModuleData),
+    HeightDieUpdate(HeightDieUpdateModuleData),
+    RailroadBehavior(RailroadBehaviorModuleData),
+    LaserUpdate(LaserUpdateModuleData),
+    SlavedUpdate(SlavedUpdateModuleData),
 }
 
 impl ModuleData {
@@ -1046,6 +1052,20 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "SpyVisionSpecialPowerModuleData" => class!(SpyVisionSpecialPower, power::spy_vision_field),
         "CashBountyPowerModuleData" => class!(CashBountyPower, power::cash_bounty_field),
         "CleanupAreaPowerModuleData" => class!(CleanupAreaPower, power::cleanup_area_field),
+        "SpecialAbilityUpdateModuleData" => {
+            class!(SpecialAbilityUpdate, update::special_ability_update_field)
+        }
+        "CountermeasuresBehaviorModuleData" => {
+            class!(CountermeasuresBehavior, behavior::countermeasures_field)
+        }
+        "HeightDieUpdateModuleData" => class!(HeightDieUpdate, update::height_die_field),
+        "RailroadBehaviorModuleData" => |ini, refs| {
+            let data = RailroadBehaviorModuleData::new(refs);
+            let data = read_from(ini, refs, data, physics::railroad_field)?;
+            Ok(ModuleData::RailroadBehavior(data))
+        },
+        "LaserUpdateModuleData" => class!(LaserUpdate, update::laser_update_field),
+        "SlavedUpdateModuleData" => class!(SlavedUpdate, update::slaved_field),
         _ => return None,
     };
     Some(parser)

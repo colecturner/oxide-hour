@@ -472,9 +472,22 @@ container.
     source by default; fire weapon powers fire one shot. The community
     tree adds `StartsReady` to the base table, which retail data does not
     use; the port follows EA's table.
+29. Abilities, countermeasures, trains and slaves: `SpecialAbilityUpdate`,
+    `CountermeasuresBehavior`, `HeightDieUpdate`, `RailroadBehavior`,
+    `LaserUpdate` and `SlavedUpdate` are ported. Ability ranges start at
+    10,000,000; its table names `ApproachRequiresLOS` twice, the first
+    winning. Countermeasures read the upgrade conditions after their own
+    fields; their volley arc is in degrees, stored in radians.
+    `RailroadBehaviorModuleData` extends `PhysicsBehaviorModuleData`: the
+    physics constructor (with its weapon lookups) and table come first,
+    and `CarriageTemplateName` adds to its list. `LaserUpdate` is a
+    client update. Fields the constructors leave unset (countermeasures'
+    `ReactionLaunchLatency`, slaves' `RepairRange`) start at zero; slaves
+    read their repair times as unsigned durations into `Int` fields.
+    Both trees have the same tables and constructor values.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,544 parse
+`ObjectReskin` blocks on its own after the files before them: 1,711 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

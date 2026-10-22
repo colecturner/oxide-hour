@@ -2,13 +2,15 @@
 // ProductionUpdate.cpp and .h, DisabledTypes.cpp and .h,
 // StealthDetectorUpdate.cpp and .h, CommandButtonHuntUpdate.cpp and .h,
 // ToppleUpdate.cpp and .h, DefaultProductionExitUpdate.h,
-// FireWeaponUpdate.cpp and .h and AutoFindHealingUpdate.cpp and .h; see
-// reference/game_data.json.
+// FireWeaponUpdate.cpp and .h, AutoFindHealingUpdate.cpp and .h,
+// SpecialAbilityUpdate.h, HeightDieUpdate.cpp and .h, LaserUpdate.cpp and
+// .h and SlavedUpdate.h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Update module data: burning, limited lifetimes, production and its
-//! exits, stealth detection, hunting, toppling, firing and finding healing.
+//! exits, stealth detection, hunting, toppling, firing, finding healing,
+//! special abilities, dying at a height, lasers and slaves.
 use super::{kind_of, particle_system, ModuleRefs};
 use crate::fields::{
     parse_audio_event_rts, parse_bit_flags, parse_coord3d, parse_duration_unsigned_int,
@@ -452,6 +454,292 @@ pub(crate) fn auto_find_healing_field(
         b"ScanRange" => data.scan_range = ini.parse_real()?,
         b"NeverHeal" => data.never_heal = ini.parse_real()?,
         b"AlwaysHeal" => data.always_heal = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SPECIAL_ABILITY_HUGE_DISTANCE`.
+pub const SPECIAL_ABILITY_HUGE_DISTANCE: f32 = 10_000_000.0;
+
+/// `SpecialAbilityUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpecialAbilityUpdateModuleData {
+    pub special_object_name: Vec<u8>,
+    pub special_object_attach_to_bone_name: Vec<u8>,
+    /// Looked up by exact name; a name not found is nothing.
+    pub special_power: Option<Vec<u8>>,
+    pub start_ability_range: f32,
+    pub ability_abort_range: f32,
+    pub pack_unpack_variation_factor: f32,
+    pub flee_range_after_completion: f32,
+    pub effect_value: i32,
+    pub award_xp_for_triggering: i32,
+    pub skill_points_for_triggering: i32,
+    /// Frames.
+    pub preparation_frames: u32,
+    pub persistent_prep_frames: u32,
+    pub effect_duration: u32,
+    pub max_special_objects: u32,
+    pub pack_time: u32,
+    pub unpack_time: u32,
+    pub pre_trigger_unstealth_frames: u32,
+    pub skip_packing_with_no_target: bool,
+    pub special_objects_persistent: bool,
+    pub unique_special_object_targets: bool,
+    pub special_objects_persist_when_owner_dies: bool,
+    /// `FlipOwnerAfterPacking`.
+    pub flip_object_after_packing: bool,
+    /// `FlipOwnerAfterUnpacking`.
+    pub flip_object_after_unpacking: bool,
+    pub always_validate_special_objects: bool,
+    pub do_capture_fx: bool,
+    pub lose_stealth_on_trigger: bool,
+    pub approach_requires_los: bool,
+    pub need_to_face_target: bool,
+    pub persistence_requires_recharge: bool,
+    /// A particle system name, kept as written.
+    pub disable_fx_particle_system: Vec<u8>,
+    /// Audio event names, kept as written.
+    pub pack_sound: Vec<u8>,
+    pub unpack_sound: Vec<u8>,
+    pub prep_sound_loop: Vec<u8>,
+    pub trigger_sound: Vec<u8>,
+}
+
+impl Default for SpecialAbilityUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            special_object_name: Vec::new(),
+            special_object_attach_to_bone_name: Vec::new(),
+            special_power: None,
+            start_ability_range: SPECIAL_ABILITY_HUGE_DISTANCE,
+            ability_abort_range: SPECIAL_ABILITY_HUGE_DISTANCE,
+            pack_unpack_variation_factor: 0.0,
+            flee_range_after_completion: 0.0,
+            effect_value: 1,
+            award_xp_for_triggering: 0,
+            skill_points_for_triggering: -1,
+            preparation_frames: 0,
+            persistent_prep_frames: 0,
+            effect_duration: 0,
+            max_special_objects: 1,
+            pack_time: 0,
+            unpack_time: 0,
+            pre_trigger_unstealth_frames: 0,
+            skip_packing_with_no_target: false,
+            special_objects_persistent: false,
+            unique_special_object_targets: false,
+            special_objects_persist_when_owner_dies: false,
+            flip_object_after_packing: false,
+            flip_object_after_unpacking: false,
+            always_validate_special_objects: false,
+            do_capture_fx: false,
+            lose_stealth_on_trigger: false,
+            approach_requires_los: true,
+            need_to_face_target: true,
+            persistence_requires_recharge: false,
+            disable_fx_particle_system: Vec::new(),
+            pack_sound: Vec::new(),
+            unpack_sound: Vec::new(),
+            prep_sound_loop: Vec::new(),
+            trigger_sound: Vec::new(),
+        }
+    }
+}
+
+/// `SpecialAbilityUpdateModuleData`: `UpdateModuleData`'s (empty) table,
+/// then its own (which names `ApproachRequiresLOS` twice).
+pub(crate) fn special_ability_update_field(
+    ini: &mut Ini<'_>,
+    data: &mut SpecialAbilityUpdateModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"SpecialPowerTemplate" => data.special_power = refs.special_power(ini)?,
+        b"StartAbilityRange" => data.start_ability_range = ini.parse_real()?,
+        b"AbilityAbortRange" => data.ability_abort_range = ini.parse_real()?,
+        b"PreparationTime" => data.preparation_frames = parse_duration_unsigned_int(ini)?,
+        b"PersistentPrepTime" => data.persistent_prep_frames = parse_duration_unsigned_int(ini)?,
+        b"PackTime" => data.pack_time = parse_duration_unsigned_int(ini)?,
+        b"UnpackTime" => data.unpack_time = parse_duration_unsigned_int(ini)?,
+        b"PreTriggerUnstealthTime" => {
+            data.pre_trigger_unstealth_frames = parse_duration_unsigned_int(ini)?
+        }
+        b"SkipPackingWithNoTarget" => data.skip_packing_with_no_target = ini.parse_bool()?,
+        b"PackUnpackVariationFactor" => data.pack_unpack_variation_factor = ini.parse_real()?,
+        b"SpecialObject" => data.special_object_name = ini.ascii_string(),
+        b"SpecialObjectAttachToBone" => {
+            data.special_object_attach_to_bone_name = ini.ascii_string()
+        }
+        b"MaxSpecialObjects" => data.max_special_objects = ini.parse_unsigned_int()?,
+        b"SpecialObjectsPersistent" => data.special_objects_persistent = ini.parse_bool()?,
+        b"EffectDuration" => data.effect_duration = parse_duration_unsigned_int(ini)?,
+        b"EffectValue" => data.effect_value = ini.parse_int()?,
+        b"UniqueSpecialObjectTargets" => data.unique_special_object_targets = ini.parse_bool()?,
+        b"SpecialObjectsPersistWhenOwnerDies" => {
+            data.special_objects_persist_when_owner_dies = ini.parse_bool()?
+        }
+        b"AlwaysValidateSpecialObjects" => {
+            data.always_validate_special_objects = ini.parse_bool()?
+        }
+        b"FlipOwnerAfterPacking" => data.flip_object_after_packing = ini.parse_bool()?,
+        b"FlipOwnerAfterUnpacking" => data.flip_object_after_unpacking = ini.parse_bool()?,
+        b"FleeRangeAfterCompletion" => data.flee_range_after_completion = ini.parse_real()?,
+        b"DisableFXParticleSystem" => data.disable_fx_particle_system = particle_system(ini)?,
+        b"DoCaptureFX" => data.do_capture_fx = ini.parse_bool()?,
+        b"PackSound" => parse_audio_event_rts(ini, &mut data.pack_sound)?,
+        b"UnpackSound" => parse_audio_event_rts(ini, &mut data.unpack_sound)?,
+        b"PrepSoundLoop" => parse_audio_event_rts(ini, &mut data.prep_sound_loop)?,
+        b"TriggerSound" => parse_audio_event_rts(ini, &mut data.trigger_sound)?,
+        b"LoseStealthOnTrigger" => data.lose_stealth_on_trigger = ini.parse_bool()?,
+        b"AwardXPForTriggering" => data.award_xp_for_triggering = ini.parse_int()?,
+        b"SkillPointsForTriggering" => data.skill_points_for_triggering = ini.parse_int()?,
+        b"ApproachRequiresLOS" => data.approach_requires_los = ini.parse_bool()?,
+        b"NeedToFaceTarget" => data.need_to_face_target = ini.parse_bool()?,
+        b"PersistenceRequiresRecharge" => data.persistence_requires_recharge = ini.parse_bool()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `HeightDieUpdateModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeightDieUpdateModuleData {
+    pub target_height_above_terrain: f32,
+    pub target_height_includes_structures: bool,
+    pub only_when_moving_down: bool,
+    /// Below 0 never.
+    pub destroy_attached_particles_at_height: f32,
+    pub snap_to_ground_on_death: bool,
+    /// Frames.
+    pub initial_delay: u32,
+}
+
+impl Default for HeightDieUpdateModuleData {
+    fn default() -> Self {
+        Self {
+            target_height_above_terrain: 0.0,
+            target_height_includes_structures: false,
+            only_when_moving_down: false,
+            destroy_attached_particles_at_height: -1.0,
+            snap_to_ground_on_death: false,
+            initial_delay: 0,
+        }
+    }
+}
+
+/// `HeightDieUpdateModuleData`: `UpdateModuleData`'s (empty) table, then
+/// its own.
+pub(crate) fn height_die_field(
+    ini: &mut Ini<'_>,
+    data: &mut HeightDieUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"TargetHeight" => data.target_height_above_terrain = ini.parse_real()?,
+        b"TargetHeightIncludesStructures" => {
+            data.target_height_includes_structures = ini.parse_bool()?
+        }
+        b"OnlyWhenMovingDown" => data.only_when_moving_down = ini.parse_bool()?,
+        b"DestroyAttachedParticlesAtHeight" => {
+            data.destroy_attached_particles_at_height = ini.parse_real()?
+        }
+        b"SnapToGroundOnDeath" => data.snap_to_ground_on_death = ini.parse_bool()?,
+        b"InitialDelay" => data.initial_delay = parse_duration_unsigned_int(ini)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `LaserUpdateModuleData`, a client update's data whose table starts from
+/// `ModuleData`'s (empty) one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaserUpdateModuleData {
+    /// Particle system names, read as plain strings.
+    pub particle_system_name: Vec<u8>,
+    pub target_particle_system_name: Vec<u8>,
+    /// 0 keeps the laser's length when its target goes away.
+    pub punch_through_scalar: f32,
+}
+
+/// `LaserUpdateModuleData`: `ModuleData`'s (empty) table, then its own.
+pub(crate) fn laser_update_field(
+    ini: &mut Ini<'_>,
+    data: &mut LaserUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"MuzzleParticleSystem" => data.particle_system_name = ini.ascii_string(),
+        b"TargetParticleSystem" => data.target_particle_system_name = ini.ascii_string(),
+        b"PunchThroughScalar" => data.punch_through_scalar = ini.parse_real()?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `SlavedUpdateModuleData`. `RepairRange`, which the constructor leaves
+/// unset, starts at zero: module data comes from the original's zeroing
+/// `operator new`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SlavedUpdateModuleData {
+    pub guard_max_range: i32,
+    pub guard_wander_range: i32,
+    pub attack_range: i32,
+    pub attack_wander_range: i32,
+    pub scout_range: i32,
+    pub scout_wander_range: i32,
+    pub dist_to_target_to_grant_range_bonus: i32,
+    pub repair_range: i32,
+    pub repair_min_altitude: f32,
+    pub repair_max_altitude: f32,
+    pub repair_rate_per_second: f32,
+    /// `RepairWhenBelowHealth%`.
+    pub repair_when_health_below_percentage: i32,
+    /// Frames, read as unsigned durations into the original's `Int`s.
+    pub min_ready_frames: u32,
+    pub max_ready_frames: u32,
+    pub min_weld_frames: u32,
+    pub max_weld_frames: u32,
+    /// A particle system name, read as a plain string.
+    pub welding_sys_name: Vec<u8>,
+    pub welding_fx_bone: Vec<u8>,
+    pub stay_on_same_layer_as_master: bool,
+}
+
+/// `SlavedUpdateModuleData`: `UpdateModuleData`'s (empty) table, then its
+/// own.
+pub(crate) fn slaved_field(
+    ini: &mut Ini<'_>,
+    data: &mut SlavedUpdateModuleData,
+    _: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    match field {
+        b"GuardMaxRange" => data.guard_max_range = ini.parse_int()?,
+        b"GuardWanderRange" => data.guard_wander_range = ini.parse_int()?,
+        b"AttackRange" => data.attack_range = ini.parse_int()?,
+        b"AttackWanderRange" => data.attack_wander_range = ini.parse_int()?,
+        b"ScoutRange" => data.scout_range = ini.parse_int()?,
+        b"ScoutWanderRange" => data.scout_wander_range = ini.parse_int()?,
+        b"RepairRange" => data.repair_range = ini.parse_int()?,
+        b"RepairMinAltitude" => data.repair_min_altitude = ini.parse_real()?,
+        b"RepairMaxAltitude" => data.repair_max_altitude = ini.parse_real()?,
+        b"DistToTargetToGrantRangeBonus" => {
+            data.dist_to_target_to_grant_range_bonus = ini.parse_int()?
+        }
+        b"RepairRatePerSecond" => data.repair_rate_per_second = ini.parse_real()?,
+        b"RepairWhenBelowHealth%" => data.repair_when_health_below_percentage = ini.parse_int()?,
+        b"RepairMinReadyTime" => data.min_ready_frames = parse_duration_unsigned_int(ini)?,
+        b"RepairMaxReadyTime" => data.max_ready_frames = parse_duration_unsigned_int(ini)?,
+        b"RepairMinWeldTime" => data.min_weld_frames = parse_duration_unsigned_int(ini)?,
+        b"RepairMaxWeldTime" => data.max_weld_frames = parse_duration_unsigned_int(ini)?,
+        b"RepairWeldingSys" => data.welding_sys_name = ini.ascii_string(),
+        b"RepairWeldingFXBone" => data.welding_fx_bone = ini.ascii_string(),
+        b"StayOnSameLayerAsMaster" => data.stay_on_same_layer_as_master = ini.parse_bool()?,
         _ => return Ok(false),
     }
     Ok(true)

@@ -1436,3 +1436,167 @@ fn special_power_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn ability_countermeasure_railroad_and_slave_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Train
+  Behavior = SpecialAbilityUpdate ModuleTag_01
+    SpecialPowerTemplate = SP_A
+    PackTime = 1000
+    TriggerSound = Click
+    ApproachRequiresLOS = No
+  End
+  Behavior = CountermeasuresBehavior ModuleTag_02
+    VolleySize = 2
+    VolleyArcAngle = 90
+    EvasionRate = 30%
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = HeightDieUpdate ModuleTag_03
+    TargetHeight = 5
+  End
+  Behavior = RailroadBehavior ModuleTag_04
+    Mass = 50
+    CarriageTemplateName = Car1 Car2
+    CarriageTemplateName = Car3
+    SpeedMax = 10
+    WhistleSound = Toot
+  End
+  Behavior = SlavedUpdate ModuleTag_05
+    RepairRange = 40
+    RepairWhenBelowHealth% = 50
+    RepairMinReadyTime = 1000
+  End
+  Behavior = SpecialAbilityUpdate ModuleTag_06
+  End
+  Behavior = HeightDieUpdate ModuleTag_07
+  End
+  Behavior = RailroadBehavior ModuleTag_08
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::SpecialAbilityUpdate(ability) = module_data(&data, b"Train", 0) else {
+        panic!()
+    };
+    assert_eq!(ability.special_power.as_deref(), Some(&b"SP_A"[..]));
+    assert_eq!(ability.pack_time, 30);
+    assert_eq!(ability.trigger_sound, b"Click");
+    assert!(!ability.approach_requires_los);
+    let ModuleData::CountermeasuresBehavior(counter) = module_data(&data, b"Train", 1) else {
+        panic!()
+    };
+    assert_eq!(counter.volley_size, 2);
+    assert!((counter.volley_arc_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    assert_eq!(counter.evasion_rate, 0.3);
+    assert_eq!(counter.volley_velocity_factor, 1.0);
+    assert_eq!(
+        counter.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    let ModuleData::HeightDieUpdate(height) = module_data(&data, b"Train", 2) else {
+        panic!()
+    };
+    assert_eq!(height.target_height_above_terrain, 5.0);
+    assert_eq!(height.destroy_attached_particles_at_height, -1.0);
+    let ModuleData::RailroadBehavior(railroad) = module_data(&data, b"Train", 3) else {
+        panic!()
+    };
+    // The physics table comes first.
+    assert_eq!(railroad.physics.mass, 50.0);
+    assert_eq!(railroad.carriage_template_names.len(), 3);
+    assert_eq!((railroad.speed_max, railroad.braking), (10.0, 0.99));
+    assert_eq!(railroad.whistle_sound, b"Toot");
+    let ModuleData::SlavedUpdate(slaved) = module_data(&data, b"Train", 4) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            slaved.repair_range,
+            slaved.repair_when_health_below_percentage,
+            slaved.min_ready_frames
+        ),
+        (40, 50, 30)
+    );
+
+    let ModuleData::SpecialAbilityUpdate(ability) = module_data(&data, b"Train", 5) else {
+        panic!()
+    };
+    assert_eq!(ability.start_ability_range, 10_000_000.0);
+    assert_eq!(
+        (
+            ability.max_special_objects,
+            ability.effect_value,
+            ability.skill_points_for_triggering
+        ),
+        (1, 1, -1)
+    );
+    assert!(ability.approach_requires_los && ability.need_to_face_target);
+    let ModuleData::RailroadBehavior(railroad) = module_data(&data, b"Train", 7) else {
+        panic!()
+    };
+    assert_eq!(
+        (railroad.physics.mass, railroad.wait_at_station_time),
+        (1.0, 150)
+    );
+}
+
+#[test]
+fn laser_update_is_a_client_update() {
+    let mut data = GameData::default();
+    let text = "\
+Object Laser
+  ClientUpdate = LaserUpdate ModuleTag_01
+    MuzzleParticleSystem = Flare
+    PunchThroughScalar = 1.5
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let template = data.things.find(b"Laser").unwrap();
+    let ModuleData::LaserUpdate(laser) =
+        &data.things.module_data[template.client_update_modules[0].data].data
+    else {
+        panic!()
+    };
+    assert_eq!(laser.particle_system_name, b"Flare");
+    assert_eq!(laser.punch_through_scalar, 1.5);
+    let text = "Object Laser2\n  Behavior = LaserUpdate M\n  End\nEnd\n";
+    assert_eq!(
+        load(&mut data, text).map_err(|e| e.0),
+        Err(IniErrorKind::InvalidData)
+    );
+}
+
+#[test]
+fn ability_countermeasure_railroad_and_slave_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = RailroadBehavior M\n    Mass = 0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = SpecialAbilityUpdate M\n    MaxSpecialObjects = lots\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = CountermeasuresBehavior M\n    DeathTypes = ALL\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = SlavedUpdate M\n    RepairWhenBelowHealth = 50\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object R{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

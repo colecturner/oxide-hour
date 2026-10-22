@@ -1,11 +1,14 @@
-// Based on EA's PhysicsUpdate.cpp and .h and UpdateModule.h; see
-// reference/game_data.json.
+// Based on EA's PhysicsUpdate.cpp and .h, UpdateModule.h and
+// RailroadGuideAIUpdate.cpp and .h; see reference/game_data.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Physics module data: mass, friction and falling.
+//! Physics module data: mass, friction and falling, and trains.
 use super::ModuleRefs;
-use crate::fields::{parse_positive_non_zero_real, parse_velocity_real};
+use crate::fields::{
+    parse_ascii_string_vector_append, parse_audio_event_rts, parse_duration_unsigned_int,
+    parse_positive_non_zero_real, parse_velocity_real,
+};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult};
 
@@ -110,6 +113,98 @@ pub(crate) fn physics_field(
         b"VehicleCrashesIntoNonBuildingWeaponTemplate" => {
             data.vehicle_crashes_into_non_building_weapon = refs.weapon(ini)?
         }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `RailroadBehaviorModuleData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RailroadBehaviorModuleData {
+    pub physics: PhysicsBehaviorModuleData,
+    /// `CarriageTemplateName`, each line adding its names.
+    pub carriage_template_names: Vec<Vec<u8>>,
+    pub path_prefix_name: Vec<u8>,
+    pub crash_fx_template_name: Vec<u8>,
+    pub is_locomotive: bool,
+    pub running_garrison_speed_max: f32,
+    pub kill_speed_min: f32,
+    pub speed_max: f32,
+    pub acceleration: f32,
+    pub braking: f32,
+    pub friction: f32,
+    /// Frames.
+    pub wait_at_station_time: u32,
+    /// Audio event names, kept as written.
+    pub running_sound: Vec<u8>,
+    pub clickety_clack_sound: Vec<u8>,
+    pub big_metal_impact_default_sound: Vec<u8>,
+    pub small_metal_impact_default_sound: Vec<u8>,
+    pub meaty_impact_default_sound: Vec<u8>,
+    pub whistle_sound: Vec<u8>,
+}
+
+impl RailroadBehaviorModuleData {
+    /// The constructor's values, after `PhysicsBehaviorModuleData`'s.
+    pub(crate) fn new(refs: &mut ModuleRefs<'_>) -> Self {
+        Self {
+            physics: PhysicsBehaviorModuleData::new(refs),
+            carriage_template_names: Vec::new(),
+            path_prefix_name: Vec::new(),
+            crash_fx_template_name: Vec::new(),
+            is_locomotive: false,
+            running_garrison_speed_max: 1.0,
+            kill_speed_min: 1.0,
+            speed_max: 4.0,
+            acceleration: 1.01,
+            braking: 0.99,
+            friction: 0.97,
+            wait_at_station_time: 150,
+            running_sound: Vec::new(),
+            clickety_clack_sound: Vec::new(),
+            big_metal_impact_default_sound: Vec::new(),
+            small_metal_impact_default_sound: Vec::new(),
+            meaty_impact_default_sound: Vec::new(),
+            whistle_sound: Vec::new(),
+        }
+    }
+}
+
+/// `RailroadBehaviorModuleData`: `PhysicsBehaviorModuleData`'s tables, then
+/// its own.
+pub(crate) fn railroad_field(
+    ini: &mut Ini<'_>,
+    data: &mut RailroadBehaviorModuleData,
+    refs: &mut ModuleRefs<'_>,
+    field: &[u8],
+) -> IniResult<bool> {
+    if physics_field(ini, &mut data.physics, refs, field)? {
+        return Ok(true);
+    }
+    match field {
+        b"PathPrefixName" => data.path_prefix_name = ini.ascii_string(),
+        b"CrashFXTemplateName" => data.crash_fx_template_name = ini.ascii_string(),
+        b"IsLocomotive" => data.is_locomotive = ini.parse_bool()?,
+        b"CarriageTemplateName" => {
+            parse_ascii_string_vector_append(ini, &mut data.carriage_template_names)
+        }
+        b"BigMetalBounceSound" => {
+            parse_audio_event_rts(ini, &mut data.big_metal_impact_default_sound)?
+        }
+        b"SmallMetalBounceSound" => {
+            parse_audio_event_rts(ini, &mut data.small_metal_impact_default_sound)?
+        }
+        b"MeatyBounceSound" => parse_audio_event_rts(ini, &mut data.meaty_impact_default_sound)?,
+        b"RunningGarrisonSpeedMax" => data.running_garrison_speed_max = ini.parse_real()?,
+        b"KillSpeedMin" => data.kill_speed_min = ini.parse_real()?,
+        b"SpeedMax" => data.speed_max = ini.parse_real()?,
+        b"Acceleration" => data.acceleration = ini.parse_real()?,
+        b"Braking" => data.braking = ini.parse_real()?,
+        b"WaitAtStationTime" => data.wait_at_station_time = parse_duration_unsigned_int(ini)?,
+        b"RunningSound" => parse_audio_event_rts(ini, &mut data.running_sound)?,
+        b"ClicketyClackSound" => parse_audio_event_rts(ini, &mut data.clickety_clack_sound)?,
+        b"WhistleSound" => parse_audio_event_rts(ini, &mut data.whistle_sound)?,
+        b"Friction" => data.friction = ini.parse_real()?,
         _ => return Ok(false),
     }
     Ok(true)
