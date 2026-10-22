@@ -218,6 +218,12 @@ impl<'a> Ini<'a> {
         }
     }
 
+    /// `INI_UNKNOWN_TOKEN` for a field no table names.
+    pub fn unknown_field(&self, field: &[u8]) -> IniError {
+        let detail = format!("unknown field {}", String::from_utf8_lossy(field));
+        self.error(IniErrorKind::UnknownToken, detail)
+    }
+
     /// `INI::readLine`, feeding the CRC when one is attached, then the
     /// equivalent of `strtok(m_buffer, ...)` restarting at the line's start.
     pub fn read_line(&mut self) {
@@ -283,8 +289,8 @@ impl<'a> Ini<'a> {
                     return Ok(());
                 }
                 let Some(&(_, parse)) = fields.iter().find(|(name, _)| *name == field) else {
-                    let detail = format!("unknown field {}", String::from_utf8_lossy(field));
-                    return Err(self.error(IniErrorKind::UnknownToken, detail));
+                    let field = field.to_vec();
+                    return Err(self.unknown_field(&field));
                 };
                 parse(self, target)?;
             }

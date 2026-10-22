@@ -9,7 +9,7 @@
 //! `ObjectReskin` blocks, with its modules.
 use crate::color::{parse_color_int, Color};
 use crate::fields::{
-    parse_angle_real, parse_bit_flags, parse_bit_string32, parse_duration_unsigned_int,
+    invalid, parse_angle_real, parse_bit_flags, parse_bit_string32, parse_duration_unsigned_int,
 };
 use crate::module::{
     data_parser, find_module, ModuleData, ModuleRefs, ModuleType, MODULEINTERFACE_BODY,
@@ -532,7 +532,7 @@ impl Default for ThingTemplate {
 }
 
 /// The position of `name` in [`KIND_OF_NAMES`], as a mask bit.
-fn kind_of_bit(name: &str) -> u128 {
+pub(crate) fn kind_of_bit(name: &str) -> u128 {
     let index = KIND_OF_NAMES.iter().position(|kind| *kind == name);
     1 << index.expect("a KindOf name")
 }
@@ -703,10 +703,6 @@ struct Parse<'r, 's> {
     refs: &'r mut ModuleRefs<'s>,
 }
 
-fn invalid(ini: &Ini<'_>, detail: impl Into<String>) -> iron_dunes_formats::ini::IniError {
-    ini.error(IniErrorKind::InvalidData, detail)
-}
-
 fn scan<T>(ini: &mut Ini<'_>, scan: fn(&[u8]) -> Option<T>) -> IniResult<T> {
     ini.scan_token(scan, SEPS)
 }
@@ -868,17 +864,12 @@ fn prerequisites(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>) -> IniResult<()> 
                     sciences: vec![science],
                 }
             }
-            _ => return Err(unknown_field(ini, name)),
+            _ => return Err(ini.unknown_field(name)),
         };
         parse.template.prerequisites.push(prerequisite);
         Ok(())
     }
     ini.init_from_ini_any(parse, field)
-}
-
-fn unknown_field(ini: &Ini<'_>, name: &[u8]) -> iron_dunes_formats::ini::IniError {
-    let detail = format!("unknown field {}", String::from_utf8_lossy(name));
-    ini.error(IniErrorKind::UnknownToken, detail)
 }
 
 /// `ThingTemplate::parsePerUnitSounds`: clears the map, then each line is
@@ -1200,7 +1191,7 @@ fn object_field(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>, field: &[u8]) -> I
                 let token = ini.token(SEPS)?;
                 t.audio[index] = (!token.eq_ignore_ascii_case(b"NoSound")).then(|| token.to_vec());
             }
-            None => return Err(unknown_field(ini, field)),
+            None => return Err(ini.unknown_field(field)),
         },
     }
     Ok(())
@@ -1222,7 +1213,7 @@ fn reskin_field(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>, field: &[u8]) -> I
         b"MaxSimultaneousLinkKey",
     ];
     if !RESKIN_FIELDS.contains(&field) {
-        return Err(unknown_field(ini, field));
+        return Err(ini.unknown_field(field));
     }
     object_field(ini, parse, field)
 }

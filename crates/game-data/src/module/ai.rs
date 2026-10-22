@@ -8,16 +8,17 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! AI update module data: how an object moves, aims and works.
-use super::{death::audio_event, kind_of, ModuleRefs};
+use super::{kind_of, ModuleRefs};
 use crate::color::{parse_rgb_color, RgbColor};
 use crate::fields::{
-    parse_angle_real, parse_angular_velocity_real, parse_bit_string32, parse_coord3d,
-    parse_duration_real, parse_duration_unsigned_int, parse_velocity_real, Coord3D,
+    invalid, parse_angle_real, parse_angular_velocity_real, parse_audio_event_rts,
+    parse_bit_string32, parse_coord3d, parse_duration_real, parse_duration_unsigned_int,
+    parse_velocity_real, Coord3D,
 };
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::radius_decal::{self, RadiusDecalTemplate};
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use iron_dunes_formats::ini::{scan_index_list, Ini, IniResult, LoadType, SEPS};
 
 /// `TheLocomotorSetNames`.
 pub const LOCOMOTOR_SET_NAMES: [&str; 8] = [
@@ -39,10 +40,6 @@ pub const AUTO_ACQUIRE_ENEMIES_NAMES: [&str; 5] = [
     "NOTWHILEATTACKING",
     "ATTACK_BUILDINGS",
 ];
-
-fn invalid(ini: &Ini<'_>, detail: &str) -> iron_dunes_formats::ini::IniError {
-    ini.error(IniErrorKind::InvalidData, detail)
-}
 
 /// `TurretAIData`, a `Turret` or `AltTurret` sub-block.
 #[derive(Debug, Clone, PartialEq)]
@@ -138,10 +135,7 @@ fn turret_field(ini: &mut Ini<'_>, turret: &mut TurretAiData, field: &[u8]) -> I
         b"RecenterTime" => turret.recenter_time = parse_duration_unsigned_int(ini)?,
         b"InitiallyDisabled" => turret.initially_disabled = ini.parse_bool()?,
         b"FiresWhileTurning" => turret.fires_while_turning = ini.parse_bool()?,
-        _ => {
-            let detail = format!("unknown field {}", String::from_utf8_lossy(field));
-            return Err(ini.error(IniErrorKind::UnknownToken, detail));
-        }
+        _ => return Err(ini.unknown_field(field)),
     }
     Ok(())
 }
@@ -337,7 +331,7 @@ data_class! {
         b"SupplyCenterActionDelay" => data.center_delay = parse_duration_unsigned_int(ini)?,
         b"SupplyWarehouseActionDelay" => data.warehouse_delay = parse_duration_unsigned_int(ini)?,
         b"SupplyWarehouseScanDistance" => data.warehouse_scan_distance = ini.parse_real()?,
-        b"SuppliesDepletedVoice" => audio_event(ini, &mut data.supplies_depleted_voice)?,
+        b"SuppliesDepletedVoice" => parse_audio_event_rts(ini, &mut data.supplies_depleted_voice)?,
     }
 }
 
@@ -604,7 +598,7 @@ data_class! {
         b"SupplyCenterActionDelay" => data.center_delay = parse_duration_unsigned_int(ini)?,
         b"SupplyWarehouseActionDelay" => data.warehouse_delay = parse_duration_unsigned_int(ini)?,
         b"SupplyWarehouseScanDistance" => data.warehouse_scan_distance = ini.parse_real()?,
-        b"SuppliesDepletedVoice" => audio_event(ini, &mut data.supplies_depleted_voice)?,
+        b"SuppliesDepletedVoice" => parse_audio_event_rts(ini, &mut data.supplies_depleted_voice)?,
         b"UpgradedSupplyBoost" => data.upgraded_supply_boost = ini.parse_int()?,
     }
 }

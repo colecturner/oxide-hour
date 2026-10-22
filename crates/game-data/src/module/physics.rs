@@ -7,7 +7,7 @@
 use super::ModuleRefs;
 use crate::fields::{parse_positive_non_zero_real, parse_velocity_real};
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
+use iron_dunes_formats::ini::{Ini, IniResult};
 
 /// `PhysicsBehaviorModuleData`.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,15 +104,11 @@ pub(crate) fn physics_field(
         b"MinFallHeightForDamage" => data.min_fall_height_for_damage = ini.parse_real()?,
         b"FallHeightDamageFactor" => data.fall_height_damage_factor = ini.parse_real()?,
         b"PitchRollYawFactor" => data.pitch_roll_yaw_factor = ini.parse_real()?,
-        // `INI::parseWeaponTemplate`.
         b"VehicleCrashesIntoBuildingWeaponTemplate" => {
-            let name = ini.token(SEPS)?.to_vec();
-            data.vehicle_crashes_into_building_weapon = refs.weapons.find(&name, refs.name_keys);
+            data.vehicle_crashes_into_building_weapon = refs.weapon(ini)?
         }
         b"VehicleCrashesIntoNonBuildingWeaponTemplate" => {
-            let name = ini.token(SEPS)?.to_vec();
-            data.vehicle_crashes_into_non_building_weapon =
-                refs.weapons.find(&name, refs.name_keys);
+            data.vehicle_crashes_into_non_building_weapon = refs.weapon(ini)?
         }
         _ => return Ok(false),
     }

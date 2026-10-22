@@ -1,0 +1,844 @@
+//! Object module data: each class's fields, defaults and errors, checked
+//! against the original tables.
+mod common;
+
+use common::load;
+use iron_dunes_core::name_key::NAMEKEY_INVALID;
+use iron_dunes_data::armor::{damage_type_from_name, DEATH_NAMES};
+use iron_dunes_data::fields::{self, Coord3D};
+use iron_dunes_data::module::{
+    ChinookAiUpdateModuleData, ModelConditionInfo, ModuleData, ANIMS_COPIED_FROM_DEFAULT_STATE,
+    ANIM_MODE_ONCE_BACKWARDS, HAS_FX, HAS_OCL,
+};
+use iron_dunes_data::thing::KIND_OF_NAMES;
+use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::IniErrorKind;
+
+const DEATH_REFS: &str = "\
+FXList FX_A
+End
+ObjectCreationList OCL_A
+End
+Weapon W_A
+End
+SpecialPower SP_A
+End
+";
+
+fn module_data<'d>(data: &'d GameData, name: &[u8], index: usize) -> &'d ModuleData {
+    let template = data.things.find(name).unwrap();
+    &data.things.module_data[template.behavior_modules[index].data].data
+}
+
+#[test]
+fn body_and_death_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = "\
+Object Thing
+  Body = UndeadBody ModuleTag_01
+    MaxHealth = 200
+    InitialHealth = 100
+    SubdualDamageHealRate = 500
+    SecondLifeMaxHealth = 50
+  End
+  Behavior = SlowDeathBehavior ModuleTag_02
+    DeathTypes = NONE +CRUSHED
+    ProbabilityModifier = 5
+    SinkRate = 30
+    DestructionDelay = 1000
+    FX = initial FX_A None FX_Missing
+    OCL = FINAL OCL_A
+    Weapon = MIDPOINT W_Missing
+  End
+  Behavior = InstantDeathBehavior ModuleTag_03
+    FX = None
+    Weapon = W_A W_A
+  End
+  Behavior = FXListDie ModuleTag_04
+    DeathFX = FX_A
+    TriggeredBy = Upgrade_A
+    StartsActive = No
+  End
+  Behavior = CrushDie ModuleTag_05
+    TotalCrushSound = Crush
+    FrontEndCrushSound = NoSound
+    BackEndCrushSoundPercent = 50
+  End
+  Behavior = CreateCrateDie ModuleTag_06
+    CrateData = Crate1
+    CrateData = Crate2
+  End
+  Behavior = SpecialPowerCompletionDie ModuleTag_07
+    SpecialPowerTemplate = SP_A
+  End
+  Behavior = NeutronMissileSlowDeathBehavior ModuleTag_08
+    Blast3Enabled = Yes
+    Blast3Delay = 100
+    FXList = FX_A
+  End
+  Behavior = HelicopterSlowDeathBehavior ModuleTag_09
+    MaxBraking = 900
+    AttachParticleLoc = X:1 Y:2 Z:3
+    OCL = INITIAL OCL_A
+  End
+End
+Object Hive
+  Body = HiveStructureBody ModuleTag_01
+    PropagateDamageTypesToSlavesWhenExisting = NONE +SNIPER +POISON
+    SwallowDamageTypesIfSlavesNotExisting = -SNIPER
+  End
+End
+";
+    load(&mut data, DEATH_REFS).unwrap();
+    assert_eq!(load(&mut data, text), Ok(()));
+    let fx_a = data.name_keys.name_to_key(b"FX_A");
+    let ocl_a = data.name_keys.name_to_key(b"OCL_A");
+    let w_a = data.name_keys.name_to_key(b"W_A");
+    // Missing names are keyed as read, before the block's tag.
+    let fx_missing = data.name_keys.name_to_key(b"FX_Missing");
+    let tag_02 = data.name_keys.name_to_key(b"ModuleTag_02");
+    assert_eq!((fx_missing, tag_02), (5, 7));
+    assert_eq!(data.name_keys.next_id(), 15);
+
+    let ModuleData::UndeadBody(undead) = module_data(&data, b"Thing", 0) else {
+        panic!("not undead body data")
+    };
+    assert_eq!(
+        (
+            undead.body.max_health,
+            undead.body.initial_health,
+            undead.body.subdual_damage_heal_rate,
+            undead.second_life_max_health
+        ),
+        (200.0, 100.0, 15, 50.0)
+    );
+    let ModuleData::SlowDeath(slow) = module_data(&data, b"Thing", 1) else {
+        panic!("not slow death data")
+    };
+    let crushed = DEATH_NAMES
+        .iter()
+        .position(|name| *name == "CRUSHED")
+        .unwrap();
+    assert_eq!(slow.die_mux.death_types, 1 << crushed);
+    assert_eq!(slow.die_mux.veterancy_levels, u32::MAX);
+    assert_eq!(
+        (
+            slow.probability_modifier,
+            slow.sink_rate,
+            slow.destruction_delay
+        ),
+        (5, fields::velocity_secs_to_frames(30.0), 30)
+    );
+    assert_eq!(slow.destruction_altitude, -10.0);
+    assert_eq!(slow.fx[0], [Some(fx_a), None, None]);
+    assert_eq!(slow.ocls[2], [Some(ocl_a)]);
+    assert_eq!(slow.weapons[1], [None]);
+    assert_eq!(slow.mask_of_loaded_effects, HAS_FX | HAS_OCL);
+    let ModuleData::InstantDeath(instant) = module_data(&data, b"Thing", 2) else {
+        panic!("not instant death data")
+    };
+    assert_eq!(instant.fx, [None]);
+    assert_eq!(instant.weapons, [Some(w_a), Some(w_a)]);
+    let ModuleData::FxListDie(fx_die) = module_data(&data, b"Thing", 3) else {
+        panic!("not FX list die data")
+    };
+    assert_eq!(fx_die.default_death_fx, Some(fx_a));
+    assert_eq!(
+        fx_die.upgrade_mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec()]
+    );
+    assert!(!fx_die.initially_active && fx_die.orient_to_object);
+    let ModuleData::CrushDie(crush) = module_data(&data, b"Thing", 4) else {
+        panic!("not crush die data")
+    };
+    assert_eq!(
+        crush.crush_sounds,
+        [b"Crush".to_vec(), Vec::new(), Vec::new()]
+    );
+    assert_eq!(crush.crush_sound_percent, [100, 50, 100]);
+    let ModuleData::CreateCrateDie(crates) = module_data(&data, b"Thing", 5) else {
+        panic!("not crate die data")
+    };
+    assert_eq!(crates.crate_names, [b"Crate1".to_vec(), b"Crate2".to_vec()]);
+    let ModuleData::SpecialPowerCompletionDie(power) = module_data(&data, b"Thing", 6) else {
+        panic!("not special power completion data")
+    };
+    assert_eq!(power.special_power.as_deref(), Some(b"SP_A".as_slice()));
+    let ModuleData::NeutronMissileSlowDeath(neutron) = module_data(&data, b"Thing", 7) else {
+        panic!("not neutron missile data")
+    };
+    assert!(neutron.blast_info[2].enabled);
+    assert_eq!(neutron.blast_info[2].delay, 3.0);
+    assert!(!neutron.blast_info[1].enabled);
+    assert_eq!(neutron.fx_list, Some(fx_a));
+    assert_eq!(neutron.slow_death.probability_modifier, 10);
+    let ModuleData::HelicopterSlowDeath(heli) = module_data(&data, b"Thing", 8) else {
+        panic!("not helicopter data")
+    };
+    let per_frame = fields::SECONDS_PER_LOGICFRAME_REAL;
+    assert_eq!(heli.max_braking, 900.0 * (per_frame * per_frame));
+    assert_eq!(
+        heli.attach_particle_loc,
+        Coord3D {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0
+        }
+    );
+    assert_eq!(heli.slow_death.ocls[0], [Some(ocl_a)]);
+    assert_eq!(heli.slow_death.mask_of_loaded_effects, HAS_OCL);
+    assert_eq!(heli.spiral_orbit_forward_speed_damping, 1.0);
+
+    let ModuleData::HiveStructureBody(hive) = module_data(&data, b"Hive", 0) else {
+        panic!("not hive body data")
+    };
+    let bit = |name: &[u8]| 1u64 << damage_type_from_name(name).unwrap();
+    assert_eq!(
+        hive.damage_types_to_propagate_to_slaves,
+        bit(b"SNIPER") | bit(b"POISON")
+    );
+    assert_eq!(
+        hive.damage_types_to_swallow,
+        fields::ALL_DAMAGE_TYPES & !bit(b"SNIPER")
+    );
+}
+
+#[test]
+fn body_and_death_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    for (module, line, kind) in [
+        (
+            "SlowDeathBehavior",
+            "FX = LATE FX_A",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "SlowDeathBehavior",
+            "OCL = INITIAL",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "SlowDeathBehavior",
+            "DeathTypes = CRUSHED",
+            IniErrorKind::UnknownToken,
+        ),
+        ("InstantDeathBehavior", "Weapon", IniErrorKind::InvalidData),
+        (
+            "HiveStructureBody",
+            "SwallowDamageTypesIfSlavesNotExisting = SNIPER",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "HiveStructureBody",
+            "SwallowDamageTypesIfSlavesNotExisting = +BOGUS",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "CreateObjectDie",
+            "TransferSelection = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "NeutronMissileSlowDeathBehavior",
+            "Blast0Enabled = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "NeutronMissileSlowDeathBehavior",
+            "Blast10Enabled = Yes",
+            IniErrorKind::UnknownToken,
+        ),
+        ("DestroyDie", "MaxHealth = 1", IniErrorKind::UnknownToken),
+        (
+            "StructureBody",
+            "SecondLifeMaxHealth = 1",
+            IniErrorKind::UnknownToken,
+        ),
+    ] {
+        let field = if module.ends_with("Body") {
+            "Body"
+        } else {
+            "Behavior"
+        };
+        let text = format!("Object O\n  {field} = {module} T\n    {line}\n  End\nEnd\n");
+        assert_eq!(load(&mut data, &text), Err((kind, 3)), "{module}: {line}");
+    }
+}
+
+fn draw_data<'d>(data: &'d GameData, name: &[u8], index: usize) -> &'d ModuleData {
+    let template = data.things.find(name).unwrap();
+    &data.things.module_data[template.draw_modules[index].data].data
+}
+
+/// The key already given to `name`.
+fn name_key(data: &GameData, name: &[u8]) -> u32 {
+    (1..data.name_keys.next_id())
+        .find(|&key| data.name_keys.key_to_name(key) == Some(name))
+        .unwrap_or_else(|| panic!("{} was not keyed", String::from_utf8_lossy(name)))
+}
+
+fn animation_names(state: &ModelConditionInfo) -> Vec<&[u8]> {
+    state.animations.iter().map(|a| &a.name[..]).collect()
+}
+
+fn hide_show(state: &ModelConditionInfo) -> Vec<(&[u8], bool)> {
+    state
+        .hide_show
+        .iter()
+        .map(|h| (&h.name[..], h.hide))
+        .collect()
+}
+
+#[test]
+fn draw_modules_follow_the_original_condition_states() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    let text = "\
+Object Tank
+  Draw = W3DTankDraw ModuleTag_01
+    OkToChangeModelColor = Yes
+    TreadAnimationRate = 30
+    DefaultConditionState
+      Model = TankBody
+      Turret = TurretBone
+      WeaponFireFXBone = PRIMARY Muzzle
+      WeaponLaunchBone = SECONDARY None
+      HideSubObject = Light1 Light2
+      Animation = Idle1
+      Animation = Idle2 10 2
+      TransitionKey = None
+    End
+    ConditionState = DAMAGED
+      ShowSubObject = LIGHT1
+      Animation = Damaged
+    End
+    AliasConditionState = DAMAGED SNOW
+    ConditionState = REALLYDAMAGED
+      Model = None
+    End
+    TransitionState = Up DOWN
+      AnimationMode = ONCE_BACKWARDS
+      Animation = Fold
+    End
+  End
+End
+Object Tree
+  Draw = W3DTreeDraw ModuleTag_01
+    ModelName = PTree
+    ToppleFX = FX_A
+    InitialVelocityPercent = 50%
+  End
+  Draw = W3DLaserDraw ModuleTag_02
+    NumBeams = 3
+    FadeLifetime = 100
+  End
+  Draw = W3DPoliceCarDraw ModuleTag_03
+    CabBone = Cab
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::W3DTankDraw(tank) = draw_data(&data, b"Tank", 0) else {
+        panic!()
+    };
+    // The tread keeps its defaults besides the rate (per frame).
+    assert_eq!(tank.tread.animation_rate, 1.0);
+    assert_eq!(tank.tread.debris_name_left, b"TrackDebrisDirtLeft");
+    let model = &tank.model;
+    assert!(model.ok_to_change_model_color && model.animations_require_power);
+    assert_eq!(model.default_state, Some(0));
+    assert_eq!(model.condition_states.len(), 3);
+    let default = &model.condition_states[0];
+    assert_eq!(default.conditions_yes, [0]);
+    assert_eq!(default.model_name, b"tankbody");
+    assert_eq!(
+        default.public_bones,
+        [b"turretbone".to_vec(), b"muzzle".to_vec()]
+    );
+    assert_eq!(default.turrets[0].angle_key, name_key(&data, b"turretbone"));
+    assert_eq!(default.weapon_fire_fx_bone[0], b"muzzle");
+    assert!(default.weapon_launch_bone[1].is_empty() && !default.has_projectile_bones);
+    assert_eq!(
+        hide_show(default),
+        [(&b"light1"[..], true), (b"light2", true)]
+    );
+    assert_eq!(
+        animation_names(default),
+        [&b"idle1"[..], b"idle2", b"idle2"]
+    );
+    assert_eq!(default.animations[1].distance_covered, 10.0);
+    // `None` is keyed like any other name.
+    assert_eq!(default.transition_key, name_key(&data, b"none"));
+    // A state copies the default; its first animation replaces the copied
+    // ones, and show/hide updates the copied entries.
+    let damaged = &model.condition_states[1];
+    assert_eq!(damaged.conditions_yes, [1 << 3, (1 << 3) | (1 << 8)]);
+    assert_eq!(damaged.model_name, b"tankbody");
+    assert_eq!(damaged.transition_key, default.transition_key);
+    assert_eq!(animation_names(damaged), [b"damaged"]);
+    assert_eq!(
+        hide_show(damaged),
+        [(&b"light1"[..], false), (b"light2", true)]
+    );
+    // `None` is no model; untouched animations stay marked as copied.
+    let really = &model.condition_states[2];
+    assert!(really.model_name.is_empty());
+    assert_eq!(animation_names(really), animation_names(default));
+    assert_ne!(really.ini_read_flags & ANIMS_COPIED_FROM_DEFAULT_STATE, 0);
+    // Transitions are keyed by lowercased names, source first, and drop
+    // the copied keys.
+    let (sig, transition) = model.transition_map.iter().next().unwrap();
+    let (up, down) = (name_key(&data, b"up"), name_key(&data, b"down"));
+    assert_eq!(*sig, (u64::from(up) << 32) | u64::from(down));
+    assert_eq!(transition.mode, ANIM_MODE_ONCE_BACKWARDS);
+    assert_eq!(animation_names(transition), [b"fold"]);
+    assert_eq!(transition.transition_key, NAMEKEY_INVALID);
+
+    let ModuleData::W3DTreeDraw(tree) = draw_data(&data, b"Tree", 0) else {
+        panic!()
+    };
+    assert_eq!(tree.model_name, b"PTree");
+    assert!(tree.topple_fx.is_some() && tree.kill_when_toppled && !tree.do_topple);
+    assert_eq!(tree.initial_velocity_percent, 0.5);
+    assert_eq!((tree.sink_frames, tree.sink_distance), (300, 20.0));
+    let ModuleData::W3DLaserDraw(laser) = draw_data(&data, b"Tree", 1) else {
+        panic!()
+    };
+    assert_eq!(
+        (laser.num_beams, laser.fade_frames, laser.segments),
+        (3, 3, 1)
+    );
+    assert_eq!((laser.outer_beam_width, laser.tiling_scalar), (1.0, 1.0));
+    // The police car reads the truck's data.
+    let ModuleData::W3DTruckDraw(car) = draw_data(&data, b"Tree", 2) else {
+        panic!()
+    };
+    assert_eq!(car.cab_bone, b"Cab");
+}
+
+#[test]
+fn draw_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        // A second default, or one after another state or with conditions.
+        (
+            "DefaultConditionState\nModel = A\nEnd\nDefaultConditionState\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nDefaultConditionState\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("DefaultConditionState DAMAGED\nModel = A\nEnd", IniErrorKind::InvalidData),
+        // Without a default the first state is NONE; with one, never.
+        ("ConditionState = DAMAGED\nModel = A\nEnd", IniErrorKind::InvalidData),
+        (
+            "DefaultConditionState\nModel = A\nEnd\nConditionState = NONE\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nConditionState = NONE\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nEnd\nAliasConditionState = NONE",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "IgnoreConditionStates = DAMAGED\nConditionState = NONE\nModel = A\nEnd\nConditionState = DAMAGED\nModel = B\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("AliasConditionState = DAMAGED", IniErrorKind::InvalidData),
+        ("ConditionState = NONE\nEnd", IniErrorKind::InvalidData),
+        (
+            "ConditionState = NONE\nModel = A\nAnimation = X\nIdleAnimation = Y\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nIdleAnimation = Y\nAnimationMode = LOOP\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "TransitionState = A B\nModel = X\nTransitionKey = K\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        ("TransitionState = A a\nModel = X\nEnd", IniErrorKind::InvalidData),
+        (
+            "TransitionState = A B\nModel = X\nAnimationMode = LOOP\nEnd",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ConditionState = NONE\nModel = A\nBogus = 1\nEnd",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object D{i}\n  Draw = W3DModelDraw ModuleTag_01\n{body}\n  End\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+    // Idle animations that play once are fine.
+    let text = "Object Ok\n  Draw = W3DModelDraw ModuleTag_01\nConditionState = NONE\nModel = A\nIdleAnimation = Y\nEnd\n  End\nEnd\n";
+    assert_eq!(load(&mut data, text), Ok(()));
+}
+
+const AI_REFS: &str = "\
+FXList FX_A
+End
+Weapon VehicleCrashesIntoBuildingWeapon
+End
+Weapon W_A
+End
+Locomotor L_A
+End
+Locomotor L_B
+End
+";
+
+#[test]
+fn ai_and_physics_modules_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, AI_REFS).unwrap();
+    let text = "\
+Object Tank
+  Behavior = PhysicsBehavior ModuleTag_01
+    Mass = 50
+    ForwardFriction = 30
+    MinFallHeightForDamage = 10
+    VehicleCrashesIntoNonBuildingWeaponTemplate = W_A
+  End
+  Behavior = AIUpdateInterface ModuleTag_02
+    AutoAcquireEnemiesWhenIdle = Yes Stealthed
+    MoodAttackCheckRate = 1000
+    Turret
+      TurretTurnRate = 30
+      ControlledWeaponSlots = PRIMARY
+      ControlledWeaponSlots = TERTIARY
+      TurretFireAngleSweep = SECONDARY 90
+      RecenterTime = 500
+    End
+  End
+  Locomotor = SET_NORMAL L_A None L_B
+  Locomotor = SET_PANIC None
+End
+Object Jet
+  Behavior = AIUpdateInterface ModuleTag_01
+  End
+  Behavior = JetAIUpdate ModuleTag_02
+    AttackLocomotorType = SET_SUPERSONIC
+    OutOfAmmoDamagePerSecond = 10%
+  End
+  Locomotor = SET_NORMAL L_B
+End
+Object Chinook
+  Behavior = ChinookAIUpdate ModuleTag_01
+    MaxBoxes = 8
+    SuppliesDepletedVoice = NoSound
+    RappelSpeed = 30
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::PhysicsBehavior(physics) = module_data(&data, b"Tank", 0) else {
+        panic!()
+    };
+    assert_eq!((physics.mass, physics.forward_friction), (50.0, 1.0));
+    // Defaults are per frame already; the fall height is kept as read.
+    assert_eq!((physics.lateral_friction, physics.z_friction), (0.15, 0.8));
+    assert_eq!(physics.min_fall_height_for_damage, 10.0);
+    assert_eq!(physics.min_fall_speed_for_damage(-0.2), 2.0);
+    // The constructor looks up the crash weapons by name.
+    let building = name_key(&data, b"VehicleCrashesIntoBuildingWeapon");
+    assert_eq!(physics.vehicle_crashes_into_building_weapon, Some(building));
+    assert_eq!(
+        physics.vehicle_crashes_into_non_building_weapon,
+        Some(name_key(&data, b"W_A"))
+    );
+    name_key(&data, b"VehicleCrashesIntoNonBuildingWeapon");
+
+    let ModuleData::AiUpdate(ai) = module_data(&data, b"Tank", 1) else {
+        panic!()
+    };
+    assert_eq!(
+        (ai.auto_acquire_enemies_when_idle, ai.mood_attack_check_rate),
+        (3, 30)
+    );
+    let turret = ai.turrets[0].as_ref().unwrap();
+    assert!(ai.turrets[1].is_none());
+    assert_eq!(turret.weapon_slots, 0b101);
+    assert_eq!(turret.fire_angle_sweep[1], 90f32.to_radians());
+    assert_eq!(
+        (turret.recenter_time, turret.min_idle_scan_interval),
+        (15, 9_999_999)
+    );
+    assert_eq!(turret.sweep_speed_modifier, [1.0; 3]);
+    // Locomotor sets skip `None`.
+    let (a, b) = (name_key(&data, b"L_A"), name_key(&data, b"L_B"));
+    assert_eq!(ai.locomotor_sets[0], [a, b]);
+    assert!(ai.locomotor_sets[4].is_empty());
+
+    // A second AI module replaces the first, and takes the locomotors.
+    let jet = data.things.find(b"Jet").unwrap();
+    assert_eq!(jet.behavior_modules.len(), 1);
+    let ModuleData::JetAiUpdate(jet) = module_data(&data, b"Jet", 0) else {
+        panic!()
+    };
+    assert_eq!(jet.ai.locomotor_sets[0], [b]);
+    assert_eq!((jet.attacking_locomotor, jet.returning_locomotor), (6, 0));
+    assert_eq!(jet.out_of_ammo_damage_per_second, 0.1);
+    assert!(jet.needs_runway && jet.keeps_parking_space_when_airborne);
+    assert_eq!(jet.lockon_angle_spin, 720.0);
+
+    let ModuleData::ChinookAiUpdate(chinook) = module_data(&data, b"Chinook", 0) else {
+        panic!()
+    };
+    assert!(chinook.supply.supplies_depleted_voice.is_empty());
+    assert_eq!(chinook.supply.max_boxes, 8);
+    assert_eq!(chinook.supply.warehouse_scan_distance, 100.0);
+    assert_eq!(
+        (chinook.rappel_speed, chinook.rappel_speed(-0.2)),
+        (Some(1.0), 1.0)
+    );
+    assert_eq!(ChinookAiUpdateModuleData::default().rappel_speed(-0.2), 3.0);
+    assert_eq!(chinook.rope_name, b"GenericRope");
+    assert!(data.things.find(b"Chinook").unwrap().behavior_modules[0].interfaces & 1 != 0);
+}
+
+#[test]
+fn ai_and_physics_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, AI_REFS).unwrap();
+    for (i, (body, kind)) in [
+        ("Locomotor = SET_NORMAL L_A", IniErrorKind::InvalidData),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_NORMAL L_Missing",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_BOGUS L_A",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n  End\n  Locomotor = SET_NORMAL L_A\n  Locomotor = SET_NORMAL L_B",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n    End\n    Turret\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n      Bogus = 1\n    End\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = AIUpdateInterface M\n    Turret\n      ControlledWeaponSlots = PRIMARY BOGUS\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = PhysicsBehavior M\n    Mass = 0\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = JetAIUpdate M\n    AttackLocomotorType = SET_BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object A{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+    // Reskins cannot name locomotors.
+    load(
+        &mut data,
+        "Object O\n  Behavior = AIUpdateInterface M\n  End\nEnd\n",
+    )
+    .unwrap();
+    assert_eq!(
+        load(
+            &mut data,
+            "ObjectReskin R O\n  Locomotor = SET_NORMAL L_B\nEnd\n"
+        ),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
+}
+
+#[test]
+fn upgrade_and_contain_modules_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, DEATH_REFS).unwrap();
+    let text = "\
+Object Bunker
+  Behavior = WeaponSetUpgrade ModuleTag_01
+    TriggeredBy = Upgrade_A Upgrade_B
+    RequiresAllTriggers = Yes
+  End
+  Behavior = ObjectCreationUpgrade ModuleTag_02
+    UpgradeObject = OCL_A
+    TriggeredBy = Upgrade_A
+  End
+  Behavior = SubObjectsUpgrade ModuleTag_03
+    ShowSubObjects = A B
+    ShowSubObjects = C
+    HideSubObjects = D
+  End
+  Behavior = MaxHealthUpgrade ModuleTag_04
+    AddMaxHealth = 100
+    ChangeType = PRESERVE_RATIO
+  End
+  Behavior = StatusBitsUpgrade ModuleTag_05
+    StatusToSet = STEALTHED
+  End
+  Behavior = UnpauseSpecialPowerUpgrade ModuleTag_06
+    SpecialPowerTemplate = SP_A
+  End
+  Behavior = GarrisonContain ModuleTag_07
+    ContainMax = 10
+    EnterSound = GarrisonEnter
+    ExitSound = NoSound
+    DeathTypes = NONE +CRUSHED
+    InitialRoster = Ranger
+    TimeForFullHeal = 1000
+  End
+  Behavior = TransportContain ModuleTag_08
+    Slots = 5
+    InitialPayload = Ranger 3
+    HealthRegen%PerSec = 10
+    AllowInsideKindOf = VEHICLE
+  End
+  Behavior = HealContain ModuleTag_09
+  End
+  Behavior = RiderChangeContain ModuleTag_10
+    Rider1 = Rider RIDER1 PLAYER_UPGRADE STATUS_RIDER1 RiderCommandSet SET_NORMAL_UPGRADED
+    ScuttleStatus = RUBBLE
+  End
+  Behavior = SquishCollide ModuleTag_11
+  End
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let ModuleData::Upgrade(upgrade) = module_data(&data, b"Bunker", 0) else {
+        panic!()
+    };
+    let mux = &upgrade.upgrade_mux;
+    assert_eq!(
+        mux.activation_upgrade_names,
+        [b"Upgrade_A".to_vec(), b"Upgrade_B".to_vec()]
+    );
+    assert!(mux.requires_all_triggers);
+    let ModuleData::ObjectCreationUpgrade(ocl) = module_data(&data, b"Bunker", 1) else {
+        panic!()
+    };
+    assert_eq!(ocl.ocl, Some(name_key(&data, b"OCL_A")));
+    let ModuleData::SubObjectsUpgrade(sub) = module_data(&data, b"Bunker", 2) else {
+        panic!()
+    };
+    // Each line appends.
+    assert_eq!(sub.show_sub_object_names.len(), 3);
+    assert_eq!(sub.hide_sub_object_names, [b"D".to_vec()]);
+    let ModuleData::MaxHealthUpgrade(health) = module_data(&data, b"Bunker", 3) else {
+        panic!()
+    };
+    assert_eq!((health.add_max_health, health.change_type), (100.0, 1));
+    let ModuleData::StatusBitsUpgrade(bits) = module_data(&data, b"Bunker", 4) else {
+        panic!()
+    };
+    let stealthed = OBJECT_STATUS_NAMES
+        .iter()
+        .position(|n| *n == "STEALTHED")
+        .unwrap();
+    assert_eq!(
+        (bits.status_to_set, bits.status_to_clear),
+        (1 << stealthed, 0)
+    );
+    let ModuleData::UnpauseSpecialPowerUpgrade(unpause) = module_data(&data, b"Bunker", 5) else {
+        panic!()
+    };
+    assert_eq!(unpause.special_power.as_deref(), Some(&b"SP_A"[..]));
+
+    let ModuleData::GarrisonContain(garrison) = module_data(&data, b"Bunker", 6) else {
+        panic!()
+    };
+    let infantry = 1 << KIND_OF_NAMES.iter().position(|n| *n == "INFANTRY").unwrap();
+    assert_eq!(garrison.open.allow_inside_kind_of, infantry);
+    assert_eq!(garrison.open.contain_max, 10);
+    assert_eq!(garrison.open.enter_sound, b"GarrisonEnter");
+    assert!(garrison.open.exit_sound.is_empty());
+    assert_eq!(garrison.open.die_mux.death_types, 1 << 2);
+    assert_eq!(garrison.initial_roster.template_name, b"Ranger");
+    assert_eq!(garrison.initial_roster.count, 1);
+    assert_eq!(garrison.frames_for_full_heal, 30.0);
+    assert!(garrison.is_enclosing_container && !garrison.mobile_garrison);
+    let ModuleData::TransportContain(transport) = module_data(&data, b"Bunker", 7) else {
+        panic!()
+    };
+    assert_eq!(
+        (transport.slot_capacity, transport.initial_payload.count),
+        (5, 3)
+    );
+    let vehicle = 1 << KIND_OF_NAMES.iter().position(|n| *n == "VEHICLE").unwrap();
+    // Naming kinds replaces the infantry default.
+    assert_eq!(transport.open.allow_inside_kind_of, vehicle);
+    assert!(transport.scatter_nearby_on_exit && transport.reset_mood_check_time_on_exit);
+    // A heal container keeps the open container's defaults.
+    let ModuleData::HealContain(heal) = module_data(&data, b"Bunker", 8) else {
+        panic!()
+    };
+    assert_eq!(
+        heal.open.allow_inside_kind_of,
+        iron_dunes_data::module::ALL_KIND_OF
+    );
+    assert_eq!((heal.open.contain_max, heal.open.door_open_time), (-1, 1));
+    let ModuleData::RiderChangeContain(rider) = module_data(&data, b"Bunker", 9) else {
+        panic!()
+    };
+    let first = &rider.riders[0];
+    assert_eq!(
+        (first.template_name.as_slice(), first.command_set.as_slice()),
+        (&b"Rider"[..], &b"RiderCommandSet"[..])
+    );
+    assert_eq!(first.locomotor_set, 1);
+    assert_eq!(rider.scuttle_state, 5);
+    assert_eq!(module_data(&data, b"Bunker", 10), &ModuleData::NoFields);
+}
+
+#[test]
+fn upgrade_and_contain_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = MaxHealthUpgrade M\n    ChangeType = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = ModelConditionUpgrade M\n    ConditionFlag = BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = GarrisonContain M\n    InitialRoster = Ranger x\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = RiderChangeContain M\n    Rider1 = R RIDER1 PLAYER_UPGRADE STATUS_RIDER1 C SET_BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = OpenContain M\n    Slots = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = SquishCollide M\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object U{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

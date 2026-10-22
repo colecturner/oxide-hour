@@ -417,10 +417,12 @@ container.
     adds one, and the port reports invalid data. `UpdateModuleData`,
     `CollideModuleData` and `DamageModuleData` read nothing, but unlike
     `ModuleData` itself report an unknown field as one. Both trees have the
-    same tables and constructor values. With every module type not yet
-    ported skipped and every `Locomotor` line read, 2,076 of the 2,103
-    stock `Object` and `ObjectReskin` blocks parse without error (the rest
-    defeat the skipping, not the parser).
+    same tables and constructor values.
+
+The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
+`ObjectReskin` blocks on its own after the files before them: 768 parse
+completely, and every other one stops at a module whose data is not yet
+ported, never at another error. The installation test checks both.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40

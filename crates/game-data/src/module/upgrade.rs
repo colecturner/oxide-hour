@@ -11,10 +11,10 @@
 // See LICENSE.md.
 //! Upgrade module data: what an object does when an upgrade completes.
 use super::{kind_of, upgrade_mux_field, ModuleRefs, UpgradeMuxData, MODEL_CONDITION_NAMES};
-use crate::fields::parse_bit_flags;
+use crate::fields::{parse_ascii_string_vector_append, parse_bit_flags};
 use crate::weapon::OBJECT_STATUS_NAMES;
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
+use iron_dunes_formats::ini::{Ini, IniResult};
 
 /// `TheMaxHealthChangeTypeNames`. The original list has no terminating
 /// null, so an unknown name reads past it; the port reports invalid data.
@@ -41,14 +41,6 @@ pub(crate) fn upgrade_field(
     field: &[u8],
 ) -> IniResult<bool> {
     upgrade_mux_field(ini, &mut data.upgrade_mux, refs, field)
-}
-
-/// `INI::parseAsciiStringVectorAppend`: the rest of the line's tokens,
-/// added to the list.
-fn append_names(ini: &mut Ini<'_>, list: &mut Vec<Vec<u8>>) {
-    while let Some(token) = ini.token_or_none(SEPS) {
-        list.push(token.to_vec());
-    }
 }
 
 data_class! {
@@ -189,8 +181,8 @@ data_class! {
         hide_sub_object_names: Vec<Vec<u8>> = Vec::new(),
     }
     |ini, data, _refs| {
-        b"ShowSubObjects" => append_names(ini, &mut data.show_sub_object_names),
-        b"HideSubObjects" => append_names(ini, &mut data.hide_sub_object_names),
+        b"ShowSubObjects" => parse_ascii_string_vector_append(ini, &mut data.show_sub_object_names),
+        b"HideSubObjects" => parse_ascii_string_vector_append(ini, &mut data.hide_sub_object_names),
     }
 }
 
@@ -201,10 +193,6 @@ data_class! {
         special_power: Option<Vec<u8>> = None,
     }
     |ini, data, refs| {
-        // `INI::parseSpecialPowerTemplate`.
-        b"SpecialPowerTemplate" => {
-            let name = ini.token(SEPS)?;
-            data.special_power = refs.special_powers.find(name).map(|power| power.name.clone());
-        },
+        b"SpecialPowerTemplate" => data.special_power = refs.special_power(ini)?,
     }
 }

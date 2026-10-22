@@ -14,21 +14,11 @@ use super::{
     ModuleRefs, UpgradeMuxData,
 };
 use crate::fields::{
-    parse_acceleration_real, parse_angle_real, parse_angular_velocity_real, parse_coord3d,
-    parse_duration_real, parse_duration_unsigned_int, parse_velocity_real, Coord3D,
+    parse_acceleration_real, parse_angle_real, parse_angular_velocity_real, parse_audio_event_rts,
+    parse_coord3d, parse_duration_real, parse_duration_unsigned_int, parse_velocity_real, Coord3D,
 };
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
-
-/// `INI::parseAudioEventRTS`: `NoSound` (any case) leaves the event's name
-/// as it was. The audio lookup it then makes keys nothing.
-pub(crate) fn audio_event(ini: &mut Ini<'_>, event: &mut Vec<u8>) -> IniResult<()> {
-    let token = ini.token(SEPS)?;
-    if !token.eq_ignore_ascii_case(b"NoSound") {
-        *event = token.to_vec();
-    }
-    Ok(())
-}
 
 /// `FXListDieModuleData`.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,9 +94,9 @@ pub(crate) fn crush_die_field(
         return Ok(true);
     }
     match field {
-        b"TotalCrushSound" => audio_event(ini, &mut data.crush_sounds[0])?,
-        b"BackEndCrushSound" => audio_event(ini, &mut data.crush_sounds[1])?,
-        b"FrontEndCrushSound" => audio_event(ini, &mut data.crush_sounds[2])?,
+        b"TotalCrushSound" => parse_audio_event_rts(ini, &mut data.crush_sounds[0])?,
+        b"BackEndCrushSound" => parse_audio_event_rts(ini, &mut data.crush_sounds[1])?,
+        b"FrontEndCrushSound" => parse_audio_event_rts(ini, &mut data.crush_sounds[2])?,
         b"TotalCrushSoundPercent" => data.crush_sound_percent[0] = ini.parse_int()?,
         b"BackEndCrushSoundPercent" => data.crush_sound_percent[1] = ini.parse_int()?,
         b"FrontEndCrushSoundPercent" => data.crush_sound_percent[2] = ini.parse_int()?,
@@ -218,13 +208,7 @@ pub(crate) fn special_power_completion_die_field(
         return Ok(true);
     }
     match field {
-        b"SpecialPowerTemplate" => {
-            let name = ini.token(SEPS)?;
-            data.special_power = refs
-                .special_powers
-                .find(name)
-                .map(|power| power.name.clone());
-        }
+        b"SpecialPowerTemplate" => data.special_power = refs.special_power(ini)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -545,7 +529,7 @@ pub(crate) fn jet_slow_death_field(
         }
         b"FXFinalBlowUp" => data.fx_final_blow_up = refs.fx_list(ini)?,
         b"OCLFinalBlowUp" => data.ocl_final_blow_up = refs.ocl(ini)?,
-        b"DeathLoopSound" => audio_event(ini, &mut data.death_loop_sound)?,
+        b"DeathLoopSound" => parse_audio_event_rts(ini, &mut data.death_loop_sound)?,
         b"RollRate" => data.roll_rate = ini.parse_real()?,
         b"RollRateDelta" => data.roll_rate_delta = ini.parse_percent_to_real()?,
         b"PitchRate" => data.pitch_rate = ini.parse_real()?,
@@ -666,7 +650,7 @@ pub(crate) fn helicopter_slow_death_field(
             data.delay_from_ground_to_final_death = parse_duration_real(ini)?
         }
         b"FinalRubbleObject" => data.final_rubble_object = ini.ascii_string(),
-        b"SoundDeathLoop" => audio_event(ini, &mut data.death_sound)?,
+        b"SoundDeathLoop" => parse_audio_event_rts(ini, &mut data.death_sound)?,
         b"MaxBraking" => data.max_braking = parse_acceleration_real(ini)?,
         _ => return Ok(false),
     }

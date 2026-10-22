@@ -8,25 +8,19 @@
 // See LICENSE.md.
 //! Contain module data: what an object can hold, and how.
 use super::{
-    death::audio_event, die_mux_field, kind_of, DieMuxData, ModuleRefs, ALL_KIND_OF,
-    LOCOMOTOR_SET_NAMES, MODEL_CONDITION_NAMES,
+    die_mux_field, kind_of, DieMuxData, ModuleRefs, ALL_KIND_OF, LOCOMOTOR_SET_NAMES,
+    MODEL_CONDITION_NAMES,
 };
 use crate::fields::{
-    parse_angular_velocity_real, parse_duration_real, parse_duration_unsigned_int, scan_or_invalid,
+    invalid, parse_angular_velocity_real, parse_ascii_string_vector_append, parse_audio_event_rts,
+    parse_duration_real, parse_duration_unsigned_int, scan_or_invalid,
 };
-use crate::thing::{KIND_OF_NAMES, WEAPON_SET_NAMES};
+use crate::thing::{kind_of_bit, WEAPON_SET_NAMES};
 use crate::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_formats::ini::{scan_index_list, scan_int, Ini, IniErrorKind, IniResult, SEPS};
+use iron_dunes_formats::ini::{scan_index_list, scan_int, Ini, IniResult, SEPS};
 
 /// `CONTAIN_MAX_UNKNOWN`: no limit.
 pub const CONTAIN_MAX_UNKNOWN: i32 = -1;
-
-/// `MAKE_KINDOF_MASK(KINDOF_INFANTRY)`, what most containers start
-/// allowing.
-fn infantry() -> u128 {
-    let index = KIND_OF_NAMES.iter().position(|name| *name == "INFANTRY");
-    1 << index.expect("INFANTRY")
-}
 
 /// `OpenContainModuleData`, which `OpenContain` reads and every container
 /// starts from.
@@ -37,7 +31,7 @@ pub struct OpenContainModuleData {
     pub exit_sound: Vec<u8>,
     pub damage_percentage_to_units: f32,
     pub is_burned_death_to_units: bool,
-    /// Bits indexed by [`KIND_OF_NAMES`]; everything by default.
+    /// Bits indexed by [`crate::thing::KIND_OF_NAMES`]; everything by default.
     pub allow_inside_kind_of: u128,
     pub forbid_inside_kind_of: u128,
     pub passengers_allowed_to_fire: bool,
@@ -79,7 +73,8 @@ impl OpenContainModuleData {
     /// The defaults of a container that starts allowing only infantry.
     fn infantry_only() -> Self {
         Self {
-            allow_inside_kind_of: infantry(),
+            // `MAKE_KINDOF_MASK(KINDOF_INFANTRY)`.
+            allow_inside_kind_of: kind_of_bit("INFANTRY"),
             ..Self::default()
         }
     }
@@ -95,8 +90,8 @@ pub(crate) fn open_contain_field(
 ) -> IniResult<bool> {
     match field {
         b"ContainMax" => data.contain_max = ini.parse_int()?,
-        b"EnterSound" => audio_event(ini, &mut data.enter_sound)?,
-        b"ExitSound" => audio_event(ini, &mut data.exit_sound)?,
+        b"EnterSound" => parse_audio_event_rts(ini, &mut data.enter_sound)?,
+        b"ExitSound" => parse_audio_event_rts(ini, &mut data.exit_sound)?,
         b"DamagePercentToUnits" => data.damage_percentage_to_units = ini.parse_percent_to_real()?,
         b"BurnedDeathToUnits" => data.is_burned_death_to_units = ini.parse_bool()?,
         b"AllowInsideKindOf" => kind_of(ini, &mut data.allow_inside_kind_of)?,
@@ -219,14 +214,6 @@ data_class! {
     }
 }
 
-/// `INI::parseAsciiStringVectorAppend`: the rest of the line's tokens,
-/// added to the list.
-fn append_names(ini: &mut Ini<'_>, list: &mut Vec<Vec<u8>>) {
-    while let Some(token) = ini.token_or_none(SEPS) {
-        list.push(token.to_vec());
-    }
-}
-
 data_class! {
     /// `HelixContainModuleData`.
     HelixContainModuleData, helix_field: transport: TransportContainModuleData = transport_field {
@@ -234,7 +221,7 @@ data_class! {
         draw_pips: bool = true,
     }
     |ini, data, _refs| {
-        b"PayloadTemplateName" => append_names(ini, &mut data.payload_template_names),
+        b"PayloadTemplateName" => parse_ascii_string_vector_append(ini, &mut data.payload_template_names),
         b"ShouldDrawPips" => data.draw_pips = ini.parse_bool()?,
     }
 }
@@ -272,7 +259,7 @@ fn rider_info(ini: &mut Ini<'_>) -> IniResult<RiderInfo> {
     let command_set = ini.token(SEPS)?.to_vec();
     let token = ini.token(SEPS)?.to_vec();
     let Some(locomotor_set) = scan_index_list(&token, &LOCOMOTOR_SET_NAMES) else {
-        return Err(ini.error(IniErrorKind::InvalidData, "unknown locomotor set"));
+        return Err(invalid(ini, "unknown locomotor set"));
     };
     Ok(RiderInfo {
         template_name,
@@ -354,7 +341,7 @@ data_class! {
         experience_sink_for_rider: bool = true,
     }
     |ini, data, _refs| {
-        b"PayloadTemplateName" => append_names(ini, &mut data.payload_template_names),
+        b"PayloadTemplateName" => parse_ascii_string_vector_append(ini, &mut data.payload_template_names),
         b"ExperienceSinkForRider" => data.experience_sink_for_rider = ini.parse_bool()?,
     }
 }
@@ -378,7 +365,7 @@ data_class! {
         b"ParachuteOpenDist" => data.para_open_dist = ini.parse_real()?,
         b"KillWhenLandingInWaterSlop" => data.kill_when_landing_in_water_slop = ini.parse_real()?,
         b"FreeFallDamagePercent" => data.free_fall_damage_percent = ini.parse_percent_to_real()?,
-        b"ParachuteOpenSound" => audio_event(ini, &mut data.parachute_open_sound)?,
+        b"ParachuteOpenSound" => parse_audio_event_rts(ini, &mut data.parachute_open_sound)?,
     }
 }
 

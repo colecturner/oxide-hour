@@ -60,6 +60,7 @@ cargo run -p iron-dunes-tools -- rng 42 10
 cargo run -p iron-dunes-tools -- big-list path/to/INIZH.big
 cargo run -p iron-dunes-tools -- vfs-find path/to/ZeroHour 'Data\INI\GameData.ini' path/to/Generals
 cargo run -p iron-dunes-tools -- ini-crc path/to/ZeroHour path/to/Generals
+cargo run -p iron-dunes-tools -- object-coverage path/to/ZeroHour path/to/Generals
 ```
 
 To also check against your own installation (read-only):

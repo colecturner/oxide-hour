@@ -15,13 +15,14 @@
 use super::{particle_system, ModuleRefs};
 use crate::color::{parse_color_int, Color};
 use crate::fields::{
-    parse_angle_real, parse_bit_flags, parse_bit_string32, parse_duration_unsigned_int,
-    parse_positive_non_zero_real, parse_velocity_real, scan_or_invalid,
+    invalid, parse_angle_real, parse_ascii_string_vector_append, parse_bit_flags,
+    parse_bit_string32, parse_duration_unsigned_int, parse_positive_non_zero_real,
+    parse_velocity_real, scan_or_invalid,
 };
 use crate::ocl::{STATIC_GAME_LOD_NAMES, WEAPON_SLOT_NAMES};
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::{NameKey, NAMEKEY_INVALID};
-use iron_dunes_formats::ini::{scan_int, scan_real, Ini, IniErrorKind, IniResult, SEPS};
+use iron_dunes_formats::ini::{scan_int, scan_real, Ini, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `ModelConditionFlags::s_bitNameList` (`ALLOW_SURRENDER` is not
@@ -362,10 +363,6 @@ impl Default for W3DModelDrawModuleData {
     }
 }
 
-fn invalid(ini: &Ini<'_>, detail: &str) -> iron_dunes_formats::ini::IniError {
-    ini.error(IniErrorKind::InvalidData, detail)
-}
-
 /// `parseAsciiStringLC`: `INI::getNextAsciiString`, lowercased.
 fn ascii_string_lc(ini: &mut Ini<'_>) -> Vec<u8> {
     ini.ascii_string().to_ascii_lowercase()
@@ -657,10 +654,7 @@ fn state_field(ini: &mut Ini<'_>, state: &mut State<'_, '_>, field: &[u8]) -> In
             let token = ini.token(SEPS)?.to_vec();
             state.info.anim_max_speed_factor = scan_or_invalid(ini, &token, scan_real)?;
         }
-        _ => {
-            let detail = format!("unknown field {}", String::from_utf8_lossy(field));
-            return Err(ini.error(IniErrorKind::UnknownToken, detail));
-        }
+        _ => return Err(ini.unknown_field(field)),
     }
     Ok(())
 }
@@ -696,12 +690,7 @@ pub(crate) fn model_draw_field(
         b"AliasConditionState" => condition_state(ini, data, refs, CondState::Alias)?,
         b"TransitionState" => condition_state(ini, data, refs, CondState::Transition)?,
         b"TrackMarks" => data.track_file = ascii_string_lc(ini),
-        // `INI::parseAsciiStringVectorAppend`.
-        b"ExtraPublicBone" => {
-            while let Some(token) = ini.token_or_none(SEPS) {
-                data.extra_public_bones.push(token.to_vec());
-            }
-        }
+        b"ExtraPublicBone" => parse_ascii_string_vector_append(ini, &mut data.extra_public_bones),
         b"AttachToBoneInAnotherModule" => data.attach_to_drawable_bone = ascii_string_lc(ini),
         b"IgnoreConditionStates" => parse_bit_flags(
             ini,

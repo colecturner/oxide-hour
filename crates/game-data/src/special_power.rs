@@ -5,7 +5,7 @@
 // See LICENSE.md.
 //! `SpecialPowerTemplate` and `SpecialPowerStore`: superweapons and unit
 //! abilities, read from `SpecialPower` blocks.
-use crate::fields::{parse_duration_unsigned_int, LOGICFRAMES_PER_SECOND};
+use crate::fields::{parse_audio_event_rts, parse_duration_unsigned_int, LOGICFRAMES_PER_SECOND};
 use crate::science::{scan_science, ScienceStore, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
@@ -163,22 +163,12 @@ fn required_science(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
     Ok(())
 }
 
-/// `INI::parseAudioEventRTS`: `NoSound` (any case) leaves the event as it
-/// was. The audio lookup it then makes keys nothing.
-fn audio_event(ini: &mut Ini<'_>, event: &mut Vec<u8>) -> IniResult<()> {
-    let token = ini.token(SEPS)?;
-    if !token.eq_ignore_ascii_case(b"NoSound") {
-        *event = token.to_vec();
-    }
-    Ok(())
-}
-
 fn initiate_sound(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
-    audio_event(ini, &mut parse.power.initiate_sound)
+    parse_audio_event_rts(ini, &mut parse.power.initiate_sound)
 }
 
 fn initiate_at_location_sound(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
-    audio_event(ini, &mut parse.power.initiate_at_location_sound)
+    parse_audio_event_rts(ini, &mut parse.power.initiate_at_location_sound)
 }
 
 type P<'s> = Parse<'s>;

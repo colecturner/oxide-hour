@@ -1,4 +1,5 @@
 use iron_dunes_core::random::Random;
+use iron_dunes_data::coverage::object_coverage;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::ini::engine_ini_crc;
 use iron_dunes_formats::vfs::{FileSystem, Source};
@@ -12,10 +13,12 @@ Usage:
   iron-dunes-tools vfs-find <game dir> <name> [base game dir]
   iron-dunes-tools vfs-read <game dir> <name> [base game dir]
   iron-dunes-tools ini-crc <game dir> [base game dir]
+  iron-dunes-tools object-coverage <game dir> [base game dir]
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
 vfs-find reports which loose file or archive entry the original would open.
-ini-crc recomputes the INI CRC the engine uses to compare game data.";
+ini-crc recomputes the INI CRC the engine uses to compare game data.
+object-coverage reports how much of the Object directory the port parses.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -108,6 +111,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             writeln!(stdout, "after Object\t{:08X}", report.after_objects)?;
             writeln!(stdout, "INI CRC\t{:08X}", report.total)?;
+        }
+        Some("object-coverage") if (2..=3).contains(&args.len()) => {
+            let report = object_coverage(&mut open_vfs(&args, 2)?)?;
+            let report = report.map_err(|error| format!("before the Object directory: {error}"))?;
+            writeln!(
+                stdout,
+                "parsed\t{} of {} blocks",
+                report.parsed, report.blocks
+            )?;
+            for (name, error, header) in &report.errors {
+                let name = String::from_utf8_lossy(name);
+                writeln!(stdout, "error\t{name}:{}\t{header}\t{error:?}", error.line)?;
+            }
+            let mut stopped: Vec<_> = report.not_ported.iter().collect();
+            stopped.sort_by_key(|&(detail, count)| (std::cmp::Reverse(*count), detail));
+            for (detail, count) in stopped {
+                writeln!(stdout, "stopped\t{count}\t{detail}")?;
+            }
+            let mut uses: Vec<_> = report.unported_uses.iter().collect();
+            uses.sort_by_key(|&(module, count)| (std::cmp::Reverse(*count), module));
+            for ((module, data), count) in uses {
+                writeln!(stdout, "unported\t{count}\t{module}\t{data}")?;
+            }
         }
         _ => return Err(USAGE.into()),
     }

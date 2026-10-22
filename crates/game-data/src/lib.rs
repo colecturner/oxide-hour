@@ -20,6 +20,7 @@ macro_rules! field {
 
 pub mod armor;
 pub mod color;
+pub mod coverage;
 pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;

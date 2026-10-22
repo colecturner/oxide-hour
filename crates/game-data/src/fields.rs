@@ -6,7 +6,7 @@
 //! Field types and unit conversions that many block parsers share.
 use crate::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_formats::ini::{
-    scan_index_list, scan_real, scan_unsigned_int, Ini, IniErrorKind, IniResult, SEPS,
+    scan_index_list, scan_real, scan_unsigned_int, Ini, IniError, IniErrorKind, IniResult, SEPS,
 };
 
 /// `PI` from BaseType.h: the `float` literal `3.14159265359f` rounds to the
@@ -322,4 +322,27 @@ pub fn parse_bit_in_int32(ini: &mut Ini<'_>, mask: u32, bits: &mut u32) -> IniRe
         *bits &= !mask;
     }
     Ok(())
+}
+
+/// An invalid data error at the current line.
+pub(crate) fn invalid(ini: &Ini<'_>, detail: impl Into<String>) -> IniError {
+    ini.error(IniErrorKind::InvalidData, detail)
+}
+
+/// `INI::parseAudioEventRTS`: `NoSound` (any case) leaves the event's name
+/// as it was. The audio lookup it then makes keys nothing.
+pub fn parse_audio_event_rts(ini: &mut Ini<'_>, event: &mut Vec<u8>) -> IniResult<()> {
+    let token = ini.token(SEPS)?;
+    if !token.eq_ignore_ascii_case(b"NoSound") {
+        *event = token.to_vec();
+    }
+    Ok(())
+}
+
+/// `INI::parseAsciiStringVectorAppend`: the rest of the line's tokens, added
+/// to the list.
+pub fn parse_ascii_string_vector_append(ini: &mut Ini<'_>, list: &mut Vec<Vec<u8>>) {
+    while let Some(token) = ini.token_or_none(SEPS) {
+        list.push(token.to_vec());
+    }
 }

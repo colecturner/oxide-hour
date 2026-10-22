@@ -396,6 +396,23 @@ impl ModuleRefs<'_> {
         let name = ini.token(SEPS)?;
         Ok(self.ocls.find(name, self.name_keys))
     }
+
+    /// `INI::parseWeaponTemplate`: a weapon name key, or `None` when not
+    /// found (or `None`).
+    pub fn weapon(&mut self, ini: &mut Ini<'_>) -> IniResult<Option<NameKey>> {
+        let name = ini.token(SEPS)?;
+        Ok(self.weapons.find(name, self.name_keys))
+    }
+
+    /// `INI::parseSpecialPowerTemplate`: looked up by exact name, keeping
+    /// the name; a name not found is nothing.
+    pub fn special_power(&mut self, ini: &mut Ini<'_>) -> IniResult<Option<Vec<u8>>> {
+        let name = ini.token(SEPS)?;
+        Ok(self
+            .special_powers
+            .find(name)
+            .map(|power| power.name.clone()))
+    }
 }
 
 /// `DieMuxData`.
@@ -774,8 +791,7 @@ fn block_field<T>(ini: &mut Ini<'_>, block: &mut Block<'_, '_, T>, name: &[u8]) 
     if (block.field)(ini, &mut block.data, block.refs, name)? {
         return Ok(());
     }
-    let detail = format!("unknown field {}", String::from_utf8_lossy(name));
-    Err(ini.error(IniErrorKind::UnknownToken, detail))
+    Err(ini.unknown_field(name))
 }
 
 /// `INI::initFromINIMulti` over a class's tables, starting from its

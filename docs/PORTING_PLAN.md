@@ -76,7 +76,8 @@ module types) with the modules `Default\Object.ini` uses and every body,
 die, W3D draw, AI update, physics, upgrade and container module. Next,
 port the remaining module data classes in groups (the most used updates
 and behaviors, such as `FlammableUpdate`, `TransitionDamageFX`,
-`ProductionUpdate` and `LifetimeUpdate`, first) until the
+`ProductionUpdate` and `LifetimeUpdate`, first; `object-coverage` ranks
+what remains by use) until the
 `Data\INI\Object` directory parses, checking them against both upstream parsers and the
 stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
