@@ -4,10 +4,12 @@ use iron_dunes_data::damage_fx::Dfx;
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
+use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::multiplayer::OnlineChatColors;
 use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::special_power::SpecialPowerTemplate;
+use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate};
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
@@ -199,7 +201,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "Object X\nEnd\n"),
+        load(&mut data, "Upgrade X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -1340,6 +1342,308 @@ fn damage_fx_errors_and_redefinitions_follow_the_original() {
     );
 }
 
+const DEFAULT_OBJECT: &str = "\
+Armor NoArmor
+End
+Object DefaultThingTemplate
+  ArmorSet
+    Armor = NoArmor
+  End
+  WeaponSet
+    Weapon = PRIMARY None
+  End
+  Body = InactiveBody ModuleTag_Body
+  End
+  Behavior = DestroyDie ModuleTag_Die
+    DeathTypes = NONE +CRUSHED
+  End
+  Draw = W3DDefaultDraw ModuleTag_Draw
+  End
+  InheritableModule
+    Behavior = AutoHealBehavior ModuleTag_DefaultAutoHealBehavior
+      HealingAmount = 10
+    End
+  End
+  OverrideableByLikeKind
+    Behavior = StealthUpdate ModuleTag_DefaultStealthUpdate
+    End
+  End
+End
+";
+
+fn tags(template: &ThingTemplate) -> Vec<String> {
+    let lists = [
+        &template.behavior_modules,
+        &template.draw_modules,
+        &template.client_update_modules,
+    ];
+    lists
+        .into_iter()
+        .flatten()
+        .map(|nugget| String::from_utf8_lossy(&nugget.tag).into_owned())
+        .collect()
+}
+
+#[test]
+fn objects_copy_the_default_and_follow_the_module_rules() {
+    let mut data = GameData::default();
+    let text = "\
+Object Plain
+  Geometry = BOX
+End
+Object Tank
+  KindOf = VEHICLE
+  Behavior = StealthUpdate MyStealth
+  End
+  ArmorSet
+    Conditions = VETERAN
+    Armor = NoArmor
+    DamageFX = Missing
+  End
+End
+Object Soldier
+  KindOf = INFANTRY
+  IsTrainable = Yes
+  Behavior = StealthUpdate ModuleTag_Other
+  End
+End
+Object Spy
+  KindOf = INFANTRY
+  Body = InactiveBody NewBody
+  End
+  Behavior = DestroyDie ModuleTag_Die2
+  End
+  AddModule
+    Draw = W3DDebrisDraw Debris
+    End
+  End
+  RemoveModule ModuleTag_DefaultStealthUpdate
+  ReplaceModule ModuleTag_Die2
+    Behavior = DestroyDie ModuleTag_Die3
+    End
+  End
+  MaxSimultaneousOfType = DeterminedBySuperweaponRestriction
+  MaxSimultaneousLinkKey = LinkKey
+  UnitSpecificSounds
+    Voice = First
+    Voice = Second
+  End
+  VoiceMove = NoSound
+  VoiceAttack = Attack
+  BuildVariations = Plain Tank
+  Prerequisites
+    Object = Plain Tank
+    Object = Soldier
+  End
+End
+ObjectReskin Reskin Spy
+  Geometry = CYLINDER
+  GeometryIsSmall = Yes
+End
+";
+    load(&mut data, DEFAULT_OBJECT).unwrap();
+    assert_eq!(load(&mut data, text), Ok(()));
+    let things = &data.things;
+    let default = things.find(b"DefaultThingTemplate").unwrap();
+    assert_eq!(default.template_id, 1);
+    assert_eq!(
+        tags(default),
+        [
+            "ModuleTag_Body",
+            "ModuleTag_Die",
+            "ModuleTag_DefaultAutoHealBehavior",
+            "ModuleTag_DefaultStealthUpdate",
+            "ModuleTag_Draw"
+        ]
+    );
+    assert!(default.behavior_modules[2].inheritable);
+    assert!(default.behavior_modules[3].overrideable_by_like_kind);
+    let ModuleData::Die(die) = &things.module_data[default.behavior_modules[1].data].data else {
+        panic!("not die data");
+    };
+    let crushed = DEATH_NAMES
+        .iter()
+        .position(|name| *name == "CRUSHED")
+        .unwrap();
+    assert_eq!(die.die_mux.death_types, 1 << crushed);
+    assert_eq!(default.shadow_texture, b"shadow");
+
+    // An untouched copy keeps every module, marked as copied.
+    let plain = things.find(b"Plain").unwrap();
+    assert_eq!(plain.template_id, 2);
+    assert_eq!(tags(plain), tags(default));
+    assert!(plain.behavior_modules.iter().all(|m| m.copied_from_default));
+    assert!(plain.armor_copied_from_default && plain.weapons_copied_from_default);
+    assert_eq!(plain.armor_sets, default.armor_sets);
+    // The default's texture was filled in by its validation, so a box
+    // copy keeps "shadow".
+    assert_eq!(plain.shadow_texture, b"shadow");
+    assert_eq!(
+        (
+            plain.build_time,
+            plain.crushable_level,
+            plain.occlusion_delay
+        ),
+        (1.0, 255, 90)
+    );
+
+    // An update module drops the copied auto-heal of an untrainable
+    // template, and the copied stealth when it is a stealth module too.
+    let tank = things.find(b"Tank").unwrap();
+    assert_eq!(
+        tags(tank),
+        [
+            "ModuleTag_Body",
+            "ModuleTag_Die",
+            "MyStealth",
+            "ModuleTag_Draw"
+        ]
+    );
+    assert!(!tank.armor_copied_from_default);
+    assert_eq!(tank.armor_sets.len(), 1);
+    // A damage FX name is keyed although none is defined.
+    assert_eq!(tank.armor_sets[0].damage_fx, None);
+    let soldier = things.find(b"Soldier").unwrap();
+    assert_eq!(
+        tags(soldier),
+        [
+            "ModuleTag_Body",
+            "ModuleTag_Die",
+            "ModuleTag_DefaultAutoHealBehavior",
+            "ModuleTag_Other",
+            "ModuleTag_Draw"
+        ]
+    );
+
+    let spy = things.find(b"Spy").unwrap();
+    assert_eq!(
+        tags(spy),
+        [
+            "ModuleTag_DefaultAutoHealBehavior",
+            "NewBody",
+            "ModuleTag_Die3",
+            "Debris"
+        ]
+    );
+    assert!(spy.max_simultaneous_determined_by_superweapon_restriction);
+    assert_eq!(spy.per_unit_sounds[b"Voice".as_slice()], b"First");
+    assert_eq!(spy.audio[2], None);
+    assert_eq!(spy.audio[3].as_deref(), Some(b"Attack".as_slice()));
+    assert_eq!(spy.build_variations, [b"Plain".to_vec(), b"Tank".to_vec()]);
+    assert_eq!(spy.prerequisites.len(), 2);
+    assert_eq!(spy.prerequisites[0].units.len(), 2);
+    assert_eq!(spy.module_parse_mode, ModuleParseMode::Normal);
+
+    // A reskin copies its source but keeps its own name and ID.
+    let reskin = things.find(b"Reskin").unwrap();
+    assert_eq!(reskin.template_id, 6);
+    assert_eq!(reskin.reskinned_from.as_deref(), Some(b"Spy".as_slice()));
+    assert_eq!(tags(reskin), tags(spy));
+    assert!(reskin.geometry.is_small);
+    assert_eq!(reskin.geometry.geometry_type, 1);
+
+    // Keys: NoArmor, then the tags as each module block ends (Missing and
+    // LinkKey among them); template names are not keyed.
+    let next = data.name_keys.next_id();
+    let missing = data.name_keys.name_to_key(b"Missing");
+    let link = data.name_keys.name_to_key(b"LinkKey");
+    assert_eq!(next, 15);
+    assert_eq!(
+        data.things.find(b"Spy").unwrap().max_simultaneous_link_key,
+        link
+    );
+    assert!(missing < link);
+    assert_eq!(data.name_keys.next_id(), 15);
+}
+
+#[test]
+fn object_errors_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, DEFAULT_OBJECT).unwrap();
+    for (i, (line, kind)) in [
+        ("Body = DestroyDie X\n  End", IniErrorKind::InvalidData),
+        (
+            "Behavior = InactiveBody X\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
+        ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
+        (
+            "Behavior = SlowDeathBehavior X\n  End",
+            IniErrorKind::NotPorted,
+        ),
+        (
+            "Draw = W3DDefaultDraw X\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        ("RemoveModule Missing", IniErrorKind::InvalidData),
+        (
+            "ReplaceModule ModuleTag_Die\n    Behavior = DestroyDie ModuleTag_Die\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "ReplaceModule ModuleTag_Die\n    Behavior = StealthUpdate New\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "AddModule\n    AddModule\n    End\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Locomotor = SET_NORMAL BasicHumanLocomotor",
+            IniErrorKind::InvalidData,
+        ),
+        ("MaxSimultaneousOfType = 65536", IniErrorKind::InvalidData),
+        ("BuildCost = -1", IniErrorKind::InvalidData),
+        ("Shadow = BOGUS", IniErrorKind::InvalidData),
+        (
+            "Prerequisites\n    Science = SCIENCE_Z\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        ("VoiceSurrender = X", IniErrorKind::UnknownToken),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object O{i}\n  BuildCost = 7\n  {line}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{line}");
+    }
+    // A failed block keeps its template as read so far.
+    let o = data.things.find(b"O0").unwrap();
+    assert_eq!((o.template_id, o.build_cost), (2, 7));
+    // A failure inside AddModule leaves the mode set, so the next block
+    // finds itself nested.
+    assert_eq!(
+        load(
+            &mut data,
+            "Object M\n  AddModule\n    Bogus = 1\n  End\nEnd\n"
+        ),
+        Err((IniErrorKind::UnknownToken, 3))
+    );
+    assert_eq!(
+        load(&mut data, "Object M\n  AddModule\n  End\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 2))
+    );
+    // A reskin's source must exist; the reskin is created first anyway.
+    assert_eq!(
+        load(&mut data, "ObjectReskin R Missing\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert!(data.things.find(b"R").is_some());
+    assert_eq!(
+        load(&mut data, "ObjectReskin R O0\n  BuildCost = 1\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
+    // Names match with case.
+    assert_eq!(load(&mut data, "Object o\nEnd\n"), Ok(()));
+    assert_eq!(data.things.find(b"o").unwrap().template_id, 20);
+    assert_eq!(
+        data.load_ini(b"Object O\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -1380,6 +1684,7 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\SpecialPower.ini",
         b"Data\\INI\\DamageFX.ini",
         b"Data\\INI\\Armor.ini",
+        b"Data\\INI\\Default\\Object.ini",
     ] {
         let bytes = read(&mut fs, name);
         let result = data.load_ini(&bytes, LoadType::Overwrite, None);
@@ -1453,7 +1758,8 @@ fn parses_stock_files_in_engine_order() {
     // Locomotor.ini keys its 182 names, and DamageFX.ini its 11 (every FX
     // list they name is already keyed).
     assert_eq!(data.locomotors.templates.len(), 182);
-    assert_eq!(data.name_keys.next_id(), 1263 + 182 + 11);
+    // Default\Object.ini keys its five module tags (NoArmor already is).
+    assert_eq!(data.name_keys.next_id(), 1263 + 182 + 11 + 5);
     // SpecialPower.ini keys nothing: special powers are found by name.
     assert_eq!(data.special_powers.templates.len(), 80);
     let scud = data.special_powers.find(b"SuperweaponScudStorm").unwrap();
@@ -1564,10 +1870,67 @@ fn parses_stock_files_in_engine_order() {
         human.damage_coefficient[damage_type_from_name(b"ARMOR_PIERCING").unwrap()],
         0.1
     );
-    let none = key(&mut data, b"NoArmor");
-    let none = &data.armor.templates[&none];
+    let none_key = key(&mut data, b"NoArmor");
+    let none = &data.armor.templates[&none_key];
     assert_eq!(
         none.damage_coefficient[damage_type_from_name(b"HAZARD_CLEANUP").unwrap()],
         0.0
     );
+
+    let default = data.things.find(b"DefaultThingTemplate").unwrap();
+    assert_eq!(default.template_id, 1);
+    assert_eq!(
+        tags(default),
+        [
+            "ModuleTag_DefaultInactiveBody",
+            "ModuleTag_DefaultDestroyDie",
+            "ModuleTag_DefaultAutoHealBehavior",
+            "ModuleTag_DefaultStealthUpdate",
+            "ModuleTag_DefaultW3DDefaultDraw"
+        ]
+    );
+    let module = |index: usize| &data.things.module_data[default.behavior_modules[index].data];
+    let ModuleData::AutoHealBehavior(heal) = &module(2).data else {
+        panic!("not auto-heal data")
+    };
+    assert_eq!(
+        (
+            heal.healing_amount,
+            heal.healing_delay,
+            heal.start_healing_delay
+        ),
+        (10, 30, 150)
+    );
+    assert_eq!(
+        heal.upgrade_mux.activation_upgrade_names,
+        [
+            b"Upgrade_Veterancy_ELITE".to_vec(),
+            b"Upgrade_Veterancy_HEROIC".to_vec()
+        ]
+    );
+    let ModuleData::StealthUpdate(stealth) = &module(3).data else {
+        panic!("not stealth data")
+    };
+    assert_eq!(
+        (
+            stealth.stealth_delay,
+            stealth.friendly_opacity_min,
+            stealth.innate_stealth,
+            stealth.granted_by_special_power
+        ),
+        (60, 0.5, false, true)
+    );
+    assert_eq!(stealth.stealth_level.count_ones(), 4);
+    assert_eq!(default.armor_sets.len(), 1);
+    assert_eq!(default.armor_sets[0].armor, Some(none_key));
+    assert_eq!(default.weapon_sets[0].weapons, [None; 3]);
+    assert_eq!(default.audio[0], None);
+    assert_eq!(
+        default.per_unit_sounds[b"WeaponUpgradeSound".as_slice()],
+        b"NoSound"
+    );
+    assert_eq!(default.display_color, make_color(100, 100, 100, 255));
+    assert_eq!(default.side, b"Civilian");
+    assert!(default.geometry.is_small);
+    assert_eq!(default.shadow_texture, b"shadow");
 }

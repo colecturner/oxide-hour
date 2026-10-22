@@ -24,6 +24,7 @@ pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
 pub mod locomotor;
+pub mod module;
 pub mod multiplayer;
 pub mod ocl;
 pub mod player_template;
@@ -33,6 +34,7 @@ pub mod roads;
 pub mod science;
 pub mod special_power;
 pub mod terrain;
+pub mod thing;
 pub mod weapon;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -129,6 +131,7 @@ pub struct GameData {
     pub locomotors: locomotor::LocomotorStore,
     pub special_powers: special_power::SpecialPowerStore,
     pub damage_fxs: damage_fx::DamageFxStore,
+    pub things: thing::ThingFactory,
 }
 
 impl GameData {
@@ -157,6 +160,19 @@ impl GameData {
             b"MultiplayerSettings" => multiplayer::parse_settings(ini, &mut self.multiplayer),
             b"MultiplayerStartingMoneyChoice" => {
                 multiplayer::parse_starting_money(ini, &mut self.multiplayer)
+            }
+            b"Object" | b"ObjectReskin" => {
+                let mut refs = module::ModuleRefs {
+                    fx_lists: &self.fx_lists,
+                    weapons: &self.weapons,
+                    armor: &self.armor,
+                    damage_fxs: &self.damage_fxs,
+                    locomotors: &self.locomotors,
+                    sciences: &self.sciences,
+                    name_keys: &mut self.name_keys,
+                };
+                let reskin = block == b"ObjectReskin";
+                thing::parse_definition(ini, &mut self.things, &mut refs, reskin)
             }
             b"ObjectCreationList" => ocl::parse_definition(
                 ini,
@@ -211,6 +227,6 @@ fn require_overwrite(ini: &Ini<'_>) -> IniResult<()> {
 }
 
 /// `INI::parseAndTranslateLabel`, keeping the label.
-fn parse_label(ini: &mut Ini<'_>) -> IniResult<Label> {
+pub(crate) fn parse_label(ini: &mut Ini<'_>) -> IniResult<Label> {
     ini.token(SEPS).map(<[u8]>::to_vec)
 }

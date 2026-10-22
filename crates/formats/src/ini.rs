@@ -294,6 +294,29 @@ impl<'a> Ini<'a> {
         }
     }
 
+    /// `INI::initFromINI` with a table holding only the catch-all entry (no
+    /// field name), which `findFieldParse` hands every field, passing the
+    /// field name as its user data.
+    pub fn init_from_ini_any<T>(
+        &mut self,
+        target: &mut T,
+        parse: fn(&mut Ini<'_>, &mut T, &[u8]) -> IniResult<()>,
+    ) -> IniResult<()> {
+        loop {
+            self.read_line();
+            if let Some(field) = self.token_or_none(SEPS) {
+                if field.eq_ignore_ascii_case(b"End") {
+                    return Ok(());
+                }
+                let field = field.to_vec();
+                parse(self, target, &field)?;
+            }
+            if self.is_end_of_file() {
+                return Err(self.error(IniErrorKind::MissingEndToken, "file ended inside a block"));
+            }
+        }
+    }
+
     /// `INI::load`'s loop: each non-blank line outside a block starts one,
     /// and `parse_block` receives its type token (matched case-sensitively by
     /// the original) with the line's remaining tokens still to read.

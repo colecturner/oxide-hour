@@ -70,9 +70,12 @@ and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
 `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`,
 `SpecialPower`, `DamageFX` and `Armor` blocks in `crates/game-data`, all
 parsing the stock files: every CRC-tracked block before the Object
-directory. Next, port `Object` (`Default\Object.ini` and the
-`Data\INI\Object` directory: `ThingTemplate` and its modules), checking it
-against both upstream parsers and the stock INI files. Matching the retail name key count (2,265 after the
+directory. `Object` and `ObjectReskin` are ported (`ThingTemplate`, the
+module add, remove, replace and inherit rules, and the registry of all 218
+module types) with the five modules `Default\Object.ini` uses. Next, port
+the remaining module data classes in groups until the `Data\INI\Object`
+directory parses, checking them against both upstream parsers and the
+stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
 the audio settings, the community `syncNameKeyID` names, the function

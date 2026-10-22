@@ -140,6 +140,8 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
 `OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate`,
 `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
 `DamageFX` and `Armor`): every block type before the Object directory.
+`Object` and `ObjectReskin` are ported with five of the 218 module types'
+data, enough for `Default\Object.ini`.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -305,6 +307,39 @@ first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
     string table is not ported, so the port keeps the label key.
 19. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
+20. `Object` and `ObjectReskin`: template names are not keyed and match
+    case-sensitively; IDs count from 1. A new template copies
+    `DefaultThingTemplate` when that exists, marking its armor sets,
+    weapon sets and modules as copied, and is stored before its block is
+    read, so a failed block keeps it as read so far. Defining a name again
+    reads over the stored template (only a debug assertion objects). A
+    reskin is created before its source is checked, then copies the source
+    except name and ID and reads only `Draw`, the geometry fields, the
+    fence fields and the two `MaxSimultaneous` fields. After a successful
+    block a template with no shadow texture gets `shadow` (sphere,
+    cylinder) or `shadows` (box); a copy keeps the default's, which is
+    already filled in. The first armor or weapon set a copy reads drops the
+    copied ones. Each module line drops the copied modules sharing one of
+    its interfaces, except inheritable ones (the default auto-heal survives
+    only on trainable templates) and those overrideable by like kind
+    (dropped for a module of the same name, for the 16 kinds immune to the
+    GPS scrambler, and for templates of none of its four candidate kinds).
+    `Body` takes only body modules and the other fields none; an unknown
+    module dereferences null data in the original and is invalid data in
+    the port. The tag is keyed after the module's data block; duplicate
+    tags are checked only by debug builds. `AddModule`, `RemoveModule`,
+    `ReplaceModule`, `InheritableModule` and `OverrideableByLikeKind`
+    cannot nest, and their mode lives on the template, so a block that
+    fails inside one leaves it set. `ReplaceModule` must use the same
+    module under a new tag. `Locomotor` needs an AI module, none of which
+    is ported. `UnitSpecificSounds` and `UnitSpecificFX` keep the first
+    entry per name. `MaxSimultaneousLinkKey`, armor, damage FX, weapon
+    and science names are keyed as read. The 218 module registrations
+    (199 game, 19 W3D) and their interface masks are generated from both
+    trees, which agree; all 202 module types the stock files use are among
+    them. `ModuleData` itself reads no fields (any field dereferences a
+    null table in the original). The two trees differ only in Generals-only
+    branches and code after loading.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
@@ -312,11 +347,13 @@ lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
-lists, 182 locomotors, 80 special powers, 11 damage FX and 53 armors, with spot-checked values (for example `HumanArmor`
+lists, 182 locomotors, 80 special powers, 11 damage FX, 53 armors and
+`DefaultThingTemplate` with its five modules, with spot-checked values (for example `HumanArmor`
 takes 200% from `CRUSH`, and `GattlingTankGun` fires every 12 frames).
-Loading them in engine order leaves the next name key at 1,456: 177 before
+Loading them in engine order leaves the next name key at 1,461: 177 before
 `FXList`, then one per FX list, weapon, object creation list, locomotor
-and damage FX (special powers key nothing).
+and damage FX (special powers key nothing), and the five default module
+tags.
 
 ## Evidence and limitations
 

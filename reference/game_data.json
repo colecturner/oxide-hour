@@ -774,5 +774,493 @@
     "path": "Core/GameEngine/Include/Common/DamageFX.h",
     "snapshot": "community-DamageFX.h",
     "sha256": "2205b0d126c445ac4957c72b69f5e9ed148cba0234bf3929765ca96a6bb6c80c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ThingTemplate.cpp",
+    "snapshot": "ea-ThingTemplate.cpp",
+    "sha256": "899229f2f802ccf1610ed127faf00bcc131f60fd98d9233918aaee7afbc216c7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ThingTemplate.h",
+    "snapshot": "ea-ThingTemplate.h",
+    "sha256": "ae8e6ba742158b9d089da3b66b5b6bef377f741895d85f333f16b749b1a8d051"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ThingFactory.cpp",
+    "snapshot": "ea-ThingFactory.cpp",
+    "sha256": "2a946f5ac9c0a9e5a51232b6d010d2d8586950f93c9f97a29cb4bf338bb0495a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp",
+    "snapshot": "ea-ModuleFactory.cpp",
+    "sha256": "d3a287cb652dd0489350172fb12789063fbcb7714eb50cd2502283e23a487052"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ModuleFactory.h",
+    "snapshot": "ea-ModuleFactory.h",
+    "sha256": "04c67d1841fa2619cbd23b6960857d32e06a0b1ae78fee7fc231a16bdc37b181"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/Common/Thing/W3DModuleFactory.cpp",
+    "snapshot": "ea-W3DModuleFactory.cpp",
+    "sha256": "5df30baa59d55808a97b37f72e925dc9fec36484fc74e3f712194c3df6b67f9a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Module.h",
+    "snapshot": "ea-Module.h",
+    "sha256": "3137d5e66a9f325338e318240817425201d7288334d21d4a1ecbe596371f9225"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/Module.cpp",
+    "snapshot": "ea-Module.cpp",
+    "sha256": "c4a50f07745398f542f98d0f899abb48327bfd0e7ff71065e1e39f2dd9c56996"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/KindOf.cpp",
+    "snapshot": "ea-KindOf.cpp",
+    "sha256": "c6f18b9c18bac3275fd36623aaddd14cea5fa7dd5a26c8adb46653eb267868af"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/KindOf.h",
+    "snapshot": "ea-KindOf.h",
+    "sha256": "93e6824759d97fafa6287f007e35dcd59017ae11d7021a840218b3c1a9ff9410"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/BitFlags.cpp",
+    "snapshot": "ea-BitFlags.cpp",
+    "sha256": "3d89cb382ce4c8d1dd9eb2fece1dfdcbd103505cbf6bf0d00140e0460659c121"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp",
+    "snapshot": "ea-WeaponSet.cpp",
+    "sha256": "85cd91f8c10ec92a1f875a8b304748ada1f898921b6012d644361fb8bdea1fb4"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Geometry.h",
+    "snapshot": "ea-Geometry.h",
+    "sha256": "84b18dcdc71af9404a0a5a43e62a04674a47f289a4254fcd26a0cae9a9f48737"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/Geometry.cpp",
+    "snapshot": "ea-Geometry.cpp",
+    "sha256": "0e21e5fe639849bb204b52b97e5380f72be59f3eb3e078b7e1fe9fe5a95e7ece"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/ProductionPrerequisite.cpp",
+    "snapshot": "ea-ProductionPrerequisite.cpp",
+    "sha256": "edc2f60b5831fcfce86de0050417cc4691f50c97115017fba1f544845264c751"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ProductionPrerequisite.h",
+    "snapshot": "ea-ProductionPrerequisite.h",
+    "sha256": "de416ec62986d4076835853d6e2e252757e2ac87246eea3c4c82c18d32ef8eae"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/DieModule.cpp",
+    "snapshot": "ea-DieModule.cpp",
+    "sha256": "602677aa78e84a9b42736261346aa31dd914ba07a0e9c28d947f7d55f8908626"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DieModule.h",
+    "snapshot": "ea-DieModule.h",
+    "sha256": "c2ea9616a9fab91787bdbc468169319fd7d3bae76748da8c0922af571e7b2a94"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/UpgradeModule.h",
+    "snapshot": "ea-UpgradeModule.h",
+    "sha256": "513a7c1b5d33a19af3013d30c6ae3bc49b99709f644e9fe1510a77612623e51d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AutoHealBehavior.h",
+    "snapshot": "ea-AutoHealBehavior.h",
+    "sha256": "fbe86bcea77b837901a6d134744b660eab53870a266caf0736d324771cc0d58d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/AutoHealBehavior.cpp",
+    "snapshot": "ea-AutoHealBehavior.cpp",
+    "sha256": "076d2e3be8eb2f270ac168cbc8eca390124c85ed088620cd7dd539fcf3221e00"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp",
+    "snapshot": "ea-StealthUpdate.cpp",
+    "sha256": "52550a3ee5f85af8f1851ada5dae9cec1d7709d557240707762fde9c5874d9cc"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/StealthUpdate.h",
+    "snapshot": "ea-StealthUpdate.h",
+    "sha256": "1b241488b95553cf7298064716f06af0cb0e498a88134b5adde9b42a60bda0bb"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Eva.cpp",
+    "snapshot": "ea-Eva.cpp",
+    "sha256": "fcd3ddbc111fe8f9b8b87a7a6cebc65ace6d6f2bce83f74ae77a4145c36e28bc"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Eva.h",
+    "snapshot": "ea-Eva.h",
+    "sha256": "92ae38f18a1c079f09e22552282ee5ffef76f1813cf4a60b4e0081e2b7d24d93"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIObject.cpp",
+    "snapshot": "ea-INIObject.cpp",
+    "sha256": "92815bd67873d7bf3934fdc4b6f22f8ef8da27fe4b62d0551b53df6a1e28e26e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AIUpdate.h",
+    "snapshot": "ea-AIUpdate.h",
+    "sha256": "33e85f5334c7ff93a1b324d0d864fa7343d1d76d0509b6bbe46b00db159a0189"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/GameMemory.cpp",
+    "snapshot": "ea-GameMemory.cpp",
+    "sha256": "622322d004b049951b24443f3b373dc9b866f7f2e37bda1635d0779ec33793df"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/ArmorSet.h",
+    "snapshot": "ea-ArmorSet.h",
+    "sha256": "bc89e2971c71568f53f8be2aa47423e473a3ce2c4a2fbd39f882bc2b814cb6b9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INI.cpp",
+    "snapshot": "ea-INI.cpp",
+    "sha256": "829d874d2b9073cf23b220426a7c5eafb887204da370abc59f6df65e8f9615a5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/Thing/ThingTemplate.cpp",
+    "snapshot": "community-ThingTemplate.cpp",
+    "sha256": "423586909297261fb46e79bb1e441c9429cc2913f21e7b5ca2e2b4c4c1aa2916"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/ThingTemplate.h",
+    "snapshot": "community-ThingTemplate.h",
+    "sha256": "336668f1fe5a493e847dff7c9a22442eb8f598c3760a9cc77cee7c8e45fb2967"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ThingFactory.cpp",
+    "snapshot": "community-ThingFactory.cpp",
+    "sha256": "f6a8b94bf8710173025497009f01552ca9769f621a587a67ea0b0345fd0fe6ba"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ModuleFactory.cpp",
+    "snapshot": "community-ModuleFactory.cpp",
+    "sha256": "d8db951b0c630dfd33b2b2b946d8b054f6e7bb3f8b2a68695179d0bcf4519a21"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ModuleFactory.h",
+    "snapshot": "community-ModuleFactory.h",
+    "sha256": "daf5f7ca763c668c3556b1fe837fc21048c144b50ba1316e18258f8506c64ebc"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/Common/Thing/W3DModuleFactory.cpp",
+    "snapshot": "community-W3DModuleFactory.cpp",
+    "sha256": "c2027c9f2913a7aa4651e136ac608fb857f2567ff4079d217436bbad84d53cf7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Module.h",
+    "snapshot": "community-Module.h",
+    "sha256": "ef80cefd63527ce9b7f67bfc41ba4de1972b77469e3e5805f10db1441270779d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/Module.cpp",
+    "snapshot": "community-Module.cpp",
+    "sha256": "75313d772f843879f058b4115088122672344dc00012c215a938d8bd25075236"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/KindOf.cpp",
+    "snapshot": "community-KindOf.cpp",
+    "sha256": "aeb7a10010201340b7308083c288c5a26443d73fa2defdda7719ea3ee263d2b3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/KindOf.h",
+    "snapshot": "community-KindOf.h",
+    "sha256": "808e5e17db33f3168d997094d1f33a541a44831cfb05de95f2319863e6d22df0"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/BitFlags.cpp",
+    "snapshot": "community-BitFlags.cpp",
+    "sha256": "f97ccef3fcb869a13d36b504458b26f440977b93709ca80ff23fd0fb8a9f0afe"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/BitFlags.h",
+    "snapshot": "community-BitFlags.h",
+    "sha256": "b66de30f357e4138dd3bdce9ccb08f6b4cf6506996b3974fda35c36a90e4b5e0"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp",
+    "snapshot": "community-WeaponSet.cpp",
+    "sha256": "510986a124419b7479728b5d9fbe79da0844b778280a40a998239bf3f9315b1b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Geometry.h",
+    "snapshot": "community-Geometry.h",
+    "sha256": "4238a6204135a21b46ad0cef32f88dbe71ceccb2ee17dd00d936bf99c1e8c8fb"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/Geometry.cpp",
+    "snapshot": "community-Geometry.cpp",
+    "sha256": "9584ac8c060049e79e2d2f90d2b921290a5e4c8504523b12baa5f39730c5bcfd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/ProductionPrerequisite.cpp",
+    "snapshot": "community-ProductionPrerequisite.cpp",
+    "sha256": "dec142542a07079ac8d58f3fd44095cdbd629e4f06692bd526c39ee841aaa409"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ProductionPrerequisite.h",
+    "snapshot": "community-ProductionPrerequisite.h",
+    "sha256": "dc8d31000fe5501504f489bf342fa2d1743bb759a78908330c373a27cda647cb"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Die/DieModule.cpp",
+    "snapshot": "community-DieModule.cpp",
+    "sha256": "fb0c5f6971ff5e8610f336469afa820fc1d3b144b3a38683d00e2d79c3d22327"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DieModule.h",
+    "snapshot": "community-DieModule.h",
+    "sha256": "d29c61a8e0c103929487efa165c7a87da479a4a2ca2920d51485301cf96ab42f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/UpgradeModule.h",
+    "snapshot": "community-UpgradeModule.h",
+    "sha256": "f63cc0e4b5c49bad4d8a589b1a642887df7d7d013e54f7decbcdd0287e300161"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AutoHealBehavior.h",
+    "snapshot": "community-AutoHealBehavior.h",
+    "sha256": "b7ada29320ef51e2c4bd02daf5584cce7392a363d985f0a44f1b23dbc5376c05"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/AutoHealBehavior.cpp",
+    "snapshot": "community-AutoHealBehavior.cpp",
+    "sha256": "00181c59a27781313405f0a3a1dab17736826ff99555f57ccdd936834aab1aec"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/StealthUpdate.cpp",
+    "snapshot": "community-StealthUpdate.cpp",
+    "sha256": "a61ba3363adff2e4d34feafc7e10d4bef44da85951770934e8f675c6e8cd4055"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/StealthUpdate.h",
+    "snapshot": "community-StealthUpdate.h",
+    "sha256": "569367af40d26a20cf1d63176541edf5e1792aa15136bfddccef70fe77cc343e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Eva.cpp",
+    "snapshot": "community-Eva.cpp",
+    "sha256": "c4cfc6a74e14d6db207ee99e74da0400b9d347c3b738308a7ccd5b65efd58e41"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Eva.h",
+    "snapshot": "community-Eva.h",
+    "sha256": "bfa2bb8d6fe6ea941b17948e83cbffd787ae530994ed7154fed0091826271d85"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIObject.cpp",
+    "snapshot": "community-INIObject.cpp",
+    "sha256": "4dbea150261bddc240906ff137bc41fa2846a8a0ae05ad9edfaa1f394e1af59d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AIUpdate.h",
+    "snapshot": "community-AIUpdate.h",
+    "sha256": "47244cdc6f43abc52d0a82678afaae51e4bcc744c9cc47449cc2c74866ffc141"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/GameMemory.cpp",
+    "snapshot": "community-GameMemory.cpp",
+    "sha256": "fe57ece286f634a423ef6e578f4bd5611ec1a8f1e00afe1bc9286b8403a5b316"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/ArmorSet.h",
+    "snapshot": "community-ArmorSet.h",
+    "sha256": "14c118160d68b8cda9523338615a71c3074c98c633e1535b073ab4577b1290a8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INI.cpp",
+    "snapshot": "community-INI.cpp",
+    "sha256": "c6d06704dc882dc1187766dc0113692ad5154761f3b918cb3993e397d645aac0"
   }
 ]

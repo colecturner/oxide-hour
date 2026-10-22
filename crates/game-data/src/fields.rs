@@ -203,13 +203,22 @@ pub fn parse_coord2d(ini: &mut Ini<'_>) -> IniResult<Coord2D> {
     Ok(Coord2D { x, y })
 }
 
-/// `INI::parseBitString32`: every remaining token names a bit in `names`.
-/// Plain names replace the bits, `+NAME` and `-NAME` set and clear them,
-/// and `NONE` (any case) clears all and stops; mixing plain names with
-/// `+`/`-`, or `NONE` after either, is `INI_INVALID_NAME_LIST`, which like
-/// every INI error code is `ERROR_BAD_INI` and is reported as invalid data.
-/// No tokens leave the bits unchanged.
+/// `INI::parseBitString32`: [`parse_bit_flags`] on a 32-bit field.
 pub fn parse_bit_string32(ini: &mut Ini<'_>, names: &[&str], bits: &mut u32) -> IniResult<()> {
+    let mut wide = u128::from(*bits);
+    parse_bit_flags(ini, names, &mut wide)?;
+    *bits = wide as u32;
+    Ok(())
+}
+
+/// `BitFlags::parse` (and `INI::parseBitString32`): every remaining token
+/// names a bit in `names`. Plain names replace the bits, `+NAME` and
+/// `-NAME` set and clear them, and `NONE` (any case) clears all and stops;
+/// mixing plain names with `+`/`-`, or `NONE` after either, is
+/// `INI_INVALID_NAME_LIST`, which like every INI error code is
+/// `ERROR_BAD_INI` and is reported as invalid data. No tokens leave the
+/// bits unchanged.
+pub fn parse_bit_flags(ini: &mut Ini<'_>, names: &[&str], bits: &mut u128) -> IniResult<()> {
     let (mut found_normal, mut found_add_or_sub) = (false, false);
     while let Some(token) = ini.token_or_none(SEPS) {
         let token = token.to_vec();
@@ -251,6 +260,37 @@ pub fn parse_bit_string32(ini: &mut Ini<'_>, names: &[&str], bits: &mut u32) -> 
         found_normal |= op.is_none();
     }
     Ok(())
+}
+
+/// `INI::parseVeterancyLevelFlags` and `INI::parseDeathTypeFlags`: at least
+/// one token, starting from every bit set; `ALL` and `NONE` (any case) set
+/// or clear every bit, `+NAME` and `-NAME` change one, and anything else
+/// is `INI_UNKNOWN_TOKEN`.
+pub fn parse_all_or_none_flags(ini: &mut Ini<'_>, names: &[&str]) -> IniResult<u32> {
+    let mut flags = u32::MAX;
+    let mut token = Some(ini.token(SEPS)?.to_vec());
+    while let Some(word) = token {
+        if word.eq_ignore_ascii_case(b"ALL") {
+            flags = u32::MAX;
+        } else if word.eq_ignore_ascii_case(b"NONE") {
+            flags = 0;
+        } else if let Some((&op @ (b'+' | b'-'), name)) = word.split_first() {
+            let Some(index) = scan_index_list(name, names) else {
+                let detail = format!("unknown name {}", String::from_utf8_lossy(name));
+                return Err(ini.error(IniErrorKind::InvalidData, detail));
+            };
+            if op == b'+' {
+                flags |= 1 << index;
+            } else {
+                flags &= !(1 << index);
+            }
+        } else {
+            let detail = format!("unknown flag {}", String::from_utf8_lossy(&word));
+            return Err(ini.error(IniErrorKind::UnknownToken, detail));
+        }
+        token = ini.token_or_none(SEPS).map(<[u8]>::to_vec);
+    }
+    Ok(flags)
 }
 
 /// `INI::parseBitInInt32`: `Yes` sets `mask` in `bits`, `No` clears it.
