@@ -6662,5 +6662,37 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProneUpdate.cpp",
     "snapshot": "community-ProneUpdate.cpp",
     "sha256": "0890bbb68a3bbdde716b40825209ec960f0356381ce8541be3d73fcb132166fe"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Upgrade.h",
+    "snapshot": "ea-Upgrade.h",
+    "sha256": "20c60dc8580412f5923bc2aaf7a16ecc3fe14e75d0ff5a28047a2d9088ffead8"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/Upgrade.cpp",
+    "snapshot": "ea-Upgrade.cpp",
+    "sha256": "70f828f86d3a425b3235186c857ea75bd13868131e478e83ba0164294d352080"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/Upgrade.h",
+    "snapshot": "community-Upgrade.h",
+    "sha256": "df40f479f407f69486db107c219c8591e1ba704981f1bf44dedf0680b659855e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/Upgrade.cpp",
+    "snapshot": "community-Upgrade.cpp",
+    "sha256": "2a5d13b169454711f95e374fde20cd0e5b4ef5ad681ee3daf91d38df70d82126"
   }
 ]

@@ -36,6 +36,7 @@ pub mod science;
 pub mod special_power;
 pub mod terrain;
 pub mod thing;
+pub mod upgrade;
 pub mod weapon;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -133,9 +134,16 @@ pub struct GameData {
     pub special_powers: special_power::SpecialPowerStore,
     pub damage_fxs: damage_fx::DamageFxStore,
     pub things: thing::ThingFactory,
+    pub upgrades: upgrade::UpgradeCenter,
 }
 
 impl GameData {
+    /// `UpgradeCenter::init`, which `GameEngine::init` runs just before
+    /// loading the upgrade files.
+    pub fn init_upgrade_center(&mut self) {
+        self.upgrades.init(&mut self.name_keys);
+    }
+
     /// `INI::load` for one file's bytes, optionally feeding the INI CRC.
     pub fn load_ini<'a>(
         &mut self,
@@ -203,6 +211,7 @@ impl GameData {
                 &mut self.name_keys,
             ),
             b"Terrain" => terrain::parse_definition(ini, &mut self.terrain),
+            b"Upgrade" => upgrade::parse_definition(ini, &mut self.upgrades, &mut self.name_keys),
             b"Weapon" => weapon::parse_definition(
                 ini,
                 &mut self.weapons,

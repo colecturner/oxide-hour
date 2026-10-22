@@ -595,6 +595,23 @@ The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
 `ObjectReskin` blocks on its own after the files before them: all 2,103
 parse completely. The installation test checks this.
 
+37. Upgrades: `Upgrade` blocks are ported with `UpgradeCenter::init`, which
+    the engine runs just before the upgrade files load
+    (`GameData::init_upgrade_center` here). It makes the object upgrades
+    `Upgrade_Veterancy_VETERAN`, `_ELITE` and `_HEROIC` through
+    `newUpgrade("")`, so it keys `DefaultUpgrade`, the empty name and the
+    three veterancy names, and they take mask bits 0 to 2. A block keys its
+    name first; a name already defined is read again into the same template
+    and keeps its bit (`SupW_Upgrade_AmericaPointDefenseDrone` is defined
+    twice in the stock file, leaving 85 upgrades). Otherwise the new
+    upgrade copies `DefaultUpgrade` when that exists, which keys
+    `DefaultUpgrade` again, and takes the next mask bit. EA's mask has 128
+    bits and `std::bitset::set` throws past them; that is an
+    `InvalidData` error here. The community tree raises the limit to 512.
+    The original keeps its list newest first; the store keeps creation
+    order, and lookups take the newest match. Display names, sounds and
+    button images are kept as written.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

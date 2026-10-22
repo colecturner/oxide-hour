@@ -13,7 +13,7 @@ const INI_DIR: &[u8] = b"Data\\INI\\";
 const OBJECT_DIR: &[u8] = b"Data\\INI\\Object\\";
 
 /// What [`object_coverage`] found.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ObjectCoverage {
     /// `Object` and `ObjectReskin` blocks in the directory.
     pub blocks: usize,
@@ -29,6 +29,9 @@ pub struct ObjectCoverage {
     /// Every use of a module whose data does not parse yet, by module name
     /// and data class.
     pub unported_uses: BTreeMap<(&'static str, &'static str), usize>,
+    /// The game data once every block has been read, for loading the files
+    /// after the directory.
+    pub data: GameData,
 }
 
 /// Loads the files the engine reads after `Weather.ini` and before the
@@ -58,14 +61,17 @@ pub fn object_coverage(fs: &mut FileSystem) -> io::Result<Result<ObjectCoverage,
             return Ok(Err(format!("{name}: {error:?}")));
         }
     }
-    let mut coverage = ObjectCoverage::default();
+    let mut coverage = ObjectCoverage {
+        data,
+        ..ObjectCoverage::default()
+    };
     for name in files[objects..].iter().take_while(|name| is_object(name)) {
         let mut bytes = Vec::new();
         fs.copy(name, &mut bytes)?;
         count_unported_uses(&bytes, &mut coverage.unported_uses);
         for (first_line, block) in blocks(&bytes) {
             coverage.blocks += 1;
-            match data.load_ini(block, LoadType::Overwrite, None) {
+            match coverage.data.load_ini(block, LoadType::Overwrite, None) {
                 Ok(()) => coverage.parsed += 1,
                 Err(error) if error.kind == IniErrorKind::NotPorted => {
                     *coverage.not_ported.entry(error.detail).or_default() += 1;

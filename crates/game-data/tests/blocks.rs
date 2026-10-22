@@ -11,6 +11,7 @@ use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::special_power::SpecialPowerTemplate;
 use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate};
+use iron_dunes_data::upgrade::{UpgradeTemplate, UPGRADE_MAX_COUNT};
 use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
@@ -201,7 +202,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "Upgrade X\nEnd\n"),
+        load(&mut data, "Video X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -1268,6 +1269,120 @@ fn special_power_errors_follow_the_original() {
 }
 
 #[test]
+fn upgrade_center_init_makes_the_veterancy_upgrades_and_keys() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    let key = |data: &GameData, i: u32| data.name_keys.key_to_name(i).unwrap().to_vec();
+    // `newUpgrade("")` keys DefaultUpgrade and the empty name before each
+    // veterancy name.
+    assert_eq!(data.name_keys.next_id(), 6);
+    assert_eq!(key(&data, 1), b"DefaultUpgrade");
+    assert_eq!(key(&data, 2), b"");
+    assert_eq!(key(&data, 5), b"Upgrade_Veterancy_HEROIC");
+    let elite = data
+        .upgrades
+        .find_veterancy(2, &mut data.name_keys)
+        .unwrap();
+    assert_eq!(
+        *elite,
+        UpgradeTemplate {
+            upgrade_type: 1,
+            name: b"Upgrade_Veterancy_ELITE".to_vec(),
+            name_key: 4,
+            mask_bit: 1,
+            ..UpgradeTemplate::default()
+        }
+    );
+    assert_eq!(data.upgrades.next_template_mask_bit, 3);
+}
+
+#[test]
+fn upgrades_copy_the_default_and_follow_the_original() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    let text = "\
+Upgrade DefaultUpgrade
+  BuildTime = 5.0
+  BuildCost = 500
+  ButtonImage = SCTempDefaultInventory
+End
+Upgrade Upgrade_Radar
+  DisplayName = UPGRADE:Radar
+  Type = OBJECT
+  ResearchSound = NoSound
+  UnitSpecificSound = Ping
+  AcademyClassify = ACT_UPGRADE_RADAR
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    // DefaultUpgrade was keyed by the init, so only Upgrade_Radar is new.
+    assert_eq!(data.name_keys.next_id(), 7);
+    let radar = data
+        .upgrades
+        .find(b"Upgrade_Radar", &mut data.name_keys)
+        .unwrap();
+    assert_eq!(
+        *radar,
+        UpgradeTemplate {
+            upgrade_type: 1,
+            name: b"Upgrade_Radar".to_vec(),
+            name_key: 6,
+            display_name_label: b"UPGRADE:Radar".to_vec(),
+            build_time: 5.0,
+            cost: 500,
+            mask_bit: 4,
+            unit_specific_sound: b"Ping".to_vec(),
+            academy_classification: 1,
+            button_image_name: b"SCTempDefaultInventory".to_vec(),
+            ..UpgradeTemplate::default()
+        }
+    );
+    // A name defined again is read into the same template and keeps its bit.
+    load(&mut data, "Upgrade Upgrade_Radar\n  BuildCost = 1\nEnd\n").unwrap();
+    let radar = data
+        .upgrades
+        .find(b"Upgrade_Radar", &mut data.name_keys)
+        .unwrap();
+    assert_eq!((radar.cost, radar.mask_bit, radar.build_time), (1, 4, 5.0));
+    assert_eq!(data.upgrades.templates.len(), 5);
+}
+
+#[test]
+fn upgrade_errors_follow_the_original() {
+    let mut data = GameData::default();
+    // A failed block keeps the template and the fields read before it.
+    assert_eq!(
+        load(
+            &mut data,
+            "Upgrade U\n  BuildCost = 7\n  Type = BOGUS\nEnd\n"
+        ),
+        Err((IniErrorKind::InvalidData, 3))
+    );
+    assert_eq!(
+        data.upgrades.find(b"U", &mut data.name_keys).unwrap().cost,
+        7
+    );
+    assert_eq!(
+        load(&mut data, "Upgrade V\n  Bogus = 1\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
+    // The mask has UPGRADE_MAX_COUNT bits; EA's bitset throws past them.
+    let many: String = (data.upgrades.templates.len()..UPGRADE_MAX_COUNT)
+        .map(|i| format!("Upgrade N{i}\nEnd\n"))
+        .collect();
+    assert_eq!(load(&mut data, &many), Ok(()));
+    assert_eq!(
+        load(&mut data, "Upgrade Last\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert_eq!(
+        data.load_ini(b"Upgrade U\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::NotPorted)
+    );
+}
+
+#[test]
 fn damage_fxs_follow_the_original_targets_and_lookups() {
     let mut data = GameData::default();
     let text = "\
@@ -1942,4 +2057,39 @@ fn parses_stock_files_in_engine_order() {
     assert!(coverage.not_ported.is_empty(), "{:?}", coverage.not_ported);
     assert!(coverage.unported_uses.is_empty());
     assert_eq!(coverage.parsed, 2103);
+
+    // `UpgradeCenter::init`, then the upgrade files.
+    let mut data = coverage.data;
+    data.init_upgrade_center();
+    for name in [
+        b"Data\\INI\\Default\\Upgrade.ini".as_slice(),
+        b"Data\\INI\\Upgrade.ini",
+    ] {
+        let bytes = read(&mut fs, name);
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {result:?}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    // Three veterancy upgrades, DefaultUpgrade and the 81 names of
+    // Upgrade.ini's 82 blocks: SupW_Upgrade_AmericaPointDefenseDrone is
+    // defined twice, and the second block is read into the first template.
+    assert_eq!(data.upgrades.templates.len(), 85);
+    assert_eq!(data.upgrades.next_template_mask_bit, 85);
+    let radar = data
+        .upgrades
+        .find(b"Upgrade_AmericaRadar", &mut data.name_keys)
+        .unwrap();
+    assert_eq!(
+        (
+            radar.upgrade_type,
+            radar.build_time,
+            radar.cost,
+            radar.academy_classification
+        ),
+        (1, 10.0, 500, 1)
+    );
+    assert_eq!(radar.button_image_name, b"SARadarUpgrade");
 }
