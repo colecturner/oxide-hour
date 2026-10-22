@@ -89,16 +89,20 @@ macro_rules! data_class {
 mod ai;
 mod body;
 mod contain;
+mod damage;
 mod death;
 mod draw;
 mod physics;
+mod update;
 mod upgrade;
 pub use ai::*;
 pub use body::*;
 pub use contain::*;
+pub use damage::*;
 pub use death::*;
 pub use draw::*;
 pub use physics::*;
+pub use update::*;
 pub use upgrade::*;
 
 /// `ModuleType`.
@@ -722,6 +726,10 @@ pub enum ModuleData {
     OverlordContain(OverlordContainModuleData),
     ParachuteContain(ParachuteContainModuleData),
     CaveContain(CaveContainModuleData),
+    FlammableUpdate(FlammableUpdateModuleData),
+    LifetimeUpdate(LifetimeUpdateModuleData),
+    ProductionUpdate(ProductionUpdateModuleData),
+    TransitionDamageFx(TransitionDamageFxModuleData),
 }
 
 impl ModuleData {
@@ -960,6 +968,12 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "OverlordContainModuleData" => class!(OverlordContain, contain::overlord_field),
         "ParachuteContainModuleData" => class!(ParachuteContain, contain::parachute_field),
         "CaveContainModuleData" => class!(CaveContain, contain::cave_field),
+        "FlammableUpdateModuleData" => class!(FlammableUpdate, update::flammable_field),
+        "LifetimeUpdateModuleData" => class!(LifetimeUpdate, update::lifetime_field),
+        "ProductionUpdateModuleData" => class!(ProductionUpdate, update::production_field),
+        "TransitionDamageFXModuleData" => {
+            class!(TransitionDamageFx, damage::transition_damage_fx_field)
+        }
         _ => return None,
     };
     Some(parser)

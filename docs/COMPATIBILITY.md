@@ -418,9 +418,28 @@ container.
     `CollideModuleData` and `DamageModuleData` read nothing, but unlike
     `ModuleData` itself report an unknown field as one. Both trees have the
     same tables and constructor values.
+25. Updates and damage effects: `FlammableUpdate`, `LifetimeUpdate`,
+    `ProductionUpdate` and `TransitionDamageFX` are ported. Production
+    starts with nine queue entries and processes only while held;
+    `QuantityModifier` adds a template name and an optional count, 1 by
+    default, and naming disabled types replaces the default. Durations
+    accept what `sscanf`'s `%u` does, so a negative one wraps.
+    `TransitionDamageFX` has twelve numbered FX list, OCL and particle
+    system slots for each of the damaged, really damaged and rubble
+    states, named only as its table spells them (`DamagedFXList1` to
+    `RubbleParticleSystem12`). Each places its effect at `Bone:<name>
+    RandomBone:<bool>` or `Loc: X: Y: Z:`, then names it after `FXList:`,
+    `OCL:` or `PSys:`; labels match in any case. The original's comments
+    call the bone flag `BoneRandom`, which its code rejects, as the port
+    does. A location replaces a bone but keeps the bone's name. The OCL
+    and particle system slots pass the slot itself as the store, which
+    lands on its effect pointer, so they read as the FX lists do. All
+    three damage type masks start full. Both trees have the same tables
+    and constructor values; the community tree's changes to these classes
+    are at run time.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 768 parse
+`ObjectReskin` blocks on its own after the files before them: 1,255 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 

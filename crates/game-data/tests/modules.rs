@@ -842,3 +842,171 @@ fn upgrade_and_contain_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn update_and_damage_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Object Factory
+  Behavior = FlammableUpdate ModuleTag_01
+    AflameDuration = 5000
+    AflameDamageAmount = 3
+    BurningSoundName = FireLoop
+  End
+  Behavior = LifetimeUpdate ModuleTag_02
+    MinLifetime = 1000
+    MaxLifetime = 1001
+  End
+  Behavior = ProductionUpdate ModuleTag_03
+    MaxQueueEntries = 5
+    DoorOpeningTime = 100
+    QuantityModifier = Ranger 2
+    QuantityModifier = Redguard
+    DisabledTypesToProcess = DISABLED_HELD DISABLED_EMP
+  End
+  Behavior = TransitionDamageFX ModuleTag_04
+    DamagedFXList1 = Loc: X:1 Y:-2 Z:3.5 FXList:FX_A
+    ReallyDamagedOCL12 = bone:Smoke randombone:Yes ocl:OCL_A
+    RubbleParticleSystem10 = Bone:Fire RandomBone:No PSys:FireLarge
+    RubbleParticleSystem10 = Loc: X:0 Y:0 Z:9 PSys:FireSmall
+    DamageOCLTypes = NONE +FLAME
+  End
+  Behavior = ProductionUpdate ModuleTag_05
+  End
+  Behavior = TransitionDamageFX ModuleTag_06
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::FlammableUpdate(flammable) = module_data(&data, b"Factory", 0) else {
+        panic!()
+    };
+    assert_eq!(
+        (flammable.aflame_duration, flammable.aflame_damage_amount),
+        (150, 3)
+    );
+    assert_eq!(flammable.burning_sound_name, b"FireLoop");
+    // Constructor values the block leaves alone.
+    assert_eq!(
+        (flammable.burned_delay, flammable.flame_damage_limit),
+        (0, 20.0)
+    );
+    assert_eq!(flammable.flame_damage_expiration_delay, 60);
+    let ModuleData::LifetimeUpdate(lifetime) = module_data(&data, b"Factory", 1) else {
+        panic!()
+    };
+    // Durations round up to whole frames.
+    assert_eq!((lifetime.min_frames, lifetime.max_frames), (30, 31));
+    let ModuleData::ProductionUpdate(production) = module_data(&data, b"Factory", 2) else {
+        panic!()
+    };
+    assert_eq!(
+        (production.max_queue_entries, production.door_opening_time),
+        (5, 3)
+    );
+    let quantities: Vec<_> = production
+        .quantity_modifiers
+        .iter()
+        .map(|q| (q.template_name.as_slice(), q.quantity))
+        .collect();
+    assert_eq!(quantities, [(&b"Ranger"[..], 2), (&b"Redguard"[..], 1)]);
+    // Plain names replace the default `DISABLED_HELD`.
+    assert_eq!(production.disabled_types_to_process, 0b1100);
+    let ModuleData::ProductionUpdate(defaults) = module_data(&data, b"Factory", 4) else {
+        panic!()
+    };
+    assert_eq!(defaults.max_queue_entries, 9);
+    assert_eq!(defaults.disabled_types_to_process, 1 << 3);
+
+    let ModuleData::TransitionDamageFx(fx) = module_data(&data, b"Factory", 3) else {
+        panic!()
+    };
+    let damaged = &fx.fx_list[1][0];
+    assert_eq!(damaged.effect, Some(name_key(&data, b"FX_A")));
+    assert!(!damaged.loc_info.is_bone);
+    assert_eq!(damaged.loc_info.loc, [1.0, -2.0, 3.5]);
+    let ocl = &fx.ocl[2][11];
+    assert_eq!(ocl.effect, Some(name_key(&data, b"OCL_A")));
+    assert!(ocl.loc_info.is_bone && ocl.loc_info.random_bone);
+    assert_eq!(ocl.loc_info.bone_name, b"Smoke");
+    // A location replaces a bone but keeps its name.
+    let particles = &fx.particle_system[3][9];
+    assert_eq!(particles.effect, b"FireSmall");
+    assert!(!particles.loc_info.is_bone);
+    assert_eq!(particles.loc_info.bone_name, b"Fire");
+    assert_eq!(particles.loc_info.loc, [0.0, 0.0, 9.0]);
+    let flame = damage_type_from_name(b"FLAME").unwrap();
+    assert_eq!(fx.damage_ocl_types, 1 << flame);
+    assert_eq!(fx.damage_fx_types, fields::ALL_DAMAGE_TYPES);
+    let ModuleData::TransitionDamageFx(empty) = module_data(&data, b"Factory", 5) else {
+        panic!()
+    };
+    assert_eq!(empty.damage_particle_types, fields::ALL_DAMAGE_TYPES);
+    assert!(empty
+        .fx_list
+        .iter()
+        .flatten()
+        .all(|info| info.effect.is_none()));
+}
+
+#[test]
+fn update_and_damage_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = ProductionUpdate M\n    QuantityModifier = Ranger x\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = ProductionUpdate M\n    DisabledTypesToProcess = DISABLED_BOGUS\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = LifetimeUpdate M\n    MinLifetime = soon\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // The original's comments spell the label `BoneRandom`; its code
+        // does not accept that.
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedFXList1 = Bone:B BoneRandom:Yes FXList:F\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedOCL1 = Loc: X:0 Y:0 Z:0 FXList:F\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedOCL1 = Here: X:0 Y:0 Z:0 OCL:F\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedParticleSystem1 = Loc: X:0 Y:0 PSys:F\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // Only the table's slot numbers and states name fields.
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedFXList13 = Loc: X:0 Y:0 Z:0 FXList:F\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = TransitionDamageFX M\n    DamagedFXList01 = Loc: X:0 Y:0 Z:0 FXList:F\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = TransitionDamageFX M\n    PristineFXList1 = Loc: X:0 Y:0 Z:0 FXList:F\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = FlammableUpdate M\n    Bogus = 1\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object U{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

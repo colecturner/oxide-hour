@@ -1569,7 +1569,7 @@ fn object_errors_follow_the_original() {
         ("Behavior = Bogus X\n  End", IniErrorKind::InvalidData),
         ("Behavior = DestroyDie\n  End", IniErrorKind::InvalidData),
         (
-            "Behavior = FlammableUpdate X\n  End",
+            "Behavior = CheckpointUpdate X\n  End",
             IniErrorKind::NotPorted,
         ),
         (
