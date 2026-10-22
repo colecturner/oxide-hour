@@ -3750,5 +3750,309 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BaseRenerateUpdate.cpp",
     "snapshot": "community-BaseRenerateUpdate.cpp",
     "sha256": "9f051f0d3c57174545e157e2e06789edaa436be93eb421182f6743d5430ebb23"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialPowerModule.h",
+    "snapshot": "ea-SpecialPowerModule.h",
+    "sha256": "a615a71a42bfa1d7b69fc5a594f59b55a62da16a52f356c40c462013f9b5e1fa"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpecialPowerModule.cpp",
+    "snapshot": "ea-SpecialPowerModule.cpp",
+    "sha256": "b2d0d742a920ddffc3e6f3aebfbf07d5b40174f8783b62f70e259f6ed88de728"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BaikonurLaunchPower.h",
+    "snapshot": "ea-BaikonurLaunchPower.h",
+    "sha256": "239a8865c204bbc6eb0382fb90b95df5c6b8da138c531bf4e5bb6c52988d7407"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/BaikonurLaunchPower.cpp",
+    "snapshot": "ea-BaikonurLaunchPower.cpp",
+    "sha256": "8a12ca6c1c7efd6b57942100e63e09e22e89865b29f41b0952780d6dd346cb27"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CashHackSpecialPower.h",
+    "snapshot": "ea-CashHackSpecialPower.h",
+    "sha256": "af564a96f72718780b72972a9d6afb08406e16e6195d917d39792486ff6f801c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CashHackSpecialPower.cpp",
+    "snapshot": "ea-CashHackSpecialPower.cpp",
+    "sha256": "1f8f4d151f3d85d93990e2db5aecb7978a5ececdb3fc4ccb22f5d7faa6d6c85c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DefectorSpecialPower.h",
+    "snapshot": "ea-DefectorSpecialPower.h",
+    "sha256": "0fb4b36960db23a41557031e5f29d2e2af9fe1191d1936bcf749a309955b6842"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/DefectorSpecialPower.cpp",
+    "snapshot": "ea-DefectorSpecialPower.cpp",
+    "sha256": "c022bbde40bf92337fb92b51787721243c671c52ce6827524167d37369679868"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/OCLSpecialPower.h",
+    "snapshot": "ea-OCLSpecialPower.h",
+    "sha256": "68977ccde7f8e0ddfeb9e70ddc5f14b57097fe6b21a2c08e34bce5559737e223"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/OCLSpecialPower.cpp",
+    "snapshot": "ea-OCLSpecialPower.cpp",
+    "sha256": "aa4d205c9281e63cc58a381f6a35259ed06ca0f09241967c0f31910239dfaa68"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponPower.h",
+    "snapshot": "ea-FireWeaponPower.h",
+    "sha256": "b37e05da93100536ad56fbfb916bd2b0dd1217db27f59809948e002dcb121ab9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/FireWeaponPower.cpp",
+    "snapshot": "ea-FireWeaponPower.cpp",
+    "sha256": "75ca2e8630b4c945da9b8ef39e0e28cd26aae6f5667dbf5127b980d768ce4e22"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialAbility.h",
+    "snapshot": "ea-SpecialAbility.h",
+    "sha256": "e8faeab327130e79d02a44b0f59ab309f88386b8170265c16194304c870816b1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpyVisionSpecialPower.h",
+    "snapshot": "ea-SpyVisionSpecialPower.h",
+    "sha256": "b2fa367b860c83b75bd2ff2ee640d341daee8b42da6f56c4fa734b7ea44b437f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpyVisionSpecialPower.cpp",
+    "snapshot": "ea-SpyVisionSpecialPower.cpp",
+    "sha256": "a6cc7fbea42196037625e08e05bca6ab16e2a3c6f6d47cd703d15620176d1b33"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CashBountyPower.h",
+    "snapshot": "ea-CashBountyPower.h",
+    "sha256": "88ca4f410d721d5262261907c73756e83b058bc3f097275a29725c21a92246bc"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CashBountyPower.cpp",
+    "snapshot": "ea-CashBountyPower.cpp",
+    "sha256": "e6f29b2c8796a385ee0873407e62a964705cdd8956cf3f2e29d4d57de13b21a0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CleanupAreaPower.h",
+    "snapshot": "ea-CleanupAreaPower.h",
+    "sha256": "49430af1df8aad12b386936a620f22c5c5d64ade5872babc0f9f26c270329de0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CleanupAreaPower.cpp",
+    "snapshot": "ea-CleanupAreaPower.cpp",
+    "sha256": "59d0764b9682c9771d696ef01c968f9b3ba9f01bb5ab8d1bec0f44a53e7162d8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialPowerModule.h",
+    "snapshot": "community-SpecialPowerModule.h",
+    "sha256": "7909412ab036de271093c585919a41110ec60cd25e2f00fdbe97914125b3fdf9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpecialPowerModule.cpp",
+    "snapshot": "community-SpecialPowerModule.cpp",
+    "sha256": "b9f453746f7d33e3162d60b3d38b3e4a4c4b26b1fc8e992e1d1c7ee6a097bd2b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BaikonurLaunchPower.h",
+    "snapshot": "community-BaikonurLaunchPower.h",
+    "sha256": "47656b11388a9e8ce87d83262e903e7cba0e5a3710d4d0faf3e6065ef7082d27"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/BaikonurLaunchPower.cpp",
+    "snapshot": "community-BaikonurLaunchPower.cpp",
+    "sha256": "989aa20d8647f7690956fa62f9abe0c07519c6c74580c9433b7cff5c9ea4a78c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CashHackSpecialPower.h",
+    "snapshot": "community-CashHackSpecialPower.h",
+    "sha256": "786b74047c3af586b05b420df1ad5068e932fc8dfb9f3c7a30c25eca53302676"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CashHackSpecialPower.cpp",
+    "snapshot": "community-CashHackSpecialPower.cpp",
+    "sha256": "61606655c497de2077087767a1e527391c860cc00605205d9da178c831f97d46"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DefectorSpecialPower.h",
+    "snapshot": "community-DefectorSpecialPower.h",
+    "sha256": "c06cffc5072b3c2496d3ecd2e184b7a2966ae9c2c94ecb2399c4fc90c4d0481a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/DefectorSpecialPower.cpp",
+    "snapshot": "community-DefectorSpecialPower.cpp",
+    "sha256": "2c32781f6280e01deed6826afa721a4c17a2d9242d4daaca1ba005dd8be97741"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/OCLSpecialPower.h",
+    "snapshot": "community-OCLSpecialPower.h",
+    "sha256": "672c41b50f826c1258b0f7975db85136214f16dcec9a15efa5e867bd7966cf8f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/OCLSpecialPower.cpp",
+    "snapshot": "community-OCLSpecialPower.cpp",
+    "sha256": "9d01f3532a2aca7d0e37b7f66e53d8314b57fee15dc1e10cae16f5c02846d59e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/FireWeaponPower.h",
+    "snapshot": "community-FireWeaponPower.h",
+    "sha256": "a22d1dbd62f9c2da162127c8ef97a3801bdf87f1bc37b639d547c7de63f6f21a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/FireWeaponPower.cpp",
+    "snapshot": "community-FireWeaponPower.cpp",
+    "sha256": "124e431ce8010eb80f5bc5834e35d0e27c900a8efe9e585d56b4252a6f055b75"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpecialAbility.h",
+    "snapshot": "community-SpecialAbility.h",
+    "sha256": "7b9a7ce7ceb5179feb67ffdfc50f09a648d10dd238ce50473ee1a13463efeccc"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpyVisionSpecialPower.h",
+    "snapshot": "community-SpyVisionSpecialPower.h",
+    "sha256": "951708f66ddfa8546b1431a6b7022fe98bc8c265f2cd53d943fd0e372d54c619"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/SpyVisionSpecialPower.cpp",
+    "snapshot": "community-SpyVisionSpecialPower.cpp",
+    "sha256": "9d31e68ec4f8ed475d2bea7252e3104223227a68a8e5bf1b1f7033857b1f4672"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CashBountyPower.h",
+    "snapshot": "community-CashBountyPower.h",
+    "sha256": "409581e1829c82ea5683d0c65c006ce992c07891e6380a13da30aa9564a23b1e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CashBountyPower.cpp",
+    "snapshot": "community-CashBountyPower.cpp",
+    "sha256": "204a294304341f9a1043197218299b65b95882aab57f75d64eb3625382a25874"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CleanupAreaPower.h",
+    "snapshot": "community-CleanupAreaPower.h",
+    "sha256": "576733a1504ce999fc09faa482af00c29ceeead4d26a6aa759bb98f237a4e3d6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/SpecialPower/CleanupAreaPower.cpp",
+    "snapshot": "community-CleanupAreaPower.cpp",
+    "sha256": "27c1d3de6ef7713df86ff59fcd42c82cb520577616d13b662f16add76ba6e5d0"
   }
 ]

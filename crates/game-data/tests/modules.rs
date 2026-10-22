@@ -1292,3 +1292,147 @@ fn weapon_poison_exit_and_healing_module_errors_follow_the_original() {
         assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
     }
 }
+
+#[test]
+fn special_power_modules_follow_the_original() {
+    let mut data = GameData::default();
+    let text = format!(
+        "{DEATH_REFS}\
+Science SCIENCE_A
+End
+Object Command
+  Behavior = OCLSpecialPower ModuleTag_01
+    SpecialPowerTemplate = SP_A
+    OCL = OCL_A
+    UpgradeOCL = SCIENCE_A OCL_Missing
+    UpgradeOCL = SCIENCE_A OCL_A
+    CreateLocation = create_at_location
+    InitiateSound = Launch
+    StartsPaused = Yes
+  End
+  Behavior = SpecialAbility ModuleTag_02
+    SpecialPowerTemplate = SP_Missing
+    UpdateModuleStartsAttack = Yes
+  End
+  Behavior = CashHackSpecialPower ModuleTag_03
+    MoneyAmount = 1000
+    UpgradeMoneyAmount = SCIENCE_A 2000
+  End
+  Behavior = CashBountyPower ModuleTag_04
+    Bounty = 20%
+  End
+  Behavior = SpyVisionSpecialPower ModuleTag_05
+    BaseDuration = 1000
+  End
+  Behavior = FireWeaponPower ModuleTag_06
+  End
+  Behavior = BaikonurLaunchPower ModuleTag_07
+    DetonationObject = Boom
+  End
+  Behavior = DefectorSpecialPower ModuleTag_08
+    FatCursorRadius = 20
+  End
+  Behavior = CleanupAreaPower ModuleTag_09
+    MaxMoveDistanceFromLocation = 50
+  End
+  Behavior = OCLSpecialPower ModuleTag_10
+  End
+End
+"
+    );
+    assert_eq!(load(&mut data, &text), Ok(()));
+    let ModuleData::OclSpecialPower(ocl) = module_data(&data, b"Command", 0) else {
+        panic!()
+    };
+    assert_eq!(ocl.power.special_power.as_deref(), Some(&b"SP_A"[..]));
+    assert_eq!(ocl.power.initiate_sound, b"Launch");
+    assert!(ocl.power.starts_paused && !ocl.power.update_module_starts_attack);
+    assert_eq!(ocl.default_ocl, Some(name_key(&data, b"OCL_A")));
+    let science = name_key(&data, b"SCIENCE_A");
+    let upgrades: Vec<_> = ocl.upgrade_ocl.iter().map(|u| (u.science, u.ocl)).collect();
+    assert_eq!(
+        upgrades,
+        [(science, None), (science, Some(name_key(&data, b"OCL_A")))]
+    );
+    assert_eq!(ocl.create_loc, 2);
+    let ModuleData::SpecialPower(ability) = module_data(&data, b"Command", 1) else {
+        panic!()
+    };
+    assert_eq!(ability.special_power, None);
+    assert!(ability.update_module_starts_attack);
+    let ModuleData::CashHackSpecialPower(hack) = module_data(&data, b"Command", 2) else {
+        panic!()
+    };
+    assert_eq!(hack.default_amount_to_steal, 1000);
+    assert_eq!(
+        (hack.upgrades[0].science, hack.upgrades[0].amount_to_steal),
+        (science, 2000)
+    );
+    let ModuleData::CashBountyPower(bounty) = module_data(&data, b"Command", 3) else {
+        panic!()
+    };
+    assert_eq!(bounty.default_bounty, 0.2);
+    let ModuleData::SpyVisionSpecialPower(spy) = module_data(&data, b"Command", 4) else {
+        panic!()
+    };
+    assert_eq!((spy.base_duration, spy.max_duration), (30, 0));
+    let ModuleData::FireWeaponPower(fire) = module_data(&data, b"Command", 5) else {
+        panic!()
+    };
+    assert_eq!(fire.max_shots_to_fire, 1);
+    let ModuleData::BaikonurLaunchPower(launch) = module_data(&data, b"Command", 6) else {
+        panic!()
+    };
+    assert_eq!(launch.detonation_object, b"Boom");
+    let ModuleData::DefectorSpecialPower(defector) = module_data(&data, b"Command", 7) else {
+        panic!()
+    };
+    assert_eq!(defector.fat_cursor_radius, 20.0);
+    let ModuleData::CleanupAreaPower(cleanup) = module_data(&data, b"Command", 8) else {
+        panic!()
+    };
+    assert_eq!(cleanup.cleanup_move_range, 50.0);
+    let ModuleData::OclSpecialPower(defaults) = module_data(&data, b"Command", 9) else {
+        panic!()
+    };
+    assert_eq!((defaults.create_loc, defaults.default_ocl), (0, None));
+}
+
+#[test]
+fn special_power_module_errors_follow_the_original() {
+    let mut data = GameData::default();
+    for (i, (body, kind)) in [
+        (
+            "Behavior = OCLSpecialPower M\n    CreateLocation = ANYWHERE\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = OCLSpecialPower M\n    UpgradeOCL = SCIENCE_Z OCL_A\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        (
+            "Behavior = CashHackSpecialPower M\n    UpgradeMoneyAmount = SCIENCE_Z 5\n  End",
+            IniErrorKind::InvalidData,
+        ),
+        // Compiled out of the original.
+        (
+            "Behavior = CashBountyPower M\n    UpgradeBounty = SCIENCE_A 5%\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        // The community tree's addition; EA's table lacks it.
+        (
+            "Behavior = SpecialAbility M\n    StartsReady = Yes\n  End",
+            IniErrorKind::UnknownToken,
+        ),
+        (
+            "Behavior = FireWeaponPower M\n    MaxShotsToFire = many\n  End",
+            IniErrorKind::InvalidData,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("Object S{i}\n  {body}\nEnd\n");
+        assert_eq!(load(&mut data, &text).map_err(|e| e.0), Err(kind), "{body}");
+    }
+}

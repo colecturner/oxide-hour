@@ -95,6 +95,7 @@ mod damage;
 mod death;
 mod draw;
 mod physics;
+mod power;
 mod update;
 mod upgrade;
 pub use ai::*;
@@ -106,6 +107,7 @@ pub use damage::*;
 pub use death::*;
 pub use draw::*;
 pub use physics::*;
+pub use power::*;
 pub use update::*;
 pub use upgrade::*;
 
@@ -745,6 +747,16 @@ pub enum ModuleData {
     DefaultProductionExitUpdate(DefaultProductionExitUpdateModuleData),
     FireWeaponUpdate(FireWeaponUpdateModuleData),
     AutoFindHealingUpdate(AutoFindHealingUpdateModuleData),
+    /// `SpecialPowerModuleData`, which `SpecialAbility` reads.
+    SpecialPower(SpecialPowerModuleData),
+    BaikonurLaunchPower(BaikonurLaunchPowerModuleData),
+    CashHackSpecialPower(CashHackSpecialPowerModuleData),
+    DefectorSpecialPower(DefectorSpecialPowerModuleData),
+    OclSpecialPower(OclSpecialPowerModuleData),
+    FireWeaponPower(FireWeaponPowerModuleData),
+    SpyVisionSpecialPower(SpyVisionSpecialPowerModuleData),
+    CashBountyPower(CashBountyPowerModuleData),
+    CleanupAreaPower(CleanupAreaPowerModuleData),
 }
 
 impl ModuleData {
@@ -1021,6 +1033,19 @@ pub fn data_parser(class: &str) -> Option<ModuleDataParser> {
         "AutoFindHealingUpdateModuleData" => {
             class!(AutoFindHealingUpdate, update::auto_find_healing_field)
         }
+        "SpecialAbilityModuleData" => {
+            class!(SpecialPower, power::special_power_field)
+        }
+        "BaikonurLaunchPowerModuleData" => {
+            class!(BaikonurLaunchPower, power::baikonur_launch_field)
+        }
+        "CashHackSpecialPowerModuleData" => class!(CashHackSpecialPower, power::cash_hack_field),
+        "DefectorSpecialPowerModuleData" => class!(DefectorSpecialPower, power::defector_field),
+        "OCLSpecialPowerModuleData" => class!(OclSpecialPower, power::ocl_special_power_field),
+        "FireWeaponPowerModuleData" => class!(FireWeaponPower, power::fire_weapon_power_field),
+        "SpyVisionSpecialPowerModuleData" => class!(SpyVisionSpecialPower, power::spy_vision_field),
+        "CashBountyPowerModuleData" => class!(CashBountyPower, power::cash_bounty_field),
+        "CleanupAreaPowerModuleData" => class!(CleanupAreaPower, power::cleanup_area_field),
         _ => return None,
     };
     Some(parser)

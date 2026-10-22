@@ -461,9 +461,20 @@ container.
     `UpdateModuleData` does. The community tree changes only who gets the
     credit for poison kills, at run time; both trees have the same tables
     and constructor values.
+28. Special powers: `SpecialPowerModuleData` and its eight subclasses with
+    data are ported; `SpecialAbilityModuleData` declares no table, so
+    `SpecialAbility` reads the base's. The special power is found by exact
+    name and is nothing when missing. `UpgradeOCL` and
+    `UpgradeMoneyAmount` take a science (keyed, then required to exist)
+    and an object creation list or amount, each line adding one.
+    `CashBountyPower`'s `UpgradeBounty` is compiled out (`NOT_IN_USE`), so
+    it is an unknown field. OCL powers create at the map edge near the
+    source by default; fire weapon powers fire one shot. The community
+    tree adds `StartsReady` to the base table, which retail data does not
+    use; the port follows EA's table.
 
 The `object-coverage` diagnostic reads each of the 2,103 stock `Object` and
-`ObjectReskin` blocks on its own after the files before them: 1,497 parse
+`ObjectReskin` blocks on its own after the files before them: 1,544 parse
 completely, and every other one stops at a module whose data is not yet
 ported, never at another error. The installation test checks both.
 
