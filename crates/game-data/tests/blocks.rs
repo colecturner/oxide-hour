@@ -1,5 +1,6 @@
 use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::color::{make_color, RgbColor};
+use iron_dunes_data::damage_fx::Dfx;
 use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
 use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
 use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
@@ -198,7 +199,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "DamageFX X\nEnd\n"),
+        load(&mut data, "Object X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
@@ -1264,6 +1265,81 @@ fn special_power_errors_follow_the_original() {
     );
 }
 
+#[test]
+fn damage_fxs_follow_the_original_targets_and_lookups() {
+    let mut data = GameData::default();
+    let text = "\
+FXList FX_A
+End
+DamageFX D
+  AmountForMajorFX = Default 10
+  MajorFX = Default FX_A
+  MinorFX = flame FX_Missing
+  ThrottleTime = EXPLOSION 100
+  VeterancyMajorFX = HEROIC Default None
+  VeterancyThrottleTime = elite FLAME 1
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let fx_a = data.name_keys.name_to_key(b"FX_A");
+    let d = data.name_keys.name_to_key(b"D");
+    // FX_Missing is keyed although no list has it: three keys from 1.
+    assert_eq!(data.name_keys.next_id(), 4);
+    let flame = damage_type_from_name(b"FLAME").unwrap();
+    let explosion = damage_type_from_name(b"EXPLOSION").unwrap();
+    let damage_fx = &data.damage_fxs.damage_fxs[&d];
+    for (damage_type, levels) in damage_fx.dfx.iter().enumerate() {
+        for (level, dfx) in levels.iter().enumerate() {
+            let throttle_time = match (damage_type, level) {
+                (t, 2) if t == flame => 1,
+                (t, _) if t == explosion => 3,
+                _ => 0,
+            };
+            let expected = Dfx {
+                amount_for_major_fx: 10.0,
+                major_fx: (level != 3).then_some(fx_a),
+                minor_fx: None,
+                throttle_time,
+            };
+            assert_eq!(*dfx, expected, "{damage_type} {level}");
+        }
+    }
+}
+
+#[test]
+fn damage_fx_errors_and_redefinitions_follow_the_original() {
+    let mut data = GameData::default();
+    for (line, kind) in [
+        ("MajorFX = BOGUS None", IniErrorKind::InvalidData),
+        (
+            "VeterancyMinorFX = ROOKIE Default None",
+            IniErrorKind::InvalidData,
+        ),
+        ("AmountForMajorFX = Default", IniErrorKind::InvalidData),
+        ("Bogus = 1", IniErrorKind::UnknownToken),
+    ] {
+        let text = format!("DamageFX D\n  AmountForMajorFX = FLAME 5\n  {line}\nEnd\n");
+        assert_eq!(load(&mut data, &text), Err((kind, 3)), "{line}");
+    }
+    // The failed blocks keep their first line.
+    let d = data.name_keys.name_to_key(b"D");
+    let flame = damage_type_from_name(b"FLAME").unwrap();
+    assert_eq!(
+        data.damage_fxs.damage_fxs[&d].dfx[flame][0].amount_for_major_fx,
+        5.0
+    );
+    // Defining it again clears it, map overrides included.
+    assert_eq!(
+        data.load_ini(b"DamageFX D\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Ok(())
+    );
+    assert_eq!(
+        data.damage_fxs.damage_fxs[&d].dfx[flame][0].amount_for_major_fx,
+        0.0
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -1302,6 +1378,7 @@ fn parses_stock_files_in_engine_order() {
         b"Data\\INI\\Locomotor.ini",
         b"Data\\INI\\Default\\SpecialPower.ini",
         b"Data\\INI\\SpecialPower.ini",
+        b"Data\\INI\\DamageFX.ini",
         b"Data\\INI\\Armor.ini",
     ] {
         let bytes = read(&mut fs, name);
@@ -1373,9 +1450,10 @@ fn parses_stock_files_in_engine_order() {
     // names (Nuke_SUPERWEAPON_ChinaCarpetBomb twice), and every FX list and
     // weapon they name is already keyed.
     assert_eq!(data.ocls.lists.len(), 294);
-    // Locomotor.ini keys its 182 names.
+    // Locomotor.ini keys its 182 names, and DamageFX.ini its 11 (every FX
+    // list they name is already keyed).
     assert_eq!(data.locomotors.templates.len(), 182);
-    assert_eq!(data.name_keys.next_id(), 1263 + 182);
+    assert_eq!(data.name_keys.next_id(), 1263 + 182 + 11);
     // SpecialPower.ini keys nothing: special powers are found by name.
     assert_eq!(data.special_powers.templates.len(), 80);
     let scud = data.special_powers.find(b"SuperweaponScudStorm").unwrap();
@@ -1385,6 +1463,16 @@ fn parses_stock_files_in_engine_order() {
     );
     assert_eq!(scud.initiate_sound, b"ScudStormInitiated");
     assert_eq!(scud.detection_time, 300);
+    assert_eq!(data.damage_fxs.damage_fxs.len(), 11);
+    let tank = key(&mut data, b"TankDamageFX");
+    let heroic = key(&mut data, b"FX_HeroicDamageTankStruck");
+    let struck = key(&mut data, b"FX_DamageTankStruck");
+    let crush = damage_type_from_name(b"CRUSH").unwrap();
+    let tank = &data.damage_fxs.damage_fxs[&tank].dfx[crush];
+    assert_eq!(
+        (tank[0].major_fx, tank[3].major_fx, tank[0].throttle_time),
+        (Some(struck), Some(heroic), 3)
+    );
     let human = key(&mut data, b"BasicHumanLocomotor");
     let human = &data.locomotors.templates[&human];
     assert_eq!(

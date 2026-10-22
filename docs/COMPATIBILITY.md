@@ -136,11 +136,10 @@ Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
 `NameKeyGenerator.cpp`, the block parsers named below and the files they
 use, from both pinned trees; see `reference/game_data.json` and
 `reference/name_key.json`. Ported so far: every CRC-tracked file from the
-first retail checkpoint through `SpecialPower` (`Science`,
-`Multiplayer` with `OnlineChatColors`, `Terrain`, `Roads`, `Rank`,
-`PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`
-and `SpecialPower`), plus
-`Armor`.
+first retail checkpoint through `Armor` (`Science`, `Multiplayer` with
+`OnlineChatColors`, `Terrain`, `Roads`, `Rank`, `PlayerTemplate`,
+`FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`, `SpecialPower`,
+`DamageFX` and `Armor`): every block type before the Object directory.
 
 1. Tokens come from `strtok` on the current line, so the separator ending a
    token is consumed and each call may use different separators (default
@@ -280,7 +279,17 @@ and `SpecialPower`), plus
     300 frames, and `AcademyClassify` to `ACT_NONE` because memory pools
     hand out zeroed blocks. `ALLOW_DEMORALIZE` is not defined, so `Enum`
     accepts `SPECIAL_DEMORALIZE_OBSOLETE`. Both trees parse identically.
-16. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
+16. `DamageFX`: the name is keyed and its entry created or cleared before
+    the block is read, so a failed block keeps the lines read so far, and
+    map overrides take the same path. Each field names a damage type, or
+    `Default` (any case) for all of them; the `Veterancy` fields name a
+    level first, and the others set all four levels. The targets are read
+    before the value, and nothing is set if any token fails. EA reads an
+    unknown damage type as -1 and writes before the table; the community
+    tree reports invalid data, and so does the port. FX lists are looked
+    up (and keyed) like `FXListAtBonePos`. Both trees parse identically
+    otherwise.
+17. Shared field parsers: angles are degrees times `PI / 180` (`PI` is
     `3.14159265359f`); durations are milliseconds times `30 / 1000`, rounded
     up for whole frames; velocities are per second times `1 / 30`, all in
     `float`. A random variable is `<low> <high> [distribution]`, `UNIFORM`
@@ -292,9 +301,9 @@ and `SpecialPower`), plus
     them. Angular velocities are degrees per second times
     `(1 / 30) * (PI / 180)`, the factors multiplied first. Every INI error code the original throws is the same value,
     `ERROR_BAD_INI`; the port's error kinds only add detail.
-17. `parseAndTranslateLabel` looks labels up in the string table at once. The
+18. `parseAndTranslateLabel` looks labels up in the string table at once. The
     string table is not ported, so the port keeps the label key.
-18. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
+19. Map overrides (`INI_LOAD_CREATE_OVERRIDES`) of `Science` and `Rank` are
     not ported and are reported as such.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
@@ -303,11 +312,11 @@ lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
-lists, 182 locomotors, 80 special powers and 53 armors, with spot-checked values (for example `HumanArmor`
+lists, 182 locomotors, 80 special powers, 11 damage FX and 53 armors, with spot-checked values (for example `HumanArmor`
 takes 200% from `CRUSH`, and `GattlingTankGun` fires every 12 frames).
-Loading them in engine order leaves the next name key at 1,445: 177 before
-`FXList`, then one per FX list, weapon, object creation list and
-locomotor (special powers key nothing).
+Loading them in engine order leaves the next name key at 1,456: 177 before
+`FXList`, then one per FX list, weapon, object creation list, locomotor
+and damage FX (special powers key nothing).
 
 ## Evidence and limitations
 

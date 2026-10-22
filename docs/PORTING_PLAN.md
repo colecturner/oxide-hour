@@ -68,10 +68,11 @@ block parsing has its core (`strtok` tokens, block dispatch, `initFromINI`,
 scalar field parsers, checked against both C++ tokenizers), name keys,
 and the `Science`, `Multiplayer`, `Terrain`, `Roads`, `Rank`,
 `PlayerTemplate`, `FXList`, `Weapon`, `ObjectCreationList`, `Locomotor`,
-`SpecialPower` and `Armor` blocks in `crates/game-data`, all parsing the
-stock files. Next, port the remaining CRC-tracked blocks in engine order
-(`DamageFX`, then `Object`), checking each against both upstream parsers and
-the stock INI files. Matching the retail name key count (2,265 after the
+`SpecialPower`, `DamageFX` and `Armor` blocks in `crates/game-data`, all
+parsing the stock files: every CRC-tracked block before the Object
+directory. Next, port `Object` (`Default\Object.ini` and the
+`Data\INI\Object` directory: `ThingTemplate` and its modules), checking it
+against both upstream parsers and the stock INI files. Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
 the audio settings, the community `syncNameKeyID` names, the function

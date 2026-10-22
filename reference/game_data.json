@@ -742,5 +742,37 @@
     "path": "Core/GameEngine/Include/Common/AcademyStats.h",
     "snapshot": "community-AcademyStats.h",
     "sha256": "5d3f85f0359582ee153860daead8ad309289d20c7aac9adf832afc397de6a281"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/DamageFX.cpp",
+    "snapshot": "ea-DamageFX.cpp",
+    "sha256": "33f769404286ee806eaae1226047b4940f097db318abaaee3427c20d31d93de7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/DamageFX.cpp",
+    "snapshot": "community-DamageFX.cpp",
+    "sha256": "57979edbf5f22ad202f856148b49f73cbed8e1ad5e5f50a6dee4e8fe1beef72c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/DamageFX.h",
+    "snapshot": "ea-DamageFX.h",
+    "sha256": "7c7023d956c926034fbb6d26fc9767c987ee3b7fa952d5d3c753ce8ff536c632"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/DamageFX.h",
+    "snapshot": "community-DamageFX.h",
+    "sha256": "2205b0d126c445ac4957c72b69f5e9ed148cba0234bf3929765ca96a6bb6c80c"
   }
 ]

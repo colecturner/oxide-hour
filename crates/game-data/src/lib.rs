@@ -20,6 +20,7 @@ macro_rules! field {
 
 pub mod armor;
 pub mod color;
+pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
 pub mod locomotor;
@@ -127,6 +128,7 @@ pub struct GameData {
     pub ocls: ocl::ObjectCreationListStore,
     pub locomotors: locomotor::LocomotorStore,
     pub special_powers: special_power::SpecialPowerStore,
+    pub damage_fxs: damage_fx::DamageFxStore,
 }
 
 impl GameData {
@@ -141,6 +143,12 @@ impl GameData {
         ini.parse_blocks(|block, ini| match block {
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
+            b"DamageFX" => damage_fx::parse_definition(
+                ini,
+                &mut self.damage_fxs,
+                &self.fx_lists,
+                &mut self.name_keys,
+            ),
             b"FXList" => fx_list::parse_definition(ini, &mut self.fx_lists, &mut self.name_keys),
             b"Locomotor" => {
                 locomotor::parse_definition(ini, &mut self.locomotors, &mut self.name_keys)
