@@ -558,7 +558,7 @@ container.
     original's pointers do. `PhysicsBehavior`'s constructor looks up the two
     vehicle crash weapons by name, and its frictions per second become per
     frame while the defaults are per frame already. Two values depend on
-    `GameData.ini`'s gravity, which is not yet ported: the minimum falling
+    `GameData.ini`'s gravity, which modules do not read yet: the minimum falling
     speed for damage (kept as the height read, 40 by default, with the
     original's `heightToSpeed` as a method) and the Chinook's default
     rappel speed (kept as `None` unless read, with the default as a
@@ -660,7 +660,7 @@ container.
     Unguided projectiles live 300 frames by default. The minefield's
     default distance and density come from `GameData.ini`
     (`StandardMinefieldDistance`, 40, and `StandardMinefieldDensity`,
-    0.01), which is not yet ported: they are kept as `None` unless read,
+    0.01), which modules do not read yet: they are kept as `None` unless read,
     with the defaults as methods. The minefield reads the upgrade
     conditions after its own fields. A mob member's crisis bail time is a
     plain frame count, not a duration. The supply center exit's stealth
@@ -803,11 +803,28 @@ parse completely. The installation test checks this.
     not a percentage. `Crate.ini` also defines the 11 crate objects, read
     as ordinary `Object` blocks. Both trees have the same tables and
     constructor values.
+40. Game data: every `GameData` block reads into the one `GlobalData`
+    through the retail field table (336 fields). Fields only debug and
+    internal builds read, and the surrender fields (`ALLOW_SURRENDER` is
+    never defined), are unknown fields as in retail. Defaults are the
+    constructor's: terrain LOD `AUTOMATIC`, afternoon,
+    no starting cash (`DefaultStartingCash` then sets the money a player
+    without one gets), every health and weapon bonus 1, and terrain lights
+    pointing down. Unsigned bytes outside 0 to 255 are invalid data.
+    `WeaponBonus = <condition> <field> <percent>` sets one multiplier, and
+    each `StandardPublicBone` appends. A later block only changes what it
+    names. The original then applies the user's `Options.ini` preferences
+    (mouse, scrolling, network, gamma and resolution) after each block;
+    that is not ported, nor are override loads. Default `GameData.ini` and
+    `GameData.ini` load first in engine order, before `Science.ini`, and
+    key no names.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the
-ported files parse without error in engine order: 96 sciences, 8 player
+ported files parse without error in engine order: `GameData` (10,000
+starting cash, a 310 maximum camera height, 30 standard public bones),
+96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
 lists, 182 locomotors, 80 special powers, 11 damage FX, 53 armors and

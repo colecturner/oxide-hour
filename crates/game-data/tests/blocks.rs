@@ -2034,6 +2034,65 @@ fn object_errors_follow_the_original() {
     );
 }
 
+#[test]
+fn game_data_follows_the_original() {
+    let mut data = GameData::default();
+    let global = &data.global_data;
+    assert_eq!(global.terrain_lod, 8);
+    assert_eq!(global.time_of_day, 2);
+    assert_eq!(global.default_starting_cash, 0);
+    assert_eq!(global.terrain_lighting[2][0].light_pos.z, -1.0);
+    assert_eq!(global.health_bonus, [1.0; 4]);
+    assert_eq!(global.shell_map_name, b"Maps\\ShellMap1\\ShellMap1.map");
+    let text = "\
+GameData
+  TerrainLOD = DISABLE
+  WaterPositionX = 12.5
+  MaxCameraHeight = 300
+  TerrainLightingAfternoonAmbient = R:255 G:0 B:51
+  HealthBonus_Veteran = 120%
+  WeaponBonus = HORDE RATE_OF_FIRE 150%
+  WeaponBonus = HORDE DAMAGE 110%
+  StandardPublicBone = FIREPOINT01
+  StandardPublicBone = MUZZLE01
+  DefaultStartingCash = 10000
+  ShroudAlpha = 255
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let global = &data.global_data;
+    assert_eq!(global.terrain_lod, 9);
+    assert_eq!(global.water_position_x, 12.5);
+    assert_eq!(global.max_camera_height, 300.0);
+    let ambient = global.terrain_lighting[2][0].ambient;
+    assert_eq!((ambient.red, ambient.green, ambient.blue), (1.0, 0.0, 0.2));
+    assert_eq!(global.health_bonus[1], 1.2);
+    assert_eq!(global.weapon_bonus_set[1], [1.1, 1.0, 1.0, 1.5, 1.0]);
+    assert_eq!(global.weapon_bonus_set[0], [1.0; 5]);
+    assert_eq!(
+        global.standard_public_bones,
+        [b"FIREPOINT01".to_vec(), b"MUZZLE01".to_vec()]
+    );
+    assert_eq!(global.default_starting_cash, 10000);
+    assert_eq!(global.shroud_alpha, 255);
+    // A second block keeps what the first set and appends further bones.
+    assert_eq!(
+        load(&mut data, "GameData\n  StandardPublicBone = TURRET\nEnd\n"),
+        Ok(())
+    );
+    assert_eq!(data.global_data.standard_public_bones.len(), 3);
+    assert_eq!(data.global_data.terrain_lod, 9);
+    // Bytes are 0 to 255.
+    assert_eq!(
+        load(&mut data, "GameData\n  ShroudAlpha = 256\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 2))
+    );
+    assert_eq!(
+        load(&mut data, "GameData\n  ShroudAlpha = -1\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 2))
+    );
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -2053,7 +2112,9 @@ fn parses_stock_files_in_engine_order() {
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
     let mut data = GameData::default();
     for name in [
-        b"Data\\INI\\Default\\Science.ini".as_slice(),
+        b"Data\\INI\\Default\\GameData.ini".as_slice(),
+        b"Data\\INI\\GameData.ini",
+        b"Data\\INI\\Default\\Science.ini",
         b"Data\\INI\\Science.ini",
         b"Data\\INI\\Default\\Multiplayer.ini",
         b"Data\\INI\\Multiplayer.ini",
@@ -2086,6 +2147,16 @@ fn parses_stock_files_in_engine_order() {
         );
     }
     let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
+    let global = &data.global_data;
+    eprintln!(
+        "GameData: cash {}, LOD {}, max camera {}, {} bones, horde {:?}, veteran health {}",
+        global.default_starting_cash,
+        global.terrain_lod,
+        global.max_camera_height,
+        global.standard_public_bones.len(),
+        global.weapon_bonus_set[1],
+        global.health_bonus[1]
+    );
     eprintln!(
         "{} sciences, {} ranks, {} FX lists, {} weapons, {} OCLs, {} armors, next name key {}",
         data.sciences.sciences.len(),
@@ -2096,6 +2167,11 @@ fn parses_stock_files_in_engine_order() {
         data.armor.templates.len(),
         data.name_keys.next_id()
     );
+    let global = &data.global_data;
+    assert_eq!(global.default_starting_cash, 10000);
+    assert_eq!(global.max_camera_height, 310.0);
+    assert_eq!(global.standard_public_bones.len(), 30);
+    assert_eq!(global.weapon_bonus_set[1], [1.0, 1.0, 1.0, 1.5, 1.0]);
     // Nothing allocates a name key before Science.ini in the original, so
     // the first science receives key 1 there too.
     assert_eq!(data.sciences.sciences[0].science, 1);

@@ -753,9 +753,19 @@ fn anti<const MASK: u32>(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<
 /// `WeaponTemplate::parseWeaponBonusSet`: `<condition> <field> <percent>`.
 /// The set is created before the line is read.
 fn weapon_bonus(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
-    let set = parse.weapon.extra_bonus.get_or_insert_with(|| {
-        Box::new([[1.0; WEAPON_BONUS_FIELD_NAMES.len()]; WEAPON_BONUS_NAMES.len()])
-    });
+    let set = parse
+        .weapon
+        .extra_bonus
+        .get_or_insert_with(|| Box::new(NEW_WEAPON_BONUS_SET));
+    parse_weapon_bonus_set(ini, set)
+}
+
+/// A new `WeaponBonusSet`: every field of every bonus at 100%.
+pub const NEW_WEAPON_BONUS_SET: WeaponBonusSet =
+    [[1.0; WEAPON_BONUS_FIELD_NAMES.len()]; WEAPON_BONUS_NAMES.len()];
+
+/// `WeaponBonusSet::parseWeaponBonusSet`: `<condition> <field> <percent>`.
+pub fn parse_weapon_bonus_set(ini: &mut Ini<'_>, set: &mut WeaponBonusSet) -> IniResult<()> {
     let condition = ini.parse_index_list(&WEAPON_BONUS_NAMES)?;
     let field = ini.parse_index_list(&WEAPON_BONUS_FIELD_NAMES)?;
     set[condition][field] = ini.scan_token(scan_percent_to_real, SEPS)?;

@@ -26,6 +26,7 @@ pub mod crate_data;
 pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
+pub mod global_data;
 pub mod locomotor;
 pub mod module;
 pub mod multiplayer;
@@ -139,6 +140,8 @@ pub struct GameData {
     pub upgrades: upgrade::UpgradeCenter,
     pub ai_data: ai_data::AiData,
     pub crates: crate_data::CrateSystem,
+    /// `TheWritableGlobalData`.
+    pub global_data: global_data::GlobalData,
 }
 
 impl GameData {
@@ -178,6 +181,7 @@ impl GameData {
                 &mut self.name_keys,
             ),
             b"FXList" => fx_list::parse_definition(ini, &mut self.fx_lists, &mut self.name_keys),
+            b"GameData" => global_data::parse_definition(ini, &mut self.global_data),
             b"Locomotor" => {
                 locomotor::parse_definition(ini, &mut self.locomotors, &mut self.name_keys)
             }

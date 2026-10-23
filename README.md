@@ -40,7 +40,7 @@ included. The eventual engine will load assets from a user's own installation.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
-  - every block type before the Object directory (`Science`, `Multiplayer`,
+  - every block type before the Object directory (`GameData`, `Science`, `Multiplayer`,
     `Terrain`, `Roads`, `Rank`, `PlayerTemplate`, `FXList`, `Weapon`,
     `ObjectCreationList`, `Locomotor`, `SpecialPower`, `DamageFX` and
     `Armor`), parsing the stock files of a Steam 1.04 install;
