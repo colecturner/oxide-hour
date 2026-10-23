@@ -85,6 +85,15 @@ teams and scripts, which completes the logic pass, and `TerrainLogic`'s
 map load with its waypoints, links and ground heights. `GameData` is
 parsed, and `crates/logic` sets up a new game's players and teams from
 `SidesList` on every stock map, and plans where each map object goes.
+Outside the CRC-tracked files, the control bar's `CommandButton` and
+`CommandSet`, `Campaign`, `ChallengeGenerals`, `MapCache`, the compiled
+game text (`Generals.csf`), the audio blocks (`MusicTrack`, `AudioEvent`,
+`DialogEvent`, `AudioSettings`, `MiscAudio`), `EvaEvent`, `Language`,
+`HeaderTemplate`, `Video`, `DrawGroupInfo`, `Mouse`, `MouseCursor`,
+`MappedImage`, `Animation` and `Credits` parse their stock files. Still
+unported: `ParticleSystem` (its emission unions need modelling byte for
+byte), `CommandMap`, `ControlBarScheme`, `ControlBarResizer`,
+`ShellMenuScheme`, `WindowTransition`, `InGameUI` and `WebpageURL`.
 Next, making those objects (`ThingFactory::newObject`).
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
