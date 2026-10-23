@@ -7510,5 +7510,21 @@
     "path": "Core/GameEngine/Include/GameClient/Anim2D.h",
     "snapshot": "community-Anim2D.h",
     "sha256": "1e835744457f75500781c3b5b47a566eea4a7694223c4579a682877448dcb05a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GUI/ControlBar/ControlBarResizer.cpp",
+    "snapshot": "ea-ControlBarResizer.cpp",
+    "sha256": "0bb507b611cc9a3e5b2147c8de63f462aa6c6139446a4c1be98db4dcece53cff"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GUI/ControlBar/ControlBarResizer.cpp",
+    "snapshot": "community-ControlBarResizer.cpp",
+    "sha256": "5e48cbc47c085fddebad0cb2c9e392238524d362b27774e6d6a4f7694eb3ab83"
   }
 ]

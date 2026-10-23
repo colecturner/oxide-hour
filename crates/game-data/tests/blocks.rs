@@ -197,6 +197,14 @@ End
 }
 
 #[test]
+fn control_bar_resizer_reads_nothing() {
+    let mut data = GameData::default();
+    load(&mut data, "ControlBarResizer Name extra tokens\n").unwrap();
+    let text = "ControlBarResizer Name\n  AltPosition = X:1 Y:2\nEnd\n";
+    assert_eq!(load(&mut data, text).map_err(|e| e.1), Err(2));
+}
+
+#[test]
 fn block_types_are_matched_case_sensitively() {
     let mut data = GameData::default();
     assert_eq!(

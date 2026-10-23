@@ -1070,6 +1070,11 @@ parse completely. The installation test checks this.
     The community tree matches. The stock file gives 14 animations with
     170 frames, every one found.
 
+58. `ControlBarResizer`: the original's handler has its whole body
+    commented out, and the resizer's `init`, which would load
+    `ControlBarResizer.ini`, is commented out too. The block reads nothing,
+    not even its name, so any lines after it are read as blocks.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

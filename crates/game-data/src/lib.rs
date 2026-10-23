@@ -272,6 +272,10 @@ impl GameData {
                 image::parse_mapped_image_definition(ini, &mut self.images, &mut self.name_keys)
             }
             b"Credits" => credits::parse_credits(ini, &mut self.credits),
+            // `INI::parseControlBarResizerDefinition`'s body is commented
+            // out: it reads nothing, leaving the block's lines to be read
+            // as blocks.
+            b"ControlBarResizer" => Ok(()),
             b"Animation" => anim2d::parse_anim2d_definition(
                 ini,
                 &mut self.animations,
