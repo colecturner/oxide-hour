@@ -2147,6 +2147,93 @@ End
     assert_eq!(unread.radar_color.blue, 255.0);
 }
 
+#[test]
+fn game_lod_follows_the_original() {
+    let mut data = GameData::default();
+    let text = "\
+StaticGameLOD medium
+  MaxParticleCount = 1000
+  UseShadowVolumes = No
+End
+DynamicGameLOD VeryHigh
+  SlowDeathScale = 0.5
+  MinParticlePriority = DEBRIS_TRAIL
+End
+LODPreset HIGH P4 1800 GF4 512
+LODPreset Ultra P4 1800 GF4 512
+BenchProfile K7 1000 0.5 0.75 1.5
+ReallyLowMHz = 500
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let lod = &data.game_lod;
+    assert_eq!(lod.static_info[1].max_particle_count, 1000);
+    assert!(!lod.static_info[1].use_shadow_volumes);
+    assert_eq!(lod.static_info[0].max_particle_count, 2500);
+    assert_eq!(lod.dynamic_info[3].slow_death_scale, 0.5);
+    assert_eq!(lod.dynamic_info[3].min_dynamic_particle_priority, 5);
+    assert_eq!(lod.presets[2].len(), 1);
+    let preset = &lod.presets[2][0];
+    assert_eq!(
+        (
+            preset.cpu_type,
+            preset.mhz,
+            preset.video_type,
+            preset.memory
+        ),
+        (2, 1800, 11, 512)
+    );
+    // The unknown level reads nothing.
+    assert_eq!(lod.presets.iter().map(Vec::len).sum::<usize>(), 1);
+    assert_eq!(lod.bench_profiles[0].mem_bench_index, 1.5);
+    assert_eq!(lod.really_low_mhz, 500);
+    // An unknown static level leaves its lines to be read as blocks.
+    assert_eq!(
+        load(&mut data, "StaticGameLOD Ultra\n  MinimumFPS = 5\nEnd\n"),
+        Err((IniErrorKind::UnknownToken, 2))
+    );
+    assert_eq!(
+        load(&mut data, "LODPreset Custom P4 1800 GF4 512\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// `GameLODManager::init`'s files. Reads only.
+#[test]
+fn parses_the_stock_game_lod_files() {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
+    let mut data = GameData::default();
+    for name in [
+        b"Data\\INI\\GameLOD.ini".as_slice(),
+        b"Data\\INI\\GameLODPresets.ini",
+    ] {
+        let bytes = read(&mut fs, name);
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {:?}",
+            String::from_utf8_lossy(name),
+            result
+        );
+    }
+    let lod = &data.game_lod;
+    let presets: Vec<_> = lod.presets.iter().map(Vec::len).collect();
+    assert_eq!(presets, [6, 17, 11]);
+    assert_eq!(lod.bench_profiles.len(), 4);
+    assert_eq!(lod.really_low_mhz, 600);
+    let particles: Vec<_> = lod
+        .static_info
+        .iter()
+        .map(|i| i.max_particle_count)
+        .collect();
+    assert_eq!(particles, [500, 1500, 3000, 2500]);
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();

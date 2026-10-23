@@ -60,7 +60,9 @@ included. The eventual engine will load assets from a user's own installation.
   - `Upgrade`, with the veterancy upgrades `UpgradeCenter::init` makes
     before the upgrade files load, `AIData` with its side info, skill
     sets and skirmish build lists, and `CrateData`: with these every
-    CRC-tracked INI file of a Steam 1.04 install parses.
+    CRC-tracked INI file of a Steam 1.04 install parses;
+  - the game LOD blocks (`StaticGameLOD`, `DynamicGameLOD`, `LODPreset`,
+    `BenchProfile`, `ReallyLowMHz`).
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

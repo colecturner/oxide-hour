@@ -26,6 +26,7 @@ pub mod crate_data;
 pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
+pub mod game_lod;
 pub mod global_data;
 pub mod locomotor;
 pub mod module;
@@ -144,6 +145,7 @@ pub struct GameData {
     /// `TheWritableGlobalData`.
     pub global_data: global_data::GlobalData,
     pub water: water::Water,
+    pub game_lod: game_lod::GameLod,
 }
 
 impl GameData {
@@ -187,6 +189,11 @@ impl GameData {
             b"WaterSet" => water::parse_water_setting(ini, &mut self.water),
             b"WaterTransparency" => water::parse_water_transparency(ini, &mut self.water),
             b"Weather" => water::parse_weather(ini, &mut self.water),
+            b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
+            b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
+            b"LODPreset" => game_lod::parse_lod_preset(ini, &mut self.game_lod),
+            b"BenchProfile" => game_lod::parse_bench_profile(ini, &mut self.game_lod),
+            b"ReallyLowMHz" => game_lod::parse_really_low_mhz(ini, &mut self.game_lod),
             b"Locomotor" => {
                 locomotor::parse_definition(ini, &mut self.locomotors, &mut self.name_keys)
             }

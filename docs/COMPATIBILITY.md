@@ -830,6 +830,21 @@ parse completely. The installation test checks this.
     is far out of range; the community tree sets 0.55, 0.55 and 1, and its
     `SnowManager::reset` also deletes the weather setting so the next
     `Weather` block is a first one again. The EA values are kept here.
+42. Game LOD (`GameLOD.ini` and `GameLODPresets.ini`, which
+    `GameLODManager::init` loads): `StaticGameLOD` and `DynamicGameLOD`
+    name a level without case (`Low`, `Medium`, `High` and `Custom`, or
+    `VeryHigh` for dynamic ones); an unknown level reads nothing, leaving
+    the block's lines to be read as blocks. Neither field table has an end
+    marker, so an unknown field reads past it in the original; here it is
+    an unknown field. `LODPreset <level> <cpu> <mhz> <video> <memory>` and
+    `BenchProfile <cpu> <mhz> <int> <float> <memory>` sit on one line; a
+    level keeps at most 32 presets and the manager 16 profiles, further
+    ones being ignored. A `Custom` preset indexes past the original's
+    arrays and is invalid data here. `ReallyLowMHz` defaults to 400. The
+    community tree ends both tables and adds a static `VeryHigh` level;
+    neither is adopted. Choosing a level from the user's options or a
+    benchmark is not ported. The stock files give 6, 17 and 11 presets for
+    low, medium and high, 4 bench profiles and 600 MHz.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
