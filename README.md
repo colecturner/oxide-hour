@@ -74,7 +74,7 @@ To also check against your own installation (read-only):
 
 ```sh
 IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
-  cargo test -p iron-dunes-formats -p iron-dunes-data -- --nocapture
+  cargo test -p iron-dunes-formats -p iron-dunes-data -p iron-dunes-map -- --nocapture
 ```
 
 The Rust crates have no third-party dependencies. To independently regenerate

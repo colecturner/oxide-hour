@@ -15,7 +15,8 @@ verbatim source snapshots, as are `reference/ea-BIGFileSystem.cpp`,
 `ArchiveFileSystem.cpp` and `ArchiveFile.cpp` files and the `refdecode.cpp`
 and `refencode.cpp` files, and the `INI.cpp`, `XferCRC.cpp`,
 `GameEngine.cpp` and `NameKeyGenerator.cpp` files, and the block parser
-sources listed in `reference/game_data.json`, all in `reference/`. RefPack code is also
+sources listed in `reference/game_data.json`, `reference/chunk.json` and
+`reference/map.json`, all in `reference/`. RefPack code is also
 (c) Electronic Arts Canada Inc. 1995-2002. `crates/engine-core/src/random.rs` is
 a modified Rust translation of the original generator and integer mapping, and
 `crates/formats/src/big.rs` is a modified Rust implementation of the BIG
@@ -26,7 +27,11 @@ compressed-file wrapper and RefPack decoder, and `crates/formats/src/ini.rs`
 is a modified Rust implementation of the INI line reader, INI CRC and INI
 parser core. `crates/engine-core/src/name_key.rs` is a modified Rust
 implementation of the name key generator, and `crates/game-data/src/` holds
-modified Rust implementations of the original block parsers. The Python oracle harnesses
+modified Rust implementations of the original block parsers.
+`crates/formats/src/chunk.rs` is a modified Rust implementation of the chunk
+file reader, `crates/engine-core/src/dict.rs` of the original `Dict`, and
+`crates/map/src/` holds modified Rust implementations of the original map
+chunk parsers. The Python oracle harnesses
 extract original functions for development-time tests.
 The project preserves upstream's GPL version 3 or later notices and the
 additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to
@@ -44,5 +49,5 @@ Upstreams:
 
 Exact commits and snapshot hashes are recorded in `reference/sources.json`,
 `reference/archives.json`, `reference/compression.json`,
-`reference/ini.json`, `reference/name_key.json` and
-`reference/game_data.json`.
+`reference/ini.json`, `reference/name_key.json`,
+`reference/game_data.json`, `reference/chunk.json` and `reference/map.json`.
