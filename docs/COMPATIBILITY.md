@@ -1042,6 +1042,19 @@ parse completely. The installation test checks this.
     the hand-made images give 18 files and 1,324 images, 5 of them
     rotated.
 
+56. Credits (`Credits.ini`, which `CreditsManager::load` loads): the
+    block takes no name. `Style` names a style without case; `Blank` adds
+    a blank line and `Text` a quoted string in the current style. In the
+    column style a text fills the second column of the last line when that
+    is a column line still open, else starts one; a column with no line
+    before it reads the original's empty list, invalid data here. Shown
+    text is empty for `<BLANK>`, the game text for anything with a `:`,
+    else the text widened. After loading, scroll rates below 1 become 1;
+    the font height measured then is not ported. The community tree loads
+    a `Credits` directory instead; not adopted. The stock file gives 515
+    lines (3 titles, 83 minor titles, 259 normal, 170 blank), all of whose
+    labels have English text, scrolling up 2 pixels a frame.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

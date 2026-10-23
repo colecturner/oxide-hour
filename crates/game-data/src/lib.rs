@@ -27,6 +27,7 @@ pub mod color;
 pub mod command;
 pub mod coverage;
 pub mod crate_data;
+pub mod credits;
 pub mod damage_fx;
 pub mod draw_group;
 pub mod eva;
@@ -180,6 +181,8 @@ pub struct GameData {
     pub mouse: mouse::Mouse,
     /// `TheMappedImageCollection`.
     pub images: image::ImageCollection,
+    /// `TheCredits`' INI fields and lines.
+    pub credits: credits::Credits,
 }
 
 impl GameData {
@@ -265,6 +268,7 @@ impl GameData {
             b"MappedImage" => {
                 image::parse_mapped_image_definition(ini, &mut self.images, &mut self.name_keys)
             }
+            b"Credits" => credits::parse_credits(ini, &mut self.credits),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
