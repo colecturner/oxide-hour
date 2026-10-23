@@ -30,6 +30,7 @@ pub mod damage_fx;
 pub mod fields;
 pub mod fx_list;
 pub mod game_lod;
+pub mod game_text;
 pub mod global_data;
 pub mod locomotor;
 pub mod map_cache;

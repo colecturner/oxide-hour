@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! `MapCache` blocks, as `Maps\MapCache.ini` lists the stock maps.
 use crate::fields::{parse_coord3d, Coord3D};
+use crate::game_text::GameText;
 use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult};
 use std::collections::BTreeMap;
 
@@ -77,6 +78,21 @@ pub struct MapMetaData {
     pub tech_positions: Vec<Coord3D>,
     /// The decoded name, lowercased.
     pub file_name: Vec<u8>,
+}
+
+impl MapMetaData {
+    /// The display name `parseMapCacheDefinition` makes: the fetched or
+    /// widened name, with ` (<players>)` for two players or more.
+    pub fn display_text(&self, text: &GameText) -> Vec<u16> {
+        let mut name = match &self.display_name {
+            DisplayName::Lookup(tag) => text.fetch(tag).0,
+            DisplayName::FileName(name) => name.iter().map(|&c| u16::from(c)).collect(),
+        };
+        if self.num_players >= 2 {
+            name.extend(format!(" ({})", self.num_players).encode_utf16());
+        }
+        name
+    }
 }
 
 /// `MapCache`: by the decoded, lowercased map file name.

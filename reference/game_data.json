@@ -7094,5 +7094,21 @@
     "path": "Core/GameEngine/Source/GameClient/MapUtil.cpp",
     "snapshot": "community-MapUtil.cpp",
     "sha256": "cc95b404a0538ef8e9c327a1d6e75ac1f3c6118ba3a7e446e664a56b774d8f2c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GameText.cpp",
+    "snapshot": "ea-GameText.cpp",
+    "sha256": "8d681a71a4f3a01c1a7048d30f4bbba457f1a21ca01b387644be1568e4832f8f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GameText.cpp",
+    "snapshot": "community-GameText.cpp",
+    "sha256": "744109d3178b37b8d24e4d56d6b49c79fd9cb82278fdad04993beae9981530b1"
   }
 ]

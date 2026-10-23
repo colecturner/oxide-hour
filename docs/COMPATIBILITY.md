@@ -907,6 +907,27 @@ parse completely. The installation test checks this.
     official, 64 of them multiplayer and 68 with a lookup tag, with 333
     start positions, 1,610 supply positions and 867 tech positions.
 
+47. Game text (`GameText.cpp`, not an INI file): a retail build tries
+    `data\Generals.str` first and then `data\<language>\Generals.csf`;
+    the Steam install has no `.str` file, and only the compiled file is
+    ported. Its header must begin `CSF `; its label count sizes the table,
+    and entries never read stay in it with an empty label, so an empty
+    label finds empty text. A record that is not a label or string drops
+    all the text, after which every fetch returns the original's
+    `***FATAL*** String Manager failed to initilaize properly`; here so
+    do records cut short, labels or strings longer than the original's
+    buffers, and more labels than counted, which overrun the original's
+    arrays. Only a label's first string is used: its characters are
+    stored inverted, a stored zero (or a stored 0xFFFF) ends it, and
+    `stripSpaces` drops leading, repeated and trailing spaces and those
+    beside a newline or tab. A label is fetched without case, else the
+    text is `MISSING: '<label>'`; of labels that differ only in case the
+    original finds whichever its sort and binary search land on, the
+    first here (the stock file has none). The community tree adds
+    formatting and substitution fetches, not adopted. The English file
+    gives 6,422 strings, 2 with speech; with it, 3 of the stock maps'
+    lookup tags have no text.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the
