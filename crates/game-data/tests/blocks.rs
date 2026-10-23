@@ -2093,6 +2093,60 @@ End
     );
 }
 
+#[test]
+fn water_and_weather_follow_the_original() {
+    let mut data = GameData::default();
+    assert_eq!(data.water.transparency, None);
+    let text = "\
+WaterSet night
+  SkyTexture = Sky.tga
+  Vertex00Color = R:1 G:2 B:3
+  DiffuseColor = R:10 G:20 B:30 A:40
+  WaterRepeatCount = 4
+End
+WaterSet NONE
+  UScrollPerMS = 0.5
+End
+WaterTransparency
+  RadarWaterColor = R:255 G:0 B:0
+End
+Weather
+  SnowEnabled = Yes
+End
+";
+    assert_eq!(load(&mut data, text), Ok(()));
+    let night = &data.water.settings[4];
+    assert_eq!(night.sky_texture_file, b"Sky.tga");
+    assert_eq!(
+        (night.vertex00_diffuse.red, night.vertex00_diffuse.alpha),
+        (1, 255)
+    );
+    assert_eq!(night.water_diffuse_color.alpha, 40);
+    assert_eq!(night.water_repeat_count, 4);
+    assert_eq!(data.water.settings[0].u_scroll_per_ms, 0.5);
+    let transparency = data.water.transparency.as_ref().unwrap();
+    assert_eq!(transparency.radar_color.red, 1.0);
+    assert_eq!(transparency.transparent_water_depth, 3.0);
+    let weather = data.water.weather.as_ref().unwrap();
+    assert!(weather.snow_enabled && weather.use_point_sprites);
+    // A second transparency or weather block is invalid; an unknown time
+    // of day too.
+    assert_eq!(
+        load(&mut data, "WaterTransparency\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert_eq!(
+        load(&mut data, "Weather\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    assert_eq!(
+        load(&mut data, "WaterSet Dawn\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+    let unread = iron_dunes_data::water::WaterTransparencySetting::default();
+    assert_eq!(unread.radar_color.blue, 255.0);
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -2114,6 +2168,10 @@ fn parses_stock_files_in_engine_order() {
     for name in [
         b"Data\\INI\\Default\\GameData.ini".as_slice(),
         b"Data\\INI\\GameData.ini",
+        b"Data\\INI\\Default\\Water.ini",
+        b"Data\\INI\\Water.ini",
+        b"Data\\INI\\Default\\Weather.ini",
+        b"Data\\INI\\Weather.ini",
         b"Data\\INI\\Default\\Science.ini",
         b"Data\\INI\\Science.ini",
         b"Data\\INI\\Default\\Multiplayer.ini",
@@ -2149,6 +2207,11 @@ fn parses_stock_files_in_engine_order() {
     let key = |data: &mut GameData, name: &[u8]| data.name_keys.name_to_key(name);
     let global = &data.global_data;
     eprintln!(
+        "water {:?} {:?}",
+        data.water.settings[2], data.water.transparency
+    );
+    eprintln!("weather {:?}", data.water.weather);
+    eprintln!(
         "GameData: cash {}, LOD {}, max camera {}, {} bones, horde {:?}, veteran health {}",
         global.default_starting_cash,
         global.terrain_lod,
@@ -2172,6 +2235,13 @@ fn parses_stock_files_in_engine_order() {
     assert_eq!(global.max_camera_height, 310.0);
     assert_eq!(global.standard_public_bones.len(), 30);
     assert_eq!(global.weapon_bonus_set[1], [1.0, 1.0, 1.0, 1.5, 1.0]);
+    let afternoon = &data.water.settings[2];
+    assert_eq!(afternoon.water_repeat_count, 32);
+    assert_eq!(afternoon.transparent_water_diffuse.alpha, 128);
+    let radar = data.water.transparency.as_ref().unwrap().radar_color;
+    assert_eq!((radar.red, radar.blue), (140.0 / 255.0, 1.0));
+    let weather = data.water.weather.as_ref().unwrap();
+    assert_eq!(weather.snow_texture, b"ExSnowFlake.tga");
     // Nothing allocates a name key before Science.ini in the original, so
     // the first science receives key 1 there too.
     assert_eq!(data.sciences.sciences[0].science, 1);

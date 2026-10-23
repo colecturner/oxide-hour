@@ -222,11 +222,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
     let mut data = GameData::default();
     for name in engine_ini_crc(&mut fs)?.files {
-        // Water and weather are not ported, and placement does not read them.
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(b"water.ini") || lower.ends_with(b"weather.ini") {
-            continue;
-        }
         if name.eq_ignore_ascii_case(b"Data\\INI\\Default\\Upgrade.ini") {
             data.init_upgrade_center();
         }

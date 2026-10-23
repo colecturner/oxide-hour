@@ -6822,5 +6822,85 @@
     "path": "Core/GameEngine/Source/Common/INI/INICrate.cpp",
     "snapshot": "community-INICrate.cpp",
     "sha256": "e7a02a85e73846d0622478caf37c215fe2944c2281cdc170ae86ada44576e117"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIWater.cpp",
+    "snapshot": "ea-INIWater.cpp",
+    "sha256": "0f0910cf6cbeddaa7b98c16a8edfef02416ff515986e2d1b5bd8199110763b69"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Water.cpp",
+    "snapshot": "ea-Water.cpp",
+    "sha256": "d04a24063b7b4a5a40c2202812f8e9ae6eef0f46a6bdaf1305fd623a18d7f86e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Water.h",
+    "snapshot": "ea-Water.h",
+    "sha256": "957324e6c3e1b4a01b2232b05490470afc581743da4b07831825a859af4f590a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Snow.cpp",
+    "snapshot": "ea-Snow.cpp",
+    "sha256": "dde5f36851a4a3eb19d152933a99acbff599fc7fce1dcde56e25858de327a04d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Snow.h",
+    "snapshot": "ea-Snow.h",
+    "sha256": "0cfe2146da13147f9259f600cb0cf4267799dc77401c78c64648d01bd3e306c3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIWater.cpp",
+    "snapshot": "community-INIWater.cpp",
+    "sha256": "4522c7a45de1d64c41ebd27c84cd2a75a20143ff7c22a0e09e3fcef5ed698898"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/Water.cpp",
+    "snapshot": "community-Water.cpp",
+    "sha256": "b002acb031b049734686ac7fa10901b297f25b79875e88ab11b232e745cf894d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Water.h",
+    "snapshot": "community-Water.h",
+    "sha256": "a0304a228c6b2961de48762c60d806bd71a69dbb7da0e383679e9f235ef86a3c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/Snow.cpp",
+    "snapshot": "community-Snow.cpp",
+    "sha256": "c8fe5eb2c788c2fd70e4e29bcd03d9bfa41bcafc9a0bb1d29d4d1324fcee023c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Snow.h",
+    "snapshot": "community-Snow.h",
+    "sha256": "3312a81ba68c941958c4be8233d0870bce975fe43011f55d16c18e2f1dd7a841"
   }
 ]

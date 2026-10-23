@@ -40,6 +40,7 @@ pub mod special_power;
 pub mod terrain;
 pub mod thing;
 pub mod upgrade;
+pub mod water;
 pub mod weapon;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -142,6 +143,7 @@ pub struct GameData {
     pub crates: crate_data::CrateSystem,
     /// `TheWritableGlobalData`.
     pub global_data: global_data::GlobalData,
+    pub water: water::Water,
 }
 
 impl GameData {
@@ -182,6 +184,9 @@ impl GameData {
             ),
             b"FXList" => fx_list::parse_definition(ini, &mut self.fx_lists, &mut self.name_keys),
             b"GameData" => global_data::parse_definition(ini, &mut self.global_data),
+            b"WaterSet" => water::parse_water_setting(ini, &mut self.water),
+            b"WaterTransparency" => water::parse_water_transparency(ini, &mut self.water),
+            b"Weather" => water::parse_weather(ini, &mut self.water),
             b"Locomotor" => {
                 locomotor::parse_definition(ini, &mut self.locomotors, &mut self.name_keys)
             }
