@@ -225,9 +225,8 @@ Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
    area around the map, sized by `GlobalData`'s water extent (default 0),
    taking the largest id. The community tree keeps short triggers only in
    retail-compatible Generals builds, not Zero Hour.
-9. Waypoint links are id pairs in a separate `TerrainLogic` pass. The stock
-   maps hold 301,786 objects (27,273 waypoints), 2,480 triggers and 18,078
-   links; the installation test checks this.
+9. The stock maps hold 301,786 objects (27,273 waypoints) and 2,480
+   triggers; the installation test checks this.
 10. The logic pass (`LogicalMap::load`) empties only the sides before
     parsing, so the original keeps a previous map's teams when a map has
     no `SidesList`; a fresh `LogicalMap` has none. A parse failure throws.
@@ -271,6 +270,30 @@ Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
     conditions and 82,614 actions. No condition or action is invalidated;
     the 7 false conditions and 678 no-ops are as written. The
     installation test checks this.
+16. `TerrainLogic::loadMap` (`TerrainLogic::load_map`) takes the extent,
+    boundaries (the first active) and height range from the logic pass,
+    then makes a waypoint of each waypoint object, putting each first in
+    the list. Each is snapped to the terrain visual's heights at that
+    moment, which are still the previous map's (or none, giving 0) because
+    this map's terrain loads afterwards; `newMap` snaps them again. The
+    `WaypointsList` pass then links id pairs as it reads them; a pass that
+    throws keeps the links made so far, as the original eats the error.
+17. Links use the last waypoint in the list with each id, skip
+    self-links and existing links, and link back when the first waypoint
+    is bidirectional and not already linked back. A waypoint holds at most
+    8 links; further ones are dropped. The stock maps' 27,273 waypoints
+    get 18,189 links, 4 waypoints reach the limit, and 3 maps have
+    `WaveGuide1`, which turns the water grid on. The installation test
+    checks this.
+18. Ground height (`getHeightMapHeight`) interpolates the triangle under a
+    point on the client pass's heights; within a cell of the edge it
+    takes the clamped sample instead. It uses the original's
+    `fast_float_floor`, which, by rounding as it subtracts just under 1,
+    floors negative whole numbers one lower (-2 gives -3), and
+    `fast_float2long_round`, an x87 `fistp` giving `i32::MIN` out of
+    range. Both trees agree; the community's non-MSVC builds use portable
+    versions that agree for whole numbers in range. Roads and
+    bridges, which W3D's `newMap` loads first, are not ported yet.
 
 ## Findings on INI block parsing
 

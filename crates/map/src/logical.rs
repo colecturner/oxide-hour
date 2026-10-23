@@ -3,8 +3,7 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! The logic pass over a map (`WorldHeightMap` with `logicalDataOnly`)
-//! and `TerrainLogic`'s waypoint pass.
+//! The logic pass over a map (`WorldHeightMap` with `logicalDataOnly`).
 use crate::height_map::{parse_world_info, WorldHeightMap, WorldInfo};
 use crate::map_object::{parse_object, MapObject};
 use crate::polygon_trigger::{parse_polygon_triggers, PolygonTriggers};
@@ -152,21 +151,5 @@ pub fn parse_polygon_triggers_chunk(
     map: &mut LogicalMap,
 ) -> io::Result<bool> {
     map.polygon_triggers = parse_polygon_triggers(file, info.version, map.water_extent)?;
-    Ok(true)
-}
-
-/// `TerrainLogic::parseWaypointData`: the links between waypoint ids, in
-/// file order, which `addWaypointLink` then resolves against the waypoint
-/// objects. The handler for a `WaypointsList` pass.
-pub fn parse_waypoints_chunk(
-    file: &mut ChunkInput<'_, Vec<(i32, i32)>>,
-    _: &ChunkInfo,
-    links: &mut Vec<(i32, i32)>,
-) -> io::Result<bool> {
-    let count = file.read_int()?;
-    for _ in 0..count.max(0) {
-        let waypoint1 = file.read_int()?;
-        links.push((waypoint1, file.read_int()?));
-    }
     Ok(true)
 }

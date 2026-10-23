@@ -81,9 +81,9 @@ upstream parsers and the stock INI files. `Upgrade` is ported, with
 `crates/map` loads every stock map's terrain (`HeightMapData`,
 `BlendTileData`, `GlobalLighting`, `WorldInfo`) and its objects, polygon
 triggers and waypoint links, and `SidesList` with its players, build lists,
-teams and scripts, which completes the logic pass. Next, turning a loaded
-map into game state: `TerrainLogic`'s waypoints and the players and teams
-built from `SidesList`.
+teams and scripts, which completes the logic pass, and `TerrainLogic`'s
+map load with its waypoints, links and ground heights. Next, the players
+and teams built from `SidesList`.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

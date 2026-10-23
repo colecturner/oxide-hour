@@ -10,3 +10,4 @@ pub mod script;
 #[rustfmt::skip]
 pub mod script_templates;
 pub mod sides;
+pub mod terrain_logic;

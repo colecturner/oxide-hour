@@ -29,7 +29,8 @@ parser core. `crates/engine-core/src/name_key.rs` is a modified Rust
 implementation of the name key generator, and `crates/game-data/src/` holds
 modified Rust implementations of the original block parsers.
 `crates/formats/src/chunk.rs` is a modified Rust implementation of the chunk
-file reader, `crates/engine-core/src/dict.rs` of the original `Dict`, and
+file reader, `crates/engine-core/src/dict.rs` of the original `Dict`,
+`crates/engine-core/src/fast_math.rs` of the original float helpers, and
 `crates/map/src/` holds modified Rust implementations of the original map
 chunk parsers, and `crates/map/src/script_templates.rs` is generated from the
 original script templates by `tools/generate_script_templates.py`. The Python oracle harnesses

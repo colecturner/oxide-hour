@@ -190,5 +190,93 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptEngine.cpp",
     "snapshot": "community-ScriptEngine.cpp",
     "sha256": "99aee64faf1ebb3b2b477b69932f0a87b6b9d21c919d42c92fc37c6c7b1b4111"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp",
+    "snapshot": "ea-BaseHeightMap.cpp",
+    "sha256": "14ca47d510836f115fc7b2f21a818085215922af7e8efb520af1b3fcab443a8a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/BaseHeightMap.h",
+    "snapshot": "ea-BaseHeightMap.h",
+    "sha256": "ebb2d005b4fbf23a78b9bdce51489a74d261f128cc301d2ef071d92205b9037a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic/W3DTerrainLogic.cpp",
+    "snapshot": "ea-W3DTerrainLogic.cpp",
+    "sha256": "6ecf46ae4dc61aa07b9fdec7c600df21f11dac31e1b4b4b313f4ee023a5ae1a5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/TerrainLogic.h",
+    "snapshot": "ea-TerrainLogic.h",
+    "sha256": "6390771a49ddd426bf3b768920edc6f19127f92973f378e2aa8b0e924030843f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DTerrainVisual.cpp",
+    "snapshot": "ea-W3DTerrainVisual.cpp",
+    "sha256": "f70a266ef542b26f7c38c6eaff82a0f97fc2ba8532f7fb8c79ef36c202aa8b1a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp",
+    "snapshot": "community-BaseHeightMap.cpp",
+    "sha256": "912d03bc18f6b8b062eb943b652b4164a6557f446795b569c1c913d64b8327ac"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/BaseHeightMap.h",
+    "snapshot": "community-BaseHeightMap.h",
+    "sha256": "7895e6300152aedbe314422161b9b055d7e6fe15a3170637c1fb378199e91ce1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic/W3DTerrainLogic.cpp",
+    "snapshot": "community-W3DTerrainLogic.cpp",
+    "sha256": "7e6216ef7a18636cfc1796a0fdb23e2a4e233bdab80fc4c7227aca9aa0610b28"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameLogic/TerrainLogic.h",
+    "snapshot": "community-TerrainLogic.h",
+    "sha256": "1f8d62f1d8e9885ba96212d0a78165331d7a5c24325721972a70221bfc939c8f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/W3DTerrainVisual.cpp",
+    "snapshot": "community-W3DTerrainVisual.cpp",
+    "sha256": "e8ee182aff182ca0205895ac5e536c610980b7bd061282832c8b314f7f137edf"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/Lib/Include/Lib/BaseFunctions.h",
+    "snapshot": "community-BaseFunctions.h",
+    "sha256": "03bb43b65acaf84821d9b007e879d0d2057e7321e203a3bb59df2c1deb98c634"
   }
 ]

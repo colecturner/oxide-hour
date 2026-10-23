@@ -6,7 +6,7 @@ use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::vfs::find_archives;
 use iron_dunes_map::logical::{
     parse_objects_chunk, parse_polygon_triggers_chunk, parse_size_only_chunk,
-    parse_waypoints_chunk, parse_world_dict_chunk, LogicalMap,
+    parse_world_dict_chunk, LogicalMap,
 };
 use iron_dunes_map::map_object::{normalize_angle, MO_LIGHT, MO_SCORCH, MO_WAYPOINT};
 use iron_dunes_map::script::ScriptTemplateKeys;
@@ -281,20 +281,8 @@ fn polygon_triggers_follow_the_original() {
     assert_eq!(triggers.next_id, 7);
 }
 
-#[test]
-fn waypoint_links_are_read_in_order() {
-    let mut body = Body::default();
-    body.int(2).int(1).int(2).int(2).int(3);
-    let data = [contents(), chunk(4, 1, &body.0)].concat();
-    let mut file = ChunkInput::new(&data).unwrap();
-    file.register_parser(b"WaypointsList", b"", parse_waypoints_chunk);
-    let mut links = Vec::new();
-    assert!(file.parse(&mut links).unwrap());
-    assert_eq!(links, [(1, 2), (2, 3)]);
-}
-
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
-/// Runs the logic pass (without sides) and the waypoint pass over every
+/// Runs the logic pass (without sides) over every
 /// stock map. Reads only.
 #[test]
 fn reads_the_objects_and_triggers_of_every_map_in_a_local_installation() -> io::Result<()> {
@@ -308,7 +296,7 @@ fn reads_the_objects_and_triggers_of_every_map_in_a_local_installation() -> io::
     }
     paths.sort();
     paths.dedup();
-    let (mut maps, mut objects, mut waypoints, mut triggers, mut links) = (0, 0, 0, 0, 0);
+    let (mut maps, mut objects, mut waypoints, mut triggers) = (0, 0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -327,21 +315,11 @@ fn reads_the_objects_and_triggers_of_every_map_in_a_local_installation() -> io::
             objects += map.objects.len();
             waypoints += map.objects.iter().filter(|o| o.is_waypoint()).count();
             triggers += map.polygon_triggers.triggers.len();
-            let mut file = ChunkInput::new(&data)?;
-            file.register_parser(b"WaypointsList", b"", parse_waypoints_chunk);
-            let mut found = Vec::new();
-            assert!(file.parse(&mut found)?, "{name}");
-            links += found.len();
             maps += 1;
         }
     }
-    eprintln!(
-        "{maps} maps: {objects} objects, {waypoints} waypoints, {triggers} triggers, {links} links"
-    );
+    eprintln!("{maps} maps: {objects} objects, {waypoints} waypoints, {triggers} triggers");
     assert_eq!(maps, 170);
-    assert_eq!(
-        (objects, waypoints, triggers, links),
-        (301_786, 27_273, 2_480, 18_078)
-    );
+    assert_eq!((objects, waypoints, triggers), (301_786, 27_273, 2_480));
     Ok(())
 }
