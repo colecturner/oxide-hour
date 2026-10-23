@@ -1,0 +1,102 @@
+use iron_dunes_data::anim2d::{ANIM_2D_LOOP, ANIM_2D_MODE_NAMES};
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::{ini_directory_files, IniErrorKind, LoadType};
+use iron_dunes_formats::vfs::FileSystem;
+use std::path::Path;
+
+mod common;
+
+use common::load;
+
+const IMAGES: &str = "\
+MappedImage Spin000
+End
+MappedImage Spin001
+End
+MappedImage Single
+End
+";
+
+#[test]
+fn animations_follow_the_original() {
+    let mut data = GameData::default();
+    load(&mut data, IMAGES).unwrap();
+    let text = "\
+Animation Spinner
+  NumberImages = 3
+  ImageSequence = Spin
+End
+";
+    // The sequence needs an image per frame.
+    assert_eq!(load(&mut data, text), Err((IniErrorKind::InvalidData, 3)));
+    let text = "\
+Animation Two
+  NumberImages = 3
+  Image = Missing
+  Image = SINGLE
+  AnimationMode = ping_pong
+  AnimationDelay = 100
+End
+Animation Spinner2
+  NumberImages = 2
+  ImageSequence = spin
+End
+";
+    load(&mut data, text).unwrap();
+    // The failed template stays, so it is listed, latest first.
+    let names: Vec<_> = data.animations.iter().map(|t| &t.name[..]).collect();
+    assert_eq!(names, [&b"Spinner2"[..], b"Two", b"Spinner"]);
+    let two = &data.animations[1];
+    // A missing image is skipped, leaving its frame for the next.
+    assert!(two.images[0].is_some() && two.images[1].is_none());
+    assert_eq!(ANIM_2D_MODE_NAMES[two.anim_mode], "PING_PONG");
+    assert_eq!(two.frames_between_updates, 3);
+    assert!(data.animations[0].images.iter().all(Option::is_some));
+    assert_eq!(data.animations[2].anim_mode, ANIM_2D_LOOP);
+
+    // A frame beyond the count, or an image before it, is invalid.
+    let over = "Animation Over\n  NumberImages = 1\n  Image = Single\n  Image = Single\nEnd\n";
+    assert_eq!(load(&mut data, over), Err((IniErrorKind::InvalidData, 4)));
+    let early = "Animation Early\n  Image = Single\nEnd\n";
+    assert_eq!(load(&mut data, early), Err((IniErrorKind::InvalidData, 2)));
+    let none = "Animation NoFrames\n  NumberImages = 0\nEnd\n";
+    assert_eq!(load(&mut data, none), Err((IniErrorKind::InvalidData, 2)));
+    // A template defined again reads nothing; its lines are read as blocks.
+    let again = "Animation Two\n  NumberImages = 1\nEnd\n";
+    assert_eq!(load(&mut data, again).map_err(|e| e.1), Err(2));
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Loads the mapped images, then `Data\INI\Animation2D.ini` as
+/// `Anim2DCollection::init` does. Reads only.
+#[test]
+fn parses_the_stock_animations() {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
+    let mut files = ini_directory_files(&fs, b"Data\\INI\\MappedImages\\TextureSize_512").unwrap();
+    files.extend(ini_directory_files(&fs, b"Data\\INI\\MappedImages\\HandCreated").unwrap());
+    files.push(b"Data\\INI\\Animation2D.ini".to_vec());
+    let mut data = GameData::default();
+    for name in &files {
+        let mut bytes = Vec::new();
+        fs.copy(name, &mut bytes).unwrap().unwrap();
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {result:?}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    let animations = &data.animations;
+    let frames: usize = animations.iter().map(|t| t.images.len()).sum();
+    let empty: usize = animations
+        .iter()
+        .map(|t| t.images.iter().filter(|i| i.is_none()).count())
+        .sum();
+    // Every frame finds its image.
+    assert_eq!((animations.len(), frames, empty), (14, 170, 0));
+}

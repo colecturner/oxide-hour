@@ -19,6 +19,7 @@ macro_rules! field {
 }
 
 pub mod ai_data;
+pub mod anim2d;
 pub mod armor;
 pub mod audio;
 pub mod campaign;
@@ -183,6 +184,8 @@ pub struct GameData {
     pub images: image::ImageCollection,
     /// `TheCredits`' INI fields and lines.
     pub credits: credits::Credits,
+    /// `TheAnim2DCollection`'s templates, latest first.
+    pub animations: Vec<anim2d::Anim2DTemplate>,
 }
 
 impl GameData {
@@ -269,6 +272,12 @@ impl GameData {
                 image::parse_mapped_image_definition(ini, &mut self.images, &mut self.name_keys)
             }
             b"Credits" => credits::parse_credits(ini, &mut self.credits),
+            b"Animation" => anim2d::parse_anim2d_definition(
+                ini,
+                &mut self.animations,
+                &self.images,
+                &mut self.name_keys,
+            ),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

@@ -1055,6 +1055,21 @@ parse completely. The installation test checks this.
     lines (3 titles, 83 minor titles, 259 normal, 170 blank), all of whose
     labels have English text, scrolling up 2 pixels a frame.
 
+57. 2D animations (`Animation2D.ini`, which `Anim2DCollection::init`
+    loads after the mapped images): `Animation <name>` matches exactly; a
+    name already defined reads nothing, leaving the block's lines to be
+    read as blocks, and a new template goes first in the list before its
+    fields are read, so one that fails to parse stays listed.
+    `NumberImages` must be at least 1 and allocates the frames anew,
+    empty. `Image` fills the first empty frame with a mapped image found
+    by name (keying it), skipping a name not found; a frame beyond the
+    count, including any before `NumberImages`, is invalid data.
+    `ImageSequence <base>` needs the count first and finds `<base>000`
+    onwards, each of which must exist. `AnimationDelay` is milliseconds
+    rounded up to frames and cut to 16 bits; the mode defaults to `LOOP`.
+    The community tree matches. The stock file gives 14 animations with
+    170 frames, every one found.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

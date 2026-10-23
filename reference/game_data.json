@@ -7462,5 +7462,53 @@
     "path": "Core/GameEngine/Include/GameClient/Credits.h",
     "snapshot": "community-Credits.h",
     "sha256": "ab2da019521fa24d40e7a7748993e30de2cdd527476b1554f32f8aaf39a58db8"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIAnimation.cpp",
+    "snapshot": "ea-INIAnimation.cpp",
+    "sha256": "8ab1cc419af807505b1ca736e0a8c9accab15ccc59b92324050f0885d5798d7a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/System/Anim2D.cpp",
+    "snapshot": "ea-Anim2D.cpp",
+    "sha256": "b1b9b41882cabb00b0780eb9d0e41010228891f08a44052beeda494940322897"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Anim2D.h",
+    "snapshot": "ea-Anim2D.h",
+    "sha256": "e36361272cbb608d78d1e0bfdb83e12ee332f7c825fc6604009e4adee3073507"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIAnimation.cpp",
+    "snapshot": "community-INIAnimation.cpp",
+    "sha256": "2504ee7e9ceea2471352f5d810a4ad2349050d81b5ee1ce5f13212001023f853"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/System/Anim2D.cpp",
+    "snapshot": "community-Anim2D.cpp",
+    "sha256": "9311ed236e4226b1b63c424a828d080f133db7b24828c1b99a5b0fd4746c611f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Anim2D.h",
+    "snapshot": "community-Anim2D.h",
+    "sha256": "1e835744457f75500781c3b5b47a566eea4a7694223c4579a682877448dcb05a"
   }
 ]
