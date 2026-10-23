@@ -298,7 +298,7 @@ impl WorldHeightMap {
     /// differ only for version 1, whose heights are resampled in place:
     /// `ParseSizeOnly` then halves the width and height, while
     /// `ParseHeightMapData` keeps them.
-    fn parse_height_map_data<U>(
+    pub(crate) fn parse_height_map_data<U>(
         &mut self,
         file: &mut ChunkInput<'_, U>,
         version: u16,

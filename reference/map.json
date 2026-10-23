@@ -62,5 +62,85 @@
     "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/TileData.h",
     "snapshot": "community-TileData.h",
     "sha256": "718cc6d66881a78cdc2ef12cbfecaa68d0baea979a3a299c4893ec0a3ff033d6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/MapObject.h",
+    "snapshot": "ea-MapObject.h",
+    "sha256": "afadbaeefeab0bee43e7799a4afac0010105b99677f63df29a80758c610ca32c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/PolygonTrigger.h",
+    "snapshot": "ea-PolygonTrigger.h",
+    "sha256": "39b2b65b2894a056bc6cf83b569bcabf8bb61ac13e4edfcd78ad62b6fb698056"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Map/PolygonTrigger.cpp",
+    "snapshot": "ea-PolygonTrigger.cpp",
+    "sha256": "a1f475eeff12c0465acd4ff8b13a947e3a69684d769cc77af53671844b6c952d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Map/TerrainLogic.cpp",
+    "snapshot": "ea-TerrainLogic.cpp",
+    "sha256": "feb9f57ef9ccb8d4152802d82a9fa7daeb73530aeab5168b95cca5596b874d82"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/GameCommon.cpp",
+    "snapshot": "ea-GameCommon.cpp",
+    "sha256": "f5e0532dcab8978de580450b3999b96506a5d7f04c65d5d49c737622a086a4af"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/MapObject.h",
+    "snapshot": "community-MapObject.h",
+    "sha256": "4d8c8bdbee3601fda562afea21a89f911efa0179687b0c351f2315f213d7f0aa"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameLogic/PolygonTrigger.h",
+    "snapshot": "community-PolygonTrigger.h",
+    "sha256": "39110d8ac83b66bfd39a0388ace58a237c36e7f52853728b723fd3ec2c793485"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameLogic/Map/PolygonTrigger.cpp",
+    "snapshot": "community-PolygonTrigger.cpp",
+    "sha256": "cf154f10afcfb2fa4e0a6a560a3530a7a1461c0b7dfce1d4a5ca5cb087f7092c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameLogic/Map/TerrainLogic.cpp",
+    "snapshot": "community-TerrainLogic.cpp",
+    "sha256": "9a22fd62f0ab9c845e1d13614208a7686a430216a05dfda11786e280627c15b2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/System/GameCommon.cpp",
+    "snapshot": "community-GameCommon.cpp",
+    "sha256": "1c9c461595b9c5da4a3ccdcddb7e1b9761f2e94b8d572818412f2a0f18231693"
   }
 ]

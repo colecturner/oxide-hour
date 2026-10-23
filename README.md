@@ -30,9 +30,9 @@ included. The eventual engine will load assets from a user's own installation.
   install.
 - The chunk file reader maps are stored in (`DataChunkInput`, with `Dict`),
   walking all 170 stock maps' top-level chunks.
-- Map terrain (`crates/map`): `HeightMapData`, `BlendTileData`,
-  `GlobalLighting` and `WorldInfo`, loading the terrain of all 170 stock
-  maps.
+- Map contents (`crates/map`): terrain (`HeightMapData`, `BlendTileData`,
+  `GlobalLighting`), `WorldInfo`, map objects, polygon triggers and
+  waypoint links, read from all 170 stock maps.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -104,6 +104,5 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
 Next milestone: the
-remaining map chunks (`ObjectsList`, `PolygonTriggers`, `WaypointsList`
-and `SidesList` with its teams and scripts). Build one verified subsystem at a time before joining them into a
+`SidesList` map chunk with its players, teams and scripts. Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

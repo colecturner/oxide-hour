@@ -207,6 +207,28 @@ Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
    weather. Looking it up keys `weather` if nothing has yet.
 6. All 170 stock maps that decode load: 149 with weather 0 and 21 with
    weather 1, in 91 sizes. The installation test checks this.
+7. Objects: `ObjectsList` registers the `Object` handler within itself.
+   Each object is a position, angle, flags, name and, from version 2, a
+   `Dict`; up to version 2 its height is discarded. An object below -1000
+   or above 1593.75 is dropped once read. The angle is normalized to
+   (-PI, PI] by single-precision steps of 2 PI (NaN is 0); an infinite or
+   huge angle, which the original never finishes, is an error here. Each
+   kept object tests `waypointID` (an int), `lightHeightAboveTerrain` (a
+   real) and `scorchType` (an int) to mark waypoints, lights and scorch
+   marks; these static keys are keyed on first use, so the first kept
+   object keys them after its dictionary. The thing template lookup is
+   left to the caller. `CHI08` has an empty object list.
+8. Polygon triggers: name, layer (version 4), id, water flag (version 2),
+   river flag and start (version 3), then points. A trigger with fewer
+   than two points is read and dropped, but its id still counts towards
+   the next id (the largest plus one). Version 1 maps get an unnamed water
+   area around the map, sized by `GlobalData`'s water extent (default 0),
+   taking the largest id. The community tree keeps short triggers only in
+   retail-compatible Generals builds, not Zero Hour.
+9. Waypoint links are id pairs in a separate `TerrainLogic` pass. The logic
+   pass also reads `SidesList`, not yet ported, so no loader for it is
+   offered yet. The stock maps hold 301,786 objects (27,273 waypoints),
+   2,480 triggers and 18,078 links; the installation test checks this.
 
 ## Findings on INI block parsing
 

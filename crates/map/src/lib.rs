@@ -3,3 +3,6 @@
 //! The contents of map files: the parsers the original registers for each
 //! chunk of a `.map` (see `iron_dunes_formats::chunk`).
 pub mod height_map;
+pub mod logical;
+pub mod map_object;
+pub mod polygon_trigger;
