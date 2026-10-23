@@ -846,6 +846,22 @@ parse completely. The installation test checks this.
     benchmark is not ported. The stock files give 6, 17 and 11 presets for
     low, medium and high, 4 bench profiles and 600 MHz.
 
+43. Command buttons and sets (`CommandButton.ini` and `CommandSet.ini`,
+    after the default `CommandButton.ini`): `Command` and the `Options`
+    flags match their names without case; `RadiusCursorType` and
+    `ButtonBorderType` too. `Object` names a template, `None` or an
+    unknown name giving none; `Upgrade`, `Science` and `SpecialPower`
+    look theirs up by name, and the upgrade lookup keys the name. A button
+    defined twice is read again into the same button, which only debug
+    builds of the original stop on. A set defined twice is invalid data,
+    as is a button a set names that does not exist; a set's positions run
+    from 1 to 18, so 19 is an unknown field. Linking each special power
+    button to its science (`postProcessCommands`) and the button images
+    are not ported. The community tree checks that special power buttons
+    name a special power, in debug builds only, and keeps a legacy command
+    name for Generals; neither applies. The stock files give 820 buttons
+    and 472 sets.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

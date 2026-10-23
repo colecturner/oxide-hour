@@ -6902,5 +6902,69 @@
     "path": "Core/GameEngine/Include/GameClient/Snow.h",
     "snapshot": "community-Snow.h",
     "sha256": "3312a81ba68c941958c4be8233d0870bce975fe43011f55d16c18e2f1dd7a841"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GUI/ControlBar/ControlBar.cpp",
+    "snapshot": "ea-ControlBar.cpp",
+    "sha256": "802214e3b3902971814922f76bf90f7529305e8f98b607cfd1c97c489b6ec9d5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/ControlBar.h",
+    "snapshot": "ea-ControlBar.h",
+    "sha256": "4149a18a66dd0ffdac852a7e9371459cd48b4d8c9f8a735eeee849e09ad0f074"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INICommandButton.cpp",
+    "snapshot": "ea-INICommandButton.cpp",
+    "sha256": "84738e7d3b5e04ac56f4b80bf8eac9d3eea563e8244c568bb586cb69c6a9d4de"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/InGameUI.h",
+    "snapshot": "ea-InGameUI.h",
+    "sha256": "1ef65fdd5301f68f6c250301a588948f5b6b5f111a7bdc87e525782e66c363b2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GUI/ControlBar/ControlBar.cpp",
+    "snapshot": "community-ControlBar.cpp",
+    "sha256": "1b6b708f4834bf4b54eeed201a150ad270d3f9737e6245a379274e28ec13bf4c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/ControlBar.h",
+    "snapshot": "community-ControlBar.h",
+    "sha256": "966276bd5a40711b09e4daf079772e4307d34935c0550f7fa13205eb996f1449"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INICommandButton.cpp",
+    "snapshot": "community-INICommandButton.cpp",
+    "sha256": "24535117ea87bd4e6a287ff7bb4bab7153cb3bd56b5ba17a7d3df011abb52d41"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/InGameUI.h",
+    "snapshot": "community-InGameUI.h",
+    "sha256": "9e8a394794db1934fae6ad3e58bd0800e86d631c21415975b56ddc1a040f7ec1"
   }
 ]

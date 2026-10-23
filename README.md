@@ -63,6 +63,7 @@ included. The eventual engine will load assets from a user's own installation.
     CRC-tracked INI file of a Steam 1.04 install parses;
   - the game LOD blocks (`StaticGameLOD`, `DynamicGameLOD`, `LODPreset`,
     `BenchProfile`, `ReallyLowMHz`).
+  - the control bar's `CommandButton` and `CommandSet` blocks.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,
