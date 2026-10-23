@@ -78,6 +78,49 @@ fn campaigns_follow_the_original() {
     assert_eq!(a.next_mission(Some(b)).unwrap().name, b"c");
 }
 
+#[test]
+fn challenge_generals_follow_the_original() {
+    let text = "\
+ChallengeGenerals
+  GeneralPersona3
+    StartsEnabled = Yes
+    BioNameString = GUI:BioNameEntry_Pos3
+    BioPortraitSmall = Portrait_Missing
+    Campaign = CHALLENGE_3
+    PlayerTemplate = FactionAmericaAirForceGeneral
+  End
+End
+ChallengeGenerals
+  GeneralPersona3
+    WinSound = Win3
+  End
+  GeneralPersona11
+  End
+End
+";
+    let mut data = GameData::default();
+    load(&mut data, text).unwrap();
+    let generals = &data.challenge_generals;
+    // A later block adds to what the position had.
+    let third = generals.by_campaign_name(b"challenge_3").unwrap();
+    assert!(third.starts_enabled);
+    assert_eq!(third.win_sound, b"Win3");
+    assert_eq!(third.bio_portrait_small, b"Portrait_Missing");
+    assert_eq!(
+        generals.by_general_name(b"gui:bionameentry_pos3"),
+        Some(third)
+    );
+    assert_eq!(
+        generals.by_template_name(b"factionamericaairforcegeneral"),
+        Some(third)
+    );
+    // The empty names of the other positions match an empty name.
+    assert_eq!(generals.by_campaign_name(b""), Some(&generals.position[0]));
+    let mut data = GameData::default();
+    let text = "ChallengeGenerals\n  GeneralPersona12\n  End\nEnd\n";
+    assert_eq!(load(&mut data, text), Err((IniErrorKind::UnknownToken, 2)));
+}
+
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
 /// Loads `Data\INI\Campaign.ini` as `CampaignManager::init` does. Reads only.
 #[test]
@@ -110,4 +153,38 @@ fn parses_the_stock_campaigns() {
     assert_eq!(counts, [1, 7, 7, 7, 7, 7, 7, 7, 8, 8, 1, 1, 1, 1, 5, 5, 5]);
     let challenges = campaigns.iter().filter(|c| c.is_challenge_campaign).count();
     assert_eq!(challenges, 9);
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Loads `Data\INI\ChallengeMode.ini` as `ChallengeGenerals::init` does,
+/// after the campaigns, and matches each general to its campaign. Reads only.
+#[test]
+fn parses_the_stock_challenge_generals() {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
+    let mut data = GameData::default();
+    for name in [
+        &b"Data\\INI\\Campaign.ini"[..],
+        b"Data\\INI\\ChallengeMode.ini",
+    ] {
+        let mut bytes = Vec::new();
+        fs.copy(name, &mut bytes).unwrap().unwrap();
+        data.load_ini(&bytes, LoadType::Overwrite, None).unwrap();
+    }
+    let generals = &data.challenge_generals.position;
+    // The first nine start enabled and play their challenge campaigns;
+    // the other three are placeholders.
+    for (index, persona) in generals.iter().enumerate() {
+        let campaign = format!("CHALLENGE_{index}");
+        let playable = index < 9;
+        assert_eq!(persona.starts_enabled, playable, "{index}");
+        assert_eq!(persona.campaign == campaign.as_bytes(), playable, "{index}");
+        assert_eq!(data.campaigns.find(&persona.campaign).is_some(), playable);
+    }
+    assert_eq!(generals[9].player_template_name, b"FactionBossGeneral");
+    assert_eq!(generals[11].campaign, b"unimplemented");
 }

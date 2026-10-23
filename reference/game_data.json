@@ -6998,5 +6998,37 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameClient/CampaignManager.h",
     "snapshot": "community-CampaignManager.h",
     "sha256": "89d8c34058f5e5bdc6d4b4aa30960e0ac770576e9bbb6f16e2098bc443a3e8da"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GUI/ChallengeGenerals.cpp",
+    "snapshot": "ea-ChallengeGenerals.cpp",
+    "sha256": "e973513892b50c2f3d447ba1d609044c9e17534bf3066c64b0cbdf73f5efafae"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/ChallengeGenerals.h",
+    "snapshot": "ea-ChallengeGenerals.h",
+    "sha256": "373acecbee93cd57d5fb28718d1b2aa69929cbe213f58e6dcf6e0a1a8001b908"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GUI/ChallengeGenerals.cpp",
+    "snapshot": "community-ChallengeGenerals.cpp",
+    "sha256": "10e0c07e6445677fb6052a0b66b515a42b55c05a26acd09f01167fae51071932"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/ChallengeGenerals.h",
+    "snapshot": "community-ChallengeGenerals.h",
+    "sha256": "458111bef6ff59b4132df1b47b8f1309b1df0bfb574338d8bc88f52492a76f01"
   }
 ]

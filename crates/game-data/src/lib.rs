@@ -21,6 +21,7 @@ macro_rules! field {
 pub mod ai_data;
 pub mod armor;
 pub mod campaign;
+pub mod challenge;
 pub mod color;
 pub mod command;
 pub mod coverage;
@@ -151,6 +152,8 @@ pub struct GameData {
     pub commands: command::CommandButtons,
     /// `TheCampaignManager`'s campaigns.
     pub campaigns: campaign::CampaignManager,
+    /// `TheChallengeGenerals`.
+    pub challenge_generals: challenge::ChallengeGenerals,
 }
 
 impl GameData {
@@ -205,6 +208,9 @@ impl GameData {
                 command::parse_button_definition(ini, &mut self.commands, lookups)
             }
             b"Campaign" => campaign::parse_campaign_definition(ini, &mut self.campaigns),
+            b"ChallengeGenerals" => {
+                challenge::parse_challenge_mode_definition(ini, &mut self.challenge_generals)
+            }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

@@ -871,6 +871,20 @@ parse completely. The installation test checks this.
     leaves the voice as it was. The stock file gives 17 campaigns (9 of
     them challenges) whose missions each chain from the first.
 
+45. Challenge generals (`ChallengeMode.ini`, which
+    `ChallengeGenerals::init` loads by itself): the `ChallengeGenerals`
+    block takes no name, and `GeneralPersona0` to `GeneralPersona11` each
+    open a block of fields over that position, so a later block adds to
+    what it had. The original leaves `StartsEnabled` uninitialized; it is
+    false here, and the stock file sets it for every position. The
+    lookups by campaign, bio name and player template ignore case, and
+    an empty name finds the first position left empty. The images keep
+    their names, mapped images not being ported. The community tree loads
+    a `ChallengeMode` directory instead of the one file; that is not
+    adopted. In the stock file the first nine generals start enabled and
+    name the challenge campaigns, and the last three are placeholders
+    (`unimplemented`).
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

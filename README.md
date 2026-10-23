@@ -64,7 +64,8 @@ included. The eventual engine will load assets from a user's own installation.
   - the game LOD blocks (`StaticGameLOD`, `DynamicGameLOD`, `LODPreset`,
     `BenchProfile`, `ReallyLowMHz`).
   - the control bar's `CommandButton` and `CommandSet` blocks.
-  - `Campaign` blocks (`Campaign.ini`) with their missions.
+  - `Campaign` blocks (`Campaign.ini`) with their missions, and the
+    `ChallengeGenerals` block (`ChallengeMode.ini`).
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,
