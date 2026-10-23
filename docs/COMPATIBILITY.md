@@ -1013,6 +1013,21 @@ parse completely. The installation test checks this.
     making the game fonts is not ported. The stock English file defines
     15 templates.
 
+54. Mouse (`Mouse.ini`, which `Mouse::parseIni` loads): `Mouse` takes no
+    name; its redraw mode starts as Windows cursors when `GlobalData`'s
+    `m_winCursors` is on (the default) and W3D ones otherwise.
+    `MouseCursor <name>` matches the 40 retail cursor names without case
+    (the demoralize and surrender cursors are compiled out) and keeps the
+    name as written; an unknown name reads nothing, leaving the block's
+    lines to be read as blocks. A cursor starts with a 16, 16 hot spot,
+    one frame at 20 frames a second, one direction, a scale of 1 and
+    looping; its text colors' alpha is left uninitialized, zero here.
+    Neither field table has an end marker, so an unknown field reads past
+    it in the original; it is an unknown field here, as in the community
+    tree, which ends both tables. The stock file names 37 cursors (not
+    `None`, `Build` or `InvalidBuild`), keeps Windows cursors and uses 8
+    point Arial tooltips.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

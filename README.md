@@ -70,8 +70,8 @@ included. The eventual engine will load assets from a user's own installation.
     with their display names from the compiled game text (`Generals.csf`).
   - the audio blocks (`MusicTrack`, `AudioEvent`, `DialogEvent`,
     `AudioSettings`, `MiscAudio`) and `EvaEvent`.
-  - `Language` and `HeaderTemplate` (the English files), `Video` and
-    `DrawGroupInfo`.
+  - `Language` and `HeaderTemplate` (the English files), `Video`,
+    `DrawGroupInfo`, `Mouse` and `MouseCursor`.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

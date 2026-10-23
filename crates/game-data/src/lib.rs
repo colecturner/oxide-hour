@@ -39,6 +39,7 @@ pub mod language;
 pub mod locomotor;
 pub mod map_cache;
 pub mod module;
+pub mod mouse;
 pub mod multiplayer;
 pub mod ocl;
 pub mod player_template;
@@ -174,6 +175,8 @@ pub struct GameData {
     pub draw_group_info: draw_group::DrawGroupInfo,
     /// `TheHeaderTemplateManager`'s list, latest first.
     pub header_templates: Vec<language::HeaderTemplate>,
+    /// `TheMouse`'s INI fields and cursors.
+    pub mouse: mouse::Mouse,
 }
 
 impl GameData {
@@ -254,6 +257,8 @@ impl GameData {
             b"HeaderTemplate" => {
                 language::parse_header_template_definition(ini, &mut self.header_templates)
             }
+            b"Mouse" => mouse::parse_mouse_definition(ini, &mut self.mouse),
+            b"MouseCursor" => mouse::parse_mouse_cursor_definition(ini, &mut self.mouse),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

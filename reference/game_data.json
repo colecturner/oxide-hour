@@ -7350,5 +7350,37 @@
     "path": "Core/GameEngine/Include/GameClient/HeaderTemplate.h",
     "snapshot": "community-HeaderTemplate.h",
     "sha256": "26f0b35edb6ed55cfca17f062347967441789d4b4e97fa3c9caf3fa1eb5e435d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Input/Mouse.cpp",
+    "snapshot": "ea-Mouse.cpp",
+    "sha256": "8f117db58fc51223df145a44231c3f728e89e84eba9ddc56c6015896146c377b"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Mouse.h",
+    "snapshot": "ea-Mouse.h",
+    "sha256": "952bbe859dbf13d870d5609ea8ae14194ea94a3e683912a6f5831f6d9b9557e6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/Input/Mouse.cpp",
+    "snapshot": "community-Mouse.cpp",
+    "sha256": "e20ca8277fce175c00ef9d9fd8091d665daba85db91eb01ca05bc489f689a1f3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Mouse.h",
+    "snapshot": "community-Mouse.h",
+    "sha256": "2d5c0ab66c717e671e2a65681cc3f29e40b3852af6474626a4805850318556f1"
   }
 ]
