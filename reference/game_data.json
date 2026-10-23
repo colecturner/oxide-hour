@@ -7206,5 +7206,69 @@
     "path": "Core/GameEngine/Source/Common/Audio/GameAudio.cpp",
     "snapshot": "community-GameAudio.cpp",
     "sha256": "77dc8f8424ba0c44e11dc256a16add33e8d47f513ca7119c8adb6bbb49be5230"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GlobalLanguage.cpp",
+    "snapshot": "ea-GlobalLanguage.cpp",
+    "sha256": "abd72681d930869564a772eb2fd11582dc4073bed8494028199d1c9aa79af947"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/GlobalLanguage.h",
+    "snapshot": "ea-GlobalLanguage.h",
+    "sha256": "b1e4b1d7d96f9c2ec8fbd3a332c036f54b9b72b69e037eab861f9a8dd8cd1b85"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIVideo.cpp",
+    "snapshot": "ea-INIVideo.cpp",
+    "sha256": "63bcef275c229100e28b35aef0d7f57cd4862480e36f4840ce3974d4743df134"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/VideoPlayer.cpp",
+    "snapshot": "ea-VideoPlayer.cpp",
+    "sha256": "6624bb46aa69767d3b6254d143c13f578848ea4b3d16f468b3eedc313ecda014"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GlobalLanguage.cpp",
+    "snapshot": "community-GlobalLanguage.cpp",
+    "sha256": "d0b202255ca22e1ed8446384d54fea2038b81715a3f16d63fd52f6ae9afc8372"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/GlobalLanguage.h",
+    "snapshot": "community-GlobalLanguage.h",
+    "sha256": "b79704d480d52c3dcf5c5866d70a1d3458ac287cae364a6f08e7ca21d3bca815"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIVideo.cpp",
+    "snapshot": "community-INIVideo.cpp",
+    "sha256": "ffd0506f4588d23d00eb70c79e328aa66809f26dfab8cca9509c7619b6a90deb"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/VideoPlayer.cpp",
+    "snapshot": "community-VideoPlayer.cpp",
+    "sha256": "dc25abbe962da04874b34ae4fc3f9600cf1886f3028247901dbfa48462f0bb6f"
   }
 ]

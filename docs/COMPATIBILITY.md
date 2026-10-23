@@ -974,6 +974,25 @@ parse completely. The installation test checks this.
     events with 559 side sound lists; the own and allied GPS scrambler
     and sneak attack launches have none.
 
+51. Language and videos (`Data\<language>\Language.ini`, which
+    `GlobalLanguage::init` loads, `Language9x.ini` only on Windows 9x; and
+    the default and main `Video.ini`): `Language` takes no name. A font
+    is `getNextQuotedAsciiString`, a size and a bold flag: a quoted name
+    ending in its own token loses its quotes; otherwise the next token up
+    to a quote follows after a space, unless it is a single character or
+    has a tab second, when it is dropped. A lone quote leaves the
+    original's buffer uninitialized and is invalid data here (the
+    community tree clears it). Fonts not read are 12 point Arial Unicode
+    MS, not bold; each `LocalFontFile` goes first in its list; the font
+    size adjustment scales by the horizontal resolution over 800, damped
+    by `ResolutionFontAdjustment` (0.7), clamped to 1 to 2 and floored.
+    `Video <name>` reads a new video and replaces the one with the same
+    name (exactly), whole, else goes last; an unquoted `Comment` keeps its
+    first word. The community tree adds `ResolutionFontSizeMethod`, an
+    unknown field here. The stock English file uses Arial Unicode MS with
+    no local fonts and 14 point Times New Roman windows; there are 41
+    videos.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

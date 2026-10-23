@@ -1,0 +1,131 @@
+use iron_dunes_data::language::{language_file_name, FontDesc};
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::{IniErrorKind, LoadType};
+use iron_dunes_formats::vfs::FileSystem;
+use std::path::Path;
+
+mod common;
+
+use common::load;
+
+#[test]
+fn language_follows_the_original() {
+    let text = "\
+Language
+  UnicodeFontName = Arial
+  LocalFontFile = first.ttf
+  LocalFontFile = \"second font.ttf\"
+  ResolutionFontAdjustment = 0.5
+  CopyrightFont = \"Generals Font\" 10 Yes
+  MessageFont = Placard 8 No
+  TooltipFontName = \"Arial\" 9 No
+  DrawGroupInfoFont = \"Arial Bold Italic\" 11 No
+End
+";
+    let mut data = GameData::default();
+    load(&mut data, text).unwrap();
+    let language = &data.language;
+    assert_eq!(language.unicode_font_name, b"Arial");
+    assert_eq!(
+        language.local_fonts,
+        [&b"second font.ttf"[..], b"first.ttf"]
+    );
+    let font = |name: &str, size, bold| FontDesc {
+        name: name.as_bytes().to_vec(),
+        size,
+        bold,
+    };
+    assert_eq!(language.copyright_font, font("Generals Font", 10, true));
+    assert_eq!(language.message_font, font("Placard", 8, false));
+    assert_eq!(language.tooltip_font_name, font("Arial", 9, false));
+    // The rest of a quoted name is one token up to the quote.
+    assert_eq!(
+        language.draw_group_info_font,
+        font("Arial Bold Italic", 11, false)
+    );
+    assert_eq!(language.credits_normal_font, FontDesc::default());
+    assert_eq!(language.military_caption_delay_ms, 750);
+    // 1 + (1600 / 800 - 1) * 0.5 = 1.5.
+    assert_eq!(language.adjust_font_size(13, 1600), 19);
+    assert_eq!(language.adjust_font_size(13, 640), 13);
+
+    let bad = "Language\n  MessageFont = \" 8 No\nEnd\n";
+    assert_eq!(load(&mut data, bad), Err((IniErrorKind::InvalidData, 2)));
+}
+
+#[test]
+fn videos_follow_the_original() {
+    let text = "\
+Video Intro
+  Filename = intro
+  Comment = first
+End
+Video Outro
+  Filename = outro
+End
+Video Intro
+  Filename = intro2
+End
+Video intro
+End
+";
+    let mut data = GameData::default();
+    load(&mut data, text).unwrap();
+    let names: Vec<_> = data.videos.iter().map(|v| &v.internal_name[..]).collect();
+    assert_eq!(names, [&b"Intro"[..], b"Outro", b"intro"]);
+    // A video defined again is replaced whole.
+    assert_eq!(data.videos[0].filename, b"intro2");
+    assert!(data.videos[0].comment_for_wb.is_empty());
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Loads the English `Language.ini` and the video files. Reads only.
+#[test]
+fn parses_the_stock_language_and_videos() {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
+    let mut data = GameData::default();
+    let files = [
+        language_file_name("english"),
+        b"Data\\INI\\Default\\Video.ini".to_vec(),
+        b"Data\\INI\\Video.ini".to_vec(),
+    ];
+    for name in files {
+        let mut bytes = Vec::new();
+        fs.copy(&name, &mut bytes).unwrap().unwrap();
+        let result = data.load_ini(&bytes, LoadType::Overwrite, None);
+        assert!(
+            result.is_ok(),
+            "{}: {result:?}",
+            String::from_utf8_lossy(&name)
+        );
+    }
+    let language = &data.language;
+    assert_eq!(language.unicode_font_name, b"Arial Unicode MS");
+    assert!(language.local_fonts.is_empty());
+    assert_eq!(language.military_caption_speed, 1);
+    assert_eq!(
+        language.default_window_font,
+        FontDesc {
+            name: b"Times New Roman".to_vec(),
+            size: 14,
+            bold: false
+        }
+    );
+    assert_eq!(language.credits_title_font.size, 22);
+    assert_eq!(data.videos.len(), 41);
+    // An unquoted comment keeps its first word.
+    let first = &data.videos[0];
+    assert_eq!(
+        (
+            &first.internal_name[..],
+            &first.filename[..],
+            &first.comment_for_wb[..]
+        ),
+        (&b"Sizzle"[..], &b"sizzle_review"[..], &b"This"[..])
+    );
+}

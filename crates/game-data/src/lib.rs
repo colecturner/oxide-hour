@@ -34,6 +34,7 @@ pub mod fx_list;
 pub mod game_lod;
 pub mod game_text;
 pub mod global_data;
+pub mod language;
 pub mod locomotor;
 pub mod map_cache;
 pub mod module;
@@ -164,6 +165,10 @@ pub struct GameData {
     pub audio: audio::AudioEvents,
     /// `TheEva`'s check infos.
     pub eva: eva::Eva,
+    /// `TheGlobalLanguageData`.
+    pub language: language::GlobalLanguage,
+    /// The video player's videos.
+    pub videos: Vec<language::Video>,
 }
 
 impl GameData {
@@ -236,6 +241,8 @@ impl GameData {
             }
             b"MiscAudio" => audio::parse_misc_audio(ini, &mut self.audio.misc),
             b"EvaEvent" => eva::parse_eva_event(ini, &mut self.eva),
+            b"Language" => language::parse_language_definition(ini, &mut self.language),
+            b"Video" => language::parse_video_definition(ini, &mut self.videos),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

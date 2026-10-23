@@ -500,6 +500,35 @@ impl Ini<'_> {
         text
     }
 
+    /// `INI::getNextQuotedAsciiString`: one token, or, when it starts with
+    /// '"', the token without its quotes if it ends in one. Otherwise the
+    /// next token up to '"' must follow: one longer than a character, and
+    /// not a tab after its first, is added after a space; else it is
+    /// dropped. A lone '"' leaves the original's
+    /// buffer uninitialized, and is invalid data here.
+    pub fn quoted_ascii_string(&mut self) -> IniResult<Vec<u8>> {
+        let Some(first) = self.token_or_none(SEPS) else {
+            return Ok(Vec::new());
+        };
+        if first.first() != Some(&b'"') {
+            return Ok(first.to_vec());
+        }
+        if first.len() == 1 {
+            return Err(self.error(IniErrorKind::InvalidData, "a lone quote"));
+        }
+        let mut text = first[1..].to_vec();
+        if text.last() == Some(&b'"') {
+            text.pop();
+            return Ok(text);
+        }
+        let rest = self.token(SEPS_QUOTE)?;
+        if rest.len() > 1 && rest[1] != b'\t' {
+            text.push(b' ');
+            text.extend_from_slice(rest);
+        }
+        Ok(text)
+    }
+
     /// `INI::parseIndexList`: the next token's position in `names`.
     pub fn parse_index_list(&mut self, names: &[&str]) -> IniResult<usize> {
         let token = self.token(SEPS)?;

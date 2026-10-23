@@ -204,7 +204,7 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "Video X\nEnd\n"),
+        load(&mut data, "ParticleSystem X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
     );
 }
