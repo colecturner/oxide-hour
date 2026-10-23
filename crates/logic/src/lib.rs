@@ -1,0 +1,8 @@
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Game logic state: so far the players and teams a new game creates from
+//! a map's sides.
+pub mod dict;
+pub mod player;
+pub mod team;

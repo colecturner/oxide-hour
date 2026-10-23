@@ -835,6 +835,65 @@ Loading them in engine order leaves the next name key at 1,461: 177 before
 and damage FX (special powers key nothing), and the five default module
 tags.
 
+## Findings on players and teams
+
+`PlayerList::newGame`, `Player::init` and `initFromDict`,
+`Handicap::readFromDict` and `TeamFactory::initFromSides` with
+`TeamTemplateInfo` and `TeamPrototype` are ported from both trees
+(`reference/logic.json`); the parts a new game sets are kept, and objects,
+energy, sciences, AI, scores and the user interface are not.
+
+1. Order: `GameLogic::startNewGame` loads the terrain logic (waypoints
+   snapped to the previous terrain), validates the sides, resets the team
+   factory (ids from 1 again) and then runs `newGame`, before the terrain
+   logic's `newMap`. Teams' homes therefore take waypoint heights from
+   before `newMap`.
+2. The player list: 16 players, each reset as neutral (white, named "",
+   allied with itself, other relationships kept), one in use. A named
+   side takes the next player; the neutral side is skipped. A player
+   whose faction is unknown stays neutral-like apart from its name.
+   Template money of 0 becomes the game info's starting cash, or
+   `GameData`'s `DefaultStartingCash` without a game info (a campaign);
+   `playerStartMoney` is then deposited as unsigned. Colors are or-ed with
+   `0xff000000`; a night color defaults to the day color. A template's
+   handicap is never parsed, so it starts at 1, then `HANDICAP_<type>_<thing>`
+   reals override it. `initFromDict` clears the relationships.
+3. Player type: a side with `playerIsSkirmish` true looks for a skirmish
+   side of its side; without skirmish sides (every game but multiplayer
+   and skirmish, whose `prepareForMP_or_Skirmish` is not ported) it is made
+   human. Human players are preorder when `playerIsPreorder` is true.
+   Computer players get the campaign AI unless `AIData`'s
+   `ForceSkirmishAI` is set.
+4. The local player: the last side with `multiplayerIsLocal` true, else,
+   without a network, the first human. Failing both, the player at index
+   1 is made human and local when there are two sides or more: the list
+   is indexed by side count, so that can be a player not in use. Of the
+   170 stock maps, 87 (those without a human) fall back this way.
+5. Teams: each team's owner is found by name among the players in use
+   (the neutral player otherwise). Names are keyed in the original's order:
+   owner, the template's keys, then the team name. A prototype with a name
+   already entered is kept in its owner's list but not entered in the
+   factory, so lookups find the first. A unit slot counts when its
+   maximum is above 0 and its type exists. The home is the last waypoint
+   with the name. Missing `teamIsAIRecruitable` is false, and missing
+   `teamAggressiveness` is `AI_NORMAL`. Each singleton gets an inactive
+   team as its prototype is made; a team created with
+   `teamExecutesActionsOnCreate` runs its production condition script's
+   actions, which are recorded here until scripts run. A team that is
+   not a singleton gets a team when `findTeam` first asks for it.
+6. Relationships and default teams, by side: each listed enemy and ally
+   found by name (tokens split on spaces, tabs and line breaks), then
+   allied with itself and, except for the neutral player, neutral to the
+   neutral player. Each player's default team is `team<name>`, activated.
+7. The community tree matches these, except that `createInactiveTeam`
+   returns null where EA's throws, and its `newGame` also assigns slot
+   indices from the game info.
+
+On a Steam 1.04 installation, a campaign-style new game on every stock map
+(after `GameData.ini`, `Science.ini` and `PlayerTemplate.ini`) makes 1,731
+players (282 human) and 7,805 team prototypes, as many as the maps have
+sides and teams, with 2,416 teams; every player in use has a default team.
+
 ## Evidence and limitations
 
 The committed fixture contains 2,656 complete transitions from extracted C++

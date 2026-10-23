@@ -1,0 +1,17 @@
+[package]
+name = "iron-dunes-logic"
+version.workspace = true
+edition.workspace = true
+license-file = "../../LICENSE.md"
+publish.workspace = true
+
+[dependencies]
+iron-dunes-core = { path = "../engine-core" }
+iron-dunes-data = { path = "../game-data" }
+iron-dunes-map = { path = "../map" }
+
+[dev-dependencies]
+iron-dunes-formats = { path = "../formats" }
+
+[lints]
+workspace = true

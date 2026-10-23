@@ -1,0 +1,461 @@
+// Based on EA's Player.cpp, PlayerList.cpp and Handicap.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `Player` and `PlayerList` as `PlayerList::newGame` sets them up from the
+//! map's sides, with `TeamFactory::initFromSides` between. Only what a new
+//! game sets is kept; objects, energy, sciences, AI, scores and the user
+//! interface are not ported yet.
+use crate::dict::{ascii, boolean, int, real, unicode};
+use crate::team::{TeamFactory, TeamTemplateInfo};
+use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
+use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
+use iron_dunes_map::sides::{BuildListInfo, SidesList};
+use iron_dunes_map::terrain_logic::Waypoint;
+use std::collections::BTreeMap;
+use std::io;
+
+/// `MAX_PLAYER_COUNT`.
+pub const MAX_PLAYER_COUNT: usize = 16;
+/// `NEUTRAL_PLAYER_COLOR`.
+pub const NEUTRAL_PLAYER_COLOR: u32 = 0xffff_ffff;
+/// `Handicap::HandicapType` names, as `readFromDict` keys them.
+pub const HANDICAP_TYPE_NAMES: [&str; 2] = ["BUILDCOST", "BUILDTIME"];
+/// `Handicap::ThingType` names.
+pub const HANDICAP_THING_NAMES: [&str; 2] = ["GENERIC", "BUILDINGS"];
+
+/// `Relationship`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relationship {
+    Enemies = 0,
+    Neutral = 1,
+    Allies = 2,
+}
+
+/// `PlayerType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerType {
+    Human = 0,
+    Computer = 1,
+}
+
+/// The AI a computer player gets: `AIPlayer` or `AISkirmishPlayer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiKind {
+    Campaign,
+    Skirmish,
+}
+
+/// `Handicap`: multipliers by `HandicapType` then `ThingType`.
+pub type Handicap = [[f32; 2]; 2];
+
+/// `Handicap::init`.
+pub const NEW_HANDICAP: Handicap = [[1.0; 2]; 2];
+
+/// What `newGame` reads from outside the player and team lists.
+pub struct NewGameContext<'a> {
+    pub name_keys: &'a mut NameKeyGenerator,
+    pub player_templates: &'a mut PlayerTemplateStore,
+    /// `GlobalData::m_defaultStartingCash`.
+    pub default_starting_cash: u32,
+    /// `TheGameInfo`'s starting cash, None without a game info (a
+    /// campaign game).
+    pub game_info_starting_cash: Option<u32>,
+    /// `AIData`'s `ForceSkirmishAI`.
+    pub force_skirmish_ai: bool,
+    /// Whether `TheNetwork` exists.
+    pub network: bool,
+    /// `TerrainLogic`'s waypoints, for the teams' homes.
+    pub waypoints: &'a [Waypoint],
+}
+
+/// `Player`, the parts a new game sets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Player {
+    pub index: usize,
+    /// An index into the player template store; None for the neutral
+    /// player (and a player whose faction is unknown).
+    pub template: Option<usize>,
+    pub side: Vec<u8>,
+    pub base_side: Vec<u8>,
+    pub production_cost_changes: BTreeMap<NameKey, f32>,
+    pub production_time_changes: BTreeMap<NameKey, f32>,
+    pub production_veterancy_levels: BTreeMap<NameKey, usize>,
+    pub color: u32,
+    pub night_color: u32,
+    pub money: u32,
+    pub handicap: Handicap,
+    pub display_name: Vec<u16>,
+    pub name: Vec<u8>,
+    pub name_key: NameKey,
+    pub player_type: PlayerType,
+    pub ai: Option<AiKind>,
+    pub observer: bool,
+    pub is_player_dead: bool,
+    pub is_preorder: bool,
+    pub mp_start_index: i32,
+    /// `m_playerRelations`, by player index.
+    pub relations: BTreeMap<usize, Relationship>,
+    /// Indexes into [`TeamFactory::prototypes`].
+    pub team_prototypes: Vec<usize>,
+    /// An index into [`TeamFactory::teams`].
+    pub default_team: Option<usize>,
+    pub build_list: Vec<BuildListInfo>,
+    pub can_build_base: bool,
+    pub can_build_units: bool,
+    pub list_in_score_screen: bool,
+}
+
+impl Player {
+    /// The constructor, before its `init(NULL)`.
+    fn new(index: usize) -> Self {
+        Self {
+            index,
+            template: None,
+            side: Vec::new(),
+            base_side: Vec::new(),
+            production_cost_changes: BTreeMap::new(),
+            production_time_changes: BTreeMap::new(),
+            production_veterancy_levels: BTreeMap::new(),
+            color: 0,
+            night_color: 0,
+            money: 0,
+            handicap: NEW_HANDICAP,
+            display_name: Vec::new(),
+            name: Vec::new(),
+            name_key: NAMEKEY_INVALID,
+            player_type: PlayerType::Computer,
+            ai: None,
+            observer: false,
+            is_player_dead: false,
+            is_preorder: false,
+            mp_start_index: 0,
+            relations: BTreeMap::new(),
+            team_prototypes: Vec::new(),
+            default_team: None,
+            build_list: Vec::new(),
+            can_build_base: true,
+            can_build_units: true,
+            list_in_score_screen: true,
+        }
+    }
+
+    /// `init`: from a template, or as the neutral player, which is allied
+    /// with itself. Relationships are otherwise kept. A template's money
+    /// of 0 becomes the game info's starting cash, or `GameData`'s default
+    /// without one.
+    fn init(&mut self, template: Option<(usize, &PlayerTemplate)>, ctx: &mut NewGameContext<'_>) {
+        self.is_preorder = false;
+        self.is_player_dead = false;
+        self.build_list.clear();
+        self.default_team = None;
+        self.ai = None;
+        self.can_build_base = true;
+        self.can_build_units = true;
+        self.observer = false;
+        self.list_in_score_screen = true;
+        self.player_type = PlayerType::Computer;
+        self.template = template.map(|(index, _)| index);
+        match template {
+            Some((_, pt)) => {
+                self.side = pt.side.clone();
+                self.base_side = pt.base_side.clone();
+                self.production_cost_changes = pt.production_cost_changes.clone();
+                self.production_time_changes = pt.production_time_changes.clone();
+                self.production_veterancy_levels = pt.production_veterancy_levels.clone();
+                self.color = pt.preferred_color.as_int() | 0xff00_0000;
+                self.night_color = self.color;
+                self.money = pt.start_money;
+                // A template's handicap is never read, so it is new.
+                self.handicap = NEW_HANDICAP;
+                if self.money == 0 {
+                    self.money = ctx
+                        .game_info_starting_cash
+                        .unwrap_or(ctx.default_starting_cash);
+                }
+                self.display_name.clear();
+                self.name.clear();
+                self.name_key = NAMEKEY_INVALID;
+                self.observer = pt.observer;
+                self.is_player_dead = self.observer;
+            }
+            None => {
+                self.side.clear();
+                self.base_side.clear();
+                self.production_cost_changes.clear();
+                self.production_time_changes.clear();
+                self.production_veterancy_levels.clear();
+                self.color = NEUTRAL_PLAYER_COLOR;
+                self.night_color = NEUTRAL_PLAYER_COLOR;
+                self.money = 0;
+                self.handicap = NEW_HANDICAP;
+                self.display_name.clear();
+                self.name.clear();
+                self.name_key = ctx.name_keys.name_to_key(b"");
+                self.relations.insert(self.index, Relationship::Allies);
+            }
+        }
+    }
+
+    /// `setPlayerType`: a computer player gets a skirmish AI when skirmish
+    /// or when `ForceSkirmishAI` is set, else a campaign AI.
+    pub fn set_player_type(&mut self, player_type: PlayerType, skirmish: bool, force: bool) {
+        self.player_type = player_type;
+        self.ai = match player_type {
+            PlayerType::Human => None,
+            PlayerType::Computer if skirmish || force => Some(AiKind::Skirmish),
+            PlayerType::Computer => Some(AiKind::Campaign),
+        };
+    }
+
+    /// `setPlayerRelationship`.
+    pub fn set_player_relationship(&mut self, that: usize, relationship: Relationship) {
+        self.relations.insert(that, relationship);
+    }
+}
+
+/// `PlayerList`: all [`MAX_PLAYER_COUNT`] players, of which the first
+/// `player_count` are in use, the neutral player first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerList {
+    pub players: Vec<Player>,
+    pub player_count: usize,
+    /// The local player's index.
+    pub local: usize,
+}
+
+impl PlayerList {
+    /// The constructor: each player's own `init(NULL)` and then the
+    /// list's `init`, which keys the empty name.
+    pub fn new(name_keys: &mut NameKeyGenerator) -> Self {
+        let mut list = Self {
+            players: (0..MAX_PLAYER_COUNT).map(Player::new).collect(),
+            player_count: 1,
+            local: 0,
+        };
+        let empty = name_keys.name_to_key(b"");
+        for player in &mut list.players {
+            player.color = NEUTRAL_PLAYER_COLOR;
+            player.night_color = NEUTRAL_PLAYER_COLOR;
+            player.name_key = empty;
+            player.relations.insert(player.index, Relationship::Allies);
+        }
+        list
+    }
+
+    /// `findPlayerWithNameKey`: among the players in use.
+    pub fn find_player_with_name_key(&self, key: NameKey) -> Option<usize> {
+        (0..self.player_count).find(|&i| self.players[i].name_key == key)
+    }
+
+    /// `newGame`, after `TeamFactory::reset` in `GameLogic::startNewGame`:
+    /// a player for each named side, the local player, the teams, then
+    /// the relationships and default teams.
+    ///
+    /// The sides list has no skirmish sides here, as for every game but a
+    /// multiplayer or skirmish one (`prepareForMP_or_Skirmish` is not
+    /// ported), so a side marked skirmish is quietly made human, as in the
+    /// original. Errors are where the original crashes: more players than
+    /// fit, or a side whose player is not found.
+    pub fn new_game(
+        &mut self,
+        teams: &mut TeamFactory,
+        sides: &mut SidesList,
+        ctx: &mut NewGameContext<'_>,
+    ) -> io::Result<()> {
+        teams.clear();
+        for player in &mut self.players {
+            player.team_prototypes.clear();
+        }
+        self.init(ctx);
+
+        let mut set_local = false;
+        for side in &mut sides.sides {
+            let key = ctx.name_keys.name_to_key(b"playerName");
+            let name = ascii(&side.dict, key).unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            if self.player_count == MAX_PLAYER_COUNT {
+                return Err(invalid("more players than fit"));
+            }
+            let p = self.player_count;
+            self.player_count += 1;
+            self.init_from_dict(p, &side.dict, ctx);
+            let key = ctx.name_keys.name_to_key(b"multiplayerIsLocal");
+            if boolean(&side.dict, key).unwrap_or(false) {
+                self.local = p;
+                set_local = true;
+            }
+            if !set_local && !ctx.network {
+                let key = ctx.name_keys.name_to_key(b"playerIsHuman");
+                if boolean(&side.dict, key).unwrap_or(false) {
+                    self.local = p;
+                    set_local = true;
+                }
+            }
+            self.players[p].build_list = std::mem::take(&mut side.build_list);
+        }
+
+        // Otherwise the first player after the neutral one is made human,
+        // if there are two sides, counting by side: a player not in use
+        // can be picked.
+        if !set_local && sides.sides.len() > 1 {
+            self.players[1].set_player_type(PlayerType::Human, false, false);
+            self.local = 1;
+        }
+
+        self.init_teams_from_sides(teams, sides, ctx);
+
+        for side in &sides.sides {
+            let key = ctx.name_keys.name_to_key(b"playerName");
+            let name = ascii(&side.dict, key).unwrap_or_default();
+            let key = ctx.name_keys.name_to_key(&name);
+            let p = self
+                .find_player_with_name_key(key)
+                .ok_or_else(|| invalid("a side's player is missing"))?;
+            for (list, relationship) in [
+                (&b"playerEnemies"[..], Relationship::Enemies),
+                (b"playerAllies", Relationship::Allies),
+            ] {
+                let key = ctx.name_keys.name_to_key(list);
+                let names = ascii(&side.dict, key).unwrap_or_default();
+                for token in names
+                    .split(|c| b" \n\r\t".contains(c))
+                    .filter(|token| !token.is_empty())
+                {
+                    let key = ctx.name_keys.name_to_key(token);
+                    if let Some(p2) = self.find_player_with_name_key(key) {
+                        self.players[p].set_player_relationship(p2, relationship);
+                    }
+                }
+            }
+            self.players[p].set_player_relationship(p, Relationship::Allies);
+            if p != 0 {
+                self.players[p].set_player_relationship(0, Relationship::Neutral);
+            }
+            self.set_default_team(p, teams, ctx.name_keys);
+        }
+        Ok(())
+    }
+
+    /// `init`: one player in use, each reinitialized as neutral, the
+    /// neutral player local.
+    fn init(&mut self, ctx: &mut NewGameContext<'_>) {
+        self.player_count = 1;
+        for player in &mut self.players {
+            player.init(None, ctx);
+        }
+        self.local = 0;
+    }
+
+    /// `Player::initFromDict`.
+    fn init_from_dict(
+        &mut self,
+        p: usize,
+        dict: &iron_dunes_core::dict::Dict,
+        ctx: &mut NewGameContext<'_>,
+    ) {
+        let key =
+            |ctx: &mut NewGameContext<'_>, name: &str| ctx.name_keys.name_to_key(name.as_bytes());
+        let faction_key = key(ctx, "playerFaction");
+        let faction = ascii(dict, faction_key).unwrap_or_default();
+        let faction = ctx.name_keys.name_to_key(&faction);
+        let found = ctx.player_templates.find_index(faction, ctx.name_keys);
+        let store = &*ctx.player_templates;
+        let template = found.map(|index| (index, store.templates[index].clone()));
+        let player = &mut self.players[p];
+        player.init(template.as_ref().map(|(i, t)| (*i, t)), ctx);
+
+        player.display_name = unicode(dict, key(ctx, "playerDisplayName")).unwrap_or_default();
+        let name = ascii(dict, key(ctx, "playerName")).unwrap_or_default();
+        player.name_key = ctx.name_keys.name_to_key(&name);
+        player.name = name;
+
+        // With no skirmish sides, a skirmish player finds no skirmish
+        // template for its side and is made human.
+        let force_human = boolean(dict, key(ctx, "playerIsSkirmish")).unwrap_or(false);
+        if boolean(dict, key(ctx, "playerIsHuman")).unwrap_or(false) || force_human {
+            player.set_player_type(PlayerType::Human, false, false);
+            if boolean(dict, key(ctx, "playerIsPreorder")).unwrap_or(false) {
+                player.is_preorder = true;
+            }
+        } else {
+            player.set_player_type(PlayerType::Computer, false, ctx.force_skirmish_ai);
+        }
+        player.mp_start_index = int(dict, key(ctx, "multiplayerStartIndex")).unwrap_or(0);
+
+        // `Handicap::readFromDict`.
+        for (i, kind) in HANDICAP_TYPE_NAMES.iter().enumerate() {
+            for (j, thing) in HANDICAP_THING_NAMES.iter().enumerate() {
+                let name = format!("HANDICAP_{kind}_{thing}");
+                if let Some(value) = real(dict, key(ctx, &name)) {
+                    player.handicap[i][j] = value;
+                }
+            }
+        }
+
+        player.relations.clear();
+        if let Some(color) = int(dict, key(ctx, "playerColor")) {
+            player.color = color as u32 | 0xff00_0000;
+            player.night_color = player.color;
+        }
+        if let Some(color) = int(dict, key(ctx, "playerNightColor")) {
+            player.night_color = color as u32 | 0xff00_0000;
+        }
+        if let Some(money) = int(dict, key(ctx, "playerStartMoney")) {
+            // `Money::deposit` takes it unsigned.
+            player.money = player.money.wrapping_add(money as u32);
+        }
+    }
+
+    /// `TeamFactory::initFromSides`: a prototype for each team, owned by
+    /// the player named (the neutral player when there is none), and the
+    /// inactive team of each singleton.
+    fn init_teams_from_sides(
+        &mut self,
+        teams: &mut TeamFactory,
+        sides: &SidesList,
+        ctx: &mut NewGameContext<'_>,
+    ) {
+        teams.clear();
+        for dict in &sides.teams {
+            let name_keys = &mut *ctx.name_keys;
+            let name = ascii(dict, name_keys.name_to_key(b"teamName")).unwrap_or_default();
+            let owner = ascii(dict, name_keys.name_to_key(b"teamOwner")).unwrap_or_default();
+            let key = name_keys.name_to_key(b"teamIsSingleton");
+            let singleton = boolean(dict, key).unwrap_or(false);
+            let owner_key = name_keys.name_to_key(&owner);
+            let owner = self.find_player_with_name_key(owner_key).unwrap_or(0);
+            let template = TeamTemplateInfo::new(dict, name_keys, ctx.waypoints);
+            let proto = teams.add_prototype(name.clone(), owner, singleton, template, name_keys);
+            let list = &mut self.players[owner].team_prototypes;
+            if !list.contains(&proto) {
+                list.push(proto);
+            }
+            if singleton {
+                teams.create_inactive_team(&name, name_keys);
+            }
+        }
+    }
+
+    /// `Player::setDefaultTeam`: the team named `team<player>`, activated.
+    fn set_default_team(
+        &mut self,
+        p: usize,
+        teams: &mut TeamFactory,
+        name_keys: &mut NameKeyGenerator,
+    ) {
+        let mut name = b"team".to_vec();
+        name.extend_from_slice(&self.players[p].name);
+        if let Some(team) = teams.find_team(&name, name_keys) {
+            self.players[p].default_team = Some(team);
+            teams.teams[team].active = true;
+        }
+    }
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}

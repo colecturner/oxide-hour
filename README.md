@@ -37,6 +37,10 @@ included. The eventual engine will load assets from a user's own installation.
   then `TerrainLogic`'s map load: extent, height range, waypoints with
   their links, and the ground heights `newMap` snaps them to (with the
   original's float floor and rounding helpers).
+- A new game's players and teams (`crates/logic`): `PlayerList::newGame`
+  with each player's template, money, colors, handicap, AI kind and
+  relationships, the local player, and the team factory's prototypes,
+  singleton teams and default teams, set up on all 170 stock maps.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -108,9 +112,10 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [random generator](reference/sources.json), [archives](reference/archives.json),
   [compression](reference/compression.json), [INI reader](reference/ini.json),
   [name keys](reference/name_key.json), [game data](reference/game_data.json)
-  [chunk files](reference/chunk.json) and [maps](reference/map.json)
+  [chunk files](reference/chunk.json), [maps](reference/map.json) and
+  [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the players and teams built from `SidesList`.
+Next milestone: the objects a new game places from the map.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.
