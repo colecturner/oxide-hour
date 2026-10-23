@@ -80,6 +80,38 @@ fn audio_events_follow_the_original() {
     assert!(boom.sounds_night.is_empty());
     assert_eq!(boom.low_pass_freq, 0.25);
 
+    let text = "\
+AudioSettings
+  Default2DSpeakerType = \"Headphones\"
+  Default3DSpeakerType = 4 Speaker
+  Preferred3DSW = Miles Fast 2D Positional Audio
+  TimeToFadeAudio = 1000
+  MinSampleVolume = 40%
+End
+MiscAudio
+  GUIClickSound = GUIClick
+  NoCanDoSound = NoSound
+End
+";
+    load(&mut data, text).unwrap();
+    let settings = &data.audio.settings;
+    // An unquoted speaker type is one token, which matches nothing.
+    assert_eq!(
+        (
+            settings.default_speaker_type_2d,
+            settings.default_speaker_type_3d
+        ),
+        (1, 0)
+    );
+    assert_eq!(settings.preferred_3d_provider[4], b"Miles");
+    assert_eq!((settings.fade_audio_frames, settings.min_volume), (30, 0.4));
+    assert_eq!(
+        data.audio.misc.sound("GUIClickSound"),
+        Some(&b"GUIClick"[..])
+    );
+    assert_eq!(data.audio.misc.sound("NoCanDoSound"), Some(&b""[..]));
+    let bad = "MiscAudio\n  Unknown = 1\nEnd\n";
+    assert_eq!(load(&mut data, bad), Err((IniErrorKind::UnknownToken, 2)));
     let bad = "AudioEvent A\n  Unknown = 1\nEnd\n";
     assert_eq!(load(&mut data, bad), Err((IniErrorKind::UnknownToken, 2)));
 }
@@ -96,9 +128,15 @@ fn parses_the_stock_audio_events() {
     let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
     let mut data = GameData::default();
+    let mut paths = vec!["Data\\INI\\AudioSettings.ini".to_string()];
     for name in ["Music", "SoundEffects", "Speech", "Voice"] {
         for dir in ["Data\\INI\\Default\\", "Data\\INI\\"] {
-            let path = format!("{dir}{name}.ini");
+            paths.push(format!("{dir}{name}.ini"));
+        }
+    }
+    paths.push("Data\\INI\\MiscAudio.ini".to_string());
+    {
+        for path in paths {
             let mut bytes = Vec::new();
             fs.copy(path.as_bytes(), &mut bytes).unwrap().unwrap();
             let result = data.load_ini(&bytes, LoadType::Overwrite, None);
@@ -125,4 +163,26 @@ fn parses_the_stock_audio_events() {
         (4, 3, 0x21)
     );
     assert_eq!((effect.min_volume, effect.max_distance), (0.4, 800.0));
+    let settings = &audio.settings;
+    assert_eq!(
+        (
+            settings.default_speaker_type_2d,
+            settings.default_speaker_type_3d
+        ),
+        (0, 4)
+    );
+    assert_eq!(
+        settings.preferred_3d_provider[4],
+        b"Miles Fast 2D Positional Audio"
+    );
+    assert!(settings.preferred_3d_provider[2].is_empty());
+    assert_eq!(
+        (settings.max_cache_size, settings.fade_audio_frames),
+        (4_194_304, 60)
+    );
+    assert_eq!(settings.relative_2d_volume, -0.1);
+    // Two of the miscellaneous sounds are left unset.
+    let unset = audio.misc.sounds.iter().filter(|s| s.is_empty()).count();
+    assert_eq!(unset, 2);
+    assert_eq!(audio.misc.sound("GUIClickSound"), Some(&b"GUIClick"[..]));
 }

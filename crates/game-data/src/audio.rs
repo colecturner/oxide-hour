@@ -3,8 +3,9 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `MusicTrack`, `AudioEvent` and `DialogEvent` blocks.
-use crate::fields::parse_bit_string32;
+//! `MusicTrack`, `AudioEvent`, `DialogEvent`, `AudioSettings` and
+//! `MiscAudio` blocks.
+use crate::fields::{parse_audio_event_rts, parse_bit_string32, parse_duration_unsigned_int};
 use iron_dunes_formats::ini::{scan_int, scan_real, FieldParser, Ini, IniResult, SEPS};
 use std::collections::HashMap;
 
@@ -58,9 +59,12 @@ pub struct AudioEventInfo {
     pub sound_type: AudioType,
 }
 
-/// The audio manager's event infos and music track names.
+/// The audio manager's event infos, music track names, settings and
+/// miscellaneous sounds.
 #[derive(Debug, Clone, Default)]
 pub struct AudioEvents {
+    pub settings: AudioSettings,
+    pub misc: MiscAudio,
     /// `m_allAudioEventInfo`, by the exact name.
     pub infos: HashMap<Vec<u8>, AudioEventInfo>,
     /// `m_musicTracks`, in the order `addTrackName` saw them.
@@ -211,4 +215,235 @@ pub fn parse_event_definition(
     info.audio_name = name;
     info.sound_type = sound_type;
     ini.init_from_ini(info, &field_table())
+}
+
+/// `MAX_HW_PROVIDERS`.
+pub const MAX_HW_PROVIDERS: usize = 4;
+
+/// `TheSpeakerTypes`.
+pub const SPEAKER_TYPES: [&str; 6] = [
+    "2 Speakers",
+    "Headphones",
+    "Surround Sound",
+    "4 Speaker",
+    "5.1 Surround",
+    "7.1 Surround",
+];
+
+/// `AudioSettings`. The original allocates it without a constructor, so
+/// the fields a file leaves out are whatever the memory held; zero here.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AudioSettings {
+    pub audio_root: Vec<u8>,
+    pub sounds_folder: Vec<u8>,
+    pub music_folder: Vec<u8>,
+    pub streaming_folder: Vec<u8>,
+    pub sounds_extension: Vec<u8>,
+    pub use_digital: bool,
+    pub use_midi: bool,
+    pub output_rate: i32,
+    pub output_bits: i32,
+    pub output_channels: i32,
+    pub sample_count_2d: i32,
+    pub sample_count_3d: i32,
+    pub stream_count: i32,
+    pub global_min_range: i32,
+    pub global_max_range: i32,
+    /// In frames.
+    pub drawable_ambient_frames: u32,
+    /// In frames.
+    pub fade_audio_frames: u32,
+    pub max_cache_size: u32,
+    pub min_volume: f32,
+    /// `Preferred3DHW1` to `4`, then `Preferred3DSW`.
+    pub preferred_3d_provider: [Vec<u8>; MAX_HW_PROVIDERS + 1],
+    pub relative_2d_volume: f32,
+    pub default_sound_volume: f32,
+    pub default_3d_sound_volume: f32,
+    pub default_speech_volume: f32,
+    pub default_music_volume: f32,
+    /// An index into [`SPEAKER_TYPES`].
+    pub default_speaker_type_2d: u32,
+    pub default_speaker_type_3d: u32,
+    pub microphone_desired_height_above_terrain: f32,
+    pub microphone_max_percentage_between_ground_and_camera: f32,
+    pub zoom_min_distance: f32,
+    pub zoom_max_distance: f32,
+    pub zoom_sound_volume_percentage_amount: f32,
+}
+
+/// `parseSpeakerType`: `INI::parseAsciiString` (one token unless quoted)
+/// matched exactly against the speaker types, else 0.
+fn speaker_type(ini: &mut Ini<'_>) -> IniResult<u32> {
+    let name = ini.ascii_string();
+    let index = SPEAKER_TYPES.iter().position(|t| t.as_bytes() == name);
+    Ok(index.unwrap_or(0) as u32)
+}
+
+fn boolean(ini: &mut Ini<'_>) -> IniResult<bool> {
+    ini.parse_bool()
+}
+
+fn unsigned(ini: &mut Ini<'_>) -> IniResult<u32> {
+    ini.parse_unsigned_int()
+}
+
+macro_rules! settings {
+    ($(($name:literal, $field:ident $([$index:literal])?, $parse:expr)),* $(,)?) => {
+        &[$(($name, {
+            fn parse(ini: &mut Ini<'_>, target: &mut AudioSettings) -> IniResult<()> {
+                target.$field $([$index])? = $parse(ini)?;
+                Ok(())
+            }
+            parse
+        })),*]
+    };
+}
+
+/// `INI::parseAudioSettingsDefinition`: `AudioSettings`, without a name,
+/// over the one settings.
+pub fn parse_audio_settings_definition(
+    ini: &mut Ini<'_>,
+    settings: &mut AudioSettings,
+) -> IniResult<()> {
+    let fields: &[(&[u8], FieldParser<AudioSettings>)] = settings!(
+        (b"AudioRoot", audio_root, ascii),
+        (b"SoundsFolder", sounds_folder, ascii),
+        (b"MusicFolder", music_folder, ascii),
+        (b"StreamingFolder", streaming_folder, ascii),
+        (b"SoundsExtension", sounds_extension, ascii),
+        (b"UseDigital", use_digital, boolean),
+        (b"UseMidi", use_midi, boolean),
+        (b"OutputRate", output_rate, int),
+        (b"OutputBits", output_bits, int),
+        (b"OutputChannels", output_channels, int),
+        (b"SampleCount2D", sample_count_2d, int),
+        (b"SampleCount3D", sample_count_3d, int),
+        (b"StreamCount", stream_count, int),
+        (b"Preferred3DHW1", preferred_3d_provider[0], ascii),
+        (b"Preferred3DHW2", preferred_3d_provider[1], ascii),
+        (b"Preferred3DHW3", preferred_3d_provider[2], ascii),
+        (b"Preferred3DHW4", preferred_3d_provider[3], ascii),
+        (b"Preferred3DSW", preferred_3d_provider[4], ascii),
+        (
+            b"Default2DSpeakerType",
+            default_speaker_type_2d,
+            speaker_type
+        ),
+        (
+            b"Default3DSpeakerType",
+            default_speaker_type_3d,
+            speaker_type
+        ),
+        (b"MinSampleVolume", min_volume, percent),
+        (b"GlobalMinRange", global_min_range, int),
+        (b"GlobalMaxRange", global_max_range, int),
+        (
+            b"TimeBetweenDrawableSounds",
+            drawable_ambient_frames,
+            parse_duration_unsigned_int
+        ),
+        (
+            b"TimeToFadeAudio",
+            fade_audio_frames,
+            parse_duration_unsigned_int
+        ),
+        (b"AudioFootprintInBytes", max_cache_size, unsigned),
+        (b"Relative2DVolume", relative_2d_volume, percent),
+        (b"DefaultSoundVolume", default_sound_volume, percent),
+        (b"Default3DSoundVolume", default_3d_sound_volume, percent),
+        (b"DefaultSpeechVolume", default_speech_volume, percent),
+        (b"DefaultMusicVolume", default_music_volume, percent),
+        (
+            b"MicrophoneDesiredHeightAboveTerrain",
+            microphone_desired_height_above_terrain,
+            real
+        ),
+        (
+            b"MicrophoneMaxPercentageBetweenGroundAndCamera",
+            microphone_max_percentage_between_ground_and_camera,
+            percent
+        ),
+        (b"ZoomMinDistance", zoom_min_distance, real),
+        (b"ZoomMaxDistance", zoom_max_distance, real),
+        (
+            b"ZoomSoundVolumePercentageAmount",
+            zoom_sound_volume_percentage_amount,
+            percent
+        ),
+    );
+    ini.init_from_ini(settings, fields)
+}
+
+/// `MiscAudio::m_fieldParseTable`'s fields, in order.
+pub const MISC_AUDIO_FIELDS: [&str; 36] = [
+    "RadarNotifyUnitUnderAttackSound",
+    "RadarNotifyHarvesterUnderAttackSound",
+    "RadarNotifyStructureUnderAttackSound",
+    "RadarNotifyUnderAttackSound",
+    "RadarNotifyInfiltrationSound",
+    "RadarNotifyOnlineSound",
+    "RadarNotifyOfflineSound",
+    "DefectorTimerTickSound",
+    "DefectorTimerDingSound",
+    "LockonTickSound",
+    "AllCheerSound",
+    "BattleCrySound",
+    "GUIClickSound",
+    "NoCanDoSound",
+    "StealthDiscoveredSound",
+    "StealthNeutralizedSound",
+    "MoneyDepositSound",
+    "MoneyWithdrawSound",
+    "BuildingDisabled",
+    "BuildingReenabled",
+    "VehicleDisabled",
+    "VehicleReenabled",
+    "SplatterVehiclePilotsBrain",
+    "TerroristInCarMoveVoice",
+    "TerroristInCarAttackVoice",
+    "TerroristInCarSelectVoice",
+    "CrateHeal",
+    "CrateShroud",
+    "CrateSalvage",
+    "CrateFreeUnit",
+    "CrateMoney",
+    "UnitPromoted",
+    "RepairSparks",
+    "SabotageShutDownBuilding",
+    "SabotageResetTimeBuilding",
+    "AircraftWheelScreech",
+];
+
+/// `MiscAudio`: the event name of each of [`MISC_AUDIO_FIELDS`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MiscAudio {
+    pub sounds: [Vec<u8>; MISC_AUDIO_FIELDS.len()],
+}
+
+impl Default for MiscAudio {
+    fn default() -> Self {
+        MiscAudio {
+            sounds: std::array::from_fn(|_| Vec::new()),
+        }
+    }
+}
+
+impl MiscAudio {
+    /// The event name read for a field.
+    pub fn sound(&self, field: &str) -> Option<&[u8]> {
+        let index = MISC_AUDIO_FIELDS.iter().position(|&f| f == field)?;
+        Some(&self.sounds[index])
+    }
+}
+
+/// `INI::parseMiscAudio`: `MiscAudio`, without a name, each field an
+/// `INI::parseAudioEventRTS`.
+pub fn parse_misc_audio(ini: &mut Ini<'_>, misc: &mut MiscAudio) -> IniResult<()> {
+    ini.init_from_ini_any(misc, |ini, misc, field| {
+        let Some(index) = MISC_AUDIO_FIELDS.iter().position(|f| f.as_bytes() == field) else {
+            return Err(ini.unknown_field(field));
+        };
+        parse_audio_event_rts(ini, &mut misc.sounds[index])
+    })
 }

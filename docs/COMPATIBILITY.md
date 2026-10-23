@@ -948,6 +948,20 @@ parse completely. The installation test checks this.
     files give 4,048 events: 69 music tracks (all listed, the default
     first), 1,410 sound effects and 2,569 dialog events.
 
+49. Audio settings and miscellaneous sounds (`AudioSettings.ini`
+    before the event files, `MiscAudio.ini` after them): both blocks take
+    no name and read into the one structure. The settings are allocated
+    without a constructor, so fields the file leaves out are whatever the
+    memory held; zero here. A speaker type is read as an ASCII string, so
+    unquoted it is one token, and matched exactly against the six speaker
+    types, anything else giving 0 (`2 Speakers`). `MiscAudio`'s 36 fields
+    each name an event, `NoSound` leaving it as it was. The community
+    tree adds three settings (`Use3DSoundRangeVolumeFade`,
+    `3DSoundRangeVolumeFadeExponent`, `DefaultMoneyTransactionVolume`);
+    they are unknown fields here. The stock settings choose `5.1 Surround`
+    for 3D sound, a 4 MB audio footprint and a 60 frame fade, and two of
+    the miscellaneous sounds are left unset.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

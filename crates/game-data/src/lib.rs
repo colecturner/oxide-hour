@@ -228,6 +228,10 @@ impl GameData {
             b"DialogEvent" => {
                 audio::parse_event_definition(ini, &mut self.audio, audio::AudioType::Streaming)
             }
+            b"AudioSettings" => {
+                audio::parse_audio_settings_definition(ini, &mut self.audio.settings)
+            }
+            b"MiscAudio" => audio::parse_misc_audio(ini, &mut self.audio.misc),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
