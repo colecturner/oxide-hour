@@ -928,6 +928,26 @@ parse completely. The installation test checks this.
     gives 6,422 strings, 2 with speech; with it, 3 of the stock maps'
     lookup tags have no text.
 
+48. Audio events (`Music.ini`, `SoundEffects.ini`, `Speech.ini` and
+    `Voice.ini`, each after its `Default` file, as `AudioManager::init`
+    loads them): `MusicTrack`, `AudioEvent` and `DialogEvent` name an
+    event matched exactly. Defining one gives the event already of that
+    name, if any, and then copies `DefaultMusicTrack`,
+    `DefaultSoundEffect` or `DefaultDialog` over it when that exists: a
+    default copies itself, and an event defined again starts over from
+    the default rather than adding to what it had. With a default, a
+    music track's name is added to the track list each time it is
+    defined, the default's own included. The event info has no
+    constructor, so one read without a default starts from whatever its
+    memory held; zero here. `PitchShift <min> <max>` keeps
+    `1 + percent / 100`; `Delay <min> <max>` is not checked outside debug
+    builds. A sounds list splits the rest of the line on spaces, tabs,
+    commas and `=`, replacing the list. The field table has no end marker,
+    so an unknown field reads past it in the original; it is an unknown
+    field here. The community tree ends the table; not adopted. The stock
+    files give 4,048 events: 69 music tracks (all listed, the default
+    first), 1,410 sound effects and 2,569 dialog events.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

@@ -68,6 +68,7 @@ included. The eventual engine will load assets from a user's own installation.
     `ChallengeGenerals` block (`ChallengeMode.ini`).
   - `MapCache` blocks (`Maps\MapCache.ini`, the stock maps' metadata),
     with their display names from the compiled game text (`Generals.csf`).
+  - the audio event blocks (`MusicTrack`, `AudioEvent`, `DialogEvent`).
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

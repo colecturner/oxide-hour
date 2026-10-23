@@ -7110,5 +7110,37 @@
     "path": "Core/GameEngine/Source/GameClient/GameText.cpp",
     "snapshot": "community-GameText.cpp",
     "sha256": "744109d3178b37b8d24e4d56d6b49c79fd9cb82278fdad04993beae9981530b1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIAudioEventInfo.cpp",
+    "snapshot": "ea-INIAudioEventInfo.cpp",
+    "sha256": "c5c3f07b0cbe4793cabbc12ee7ef1dd41b9e9cd031dc3aaf411ca0e425a22ce7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/AudioEventInfo.h",
+    "snapshot": "ea-AudioEventInfo.h",
+    "sha256": "9aa7e9b4430d0403f06a40aa5494e5f917e90b78cc7813f4d29945ae936c3533"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIAudioEventInfo.cpp",
+    "snapshot": "community-INIAudioEventInfo.cpp",
+    "sha256": "3a75b1595e3c88c2abc8813ec951c473c1728a7a263b87b8dd899982e44b5283"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/AudioEventInfo.h",
+    "snapshot": "community-AudioEventInfo.h",
+    "sha256": "404f60f00c3de8e514ccf71cac391de46da2f529a3c21ef77e9c518d57882dc7"
   }
 ]

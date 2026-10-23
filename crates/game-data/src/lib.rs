@@ -20,6 +20,7 @@ macro_rules! field {
 
 pub mod ai_data;
 pub mod armor;
+pub mod audio;
 pub mod campaign;
 pub mod challenge;
 pub mod color;
@@ -158,6 +159,8 @@ pub struct GameData {
     pub challenge_generals: challenge::ChallengeGenerals,
     /// `TheMapCache`.
     pub map_cache: map_cache::MapCache,
+    /// The audio manager's event infos.
+    pub audio: audio::AudioEvents,
 }
 
 impl GameData {
@@ -216,6 +219,15 @@ impl GameData {
                 challenge::parse_challenge_mode_definition(ini, &mut self.challenge_generals)
             }
             b"MapCache" => map_cache::parse_map_cache_definition(ini, &mut self.map_cache),
+            b"MusicTrack" => {
+                audio::parse_event_definition(ini, &mut self.audio, audio::AudioType::Music)
+            }
+            b"AudioEvent" => {
+                audio::parse_event_definition(ini, &mut self.audio, audio::AudioType::SoundEffect)
+            }
+            b"DialogEvent" => {
+                audio::parse_event_definition(ini, &mut self.audio, audio::AudioType::Streaming)
+            }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
