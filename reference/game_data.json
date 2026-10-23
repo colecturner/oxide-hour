@@ -6966,5 +6966,37 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameClient/InGameUI.h",
     "snapshot": "community-InGameUI.h",
     "sha256": "9e8a394794db1934fae6ad3e58bd0800e86d631c21415975b56ddc1a040f7ec1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/System/CampaignManager.cpp",
+    "snapshot": "ea-CampaignManager.cpp",
+    "sha256": "3aa07ee98b3103c86c7adfe2daa33c2cb96ef3bf66e889cceacf6e4d676d3bce"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/CampaignManager.h",
+    "snapshot": "ea-CampaignManager.h",
+    "sha256": "7baf9f0ded38ae7f0536abcd72d7ba4e22f1848656f11d1985edb15082ca84ce"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/System/CampaignManager.cpp",
+    "snapshot": "community-CampaignManager.cpp",
+    "sha256": "c3f2ef10997659e739f789a80a61180aae1492e28936a6088809f109c11ccfa8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/CampaignManager.h",
+    "snapshot": "community-CampaignManager.h",
+    "sha256": "89d8c34058f5e5bdc6d4b4aa30960e0ac770576e9bbb6f16e2098bc443a3e8da"
   }
 ]

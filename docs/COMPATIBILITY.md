@@ -862,6 +862,15 @@ parse completely. The installation test checks this.
     name for Generals; neither applies. The stock files give 820 buttons
     and 472 sets.
 
+44. Campaigns (`Campaign.ini`, which `CampaignManager::init` loads by
+    itself): campaign and mission names are lowercased, and one defined
+    again (without case) replaces the earlier one, the new one going last.
+    A campaign's `FirstMission` and a mission's `NextMission` keep their
+    case and are lowercased when `getNextMission` looks them up, while
+    `getMission` compares the name as given. `BriefingVoice = NoSound`
+    leaves the voice as it was. The stock file gives 17 campaigns (9 of
+    them challenges) whose missions each chain from the first.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

@@ -20,6 +20,7 @@ macro_rules! field {
 
 pub mod ai_data;
 pub mod armor;
+pub mod campaign;
 pub mod color;
 pub mod command;
 pub mod coverage;
@@ -148,6 +149,8 @@ pub struct GameData {
     pub water: water::Water,
     pub game_lod: game_lod::GameLod,
     pub commands: command::CommandButtons,
+    /// `TheCampaignManager`'s campaigns.
+    pub campaigns: campaign::CampaignManager,
 }
 
 impl GameData {
@@ -201,6 +204,7 @@ impl GameData {
                 };
                 command::parse_button_definition(ini, &mut self.commands, lookups)
             }
+            b"Campaign" => campaign::parse_campaign_definition(ini, &mut self.campaigns),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
