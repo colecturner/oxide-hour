@@ -142,5 +142,53 @@
     "path": "Core/GameEngine/Source/Common/System/GameCommon.cpp",
     "snapshot": "community-GameCommon.cpp",
     "sha256": "1c9c461595b9c5da4a3ccdcddb7e1b9761f2e94b8d572818412f2a0f18231693"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Scripts.h",
+    "snapshot": "ea-Scripts.h",
+    "sha256": "0dae42d3db52effb9ac97b249947a4cc1b37f0d55ea1225f8f0200cdad3695b1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/Scripts.cpp",
+    "snapshot": "ea-Scripts.cpp",
+    "sha256": "066e8ced8fc56670c5288737a2e1692e5e7597da6c7df0421c625d255475f3fa"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptEngine.cpp",
+    "snapshot": "ea-ScriptEngine.cpp",
+    "sha256": "b7cc3f100f1a5830d56cf7a4e004910e2248099073e638752dbf23891889f4e1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Scripts.h",
+    "snapshot": "community-Scripts.h",
+    "sha256": "4add4845c496b76d8b5d64dc4e548caf3df149881d8b5b42f7514c6ba78dda6f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/Scripts.cpp",
+    "snapshot": "community-Scripts.cpp",
+    "sha256": "cc7f475f4b50ea45fbaf79a97ba7be233c064963a341d224fae5432b4f3443e9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/ScriptEngine/ScriptEngine.cpp",
+    "snapshot": "community-ScriptEngine.cpp",
+    "sha256": "99aee64faf1ebb3b2b477b69932f0a87b6b9d21c919d42c92fc37c6c7b1b4111"
   }
 ]

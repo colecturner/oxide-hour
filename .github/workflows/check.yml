@@ -12,6 +12,7 @@ jobs:
       - run: python3 tools/generate_rng_fixtures.py
       - run: python3 tools/generate_refpack_fixtures.py
       - run: python3 tools/generate_ini_fixtures.py
-      - run: git diff --exit-code -- crates/engine-core/tests/fixtures/ crates/formats/tests/fixtures/
+      - run: python3 tools/generate_script_templates.py
+      - run: git diff --exit-code -- crates/engine-core/tests/fixtures/ crates/formats/tests/fixtures/ crates/map/src/script_templates.rs
       - run: cargo +stable test --workspace
       - run: cargo +stable test --workspace --release

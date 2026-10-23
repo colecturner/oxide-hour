@@ -31,7 +31,8 @@ modified Rust implementations of the original block parsers.
 `crates/formats/src/chunk.rs` is a modified Rust implementation of the chunk
 file reader, `crates/engine-core/src/dict.rs` of the original `Dict`, and
 `crates/map/src/` holds modified Rust implementations of the original map
-chunk parsers. The Python oracle harnesses
+chunk parsers, and `crates/map/src/script_templates.rs` is generated from the
+original script templates by `tools/generate_script_templates.py`. The Python oracle harnesses
 extract original functions for development-time tests.
 The project preserves upstream's GPL version 3 or later notices and the
 additional terms in [LICENSE.md](LICENSE.md). Cargo uses `license-file` to

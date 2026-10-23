@@ -9,6 +9,7 @@ use iron_dunes_map::logical::{
     parse_waypoints_chunk, parse_world_dict_chunk, LogicalMap,
 };
 use iron_dunes_map::map_object::{normalize_angle, MO_LIGHT, MO_SCORCH, MO_WAYPOINT};
+use iron_dunes_map::script::ScriptTemplateKeys;
 use std::f32::consts::PI;
 use std::io;
 use std::path::Path;
@@ -100,7 +101,10 @@ fn logic_pass(data: &[u8]) -> io::Result<LogicalMap> {
     file.register_parser(b"WorldInfo", b"", parse_world_dict_chunk);
     file.register_parser(b"ObjectsList", b"", parse_objects_chunk);
     file.register_parser(b"PolygonTriggers", b"", parse_polygon_triggers_chunk);
-    let mut map = LogicalMap::new(NameKeyGenerator::default());
+    // No scripts are read, so the templates are keyed apart to leave the
+    // map's keys to its own chunks.
+    let templates = ScriptTemplateKeys::new(&mut NameKeyGenerator::default());
+    let mut map = LogicalMap::new(NameKeyGenerator::default(), templates);
     assert!(file.parse(&mut map)?);
     Ok(map)
 }

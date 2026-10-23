@@ -26,6 +26,7 @@ name = "iron-dunes-map"
 version = "0.1.0"
 dependencies = [
  "iron-dunes-core",
+ "iron-dunes-data",
  "iron-dunes-formats",
 ]
 

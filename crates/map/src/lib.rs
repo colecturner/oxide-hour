@@ -6,3 +6,7 @@ pub mod height_map;
 pub mod logical;
 pub mod map_object;
 pub mod polygon_trigger;
+pub mod script;
+#[rustfmt::skip]
+pub mod script_templates;
+pub mod sides;

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 iron-dunes-core = { path = "../engine-core" }
+iron-dunes-data = { path = "../game-data" }
 iron-dunes-formats = { path = "../formats" }
 
 [lints]

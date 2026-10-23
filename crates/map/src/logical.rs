@@ -5,12 +5,11 @@
 // See LICENSE.md.
 //! The logic pass over a map (`WorldHeightMap` with `logicalDataOnly`)
 //! and `TerrainLogic`'s waypoint pass.
-//!
-//! The logic pass also reads `SidesList`, which is not ported yet, so no
-//! loader is offered: the handlers here are registered by the caller.
 use crate::height_map::{parse_world_info, WorldHeightMap, WorldInfo};
 use crate::map_object::{parse_object, MapObject};
 use crate::polygon_trigger::{parse_polygon_triggers, PolygonTriggers};
+use crate::script::{ScriptReadInfo, ScriptTemplateKeys, ScriptUserData};
+use crate::sides::{parse_sides_list, SidesList};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
@@ -19,26 +18,76 @@ use std::io;
 /// game's generator in, and back out once done).
 pub struct LogicalMap {
     pub name_keys: NameKeyGenerator,
+    /// From `ScriptEngine::init`, which keyed them with the same generator.
+    pub script_templates: ScriptTemplateKeys,
     /// The size and heights (`ParseSizeOnly`).
     pub height_map: WorldHeightMap,
     pub world_info: Option<WorldInfo>,
     /// `MapObject::TheMapObjectListPtr`, in file order.
     pub objects: Vec<MapObject>,
     pub polygon_triggers: PolygonTriggers,
+    /// `TheSidesList`.
+    pub sides: SidesList,
     /// `GlobalData`'s water extent, for version 1 triggers (default 0).
     pub water_extent: (f32, f32),
+    scripts: ScriptReadInfo,
 }
 
 impl LogicalMap {
-    pub fn new(name_keys: NameKeyGenerator) -> Self {
+    pub fn new(name_keys: NameKeyGenerator, script_templates: ScriptTemplateKeys) -> Self {
         Self {
             name_keys,
+            script_templates,
             height_map: WorldHeightMap::default(),
             world_info: None,
             objects: Vec::new(),
             polygon_triggers: PolygonTriggers::default(),
+            sides: SidesList::default(),
             water_extent: (0.0, 0.0),
+            scripts: ScriptReadInfo::default(),
         }
+    }
+
+    /// The `WorldHeightMap` constructor with `logicalDataOnly`: registers
+    /// the logic handlers, parses the map (a failed parse throws) and
+    /// validates the sides, which adds a neutral player to a map without a
+    /// `SidesList`. The original empties only the sides first, keeping a
+    /// previous map's teams when this one has no `SidesList`; a fresh
+    /// `LogicalMap` has none.
+    pub fn load(&mut self, data: &[u8]) -> io::Result<()> {
+        let mut file = ChunkInput::new(data)?;
+        file.register_parser(b"HeightMapData", b"", parse_size_only_chunk);
+        file.register_parser(b"WorldInfo", b"", parse_world_dict_chunk);
+        file.register_parser(b"ObjectsList", b"", parse_objects_chunk);
+        self.objects.clear();
+        file.register_parser(b"PolygonTriggers", b"", parse_polygon_triggers_chunk);
+        self.polygon_triggers = PolygonTriggers::default();
+        self.sides.sides.clear();
+        file.register_parser(b"SidesList", b"", parse_sides_chunk);
+        if !file.parse(self)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the map failed to parse",
+            ));
+        }
+        self.sides.validate_sides(&mut self.name_keys)?;
+        Ok(())
+    }
+}
+
+impl ScriptUserData for LogicalMap {
+    fn script_parts(
+        &mut self,
+    ) -> (
+        &mut ScriptReadInfo,
+        &mut NameKeyGenerator,
+        &ScriptTemplateKeys,
+    ) {
+        (
+            &mut self.scripts,
+            &mut self.name_keys,
+            &self.script_templates,
+        )
     }
 }
 
@@ -83,6 +132,16 @@ fn parse_object_chunk(
     if let Some(object) = parse_object(file, info, &mut map.name_keys)? {
         map.objects.push(object);
     }
+    Ok(true)
+}
+
+/// The `SidesList` handler, which replaces the sides and teams.
+pub fn parse_sides_chunk(
+    file: &mut ChunkInput<'_, LogicalMap>,
+    info: &ChunkInfo,
+    map: &mut LogicalMap,
+) -> io::Result<bool> {
+    map.sides = parse_sides_list(file, info, map)?;
     Ok(true)
 }
 

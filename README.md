@@ -31,8 +31,10 @@ included. The eventual engine will load assets from a user's own installation.
 - The chunk file reader maps are stored in (`DataChunkInput`, with `Dict`),
   walking all 170 stock maps' top-level chunks.
 - Map contents (`crates/map`): terrain (`HeightMapData`, `BlendTileData`,
-  `GlobalLighting`), `WorldInfo`, map objects, polygon triggers and
-  waypoint links, read from all 170 stock maps.
+  `GlobalLighting`), `WorldInfo`, map objects, polygon triggers,
+  waypoint links, and `SidesList` with its players, build lists, teams and
+  scripts (with the condition and action templates generated from both
+  upstream trees), completing the logic pass over all 170 stock maps.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -51,7 +53,7 @@ included. The eventual engine will load assets from a user's own installation.
     CRC-tracked INI file of a Steam 1.04 install parses.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), the other map chunks, rendering, game loop, map loading, units, AI, audio,
+No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,
 networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -84,11 +86,15 @@ the fixtures, install Python 3 and a GCC/Clang-compatible C++ compiler, then run
 python3 tools/generate_rng_fixtures.py
 python3 tools/generate_refpack_fixtures.py
 python3 tools/generate_ini_fixtures.py
+python3 tools/generate_script_templates.py
 cargo test --workspace
 ```
 
 The generators verify reference hashes, compile unmodified upstream function
 bodies with a small standalone harness, and require both outputs to agree.
+The script template generator instead reads the templates `ScriptEngine::init`
+assigns, and the enums numbering them, from both trees and requires them to
+agree.
 C++ is only a development-time oracle; it is not linked into the Rust runtime.
 On Windows, use WSL or a compatible C++ toolchain for these generators.
 
@@ -103,6 +109,7 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [chunk files](reference/chunk.json) and [maps](reference/map.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the
-`SidesList` map chunk with its players, teams and scripts. Build one verified subsystem at a time before joining them into a
+Next milestone: turning a loaded map into game state, starting with
+`TerrainLogic`'s waypoints and the players and teams built from `SidesList`.
+Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.
