@@ -90,11 +90,11 @@ Outside the CRC-tracked files, the control bar's `CommandButton` and
 game text (`Generals.csf`), the audio blocks (`MusicTrack`, `AudioEvent`,
 `DialogEvent`, `AudioSettings`, `MiscAudio`), `EvaEvent`, `Language`,
 `HeaderTemplate`, `Video`, `DrawGroupInfo`, `Mouse`, `MouseCursor`,
-`MappedImage`, `Animation` and `Credits` parse their stock files, and
-`ControlBarResizer` reads nothing, as in the original. Still
-unported: `ParticleSystem` (its emission unions need modelling byte for
-byte), `CommandMap`, `ControlBarScheme`,
-`ShellMenuScheme`, `WindowTransition`, `InGameUI` and `WebpageURL`.
+`MappedImage`, `Animation`, `ShellMenuScheme` and `Credits` parse their
+stock files, and `ControlBarResizer` reads nothing, as in the original.
+Still unported: `ParticleSystem` (its emission unions need modelling byte
+for byte), `CommandMap`, `ControlBarScheme`, `WindowTransition`,
+`InGameUI` and `WebpageURL`.
 Next, making those objects (`ThingFactory::newObject`).
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

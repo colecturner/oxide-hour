@@ -1075,6 +1075,15 @@ parse completely. The installation test checks this.
     `ControlBarResizer.ini`, is commented out too. The block reads nothing,
     not even its name, so any lines after it are read as blocks.
 
+59. Shell menu schemes (the default and main `ShellMenuScheme.ini`): the
+    name is lowercased, and a scheme of that name is removed and the new
+    one goes last. Each `ImagePart` and `LinePart` block adds an image or
+    a line. An image's constructor sets the size's x twice and leaves y
+    uninitialized (the community tree too); zero here. Its `ImageName`
+    looks the mapped image up, keying the name, and keeps none when not
+    found. A line starts 1 wide in `GAME_COLOR_UNDEFINED` (white with zero
+    alpha). The stock files define one empty scheme, `mainmenu`.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

@@ -50,6 +50,7 @@ pub mod radius_decal;
 pub mod rank;
 pub mod roads;
 pub mod science;
+pub mod shell_menu;
 pub mod special_power;
 pub mod terrain;
 pub mod thing;
@@ -186,6 +187,8 @@ pub struct GameData {
     pub credits: credits::Credits,
     /// `TheAnim2DCollection`'s templates, latest first.
     pub animations: Vec<anim2d::Anim2DTemplate>,
+    /// The shell menu scheme manager's schemes.
+    pub shell_menu_schemes: Vec<shell_menu::ShellMenuScheme>,
 }
 
 impl GameData {
@@ -279,6 +282,12 @@ impl GameData {
             b"Animation" => anim2d::parse_anim2d_definition(
                 ini,
                 &mut self.animations,
+                &self.images,
+                &mut self.name_keys,
+            ),
+            b"ShellMenuScheme" => shell_menu::parse_shell_menu_scheme_definition(
+                ini,
+                &mut self.shell_menu_schemes,
                 &self.images,
                 &mut self.name_keys,
             ),

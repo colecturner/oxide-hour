@@ -7526,5 +7526,37 @@
     "path": "Core/GameEngine/Source/GameClient/GUI/ControlBar/ControlBarResizer.cpp",
     "snapshot": "community-ControlBarResizer.cpp",
     "sha256": "5e48cbc47c085fddebad0cb2c9e392238524d362b27774e6d6a4f7694eb3ab83"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GUI/Shell/ShellMenuScheme.cpp",
+    "snapshot": "ea-ShellMenuScheme.cpp",
+    "sha256": "8097a950aed43be3067f3e54996394515008daeb29acd911b655920b53e86425"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/ShellMenuScheme.h",
+    "snapshot": "ea-ShellMenuScheme.h",
+    "sha256": "149062d67718015bba826dbec670cf81c492c6613c7008678fa48629d20cd3b5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GUI/Shell/ShellMenuScheme.cpp",
+    "snapshot": "community-ShellMenuScheme.cpp",
+    "sha256": "9964e099dffe6fc0f8f595b6d5e1f91399a27ea5978e5f9661a8783ee66fd4d3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/ShellMenuScheme.h",
+    "snapshot": "community-ShellMenuScheme.h",
+    "sha256": "fd6f6f0eb5d39de3dfa389e27ca8d0a574bb1edf80f6e7c20e90b426c2edb212"
   }
 ]
