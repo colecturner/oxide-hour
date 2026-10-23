@@ -818,12 +818,25 @@ parse completely. The installation test checks this.
     that is not ported, nor are override loads. Default `GameData.ini` and
     `GameData.ini` load first in engine order, before `Science.ini`, and
     key no names.
+41. Water and weather: `WaterSet <time of day>` matches the time of day
+    names without case, `NONE` included (an unknown name is invalid
+    data), and reads into that setting, which starts all zero, whatever
+    the load type. Its colors are `RGBAColorInt`s, read as
+    `parseColorInt` reads (alpha 255 if absent) but kept unpacked.
+    `WaterTransparency` and `Weather` create their setting on the first
+    block; a second is invalid data unless it creates overrides, which
+    are not ported. EA's transparency constructor sets the radar color to
+    140, 140 and 255 unscaled in a 0 to 1 color, so an unread radar color
+    is far out of range; the community tree sets 0.55, 0.55 and 1, and its
+    `SnowManager::reset` also deletes the weather setting so the next
+    `Weather` block is a first one again. The EA values are kept here.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the
 ported files parse without error in engine order: `GameData` (10,000
 starting cash, a 310 maximum camera height, 30 standard public bones),
+water (the afternoon water repeats 32 times) and weather,
 96 sciences, 8 player
 colors, 4 starting money choices, 248 terrain types, 63 roads, 27 bridges, 5
 ranks, 15 player templates, 429 FX lists, 363 weapons, 294 object creation
@@ -922,8 +935,7 @@ On a Steam 1.04 installation, a campaign-style new game on every stock map
 `PlayerTemplate.ini`, with the observer added) makes 1,901 players (365
 human) and 7,975 team prototypes, as many as the maps have sides and teams
 plus the observer's, with 2,586 teams; every player in use has a default
-team. With every startup INI file loaded (but water and weather, which
-are not ported) and fluff left as objects, placement makes 229 bridges,
+team. With every startup INI file loaded and fluff left as objects, placement makes 229 bridges,
 92,594 trees, 73 props and 91,351 logic objects, every one with a team.
 
 ## Evidence and limitations
