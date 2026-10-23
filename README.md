@@ -30,6 +30,9 @@ included. The eventual engine will load assets from a user's own installation.
   install.
 - The chunk file reader maps are stored in (`DataChunkInput`, with `Dict`),
   walking all 170 stock maps' top-level chunks.
+- Map terrain (`crates/map`): `HeightMapData`, `BlendTileData`,
+  `GlobalLighting` and `WorldInfo`, loading the terrain of all 170 stock
+  maps.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -48,7 +51,7 @@ included. The eventual engine will load assets from a user's own installation.
     CRC-tracked INI file of a Steam 1.04 install parses.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), map chunk contents, rendering, game loop, map loading, units, AI, audio,
+No zlib decompression (one base-game map), the other map chunks, rendering, game loop, map loading, units, AI, audio,
 networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -97,10 +100,10 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [random generator](reference/sources.json), [archives](reference/archives.json),
   [compression](reference/compression.json), [INI reader](reference/ini.json),
   [name keys](reference/name_key.json), [game data](reference/game_data.json)
-  and [chunk files](reference/chunk.json)
+  [chunk files](reference/chunk.json) and [maps](reference/map.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
 Next milestone: the
-map chunk parsers (`HeightMapData`, `BlendTileData`, `WorldInfo`,
-`SidesList`, `ObjectsList` and the rest). Build one verified subsystem at a time before joining them into a
+remaining map chunks (`ObjectsList`, `PolygonTriggers`, `WaypointsList`
+and `SidesList` with its teams and scripts). Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

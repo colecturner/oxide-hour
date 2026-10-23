@@ -1,0 +1,66 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/WorldHeightMap.h",
+    "snapshot": "ea-WorldHeightMap.h",
+    "sha256": "ff148b6f74dbb0a059c685ee0519631997447e8ca446085f75617c285e39582c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/WorldHeightMap.cpp",
+    "snapshot": "ea-WorldHeightMap.cpp",
+    "sha256": "bd315e75d697a62ce18b3feb40d57d5d9a1078a8907a98c9803892184cba6150"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/MapReaderWriterInfo.h",
+    "snapshot": "ea-MapReaderWriterInfo.h",
+    "sha256": "3e2832961536a63afff5eb1ceda4d695b0570b2dc303458ca32a4f6bfc429e12"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/TileData.h",
+    "snapshot": "ea-TileData.h",
+    "sha256": "77cc33ce317397ea615850a699fbfb262607aac2fe752b7ae20b8dafe5e1c787"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/WorldHeightMap.h",
+    "snapshot": "community-WorldHeightMap.h",
+    "sha256": "76e91904cd6b8ab9f73035b4296d60192343bf0162f4def627672cdf4e5fc56b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/WorldHeightMap.cpp",
+    "snapshot": "community-WorldHeightMap.cpp",
+    "sha256": "0e96d2903f3b6ad532bf145c75995fc59d70436edb03874233613941fcbe0d78"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/MapReaderWriterInfo.h",
+    "snapshot": "community-MapReaderWriterInfo.h",
+    "sha256": "7f49b7592f701e77a34fa16ba18f5761bcd4f6d6ce9216f45f58b536fb89c588"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/TileData.h",
+    "snapshot": "community-TileData.h",
+    "sha256": "718cc6d66881a78cdc2ef12cbfecaa68d0baea979a3a299c4893ec0a3ff033d6"
+  }
+]

@@ -77,9 +77,11 @@ directory parses: all 2,103 stock object definitions, checked against both
 upstream parsers and the stock INI files. `Upgrade` is ported, with
 `UpgradeCenter::init`'s veterancy upgrades, and so are `AIData` and
 `CrateData`, so every CRC-tracked INI file parses. The chunk file reader
-(`DataChunkInput` and `Dict`) is ported and walks every stock map. Next,
-the map chunk parsers, starting with `HeightMapData`, `BlendTileData` and
-`WorldInfo`.
+(`DataChunkInput` and `Dict`) is ported and walks every stock map, and
+`crates/map` loads every stock map's terrain (`HeightMapData`,
+`BlendTileData`, `GlobalLighting`, `WorldInfo`). Next, `ObjectsList`,
+`PolygonTriggers`, `WaypointsList` and `SidesList` with its teams and
+scripts.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

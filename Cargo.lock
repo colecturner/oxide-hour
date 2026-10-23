@@ -22,6 +22,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron-dunes-map"
+version = "0.1.0"
+dependencies = [
+ "iron-dunes-core",
+ "iron-dunes-formats",
+]
+
+[[package]]
 name = "iron-dunes-tools"
 version = "0.1.0"
 dependencies = [

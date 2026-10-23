@@ -169,6 +169,45 @@ Sources: `DataChunk.cpp` and `.h` and `Dict.cpp` and `.h` from both trees
    or v4, `GlobalLighting` v3 and `WaypointsList` v1. The installation test
    checks this.
 
+## Findings on map terrain
+
+Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
+`TileData.h` from both trees (`reference/map.json`).
+
+1. The original reads a map twice: the logic pass reads `HeightMapData`
+   for its size, `WorldInfo`, `ObjectsList`, `PolygonTriggers` and
+   `SidesList`; the client pass (`WorldHeightMap::load` here) reads
+   `HeightMapData`, `BlendTileData` and `GlobalLighting`, then replaces
+   blend and cliff indexes outside the counts read with 0. Heights without
+   blend tiles crash the original there and are an error here.
+2. `HeightMapData`: width, height, a border size from version 3,
+   boundaries from version 4 (otherwise one, the size less the borders),
+   then the heights, which must number width times height. Version 1
+   heights are resampled in place; the logic pass then halves the size,
+   but the client pass keeps it. The community tree also bounds the map
+   size and checks the heights fit the chunk; EA's checks are followed.
+3. `BlendTileData`: tile, blend, extra blend (version 6) and cliff info
+   (version 5) indexes, then cliff flags: version 7 saved rows of
+   `(width + 1) / 8` bytes into rows of `(width + 7) / 8`, version 8 the
+   full rows, and earlier versions compute them, marking a cell whose
+   corners span more than 9.8 world units (16 height units are 10). Index
+   arrays the version lacks are left uninitialized by the original and
+   zeroed here. Texture classes keep their terrain names; their tiles,
+   loaded from terrain textures in the original, are not. Each blend tile
+   ends with `0x7ADA0000`. Counts past the original's fixed arrays (256
+   texture classes, 16,192 blend tiles, 32,384 cliff infos) are errors
+   here. With `Use3WayTerrainBlends` 0 the extra layer and the forced
+   flip bit are cleared as read; the default is 1.
+4. `GlobalLighting`: a time of day, then for each of the four times the
+   first terrain and object light, the two extra object lights from
+   version 2 and the two extra terrain lights from version 3; every light
+   is first reset to black pointing down. Data left after them is the
+   shadow color.
+5. `WorldInfo` is a `Dict`; its `weather` int, when present, sets the
+   weather. Looking it up keys `weather` if nothing has yet.
+6. All 170 stock maps that decode load: 149 with weather 0 and 21 with
+   weather 1, in 91 sizes. The installation test checks this.
+
 ## Findings on INI block parsing
 
 Sources: `INI.cpp` (`theTypeTable`, `initFromINI`, field parsers),
