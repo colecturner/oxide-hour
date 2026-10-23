@@ -4,5 +4,6 @@
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides.
 pub mod dict;
+pub mod game_logic;
 pub mod player;
 pub mod team;

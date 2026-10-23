@@ -5,6 +5,7 @@ use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::game_logic::add_replay_observer;
 use iron_dunes_logic::player::{
     AiKind, NewGameContext, PlayerList, PlayerType, Relationship, NEUTRAL_PLAYER_COLOR,
 };
@@ -295,6 +296,47 @@ fn a_map_without_a_human_gives_the_first_player_control() {
     assert_eq!(players.players[1].default_team, None);
 }
 
+#[test]
+fn the_replay_observer_follows_the_original() {
+    let mut data = GameData::default();
+    let observer = "PlayerTemplate FactionObserver\n  Side = Observer\n  IsObserver = Yes\nEnd\n";
+    data.load_ini(observer.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    let no_colors = add_replay_observer(
+        &mut sides,
+        &mut keys,
+        &mut data.player_templates,
+        &data.multiplayer,
+    );
+    assert!(no_colors.is_err());
+    data.multiplayer.colors.push(Default::default());
+    add_replay_observer(
+        &mut sides,
+        &mut keys,
+        &mut data.player_templates,
+        &data.multiplayer,
+    )
+    .unwrap();
+    let faction = keys.name_to_key(b"playerFaction");
+    assert_eq!(
+        sides.sides[0].dict.get(faction),
+        Some(&DictValue::AsciiString(b"FactionObserver".to_vec()))
+    );
+    assert_eq!(sides.teams.len(), 1);
+    // A full list keeps only the team.
+    sides.sides.resize(16, SidesInfo::default());
+    add_replay_observer(
+        &mut sides,
+        &mut keys,
+        &mut data.player_templates,
+        &data.multiplayer,
+    )
+    .unwrap();
+    assert_eq!((sides.sides.len(), sides.teams.len()), (16, 2));
+}
+
 fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let found = fs.copy(name, &mut data).unwrap();
@@ -319,6 +361,8 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
         b"Data\\INI\\GameData.ini",
         b"Data\\INI\\Default\\Science.ini",
         b"Data\\INI\\Science.ini",
+        b"Data\\INI\\Default\\Multiplayer.ini",
+        b"Data\\INI\\Multiplayer.ini",
         b"Data\\INI\\Default\\PlayerTemplate.ini",
         b"Data\\INI\\PlayerTemplate.ini",
     ] {
@@ -334,7 +378,7 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
     paths.dedup();
     let (mut maps, mut players_in_use, mut humans, mut prototypes, mut teams_made) =
         (0, 0, 0, 0, 0);
-    let mut fallback_local = 0;
+    let mut observer_local = 0;
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -352,6 +396,17 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
             let mut map = LogicalMap::new(keys, templates);
             map.load(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
             let logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+            let had_human = map.sides.sides.iter().any(|s| {
+                let key = map.name_keys.name_to_key(b"playerIsHuman");
+                s.dict.get(key) == Some(&DictValue::Bool(true))
+            });
+            add_replay_observer(
+                &mut map.sides,
+                &mut map.name_keys,
+                &mut data.player_templates,
+                &data.multiplayer,
+            )?;
+            map.sides.validate_sides(&mut map.name_keys)?;
             let mut players = PlayerList::new(&mut map.name_keys);
             let mut teams = TeamFactory::default();
             let mut ctx = NewGameContext {
@@ -374,12 +429,13 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
                 "{name}: a player without a default team"
             );
             let local = &players.players[players.local];
-            if !map.sides.sides.iter().any(|s| {
-                let key = data.name_keys.name_to_key(b"playerIsHuman");
-                s.dict.get(key) == Some(&DictValue::Bool(true))
-            }) {
-                fallback_local += usize::from(players.local != 0);
+            // Without a human side, the observer is the first human.
+            let observer = &players.players[players.player_count - 1];
+            if !had_human {
+                assert_eq!(players.local, players.player_count - 1, "{name}");
+                observer_local += 1;
             }
+            assert!(observer.observer && observer.is_player_dead, "{name}");
             assert!(
                 players.local == 0 || local.player_type == PlayerType::Human,
                 "{name}"
@@ -396,19 +452,20 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
     }
     eprintln!(
         "{maps} maps: {players_in_use} players ({humans} human), {prototypes} team prototypes, \
-         {teams_made} teams, {fallback_local} maps where control falls to the first player"
+         {teams_made} teams, {observer_local} maps where the observer is local"
     );
     assert_eq!(maps, 170);
-    // As many players and prototypes as the maps have sides and teams.
+    // As many players and prototypes as the maps have sides and teams,
+    // plus the observer's.
     assert_eq!(
         (
             players_in_use,
             humans,
             prototypes,
             teams_made,
-            fallback_local
+            observer_local
         ),
-        (1731, 282, 7805, 2416, 87)
+        (1901, 365, 7975, 2586, 88)
     );
     Ok(())
 }

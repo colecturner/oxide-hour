@@ -867,8 +867,9 @@ energy, sciences, AI, scores and the user interface are not.
 4. The local player: the last side with `multiplayerIsLocal` true, else,
    without a network, the first human. Failing both, the player at index
    1 is made human and local when there are two sides or more: the list
-   is indexed by side count, so that can be a player not in use. Of the
-   170 stock maps, 87 (those without a human) fall back this way.
+   is indexed by side count, so that can be a player not in use. In
+   practice the observer (below) is human, so a map without a human side
+   gives control to the observer: 88 stock maps do.
 5. Teams: each team's owner is found by name among the players in use
    (the neutral player otherwise). Names are keyed in the original's order:
    owner, the template's keys, then the team name. A prototype with a name
@@ -885,14 +886,25 @@ energy, sciences, AI, scores and the user interface are not.
    found by name (tokens split on spaces, tabs and line breaks), then
    allied with itself and, except for the neutral player, neutral to the
    neutral player. Each player's default team is `team<name>`, activated.
-7. The community tree matches these, except that `createInactiveTeam`
+7. The observer: `startNewGame` adds a human `ReplayObserver` side to
+   every game (the condition limiting it to replays is commented out),
+   after any multiplayer sides and before `validateSides`: the
+   `FactionObserver` template (the faction is left out if there is
+   none), the first multiplayer color by day and night, start index 0,
+   not multiplayer-local, with no allies or enemies, and its singleton
+   team `teamReplayObserver`. A full sides list drops the side but keeps
+   the team. The original crashes without a multiplayer color. The
+   observer template makes the player an observer and dead.
+8. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
 
 On a Steam 1.04 installation, a campaign-style new game on every stock map
-(after `GameData.ini`, `Science.ini` and `PlayerTemplate.ini`) makes 1,731
-players (282 human) and 7,805 team prototypes, as many as the maps have
-sides and teams, with 2,416 teams; every player in use has a default team.
+(after `GameData.ini`, `Science.ini`, `Multiplayer.ini` and
+`PlayerTemplate.ini`, with the observer added) makes 1,901 players (365
+human) and 7,975 team prototypes, as many as the maps have sides and teams
+plus the observer's, with 2,586 teams; every player in use has a default
+team.
 
 ## Evidence and limitations
 

@@ -39,7 +39,8 @@ included. The eventual engine will load assets from a user's own installation.
   original's float floor and rounding helpers).
 - A new game's players and teams (`crates/logic`): `PlayerList::newGame`
   with each player's template, money, colors, handicap, AI kind and
-  relationships, the local player, and the team factory's prototypes,
+  relationships, the local player, the observer every game adds, and the
+  team factory's prototypes,
   singleton teams and default teams, set up on all 170 stock maps.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
