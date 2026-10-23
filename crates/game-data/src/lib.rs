@@ -57,6 +57,7 @@ pub mod thing;
 pub mod upgrade;
 pub mod water;
 pub mod weapon;
+pub mod window_transition;
 
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
@@ -189,6 +190,8 @@ pub struct GameData {
     pub animations: Vec<anim2d::Anim2DTemplate>,
     /// The shell menu scheme manager's schemes.
     pub shell_menu_schemes: Vec<shell_menu::ShellMenuScheme>,
+    /// `WindowTransition` groups, in definition order.
+    pub window_transitions: Vec<window_transition::TransitionGroup>,
 }
 
 impl GameData {
@@ -291,6 +294,9 @@ impl GameData {
                 &self.images,
                 &mut self.name_keys,
             ),
+            b"WindowTransition" => {
+                window_transition::parse_window_transitions(ini, &mut self.window_transitions)
+            }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

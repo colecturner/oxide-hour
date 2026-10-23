@@ -72,7 +72,7 @@ included. The eventual engine will load assets from a user's own installation.
     `AudioSettings`, `MiscAudio`) and `EvaEvent`.
   - `Language` and `HeaderTemplate` (the English files), `Video`,
     `DrawGroupInfo`, `Mouse`, `MouseCursor`, `MappedImage`, `Animation`,
-    `ShellMenuScheme` and `Credits`.
+    `ShellMenuScheme`, `WindowTransition` and `Credits`.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

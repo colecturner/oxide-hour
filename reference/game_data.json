@@ -7558,5 +7558,37 @@
     "path": "Core/GameEngine/Include/GameClient/ShellMenuScheme.h",
     "snapshot": "community-ShellMenuScheme.h",
     "sha256": "fd6f6f0eb5d39de3dfa389e27ca8d0a574bb1edf80f6e7c20e90b426c2edb212"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/GUI/GameWindowTransitions.cpp",
+    "snapshot": "ea-GameWindowTransitions.cpp",
+    "sha256": "07b0d0992b6b317f7aaac53b52046e19333d22b9f06db82fda6c5c28c11d7d83"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/GameWindowTransitions.h",
+    "snapshot": "ea-GameWindowTransitions.h",
+    "sha256": "d7db3d4f011bedf72014253742a235dda9a4d5fc6aba70fbc5b992ecd8ebc4ad"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/GUI/GameWindowTransitions.cpp",
+    "snapshot": "community-GameWindowTransitions.cpp",
+    "sha256": "d502116e4a07b10497653fe3ffbc4862fe94fe1d059d2bc818b652f4afa571a1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/GameWindowTransitions.h",
+    "snapshot": "community-GameWindowTransitions.h",
+    "sha256": "302be7e77b370dd0dd08b58ff3cbebcfaf972b0361f62d52dd055a4b0b41fdf6"
   }
 ]

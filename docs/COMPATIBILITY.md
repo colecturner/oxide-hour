@@ -1083,6 +1083,13 @@ parse completely. The installation test checks this.
     looks the mapped image up, keying the name, and keeps none when not
     found. A line starts 1 wide in `GAME_COLOR_UNDEFINED` (white with zero
     alpha). The stock files define one empty scheme, `mainmenu`.
+60. Window transitions (`WindowTransitions.ini`): a group keeps its name as
+    written. `getNewGroup` returns no group for a name already used in any
+    case, and the original then parses into that null group and crashes
+    (the community tree too); `INI_INVALID_DATA` here. Each `Window` block
+    adds a window, with no style (`FLASH`) and no frame delay by default;
+    `Style` looks up `TransitionStyleNames` in any case. The stock file
+    defines 56 groups with 381 windows.
 
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
