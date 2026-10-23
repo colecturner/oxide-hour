@@ -4,11 +4,21 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
+use crate::dict::ascii;
+use crate::player::PlayerList;
+use crate::team::TeamFactory;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::multiplayer::MultiplayerSettings;
 use iron_dunes_data::player_template::PlayerTemplateStore;
+use iron_dunes_data::thing::{ThingFactory, ThingTemplate, KIND_OF_NAMES};
+use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::map_object::{
+    normalize_angle, MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
+    FLAG_ROAD_POINT1, FLAG_ROAD_POINT2,
+};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
+use iron_dunes_map::terrain_logic::ground_height;
 use std::io;
 
 /// `MAX_PLAYER_COUNT`: `SidesList::addSide` ignores further sides.
@@ -97,4 +107,177 @@ fn set(name_keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: Di
 
 fn text(value: &[u8]) -> DictValue {
     DictValue::AsciiString(value.to_vec())
+}
+
+/// `FLAG_ROAD_FLAGS` and `FLAG_BRIDGE_FLAGS`: road and bridge points,
+/// which the terrain places.
+const ROAD_OR_BRIDGE: i32 =
+    FLAG_ROAD_POINT1 | FLAG_ROAD_POINT2 | FLAG_BRIDGE_POINT1 | FLAG_BRIDGE_POINT2;
+
+/// What `startNewGame` does with a map object, in the order it does it.
+/// `object` indexes the map objects, `template` the thing factory, and
+/// `team` the team factory's teams (None where the original has a null
+/// team). Positions are on the ground of the new map.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Placement {
+    /// A bridge or a piece to walk on top of a wall, made first, on the
+    /// neutral player's default team.
+    Bridge {
+        object: usize,
+        template: usize,
+        team: Option<usize>,
+        position: [f32; 3],
+        angle: f32,
+    },
+    /// An optimized tree: a drawable made and destroyed, nothing in logic.
+    Tree {
+        object: usize,
+        template: usize,
+        position: [f32; 3],
+        angle: f32,
+    },
+    /// A prop, or fluff made a prop: handed to the terrain visual.
+    Prop {
+        object: usize,
+        template: usize,
+        position: [f32; 3],
+        angle: f32,
+    },
+    /// A logic object, on the team its original owner names, which is
+    /// activated.
+    Object {
+        object: usize,
+        template: usize,
+        team: Option<usize>,
+        position: [f32; 3],
+        angle: f32,
+        draws_in_mirror: bool,
+    },
+}
+
+/// The settings `startNewGame` reads for placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacementOptions {
+    /// `GlobalData::m_useTrees` (always on in multiplayer recordings):
+    /// shrubbery is skipped without it.
+    pub use_trees: bool,
+    /// Whether fluff (cleared by building, not a fence) becomes a prop:
+    /// unless the static LOD is high, or custom with volumetric shadows,
+    /// and always in multiplayer recordings.
+    pub force_fluff_to_prop: bool,
+}
+
+fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
+    let bit = KIND_OF_NAMES.iter().position(|&n| n == name);
+    bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
+}
+
+fn is_bridge_like(template: &ThingTemplate) -> bool {
+    template.is_bridge || is_kind_of(template, "WALK_ON_TOP_OF_WALL")
+}
+
+/// `handleNameChange`: two renamed units take their new names (and
+/// templates) before the second pass.
+fn handle_name_change(object: &mut MapObject) {
+    if object.name == b"AmericaTankLeopard" {
+        object.name = b"AmericaTankCrusader".to_vec();
+    }
+    if object.name == b"AmericaVehicleHumVee" {
+        object.name = b"AmericaVehicleHumvee".to_vec();
+    }
+}
+
+/// `startNewGame`'s two passes over the map objects for a new game (not
+/// a saved one), after the terrain logic's `newMap`: bridge-like objects
+/// first, then the rest. Objects with road or bridge point flags, or
+/// without a template, are skipped. A map object's template is the one
+/// its name finds (case-sensitive); the original looks it up as the map
+/// loads, against the same templates. Making the objects, and the build
+/// variation `newObject` picks at random, are not ported yet.
+pub fn place_map_objects(
+    objects: &mut [MapObject],
+    things: &ThingFactory,
+    terrain: &WorldHeightMap,
+    players: &PlayerList,
+    teams: &mut TeamFactory,
+    name_keys: &mut NameKeyGenerator,
+    options: PlacementOptions,
+) -> io::Result<Vec<Placement>> {
+    let mut placements = Vec::new();
+    let at = |object: &MapObject| -> io::Result<([f32; 3], f32)> {
+        let [x, y, z] = object.location;
+        let position = [x, y, z + ground_height(Some(terrain), x, y)];
+        Ok((position, normalize_angle(object.angle)?))
+    };
+    let mut templates: Vec<_> = objects.iter().map(|o| things.find_index(&o.name)).collect();
+    for (index, object) in objects.iter().enumerate() {
+        let Some(template) = templates[index] else {
+            continue;
+        };
+        if object.flags & ROAD_OR_BRIDGE != 0 || !is_bridge_like(&things.templates[template]) {
+            continue;
+        }
+        let (position, angle) = at(object)?;
+        placements.push(Placement::Bridge {
+            object: index,
+            template,
+            team: players.players[0].default_team,
+            position,
+            angle,
+        });
+    }
+
+    for (index, object) in objects.iter_mut().enumerate() {
+        if object.flags & ROAD_OR_BRIDGE != 0 {
+            continue;
+        }
+        let name = object.name.clone();
+        handle_name_change(object);
+        if object.name != name {
+            templates[index] = things.find_index(&object.name);
+        }
+        let Some(template) = templates[index] else {
+            continue;
+        };
+        let thing = &things.templates[template];
+        if is_bridge_like(thing) || (is_kind_of(thing, "SHRUBBERY") && !options.use_trees) {
+            continue;
+        }
+        let (position, angle) = at(object)?;
+        if is_kind_of(thing, "OPTIMIZED_TREE") {
+            placements.push(Placement::Tree {
+                object: index,
+                template,
+                position,
+                angle,
+            });
+            continue;
+        }
+        let fluff = is_kind_of(thing, "CLEARED_BY_BUILD") && thing.fence_width == 0.0;
+        if is_kind_of(thing, "PROP") || (fluff && options.force_fluff_to_prop) {
+            placements.push(Placement::Prop {
+                object: index,
+                template,
+                position,
+                angle,
+            });
+            continue;
+        }
+        let key = name_keys.name_to_key(b"originalOwner");
+        let owner = ascii(&object.properties, key).unwrap_or_default();
+        let team = players.validate_team(&owner, teams, name_keys);
+        if let Some(team) = team {
+            teams.teams[team].active = true;
+        }
+        placements.push(Placement::Object {
+            object: index,
+            template,
+            team,
+            position,
+            angle,
+            draws_in_mirror: object.flags & FLAG_DRAWS_IN_MIRROR != 0
+                || is_kind_of(thing, "CAN_CAST_REFLECTIONS"),
+        });
+    }
+    Ok(placements)
 }

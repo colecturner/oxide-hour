@@ -1,0 +1,320 @@
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_data::GameData;
+use iron_dunes_formats::big::Archive;
+use iron_dunes_formats::compression::read_chunk_file;
+use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
+use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::game_logic::{
+    add_replay_observer, place_map_objects, Placement, PlacementOptions,
+};
+use iron_dunes_logic::player::{NewGameContext, PlayerList};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use iron_dunes_map::logical::LogicalMap;
+use iron_dunes_map::map_object::{MapObject, FLAG_BRIDGE_POINT1, FLAG_DRAWS_IN_MIRROR};
+use iron_dunes_map::script::ScriptTemplateKeys;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+use iron_dunes_map::terrain_logic::TerrainLogic;
+use std::io;
+use std::path::Path;
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+End
+Object Bridge
+  IsBridge = Yes
+End
+Object Wall
+  KindOf = WALK_ON_TOP_OF_WALL
+End
+Object Tree
+  KindOf = OPTIMIZED_TREE
+End
+Object Shrub
+  KindOf = SHRUBBERY
+End
+Object Rock
+  KindOf = PROP
+End
+Object Grass
+  KindOf = CLEARED_BY_BUILD
+End
+Object Fence
+  KindOf = CLEARED_BY_BUILD
+  FenceWidth = 10
+End
+Object Tank
+End
+Object AmericaTankCrusader
+  KindOf = CAN_CAST_REFLECTIONS
+End
+";
+
+fn object(name: &str, flags: i32, owner: Option<&str>, data: &mut GameData) -> MapObject {
+    let mut properties = Dict::default();
+    if let Some(owner) = owner {
+        let key = data.name_keys.name_to_key(b"originalOwner");
+        properties.set(key, DictValue::AsciiString(owner.into()));
+    }
+    MapObject {
+        location: [20.0, 20.0, 1.0],
+        name: name.into(),
+        angle: 7.0,
+        flags,
+        properties,
+        runtime_flags: 0,
+    }
+}
+
+#[test]
+fn placement_follows_the_original() {
+    let mut data = GameData::default();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut objects = vec![
+        object("Tank", 0, Some("teamPlayer_1"), &mut data),
+        object("Bridge", 0, None, &mut data),
+        object("Bridge", FLAG_BRIDGE_POINT1, None, &mut data),
+        object("Unknown", 0, None, &mut data),
+        object("Tree", 0, None, &mut data),
+        object("Shrub", 0, None, &mut data),
+        object("Rock", 0, None, &mut data),
+        object("Grass", 0, None, &mut data),
+        object("Fence", 0, Some("Nobody"), &mut data),
+        object("AmericaTankLeopard", FLAG_DRAWS_IN_MIRROR, None, &mut data),
+        object("Wall", 0, None, &mut data),
+    ];
+    let mut sides = SidesList::default();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    for name in ["", "Player_1"] {
+        let mut dict = Dict::default();
+        dict.set(
+            keys.name_to_key(b"playerName"),
+            DictValue::AsciiString(name.into()),
+        );
+        dict.set(
+            keys.name_to_key(b"playerFaction"),
+            DictValue::AsciiString(b"FactionAmerica".to_vec()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut ctx = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+    teams.teams[0].active = false;
+    let terrain = WorldHeightMap {
+        width: 6,
+        height: 6,
+        data: vec![16; 36],
+        ..WorldHeightMap::default()
+    };
+    let options = PlacementOptions {
+        use_trees: false,
+        force_fluff_to_prop: true,
+    };
+    let things = &data.things;
+    let placements = place_map_objects(
+        &mut objects,
+        things,
+        &terrain,
+        &players,
+        &mut teams,
+        &mut keys,
+        options,
+    )
+    .unwrap();
+    let z = 1.0 + 16.0 * MAP_HEIGHT_SCALE;
+    let angle = 7.0 - 2.0 * std::f32::consts::PI;
+    let at = [20.0, 20.0, z];
+    let template = |name: &[u8]| things.find_index(name).unwrap();
+    let neutral = players.players[0].default_team;
+    let player = players.players[1].default_team;
+    assert_eq!(
+        placements,
+        [
+            Placement::Bridge {
+                object: 1,
+                template: template(b"Bridge"),
+                team: neutral,
+                position: at,
+                angle
+            },
+            Placement::Bridge {
+                object: 10,
+                template: template(b"Wall"),
+                team: neutral,
+                position: at,
+                angle
+            },
+            Placement::Object {
+                object: 0,
+                template: template(b"Tank"),
+                team: player,
+                position: at,
+                angle,
+                draws_in_mirror: false
+            },
+            Placement::Tree {
+                object: 4,
+                template: template(b"Tree"),
+                position: at,
+                angle
+            },
+            Placement::Prop {
+                object: 6,
+                template: template(b"Rock"),
+                position: at,
+                angle
+            },
+            Placement::Prop {
+                object: 7,
+                template: template(b"Grass"),
+                position: at,
+                angle
+            },
+            Placement::Object {
+                object: 8,
+                template: template(b"Fence"),
+                team: neutral,
+                position: at,
+                angle,
+                draws_in_mirror: false
+            },
+            Placement::Object {
+                object: 9,
+                template: template(b"AmericaTankCrusader"),
+                team: neutral,
+                position: at,
+                angle,
+                draws_in_mirror: true
+            },
+        ]
+    );
+    assert_eq!(objects[9].name, b"AmericaTankCrusader");
+    // The neutral team was activated again by its objects.
+    assert!(teams.teams[0].active);
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Loads every INI file the engine loads at startup, then starts a new
+/// game on every stock map and plans its objects. Reads only.
+#[test]
+fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return Ok(());
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
+    let mut data = GameData::default();
+    for name in engine_ini_crc(&mut fs)?.files {
+        // Water and weather are not ported, and placement does not read them.
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(b"water.ini") || lower.ends_with(b"weather.ini") {
+            continue;
+        }
+        if name.eq_ignore_ascii_case(b"Data\\INI\\Default\\Upgrade.ini") {
+            data.init_upgrade_center();
+        }
+        let mut bytes = Vec::new();
+        fs.copy(&name, &mut bytes)?;
+        data.load_ini(&bytes, LoadType::Overwrite, None)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", String::from_utf8_lossy(&name)));
+    }
+
+    let mut paths = find_archives(Path::new(&game))?;
+    if let Some(base) = &base {
+        paths.extend(find_archives(Path::new(base))?);
+    }
+    paths.sort();
+    paths.dedup();
+    let mut counts = [0usize; 5];
+    let mut maps = 0;
+    for path in paths {
+        let mut archive = Archive::open(std::fs::File::open(&path)?)?;
+        for index in 0..archive.entries().len() {
+            let name = archive.entries()[index].escaped_name();
+            if !name.to_ascii_lowercase().ends_with(".map") {
+                continue;
+            }
+            let mut stored = Vec::new();
+            archive.copy_stored(index, &mut stored)?;
+            let Ok(bytes) = read_chunk_file(stored) else {
+                continue;
+            };
+            let mut keys = std::mem::take(&mut data.name_keys);
+            let templates = ScriptTemplateKeys::new(&mut keys);
+            let mut map = LogicalMap::new(keys, templates);
+            map.load(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+            add_replay_observer(
+                &mut map.sides,
+                &mut map.name_keys,
+                &mut data.player_templates,
+                &data.multiplayer,
+            )?;
+            map.sides.validate_sides(&mut map.name_keys)?;
+            let mut players = PlayerList::new(&mut map.name_keys);
+            let mut teams = TeamFactory::default();
+            let mut ctx = NewGameContext {
+                name_keys: &mut map.name_keys,
+                player_templates: &mut data.player_templates,
+                default_starting_cash: data.global_data.default_starting_cash,
+                game_info_starting_cash: None,
+                force_skirmish_ai: data.ai_data.force_skirmish_ai,
+                network: false,
+                waypoints: &logic.waypoints,
+            };
+            players.new_game(&mut teams, &mut map.sides, &mut ctx)?;
+            let terrain = WorldHeightMap::load(&bytes, 1)?;
+            logic.new_map(&terrain);
+            let options = PlacementOptions {
+                use_trees: data.global_data.use_trees,
+                force_fluff_to_prop: false,
+            };
+            let placements = place_map_objects(
+                &mut map.objects,
+                &data.things,
+                &terrain,
+                &players,
+                &mut teams,
+                &mut map.name_keys,
+                options,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            data.name_keys = std::mem::take(&mut map.name_keys);
+            for placement in &placements {
+                let kind = match placement {
+                    Placement::Bridge { .. } => 0,
+                    Placement::Tree { .. } => 1,
+                    Placement::Prop { .. } => 2,
+                    Placement::Object { team: Some(_), .. } => 3,
+                    Placement::Object { team: None, .. } => 4,
+                };
+                counts[kind] += 1;
+            }
+            maps += 1;
+        }
+    }
+    eprintln!(
+        "{maps} maps: {} bridges, {} trees, {} props, {} objects ({} without a team)",
+        counts[0], counts[1], counts[2], counts[3], counts[4]
+    );
+    assert_eq!(maps, 170);
+    assert_eq!(counts, [229, 92_594, 73, 91_351, 0]);
+    Ok(())
+}

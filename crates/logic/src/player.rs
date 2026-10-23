@@ -440,6 +440,20 @@ impl PlayerList {
         }
     }
 
+    /// `validateTeam`: the team `owner` names (see
+    /// [`TeamFactory::find_team`], which can create one), else the neutral
+    /// player's default team.
+    pub fn validate_team(
+        &self,
+        owner: &[u8],
+        teams: &mut TeamFactory,
+        name_keys: &mut NameKeyGenerator,
+    ) -> Option<usize> {
+        teams
+            .find_team(owner, name_keys)
+            .or(self.players[0].default_team)
+    }
+
     /// `Player::setDefaultTeam`: the team named `team<player>`, activated.
     fn set_default_team(
         &mut self,

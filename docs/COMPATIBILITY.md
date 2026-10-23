@@ -835,7 +835,7 @@ Loading them in engine order leaves the next name key at 1,461: 177 before
 and damage FX (special powers key nothing), and the five default module
 tags.
 
-## Findings on players and teams
+## Findings on starting a new game
 
 `PlayerList::newGame`, `Player::init` and `initFromDict`,
 `Handicap::readFromDict` and `TeamFactory::initFromSides` with
@@ -895,7 +895,25 @@ energy, sciences, AI, scores and the user interface are not.
    team `teamReplayObserver`. A full sides list drops the side but keeps
    the team. The original crashes without a multiplayer color. The
    observer template makes the player an observer and dead.
-8. The community tree matches these, except that `createInactiveTeam`
+8. Placing map objects (a new game, not a saved one), after the terrain
+   logic's `newMap`: objects with a road or bridge point flag, or without
+   a template, are skipped. A first pass makes the bridges and the pieces
+   to walk on top of walls, on the neutral player's default team. The
+   second pass renames `AmericaTankLeopard` and `AmericaVehicleHumVee`
+   (`handleNameChange`) and looks their templates up again, then skips
+   bridge-like objects, and shrubbery without `UseTrees`. Optimized trees
+   become client drawables only; props, and fluff (cleared by building,
+   with no fence width) when it is forced to props, go to the terrain
+   visual. Everything else is a logic object on the team its
+   `originalOwner` names (`validateTeam`: `findTeam`, which creates the
+   first team of a prototype that is not a singleton, else the neutral
+   default team), which is activated. Each lands at its height plus the
+   ground's, its angle normalized again. Fluff is forced to props unless
+   the static LOD is high (or custom with volumetric shadows), and always
+   in multiplayer recordings, as are trees; these are options here.
+   Making the objects, and the build variation `newObject` picks at
+   random, are not ported yet.
+9. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
 
@@ -904,7 +922,9 @@ On a Steam 1.04 installation, a campaign-style new game on every stock map
 `PlayerTemplate.ini`, with the observer added) makes 1,901 players (365
 human) and 7,975 team prototypes, as many as the maps have sides and teams
 plus the observer's, with 2,586 teams; every player in use has a default
-team.
+team. With every startup INI file loaded (but water and weather, which
+are not ported) and fluff left as objects, placement makes 229 bridges,
+92,594 trees, 73 props and 91,351 logic objects, every one with a team.
 
 ## Evidence and limitations
 

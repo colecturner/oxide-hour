@@ -41,7 +41,9 @@ included. The eventual engine will load assets from a user's own installation.
   with each player's template, money, colors, handicap, AI kind and
   relationships, the local player, the observer every game adds, and the
   team factory's prototypes,
-  singleton teams and default teams, set up on all 170 stock maps.
+  singleton teams and default teams, set up on all 170 stock maps; then
+  which map objects become bridges, trees, props and logic objects, with
+  their teams, positions and angles.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -117,6 +119,6 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the objects a new game places from the map.
+Next milestone: making those objects (`ThingFactory::newObject`).
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

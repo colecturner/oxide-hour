@@ -668,6 +668,11 @@ impl ThingFactory {
         self.index.get(name).map(|&index| &self.templates[index])
     }
 
+    /// [`ThingFactory::find`], as an index into `templates`.
+    pub fn find_index(&self, name: &[u8]) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+
     /// `ThingFactory::newTemplate`: a copy of `DefaultThingTemplate` (if
     /// defined, marked as copied from it) with the next ID and `name`.
     fn new_template(&mut self, name: &[u8]) -> usize {
