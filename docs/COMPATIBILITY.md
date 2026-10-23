@@ -885,6 +885,28 @@ parse completely. The installation test checks this.
     name the challenge campaigns, and the last three are placeholders
     (`unimplemented`).
 
+46. Map cache (`Maps\MapCache.ini`, which `MapCache::loadStandardMaps`
+    loads): `MapCache <name>` decodes the name as quoted printable (`_`
+    and up to two hex digits, any other character counting as 0; a lone
+    `_` at the end or a decoded zero byte ends it) and keeps the map under
+    it lowercased, replacing one of that name. The fields are read into a
+    reader the original leaves uninitialized on the stack, so one a block
+    leaves out is whatever was there; it is zero here. `displayName` is
+    read and not used. The display name is the game text of the decoded
+    `nameLookupTag` or, without one, the name after its last `\`, with
+    ` (<players>)` added for two players or more; game text is not ported,
+    so the port keeps which of the two it is. A map whose display name is
+    empty is left out, which here only a tagless name ending in `\` with
+    fewer than two players can give. A name without `\` makes the
+    original read from address 1, and more than 8 players reads past its
+    start positions; both are invalid data here. Only the players' start
+    positions (`Player_<n>_Start` for n up to `numPlayers`) and
+    `InitialCameraPosition` are kept as waypoints, and supply and tech
+    positions keep their order. The community tree also marks each map as
+    existing; that is not adopted. The stock file gives 150 maps, all
+    official, 64 of them multiplayer and 68 with a lookup tag, with 333
+    start positions, 1,610 supply positions and 867 tech positions.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

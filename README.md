@@ -66,6 +66,7 @@ included. The eventual engine will load assets from a user's own installation.
   - the control bar's `CommandButton` and `CommandSet` blocks.
   - `Campaign` blocks (`Campaign.ini`) with their missions, and the
     `ChallengeGenerals` block (`ChallengeMode.ini`).
+  - `MapCache` blocks (`Maps\MapCache.ini`, the stock maps' metadata).
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

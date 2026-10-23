@@ -32,6 +32,7 @@ pub mod fx_list;
 pub mod game_lod;
 pub mod global_data;
 pub mod locomotor;
+pub mod map_cache;
 pub mod module;
 pub mod multiplayer;
 pub mod ocl;
@@ -154,6 +155,8 @@ pub struct GameData {
     pub campaigns: campaign::CampaignManager,
     /// `TheChallengeGenerals`.
     pub challenge_generals: challenge::ChallengeGenerals,
+    /// `TheMapCache`.
+    pub map_cache: map_cache::MapCache,
 }
 
 impl GameData {
@@ -211,6 +214,7 @@ impl GameData {
             b"ChallengeGenerals" => {
                 challenge::parse_challenge_mode_definition(ini, &mut self.challenge_generals)
             }
+            b"MapCache" => map_cache::parse_map_cache_definition(ini, &mut self.map_cache),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
