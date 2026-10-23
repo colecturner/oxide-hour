@@ -7382,5 +7382,53 @@
     "path": "Core/GameEngine/Include/GameClient/Mouse.h",
     "snapshot": "community-Mouse.h",
     "sha256": "2d5c0ab66c717e671e2a65681cc3f29e40b3852af6474626a4805850318556f1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIMappedImage.cpp",
+    "snapshot": "ea-INIMappedImage.cpp",
+    "sha256": "5306af033d304fcce6220af28546275bcde879ccf425726d2150a202e905f72c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/System/Image.cpp",
+    "snapshot": "ea-Image.cpp",
+    "sha256": "d33ca7d9678dc3e42f283690bcea1c283869ad0ca50e022cad54640184097267"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Image.h",
+    "snapshot": "ea-Image.h",
+    "sha256": "39ab859fbfc089ecc117a0cabc7210e29c6604440039ef660895bfc56e7eb35b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIMappedImage.cpp",
+    "snapshot": "community-INIMappedImage.cpp",
+    "sha256": "98930f8214758abb4b41831c2fdc095aafe616be740bd5abd81ea559d18052af"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/System/Image.cpp",
+    "snapshot": "community-Image.cpp",
+    "sha256": "4903f47750457f4547c78efa41f78f24c35caf1df063a84f2b382326fb336367"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Image.h",
+    "snapshot": "community-Image.h",
+    "sha256": "64c6e2c498eb021825dd643ac3f9d8dad86c6d2a0d14d303ff6855d99017f3db"
   }
 ]

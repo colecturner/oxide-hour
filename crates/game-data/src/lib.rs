@@ -35,6 +35,7 @@ pub mod fx_list;
 pub mod game_lod;
 pub mod game_text;
 pub mod global_data;
+pub mod image;
 pub mod language;
 pub mod locomotor;
 pub mod map_cache;
@@ -177,6 +178,8 @@ pub struct GameData {
     pub header_templates: Vec<language::HeaderTemplate>,
     /// `TheMouse`'s INI fields and cursors.
     pub mouse: mouse::Mouse,
+    /// `TheMappedImageCollection`.
+    pub images: image::ImageCollection,
 }
 
 impl GameData {
@@ -259,6 +262,9 @@ impl GameData {
             }
             b"Mouse" => mouse::parse_mouse_definition(ini, &mut self.mouse),
             b"MouseCursor" => mouse::parse_mouse_cursor_definition(ini, &mut self.mouse),
+            b"MappedImage" => {
+                image::parse_mapped_image_definition(ini, &mut self.images, &mut self.name_keys)
+            }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

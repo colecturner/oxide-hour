@@ -1028,6 +1028,20 @@ parse completely. The installation test checks this.
     `None`, `Build` or `InvalidBuild`), keeps Windows cursors and uses 8
     point Arial tooltips.
 
+55. Mapped images (`ImageCollection::load`: any `MappedImages` files in
+    the user data directory, then `Data\INI\MappedImages\TextureSize_<n>`
+    and `HandCreated`, each directory's own files before those below it):
+    images are kept by the lowercased name's name key, which finding and
+    adding each make, so a name defined again in any case is read again
+    into the image, keeping its first spelling. `Coords` in texels is
+    divided by the texture size read so far, where that is not zero, and
+    sets the image size to right - left by bottom - top; a `Status` with
+    `ROTATED_90_CLOCKWISE` swaps the size read so far, and the swap stays
+    when the status is later cleared. A new image's coordinates run from
+    0 to 1. The community tree matches. The stock 512 texel directory and
+    the hand-made images give 18 files and 1,324 images, 5 of them
+    rotated.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the
