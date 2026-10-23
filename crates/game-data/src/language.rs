@@ -243,3 +243,71 @@ pub fn parse_video_definition(ini: &mut Ini<'_>, videos: &mut Vec<Video>) -> Ini
     }
     Ok(())
 }
+
+/// `HeaderTemplate`. Its game font is not ported.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeaderTemplate {
+    pub name: Vec<u8>,
+    pub font_name: Vec<u8>,
+    pub point: i32,
+    pub bold: bool,
+}
+
+/// `HeaderTemplateManager::init`'s file: `Data\<language>\HeaderTemplate.ini`.
+/// The `HeaderTemplate9x.ini` beside it is only used on Windows 9x.
+pub fn header_template_file_name(language: &str) -> Vec<u8> {
+    format!("Data\\{language}\\HeaderTemplate.ini").into_bytes()
+}
+
+/// `HeaderTemplateManager::findHeaderTemplate`: by the exact name. New
+/// templates go first in the list, so this finds the latest.
+pub fn find_header_template<'a>(
+    templates: &'a [HeaderTemplate],
+    name: &[u8],
+) -> Option<&'a HeaderTemplate> {
+    templates.iter().find(|t| t.name == name)
+}
+
+fn header_font(ini: &mut Ini<'_>, header: &mut HeaderTemplate) -> IniResult<()> {
+    header.font_name = ini.quoted_ascii_string()?;
+    Ok(())
+}
+
+fn header_point(ini: &mut Ini<'_>, header: &mut HeaderTemplate) -> IniResult<()> {
+    header.point = ini.parse_int()?;
+    Ok(())
+}
+
+fn header_bold(ini: &mut Ini<'_>, header: &mut HeaderTemplate) -> IniResult<()> {
+    header.bold = ini.parse_bool()?;
+    Ok(())
+}
+
+/// `INI::parseHeaderTemplateDefinition`: `HeaderTemplate <name>`. A name
+/// already defined (exactly) is read again into that template, which only
+/// debug builds of the original stop on; a new one goes first.
+pub fn parse_header_template_definition(
+    ini: &mut Ini<'_>,
+    templates: &mut Vec<HeaderTemplate>,
+) -> IniResult<()> {
+    let name = ini.token(SEPS)?.to_vec();
+    let index = match templates.iter().position(|t| t.name == name) {
+        Some(index) => index,
+        None => {
+            templates.insert(
+                0,
+                HeaderTemplate {
+                    name,
+                    ..HeaderTemplate::default()
+                },
+            );
+            0
+        }
+    };
+    let fields: &[(&[u8], FieldParser<HeaderTemplate>)] = &[
+        (b"Font", header_font),
+        (b"Point", header_point),
+        (b"Bold", header_bold),
+    ];
+    ini.init_from_ini(&mut templates[index], fields)
+}

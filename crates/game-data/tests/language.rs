@@ -1,6 +1,8 @@
 use iron_dunes_data::color::make_color;
 use iron_dunes_data::draw_group::Offset;
-use iron_dunes_data::language::{language_file_name, FontDesc};
+use iron_dunes_data::language::{
+    find_header_template, header_template_file_name, language_file_name, FontDesc,
+};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType};
 use iron_dunes_formats::vfs::FileSystem;
@@ -104,6 +106,33 @@ End
     assert_eq!((info.font_size, info.drop_shadow_offset_x), (10, -1));
 }
 
+#[test]
+fn header_templates_follow_the_original() {
+    let text = "\
+HeaderTemplate First
+  Font = \"Arial\"
+  Point = 12
+End
+HeaderTemplate Second
+  Bold = Yes
+End
+HeaderTemplate First
+  Point = 14
+End
+HeaderTemplate first
+End
+";
+    let mut data = GameData::default();
+    load(&mut data, text).unwrap();
+    let names: Vec<_> = data.header_templates.iter().map(|t| &t.name[..]).collect();
+    assert_eq!(names, [&b"first"[..], b"Second", b"First"]);
+    let first = find_header_template(&data.header_templates, b"First").unwrap();
+    assert_eq!(
+        (&first.font_name[..], first.point, first.bold),
+        (&b"Arial"[..], 14, false)
+    );
+}
+
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
 /// Loads the English `Language.ini` and the video files. Reads only.
 #[test]
@@ -120,6 +149,7 @@ fn parses_the_stock_language_and_videos() {
         b"Data\\INI\\Default\\Video.ini".to_vec(),
         b"Data\\INI\\Video.ini".to_vec(),
         b"Data\\INI\\DrawGroupInfo.ini".to_vec(),
+        header_template_file_name("english"),
     ];
     for name in files {
         let mut bytes = Vec::new();
@@ -145,6 +175,14 @@ fn parses_the_stock_language_and_videos() {
     );
     assert_eq!(language.credits_title_font.size, 22);
     assert_eq!(data.videos.len(), 41);
+    // Fifteen templates, the last defined first.
+    assert_eq!(data.header_templates.len(), 15);
+    let first = &data.header_templates[0];
+    assert_eq!(first.name, b"Arial14BoldTemplate");
+    assert_eq!(
+        (&first.font_name[..], first.point, first.bold),
+        (&b"Arial"[..], 14, true)
+    );
     let info = &data.draw_group_info;
     assert!(!info.use_player_color);
     assert_eq!(

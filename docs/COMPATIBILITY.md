@@ -1004,6 +1004,15 @@ parse completely. The installation test checks this.
     stock file turns off the player's color, offsets the shadow by 1 and
     places the number at -20%.
 
+53. Header templates (`Data\<language>\HeaderTemplate.ini`, which
+    `HeaderTemplateManager::init` loads, the `9x` file only on Windows
+    9x): `HeaderTemplate <name>` matches the name exactly; one defined
+    again is read again into the same template, which only debug builds
+    stop on, and a new one goes first in the list, so lookups find the
+    latest. The font is a quoted ASCII string, then `Point` and `Bold`;
+    making the game fonts is not ported. The stock English file defines
+    15 templates.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

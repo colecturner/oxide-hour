@@ -172,6 +172,8 @@ pub struct GameData {
     pub videos: Vec<language::Video>,
     /// `TheDrawGroupInfo`.
     pub draw_group_info: draw_group::DrawGroupInfo,
+    /// `TheHeaderTemplateManager`'s list, latest first.
+    pub header_templates: Vec<language::HeaderTemplate>,
 }
 
 impl GameData {
@@ -248,6 +250,9 @@ impl GameData {
             b"Video" => language::parse_video_definition(ini, &mut self.videos),
             b"DrawGroupInfo" => {
                 draw_group::parse_draw_group_number_definition(ini, &mut self.draw_group_info)
+            }
+            b"HeaderTemplate" => {
+                language::parse_header_template_definition(ini, &mut self.header_templates)
             }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
