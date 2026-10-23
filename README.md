@@ -69,7 +69,7 @@ included. The eventual engine will load assets from a user's own installation.
   - `MapCache` blocks (`Maps\MapCache.ini`, the stock maps' metadata),
     with their display names from the compiled game text (`Generals.csf`).
   - the audio blocks (`MusicTrack`, `AudioEvent`, `DialogEvent`,
-    `AudioSettings`, `MiscAudio`).
+    `AudioSettings`, `MiscAudio`) and `EvaEvent`.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,

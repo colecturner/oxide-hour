@@ -962,6 +962,18 @@ parse completely. The installation test checks this.
     for 3D sound, a 4 MB audio footprint and a 60 frame fade, and two of
     the miscellaneous sounds are left unset.
 
+50. EVA events (`Eva.ini`, which `Eva::init` loads by itself):
+    `EvaEvent <message>` matches the 53 message names without case, an
+    unknown name being the message `EVA_Invalid`; the names array's
+    trailing `EVA_INVALID` is never matched. A message already defined
+    (any second unknown name included) reads nothing, leaving the block's
+    lines to be read as blocks. A new event starts at priority 1, 900
+    frames between checks and 150 to expire, and each `SideSounds` block
+    is added to its list. The community tree loads an `Eva` directory
+    instead of the one file; not adopted. The stock file defines 49
+    events with 559 side sound lists; the own and allied GPS scrambler
+    and sneak attack launches have none.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the

@@ -28,6 +28,7 @@ pub mod command;
 pub mod coverage;
 pub mod crate_data;
 pub mod damage_fx;
+pub mod eva;
 pub mod fields;
 pub mod fx_list;
 pub mod game_lod;
@@ -161,6 +162,8 @@ pub struct GameData {
     pub map_cache: map_cache::MapCache,
     /// The audio manager's event infos.
     pub audio: audio::AudioEvents,
+    /// `TheEva`'s check infos.
+    pub eva: eva::Eva,
 }
 
 impl GameData {
@@ -232,6 +235,7 @@ impl GameData {
                 audio::parse_audio_settings_definition(ini, &mut self.audio.settings)
             }
             b"MiscAudio" => audio::parse_misc_audio(ini, &mut self.audio.misc),
+            b"EvaEvent" => eva::parse_eva_event(ini, &mut self.eva),
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),
