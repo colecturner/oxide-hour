@@ -28,6 +28,7 @@ pub mod command;
 pub mod coverage;
 pub mod crate_data;
 pub mod damage_fx;
+pub mod draw_group;
 pub mod eva;
 pub mod fields;
 pub mod fx_list;
@@ -169,6 +170,8 @@ pub struct GameData {
     pub language: language::GlobalLanguage,
     /// The video player's videos.
     pub videos: Vec<language::Video>,
+    /// `TheDrawGroupInfo`.
+    pub draw_group_info: draw_group::DrawGroupInfo,
 }
 
 impl GameData {
@@ -243,6 +246,9 @@ impl GameData {
             b"EvaEvent" => eva::parse_eva_event(ini, &mut self.eva),
             b"Language" => language::parse_language_definition(ini, &mut self.language),
             b"Video" => language::parse_video_definition(ini, &mut self.videos),
+            b"DrawGroupInfo" => {
+                draw_group::parse_draw_group_number_definition(ini, &mut self.draw_group_info)
+            }
             b"CommandSet" => command::parse_set_definition(ini, &mut self.commands),
             b"StaticGameLOD" => game_lod::parse_static_definition(ini, &mut self.game_lod),
             b"DynamicGameLOD" => game_lod::parse_dynamic_definition(ini, &mut self.game_lod),

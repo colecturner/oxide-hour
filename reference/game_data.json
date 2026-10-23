@@ -7270,5 +7270,53 @@
     "path": "Core/GameEngine/Source/GameClient/VideoPlayer.cpp",
     "snapshot": "community-VideoPlayer.cpp",
     "sha256": "dc25abbe962da04874b34ae4fc3f9600cf1886f3028247901dbfa48462f0bb6f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/INI/INIDrawGroupInfo.cpp",
+    "snapshot": "ea-INIDrawGroupInfo.cpp",
+    "sha256": "0e9f0a8634598ea6c04f658cb77a268ccea3c632bd03d0bca76a08b334a188ba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/DrawGroupInfo.cpp",
+    "snapshot": "ea-DrawGroupInfo.cpp",
+    "sha256": "9c91c43e4b56dce64e3e533ea132dd2388de4191ff425a4186858f5a2159d9ae"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/DrawGroupInfo.h",
+    "snapshot": "ea-DrawGroupInfo.h",
+    "sha256": "3ab1343bfb8d8bf69a44ee07971692fd1479eb009a5266496c42a4c0eb79095a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/INI/INIDrawGroupInfo.cpp",
+    "snapshot": "community-INIDrawGroupInfo.cpp",
+    "sha256": "9d81e24290388285d166dd65e960bcf6913e0c23c0b3eac8afae2881993ae3c8"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/DrawGroupInfo.cpp",
+    "snapshot": "community-DrawGroupInfo.cpp",
+    "sha256": "fdc9fcf6f12dbe6a4202ec2b8423b22a97b8a4ada52675348c5132f2555b8d71"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/DrawGroupInfo.h",
+    "snapshot": "community-DrawGroupInfo.h",
+    "sha256": "62258af06e86aeb119440a3637bd2d9e5f7a6f3717440a478da43080e4c06833"
   }
 ]

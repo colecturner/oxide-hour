@@ -1,3 +1,5 @@
+use iron_dunes_data::color::make_color;
+use iron_dunes_data::draw_group::Offset;
 use iron_dunes_data::language::{language_file_name, FontDesc};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType};
@@ -78,6 +80,30 @@ End
     assert!(data.videos[0].comment_for_wb.is_empty());
 }
 
+#[test]
+fn draw_group_info_follows_the_original() {
+    let mut data = GameData::default();
+    assert_eq!(data.draw_group_info.offset_x, Offset::Percent(-0.05));
+    assert_eq!(data.draw_group_info.offset_y, Offset::Pixel(-10));
+    let text = "\
+DrawGroupInfo
+  FontName = \"Courier New\"
+  ColorForText = R:255 G:0 B:0 A:128
+  DrawPositionXPixel = 4
+  DrawPositionYPercent = 25%
+End
+";
+    load(&mut data, text).unwrap();
+    let info = &data.draw_group_info;
+    assert_eq!(info.font_name, b"Courier New");
+    assert_eq!(info.color_for_text, make_color(255, 0, 0, 128));
+    assert_eq!(
+        (info.offset_x, info.offset_y),
+        (Offset::Pixel(4), Offset::Percent(0.25))
+    );
+    assert_eq!((info.font_size, info.drop_shadow_offset_x), (10, -1));
+}
+
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
 /// Loads the English `Language.ini` and the video files. Reads only.
 #[test]
@@ -93,6 +119,7 @@ fn parses_the_stock_language_and_videos() {
         language_file_name("english"),
         b"Data\\INI\\Default\\Video.ini".to_vec(),
         b"Data\\INI\\Video.ini".to_vec(),
+        b"Data\\INI\\DrawGroupInfo.ini".to_vec(),
     ];
     for name in files {
         let mut bytes = Vec::new();
@@ -118,6 +145,16 @@ fn parses_the_stock_language_and_videos() {
     );
     assert_eq!(language.credits_title_font.size, 22);
     assert_eq!(data.videos.len(), 41);
+    let info = &data.draw_group_info;
+    assert!(!info.use_player_color);
+    assert_eq!(
+        (info.drop_shadow_offset_x, info.drop_shadow_offset_y),
+        (1, 1)
+    );
+    assert_eq!(
+        (info.offset_x, info.offset_y),
+        (Offset::Percent(-0.2), Offset::Pixel(-10))
+    );
     // An unquoted comment keeps its first word.
     let first = &data.videos[0];
     assert_eq!(

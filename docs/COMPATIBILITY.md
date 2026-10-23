@@ -993,6 +993,17 @@ parse completely. The installation test checks this.
     no local fonts and 14 point Times New Roman windows; there are 41
     videos.
 
+52. Draw group numbers (`DrawGroupInfo.ini`, which `GameClient::init`
+    loads): the block takes no name. Each draw position is a union of a
+    pixel and a percent offset with a flag saying which to read: the
+    `Pixel` field sets the integer and the flag, the `Percent` field the
+    real and clears it; the port keeps which was set last. The defaults
+    are 10 point Arial, the player's color with a white text color and an
+    opaque black shadow offset by -1, -5% across and -10 pixels up. The
+    font name is a quoted ASCII string. The community tree matches. The
+    stock file turns off the player's color, offsets the shadow by 1 and
+    places the number at -20%.
+
 A token fixture runs `getNextToken`, `getNextSubToken`,
 `getNextAsciiString` and the scan functions extracted from both trees over 40
 lines, and the port reproduces it. On a Steam 1.04 installation all the
