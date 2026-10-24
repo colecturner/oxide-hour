@@ -100,15 +100,16 @@ Still unported: `ParticleSystem` (its emission unions need modelling byte
 for byte), `CommandMap`, `ControlBarScheme`,
 `InGameUI` and `WebpageURL`; these wait for the client.
 `crates/logic` now makes the map's objects (`ThingFactory::newObject`):
-build variations, IDs, teams, helper and behavior module order and
-veterancy, on every stock map, but not the modules themselves. Next,
-the modules that draw logic random values as they are made
-(`AutoHealBehavior`, `HordeUpdate`, `StealthDetectorUpdate`,
-`EnemyNearUpdate`, `CheckpointUpdate`, `MobMemberSlavedUpdate`,
-`ParachuteContain`, `EMPUpdate`, and the `Locomotor`s an AI makes),
-with the float random mapping (ported provisionally); then the update
-scheduling `registerObject` does and the `GameLogic` frame loop, so a
-new game can run idle frames and be compared.
+build variations, IDs, teams, helper and behavior module order,
+veterancy, the helpers' schedules, the constructors of the five modules
+that draw integers (`AutoHealBehavior`, `HordeUpdate`,
+`StealthDetectorUpdate`, `EnemyNearUpdate`, `CheckpointUpdate`), and the
+sleepy update heap `registerObject` fills, on every stock map. Next, the
+remaining modules that draw as they are made (`AIUpdateInterface` with
+its `Locomotor`s, `MobMemberSlavedUpdate`, `ParachuteContain`,
+`EMPUpdate`), using the float random mapping (ported provisionally);
+then the other constructors' wake frames and the `GameLogic` frame loop,
+so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

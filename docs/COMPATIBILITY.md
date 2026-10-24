@@ -1259,21 +1259,72 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
    it), with that level's required experience; regular otherwise.
    `initObject` turns on difficulty bonuses, which only change single
    player objects.
-7. The community tree matches these, except that it announces the new
-   object (making its drawable) at the end of the constructor rather
-   than in `initObject`.
+7. Update scheduling. An update module's priority is its next call frame
+   shifted up two bits with its phase below (initial, physics, normal,
+   final); the frame is capped at `UPDATE_SLEEP_FOREVER` (0x3fffffff).
+   `setWakeFrame(delay)` asks for frame `now + delay`. While the object
+   is being made (not yet in the object list) it only stores the frame,
+   and does nothing when the frame is unchanged, or when a module awake
+   this frame (after frame 0) asks for the next one. The phase stored is
+   that of the class whose code is running: C++ dispatches virtual calls
+   in a constructor to the class being constructed, so a base class
+   constructor stores its own phase. AI modules (`AIUpdateInterface` and
+   the 14 registered modules derived from it, including
+   `FlightDeckBehavior`) update in the initial phase, `PhysicsBehavior`
+   and `RailroadBehavior` in the physics phase, the firing tracker and
+   weapon status helper in the final phase, and the rest in the normal
+   phase.
+8. The helpers: those derived from `ObjectHelper` sleep forever from its
+   constructor, in its normal phase; the status damage, subdual damage
+   and temporary weapon bonus helpers repeat that, which changes nothing.
+   The weapon status helper then wakes next frame in its own final phase.
+   The firing tracker, an `UpdateModule` itself, sleeps forever in its
+   final phase.
+9. Ported behavior constructors, in module order, after the helpers:
+   - `AutoHealBehavior`: an initially active one gives itself its upgrade
+     (`giveSelfUpgrade`: upgrade FX, removals, then waking next frame) and
+     then sleeps `GameLogicRandomValue(1, HealingDelay)` frames; an
+     inactive one sleeps forever.
+   - `HordeUpdate`: sleeps `GameLogicRandomValue(1, UpdateRate)` frames,
+     remembering the current frame as its last refresh.
+   - `StealthDetectorUpdate`: enabled unless `InitiallyDisabled`; an
+     enabled one sleeps `GameLogicRandomValue(1, DetectionRate)` frames,
+     a disabled one forever.
+   - `EnemyNearUpdate` and `CheckpointUpdate`: a scan delay of
+     `GameLogicRandomValue(0, ScanDelayTime)` and no wake frame; the
+     checkpoint also keeps the object's geometry minor radius.
 
-Not ported yet: the modules themselves, so neither their constructors
-nor `onObjectCreated`, `onCreate` or update scheduling. Several draw logic
-random values as they are made (the initial wake frames of
-`AutoHealBehavior`, `HordeUpdate` and `StealthDetectorUpdate`, the scan
-delays of `EnemyNearUpdate` and `CheckpointUpdate`, `MobMemberSlavedUpdate`,
-`ParachuteContain`, `EMPUpdate` and every `Locomotor`, the last four
-drawing floats), so the logic stream, and with it the build variations
-picked after the first such module, does not yet match the original on
-stock maps. Template overrides, AI attitude, power, the radar, the
-partition manager, the drawable, upgrades, battle plans and the single
-player difficulty bonuses are not ported either.
+   A delay below the lower bound makes an empty integer range, which
+   returns the upper bound without drawing.
+10. `registerObject`, at the end of the constructor, before `onCreate`:
+    the object joins the front of the object list and the lookup table,
+    and each update module, helpers first, is pushed onto the sleepy
+    update heap. A module still at frame 0 (it set no wake frame) wakes
+    on the current frame, or frame 1 on frame 0, in the phase of the
+    module it is. `pushSleepyUpdate` appends and swaps up while the
+    parent's priority is greater (strictly), so equal priorities keep
+    the order they arrive in, as the original's heap does.
+11. The community tree matches these, except that it announces the new
+    object (making its drawable) at the end of the constructor rather
+    than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
+    particle system in its constructor (a client effect either way).
+
+Not ported yet: the other behavior constructors (and the particle
+system, upgrade FX and removals of the self upgrade), so their state and
+wake frames are only what registration gives a module that sets none;
+and `onObjectCreated` and `onCreate`. Some draw logic random values as
+they are made: `MobMemberSlavedUpdate`, `ParachuteContain`, `EMPUpdate`
+and every `Locomotor` (which `AIUpdateInterface` makes as it chooses its
+normal locomotor set), all drawing floats as well. So the logic stream,
+and with it the build variations picked after the first such module,
+does not yet match the original on stock maps. Template overrides, AI
+attitude, power, the radar, the partition manager, the drawable,
+upgrades, battle plans and the single player difficulty bonuses are not
+ported either.
+
+On the stock maps, the 91,580 objects made schedule 635,931 update
+modules: 31,624 behavior modules are made by ported constructors and
+523,850 are not yet.
 
 ## Evidence and limitations
 

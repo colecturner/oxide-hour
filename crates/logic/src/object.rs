@@ -3,14 +3,16 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Logic objects: what `ThingFactory::newObject` makes, so far without
-//! their modules' state.
+//! Logic objects: what `ThingFactory::newObject` makes, with as much of
+//! their modules as is ported.
 use crate::game_logic::is_kind_of;
+use crate::module::{Helper, Module};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
+use crate::update::{SleepyUpdates, UpdateRef};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
-use iron_dunes_data::thing::{GeometryInfo, ThingFactory, ThingTemplate};
+use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use std::collections::BTreeMap;
 use std::io;
 
@@ -25,44 +27,6 @@ pub const CONSTRUCTION_COMPLETE: f32 = -1.0;
 
 /// `LAYER_GROUND`, the `PathfindLayerEnum` every object starts on.
 pub const LAYER_GROUND: u8 = 1;
-
-/// The helper modules the `Object` constructor puts before the template's
-/// behavior modules, in that order, with their module tags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Helper {
-    /// `ObjectSMCHelper`, on every object.
-    SpecialModelCondition,
-    /// `StatusDamageHelper`, unless the template has an `InactiveBody`.
-    StatusDamage,
-    /// `SubdualDamageHelper`, unless the template has an `InactiveBody`.
-    SubdualDamage,
-    /// `ObjectRepulsorHelper`, when the AI enables repulsors and the
-    /// template is `CAN_BE_REPULSED`.
-    Repulsor,
-    /// `ObjectDefectionHelper`, unless the template is `SHRUBBERY`.
-    Defection,
-    /// `ObjectWeaponStatusHelper`, `FiringTracker` and
-    /// `TempWeaponBonusHelper`, when the template can have a weapon.
-    WeaponStatus,
-    FiringTracker,
-    TempWeaponBonus,
-}
-
-impl Helper {
-    /// The module tag the helper's static module data names.
-    pub fn tag(self) -> &'static [u8] {
-        match self {
-            Self::SpecialModelCondition => b"ModuleTag_SMCHelper",
-            Self::StatusDamage => b"ModuleTag_StatusDamageHelper",
-            Self::SubdualDamage => b"ModuleTag_SubdualDamageHelper",
-            Self::Repulsor => b"ModuleTag_RepulsorHelper",
-            Self::Defection => b"ModuleTag_DefectionHelper",
-            Self::WeaponStatus => b"ModuleTag_WeaponStatusHelper",
-            Self::FiringTracker => b"ModuleTag_FiringTrackerHelper",
-            Self::TempWeaponBonus => b"ModuleTag_TempWeaponBonusHelper",
-        }
-    }
-}
 
 /// `Object`, as far as its constructor and `initObject` are ported.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,10 +48,9 @@ pub struct Object {
     pub vision_range: f32,
     pub shroud_clearing_range: f32,
     pub shroud_range: f32,
-    pub helpers: Vec<Helper>,
-    /// The template's behavior modules, as indexes into its
-    /// `behavior_modules`, in the order they are made.
-    pub behavior_modules: Vec<usize>,
+    /// `m_behaviors`: the helpers, then the template's behavior modules,
+    /// in the order they are made.
+    pub modules: Vec<Module>,
     /// The experience tracker's level, an index into `VETERANCY_NAMES`,
     /// and its experience points.
     pub veterancy_level: usize,
@@ -109,6 +72,8 @@ pub struct ObjectList {
     pub next_id: ObjectId,
     pub objects: Vec<Object>,
     lookup: BTreeMap<ObjectId, usize>,
+    /// The sleepy update heap of the listed objects' update modules.
+    pub sleepy_updates: SleepyUpdates,
 }
 
 impl Default for ObjectList {
@@ -118,6 +83,7 @@ impl Default for ObjectList {
             next_id: 1,
             objects: Vec::new(),
             lookup: BTreeMap::new(),
+            sleepy_updates: SleepyUpdates::default(),
         }
     }
 }
@@ -168,12 +134,14 @@ fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
 /// logic random stream (kept when the pick names no template). Without
 /// a team, or with one whose player is an observer or dead, the object
 /// joins the neutral player's default team, at the front of its members.
-/// The name keys the original allocates on the way are allocated in the
-/// same order. Not ported yet: the modules themselves (so neither their
-/// constructors, some of which draw logic random values, nor
-/// `onObjectCreated`, `onCreate` or update scheduling), template
-/// overrides, AI attitude, power, the radar, the partition manager, the
-/// drawable, upgrades, battle plans and single player difficulty bonuses.
+/// The helpers and the ported behavior modules are made as the original
+/// makes them, drawing from the logic random stream in order, and
+/// `registerObject` schedules every update module. The name keys the
+/// original allocates on the way are allocated in the same order. Not
+/// ported yet: the other modules' constructors, `onObjectCreated` and
+/// `onCreate`, template overrides, AI attitude, power, the radar, the
+/// partition manager, the drawable, upgrades, battle plans and single
+/// player difficulty bonuses.
 pub fn new_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -242,12 +210,21 @@ pub fn new_object(
             Helper::TempWeaponBonus,
         ]);
     }
-    // Each helper's tag is a static name key, made on first use.
-    for helper in &helpers {
+    // Each helper's tag is a static name key, made on first use, as is
+    // `PhysicsBehavior` after the first behavior module.
+    let now = ctx.frame;
+    let mut made = Vec::with_capacity(helpers.len() + modules.len());
+    for &helper in &helpers {
         ctx.name_keys.name_to_key(helper.tag());
+        made.push(Module::helper(helper, now));
     }
-    if !modules.is_empty() {
-        ctx.name_keys.name_to_key(b"PhysicsBehavior");
+    for (i, nugget) in modules.iter().enumerate() {
+        let data = &things.module_data[nugget.data].data;
+        let geometry = &thing.geometry;
+        made.push(Module::behavior(i, nugget, data, geometry, now, ctx.random));
+        if i == 0 {
+            ctx.name_keys.name_to_key(b"PhysicsBehavior");
+        }
     }
 
     // The experience tracker starts at the level the player produces the
@@ -273,8 +250,7 @@ pub fn new_object(
         vision_range,
         shroud_clearing_range,
         shroud_range: 0.0,
-        helpers,
-        behavior_modules: (0..modules.len()).collect(),
+        modules: made,
         veterancy_level,
         experience,
         is_selectable: is_kind_of(thing, "SELECTABLE"),
@@ -285,6 +261,31 @@ pub fn new_object(
         position: [0.0; 3],
         orientation: 0.0,
     });
-    list.lookup.insert(id, index);
+    register_object(list, index, modules, ctx.frame);
     Ok(index)
+}
+
+/// `registerObject`, at the end of the constructor: the object joins the
+/// list and the lookup table, and each update module the heap, a module
+/// that set no wake frame waking this frame (frame 1 at the start) in
+/// the phase of the module it is.
+fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget], frame: u32) {
+    let id = list.objects[index].id;
+    list.lookup.insert(id, index);
+    let now = frame.max(1);
+    for module in 0..list.objects[index].modules.len() {
+        let made = &mut list.objects[index].modules[module];
+        let phase = made.update_phase(nuggets);
+        let Some(update) = made.update.as_mut() else {
+            continue;
+        };
+        if update.next_call_frame() == 0 {
+            update.set_next_call_frame(now, phase);
+        }
+        let at = UpdateRef {
+            object: index,
+            module,
+        };
+        list.sleepy_updates.push(&mut list.objects, at);
+    }
 }

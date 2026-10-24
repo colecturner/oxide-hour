@@ -5,6 +5,8 @@
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod dict;
 pub mod game_logic;
+pub mod module;
 pub mod object;
 pub mod player;
 pub mod team;
+pub mod update;

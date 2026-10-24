@@ -8,6 +8,7 @@ use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
+use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
@@ -255,6 +256,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     paths.dedup();
     let mut counts = [0usize; 5];
     let (mut maps, mut created, mut variations) = (0, 0, 0);
+    let (mut heap, mut ported, mut unported) = (0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -323,6 +325,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 .filter(|(o, t)| o.template != *t)
                 .count();
             created += list.objects.len();
+            heap += list.sleepy_updates.heap.len();
+            for object in &list.objects {
+                for module in &object.modules {
+                    match module.state {
+                        ModuleState::Helper => {}
+                        ModuleState::Unported => unported += 1,
+                        _ => ported += 1,
+                    }
+                }
+            }
             data.name_keys = std::mem::take(&mut map.name_keys);
             for placement in &placements {
                 let kind = match placement {
@@ -344,11 +356,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     }
     eprintln!(
         "{maps} maps: {} bridges, {} trees, {} props, {} objects (and {} neutral); \
-         {created} made, {variations} as a build variation",
+         {created} made, {variations} as a build variation; {heap} sleepy updates, \
+         {ported} behavior modules made, {unported} not ported",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
     assert_eq!((created, variations), (91_580, 139));
+    assert_eq!((heap, ported, unported), (635_931, 31_624, 523_850));
     Ok(())
 }
