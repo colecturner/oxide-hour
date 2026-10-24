@@ -1692,3 +1692,97 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     assert_eq!(error.to_string(), "DemoTrapUpdate's update is not ported");
 }
+
+#[test]
+fn a_discrete_circle_keeps_the_last_edge_of_each_row() {
+    use iron_dunes_logic::partition::DiscreteCircle;
+    let circle = DiscreteCircle::new(0, 0, 2);
+    assert_eq!(circle.edges, [(-1, 1, 2), (-2, 2, 1), (-2, 2, 0)]);
+    let mut rows = Vec::new();
+    circle.draw(|x1, x2, y| rows.push((x1, x2, y)));
+    assert_eq!(
+        rows,
+        [(-1, 1, 2), (-1, 1, -2), (-2, 2, 1), (-2, 2, -1), (-2, 2, 0)]
+    );
+}
+
+#[test]
+fn the_partition_covers_cells_and_its_objects_look_from_them() {
+    use iron_dunes_logic::partition::{self, CellShroudStatus};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let tank = data.things.find_index(b"Tank").unwrap();
+    data.things.templates[tank].threat_value = 100;
+    data.global_data.partition_cell_size = 40.0;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    // 200 units at 40 a cell is 5 cells, which the original's ceiling
+    // makes 6.
+    list.partition.init(&data.global_data, Some(&terrain));
+    assert_eq!(list.partition.cell_count, [6, 6]);
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let made = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
+    list.objects[made].position = [100.0, 100.0, 0.0];
+    assert_eq!(list.partition.dirty, [made]);
+    partition::update(&mut list, &ctx).unwrap();
+    assert!(list.partition.dirty.is_empty());
+
+    // The small sphere covers only the cell it is in, of the 4 it may.
+    let cell = list.partition.cell_at(2, 2).unwrap();
+    let data = list.partition.data[made].as_ref().unwrap();
+    assert_eq!(
+        (data.cells.as_slice(), data.coi_array_count),
+        ([cell].as_slice(), 4)
+    );
+    assert_eq!(list.partition.cells[cell].cois, [made]);
+
+    // It looks 150 units, 4 cells, for its own player, and threatens
+    // its player's cells falling off to nothing at 5 cells.
+    let cells = &list.partition.cells;
+    let at = |x, y| &cells[list.partition.cell_at(x, y).unwrap()];
+    assert_eq!(at(2, 2).shroud_status(1), CellShroudStatus::Clear);
+    assert_eq!(at(5, 5).shroud_status(1), CellShroudStatus::Clear);
+    assert_eq!(at(2, 2).shroud_status(0), CellShroudStatus::Shrouded);
+    assert_eq!((at(2, 2).threat[1], at(3, 2).threat[1]), (100, 80));
+    assert_eq!(at(2, 2).threat[0], 0);
+    let look = list.objects[made].sightings.look;
+    assert_eq!((look.how_far, look.for_whom), (150.0, 0b10));
+
+    // A second tank in the cell is a possible collision, which is not
+    // ported.
+    let other = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
+    list.objects[other].position = [110.0, 100.0, 0.0];
+    let error = partition::update(&mut list, &ctx).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+}

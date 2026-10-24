@@ -1,0 +1,933 @@
+// Based on EA's PartitionManager.cpp, DiscreteCircle.cpp, Object.cpp and
+// W3DTerrainLogic.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! The partition manager: the map's grid of cells, the cells each object
+//! covers, the objects whose cells need updating, and what each object
+//! does on reaching a new cell: it looks (clearing the shroud for its
+//! allies), shrouds, and adds its threat and value for its player.
+//!
+//! An update that finds possible collisions stops with an error, as
+//! processing them is not ported. The objects' cached shroudedness, which
+//! the cells' shroud changes invalidate, is not kept: nothing that reads it
+//! is ported. The display and radar's shroud are client state.
+use crate::game_logic::is_kind_of;
+use crate::minefield::bounding_circle_radius;
+use crate::module::{ModuleKind, ModuleState};
+use crate::object::{
+    NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::player::{Relationship, MAX_PLAYER_COUNT};
+use crate::terrain::{ground_height, Terrain};
+use crate::upgrade::controlling_player;
+use iron_dunes_core::fast_math::{
+    fast_float2long_round, fast_float_ceil, fast_float_floor, fast_float_trunc,
+};
+use iron_dunes_data::global_data::GlobalData;
+use iron_dunes_data::thing::GEOMETRY_NAMES;
+use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use std::collections::{BTreeSet, VecDeque};
+use std::io;
+
+/// `PlayerMaskType` and `PLAYERMASK_ALL`.
+pub type PlayerMask = u16;
+pub const PLAYERMASK_ALL: PlayerMask = 0xffff;
+
+/// `OBJECT_STATUS_STEALTHED`, `DETECTED` and `DISGUISED`.
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
+
+/// `HUGE_DIST`.
+const HUGE_DIST: f32 = 1_000_000.0;
+
+/// `REAL_TO_INT_CEIL`.
+fn real_to_int_ceil(f: f32) -> i32 {
+    fast_float2long_round(fast_float_ceil(f))
+}
+
+/// `REAL_TO_INT_FLOOR`.
+fn real_to_int_floor(f: f32) -> i32 {
+    fast_float2long_round(fast_float_floor(f))
+}
+
+/// `REAL_TO_UNSIGNEDINT`.
+fn real_to_unsigned_int(f: f32) -> u32 {
+    fast_float2long_round(fast_float_trunc(f)) as u32
+}
+
+/// `SightingInfo`: where an object last looked, shrouded or added its
+/// threat or value, and for whom; invalid while `how_far` is 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SightingInfo {
+    pub location: [f32; 3],
+    pub how_far: f32,
+    pub for_whom: PlayerMask,
+    pub data: u32,
+}
+
+impl SightingInfo {
+    /// `isInvalid`.
+    pub fn is_invalid(&self) -> bool {
+        self.how_far == 0.0
+    }
+}
+
+/// An object's `m_partitionLastLook`, `m_partitionRevealAllLastLook`,
+/// `m_partitionLastShroud`, `m_partitionLastValue` and
+/// `m_partitionLastThreat`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sightings {
+    pub look: SightingInfo,
+    pub reveal_all_look: SightingInfo,
+    pub shroud: SightingInfo,
+    pub value: SightingInfo,
+    pub threat: SightingInfo,
+}
+
+/// `ShroudLevel`: a cell's shroud for one player, 1 shrouded, 0 fogged,
+/// below 0 clear (minus the number looking), and the shrouders on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShroudLevel {
+    pub current: i16,
+    pub active: i16,
+}
+
+/// `CellShroudStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellShroudStatus {
+    Clear,
+    Fogged,
+    Shrouded,
+}
+
+/// `PartitionCell`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionCell {
+    /// The objects with an intersection in the cell, as indices in the
+    /// object list: the cell's list is this reversed, as each joins its
+    /// front.
+    pub cois: Vec<usize>,
+    /// The lowest and highest ground in the cell (`PM_CACHE_TERRAIN_HEIGHT`).
+    pub lo_z: f32,
+    pub hi_z: f32,
+    pub shroud: [ShroudLevel; MAX_PLAYER_COUNT],
+    pub threat: [u32; MAX_PLAYER_COUNT],
+    pub cash: [u32; MAX_PLAYER_COUNT],
+}
+
+impl PartitionCell {
+    fn new(lo_z: f32, hi_z: f32) -> Self {
+        Self {
+            cois: Vec::new(),
+            lo_z,
+            hi_z,
+            shroud: [ShroudLevel {
+                current: 1,
+                active: 0,
+            }; MAX_PLAYER_COUNT],
+            threat: [0; MAX_PLAYER_COUNT],
+            cash: [0; MAX_PLAYER_COUNT],
+        }
+    }
+
+    /// `getShroudStatusForPlayer`.
+    pub fn shroud_status(&self, player: usize) -> CellShroudStatus {
+        match self.shroud[player].current {
+            1 => CellShroudStatus::Shrouded,
+            0 => CellShroudStatus::Fogged,
+            _ => CellShroudStatus::Clear,
+        }
+    }
+
+    /// `addLooker`: a shrouded cell goes straight to -1.
+    fn add_looker(&mut self, player: usize) {
+        let level = &mut self.shroud[player];
+        level.current = (level.current - 1).min(-1);
+    }
+
+    /// `removeLooker`: the last looker leaves it fogged, or shrouded if
+    /// something shrouds it.
+    fn remove_looker(&mut self, player: usize) {
+        let level = &mut self.shroud[player];
+        if level.current == -1 {
+            level.current = level.active.min(1);
+        } else {
+            level.current += 1;
+        }
+    }
+
+    /// `addShrouder`: a fogged cell becomes shrouded.
+    fn add_shrouder(&mut self, player: usize) {
+        let level = &mut self.shroud[player];
+        level.active += 1;
+        if level.current == 0 {
+            level.current = 1;
+        }
+    }
+
+    /// `removeShrouder`.
+    fn remove_shrouder(&mut self, player: usize) {
+        self.shroud[player].active -= 1;
+    }
+}
+
+/// `PartitionData::m_dirtyStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirtyStatus {
+    NotDirty,
+    NeedCollisionCheck,
+    NeedCellUpdateAndCollisionCheck,
+}
+
+/// `PartitionData`: an object's intersections with the cells.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionData {
+    /// The cells of the intersections in use, in the array's order.
+    pub cells: Vec<usize>,
+    /// `m_coiArrayCount`: how many intersections the object may have.
+    pub coi_array_count: usize,
+    pub dirty: DirtyStatus,
+    /// The cell holding the object's position when its cells were last
+    /// updated.
+    pub last_cell: Option<usize>,
+}
+
+/// `PartitionManager`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionManager {
+    pub cell_size: f32,
+    pub cell_size_inv: f32,
+    /// The world's extent in x and y; its low corner is the origin.
+    pub extent_hi: [f32; 2],
+    pub cell_count: [i32; 2],
+    /// Cell `(x, y)` is at `y * cell_count[0] + x`.
+    pub cells: Vec<PartitionCell>,
+    /// Each registered object's data, by its index in the object list.
+    pub data: Vec<Option<PartitionData>>,
+    /// `m_moduleList`: the registered objects; the original's list is
+    /// this reversed.
+    pub modules: Vec<usize>,
+    /// `m_dirtyModules`: the original's list is this reversed.
+    pub dirty: Vec<usize>,
+    /// `m_updatedSinceLastReset`.
+    pub updated_since_last_reset: bool,
+    /// `m_pendingUndoShroudReveals`, each with the frame after which it
+    /// is undone as its data.
+    pub pending_undo_shroud_reveals: VecDeque<SightingInfo>,
+    /// `GlobalData::m_unlookPersistDuration`.
+    pub unlook_persist_duration: u32,
+}
+
+impl Default for PartitionManager {
+    /// The manager before `init`: no cells.
+    fn default() -> Self {
+        Self {
+            cell_size: 0.0,
+            cell_size_inv: 0.0,
+            extent_hi: [0.0; 2],
+            cell_count: [0; 2],
+            cells: Vec::new(),
+            data: Vec::new(),
+            modules: Vec::new(),
+            dirty: Vec::new(),
+            updated_since_last_reset: false,
+            pending_undo_shroud_reveals: VecDeque::new(),
+            unlook_persist_duration: 0,
+        }
+    }
+}
+
+/// `calcHeights`: the ground's range over a cell, sampled no finer than
+/// the height map.
+fn calc_heights(terrain: Option<&Terrain<'_>>, cell_size: f32, x: i32, y: i32) -> (f32, f32) {
+    let x_base = x as f32 * cell_size;
+    let y_base = y as f32 * cell_size;
+    let steps = (cell_size / MAP_XY_FACTOR).ceil();
+    let step = cell_size / steps;
+    let (mut lo, mut hi) = (HUGE_DIST, -HUGE_DIST);
+    let mut yy = 0.0;
+    while yy <= cell_size {
+        let mut xx = 0.0;
+        while xx <= cell_size {
+            let h = ground_height(terrain, x_base + xx, y_base + yy);
+            lo = lo.min(h);
+            hi = hi.max(h);
+            xx += step;
+        }
+        yy += step;
+    }
+    (lo, hi)
+}
+
+impl PartitionManager {
+    /// `init`, as `startNewGame` calls it once the terrain is loaded: the
+    /// cells cover the map's first boundary (`getExtent`), at least one
+    /// unit each way. Without terrain the world is that unit square.
+    pub fn init(&mut self, global: &GlobalData, terrain: Option<&Terrain<'_>>) {
+        self.cell_size = global.partition_cell_size.max(1.0);
+        self.cell_size_inv = (1.0 / f64::from(self.cell_size)) as f32;
+        self.unlook_persist_duration = global.unlook_persist_duration;
+        let boundary = terrain.and_then(|t| t.height_map.boundaries.first());
+        self.extent_hi = boundary.map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        });
+        for hi in &mut self.extent_hi {
+            if *hi < 1.0 {
+                *hi = 1.0;
+            }
+        }
+        self.cell_count = self
+            .extent_hi
+            .map(|w| real_to_int_ceil(w * self.cell_size_inv));
+        let [count_x, count_y] = self.cell_count;
+        let mut cells = vec![PartitionCell::new(0.0, 0.0); (count_x * count_y) as usize];
+        for x in 0..count_x {
+            for y in 0..count_y {
+                let (lo, hi) = calc_heights(terrain, self.cell_size, x, y);
+                cells[(y * count_x + x) as usize] = PartitionCell::new(lo, hi);
+            }
+        }
+        self.cells = cells;
+    }
+
+    /// `worldToCell`.
+    pub fn world_to_cell(&self, x: f32, y: f32) -> (i32, i32) {
+        (
+            real_to_int_floor(x * self.cell_size_inv),
+            real_to_int_floor(y * self.cell_size_inv),
+        )
+    }
+
+    /// `worldToCellDist`.
+    pub fn world_to_cell_dist(&self, w: f32) -> i32 {
+        real_to_int_ceil(w * self.cell_size_inv)
+    }
+
+    /// `getCellAt`: None off the grid.
+    pub fn cell_at(&self, x: i32, y: i32) -> Option<usize> {
+        let [count_x, count_y] = self.cell_count;
+        (x >= 0 && y >= 0 && x < count_x && y < count_y).then(|| (y * count_x + x) as usize)
+    }
+
+    /// `revealMapForPlayerPermanently`: a looker on every cell that never
+    /// leaves.
+    pub fn reveal_map_for_player_permanently(&mut self, player: usize) {
+        for cell in &mut self.cells {
+            cell.add_looker(player);
+        }
+    }
+
+    /// `makeDirty`: an object not yet in the dirty list joins its front.
+    fn make_dirty(&mut self, object: usize, need_cells: bool) {
+        let data = self.data[object].as_mut().expect("a registered object");
+        if data.dirty == DirtyStatus::NotDirty {
+            data.dirty = if need_cells {
+                DirtyStatus::NeedCellUpdateAndCollisionCheck
+            } else {
+                DirtyStatus::NeedCollisionCheck
+            };
+            self.dirty.push(object);
+        } else if need_cells {
+            data.dirty = DirtyStatus::NeedCellUpdateAndCollisionCheck;
+        }
+    }
+
+    /// `PartitionData::addSubPixToCoverage`: an intersection with the
+    /// cell, unless the object has one there or has used them all.
+    fn add_coverage(&mut self, object: usize, cell: usize) {
+        let data = self.data[object].as_mut().expect("a registered object");
+        if data.cells.contains(&cell) || data.cells.len() >= data.coi_array_count {
+            return;
+        }
+        data.cells.push(cell);
+        self.cells[cell].cois.push(object);
+    }
+
+    /// `removeAllTouchedCells`.
+    fn remove_all_touched_cells(&mut self, object: usize) {
+        let data = self.data[object].as_mut().expect("a registered object");
+        for cell in data.cells.drain(..) {
+            let cois = &mut self.cells[cell].cois;
+            let at = cois.iter().position(|&o| o == object).expect("in the cell");
+            cois.remove(at);
+        }
+    }
+
+    /// `doRectFill`: a grid of points at half the cell size over the
+    /// rotated box.
+    fn rect_fill(&mut self, object: usize, center: [f32; 2], half: [f32; 2], angle: f32) {
+        let (c, s) = (angle.cos(), angle.sin());
+        let step = self.cell_size * 0.5;
+        let (ydx, ydy) = (s * step, -c * step);
+        let (xdx, xdy) = (c * step, s * step);
+        let step_inv_times_2 = 2.0 * (1.0 / step);
+        let steps_x = real_to_int_ceil(half[0] * step_inv_times_2);
+        let steps_y = real_to_int_ceil(half[1] * step_inv_times_2);
+        let mut tl_x = center[0] - half[0] * c - half[1] * s;
+        let mut tl_y = center[1] + half[1] * c - half[0] * s;
+        for _ in 0..steps_y {
+            let (mut x, mut y) = (tl_x, tl_y);
+            for _ in 0..steps_x {
+                let (cx, cy) = self.world_to_cell(x, y);
+                if let Some(cell) = self.cell_at(cx, cy) {
+                    self.add_coverage(object, cell);
+                }
+                x += xdx;
+                y += xdy;
+            }
+            tl_x += ydx;
+            tl_y += ydy;
+        }
+    }
+
+    /// `hLineCircle`.
+    fn h_line_circle(&mut self, object: usize, x1: i32, x2: i32, y: i32) {
+        for x in x1..=x2 {
+            if let Some(cell) = self.cell_at(x, y) {
+                self.add_coverage(object, cell);
+            }
+        }
+    }
+
+    /// `doCircleFill`.
+    fn circle_fill(&mut self, object: usize, center: [f32; 2], radius: f32) {
+        let (cx, cy) = self.world_to_cell(center[0], center[1]);
+        let r = self.world_to_cell_dist(radius).max(1);
+        let mut y = r - 1;
+        let mut dec = 3 - 2 * r;
+        for x in 0..r {
+            self.h_line_circle(object, cx - x, cx + x, cy + y);
+            self.h_line_circle(object, cx - x, cx + x, cy - y);
+            self.h_line_circle(object, cx - y, cx + y, cy + x);
+            self.h_line_circle(object, cx - y, cx + y, cy - x);
+            if dec >= 0 {
+                dec += (1 - y) << 2;
+                y -= 1;
+            }
+            dec += (x << 2) + 6;
+        }
+    }
+
+    /// `doSmallFill`: the cells under the object's square, its radius at
+    /// most half a cell. Each is a new intersection.
+    fn small_fill(&mut self, object: usize, center: [f32; 2], radius: f32) {
+        let radius = radius.min(self.cell_size * 0.5);
+        let (x1, y1) = self.world_to_cell(center[0] - radius, center[1] - radius);
+        let (x2, y2) = self.world_to_cell(center[0] + radius, center[1] + radius);
+        for x in x1..=x2 {
+            for y in y1..=y2 {
+                if let Some(cell) = self.cell_at(x, y) {
+                    let data = self.data[object].as_mut().expect("a registered object");
+                    data.cells.push(cell);
+                    self.cells[cell].cois.push(object);
+                }
+            }
+        }
+    }
+
+    /// The circle of cells `doShroudReveal` and the like draw, and its
+    /// center.
+    fn circle(&self, x: f32, y: f32, radius: f32) -> (DiscreteCircle, i32, i32, i32) {
+        let (cx, cy) = self.world_to_cell(x, y);
+        let r = self.world_to_cell_dist(radius).max(1);
+        (DiscreteCircle::new(cx, cy, r), cx, cy, r)
+    }
+
+    /// Each cell on the grid of a scanline the circle draws.
+    fn each_cell(
+        &mut self,
+        circle: &DiscreteCircle,
+        mut f: impl FnMut(&mut PartitionCell, i32, i32),
+    ) {
+        let [count_x, count_y] = self.cell_count;
+        circle.draw(|x1, x2, y| {
+            if y < 0 || y >= count_y || x1 >= count_x || x2 < 0 {
+                return;
+            }
+            for x in x1.max(0)..=x2.min(count_x - 1) {
+                f(&mut self.cells[(y * count_x + x) as usize], x, y);
+            }
+        });
+    }
+
+    /// `doShroudReveal` and `undoShroudReveal`.
+    fn shroud_reveal(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
+        let (circle, ..) = self.circle(s.location[0], s.location[1], s.how_far);
+        for p in players_in(s.for_whom, player_count) {
+            self.each_cell(&circle, |cell, _, _| {
+                if add {
+                    cell.add_looker(p)
+                } else {
+                    cell.remove_looker(p)
+                }
+            });
+        }
+    }
+
+    /// `doShroudCover` and `undoShroudCover`.
+    fn shroud_cover(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
+        let (circle, ..) = self.circle(s.location[0], s.location[1], s.how_far);
+        for p in players_in(s.for_whom, player_count) {
+            self.each_cell(&circle, |cell, _, _| {
+                if add {
+                    cell.add_shrouder(p)
+                } else {
+                    cell.remove_shrouder(p)
+                }
+            });
+        }
+    }
+
+    /// `doThreatAffect`, `undoThreatAffect`, `doValueAffect` and
+    /// `undoValueAffect`: the value falls off linearly to nothing a cell
+    /// beyond the circle's radius.
+    fn affect(&mut self, s: &SightingInfo, player_count: usize, threat: bool, add: bool) {
+        let (circle, cx, cy, r) = self.circle(s.location[0], s.location[1], s.how_far);
+        let (fx, fy, fr) = (cx as f32, cy as f32, (r + 1) as f32);
+        for p in players_in(s.for_whom, player_count) {
+            self.each_cell(&circle, |cell, x, y| {
+                let (dx, dy) = (x as f32 - fx, y as f32 - fy);
+                let distance = (dx * dx + dy * dy).sqrt();
+                let mul = (1.0 - distance / fr).clamp(0.0, 1.0);
+                let value = real_to_unsigned_int(s.data as f32 * mul);
+                let total = if threat {
+                    &mut cell.threat[p]
+                } else {
+                    &mut cell.cash[p]
+                };
+                *total = if add {
+                    total.wrapping_add(value)
+                } else {
+                    total.wrapping_sub(value)
+                };
+            });
+        }
+    }
+
+    /// `queueUndoShroudReveal`: the look lingers for the unlook
+    /// persistence.
+    fn queue_undo_shroud_reveal(&mut self, s: SightingInfo, now: u32) {
+        self.pending_undo_shroud_reveals.push_back(SightingInfo {
+            data: now.wrapping_add(self.unlook_persist_duration),
+            ..s
+        });
+    }
+
+    /// `processPendingUndoShroudRevealQueue`: the looks whose time has
+    /// passed are undone, in the order queued.
+    fn process_pending_undo_shroud_reveals(&mut self, now: u32, player_count: usize) {
+        while let Some(s) = self.pending_undo_shroud_reveals.front().copied() {
+            if s.data >= now {
+                break;
+            }
+            self.shroud_reveal(&s, player_count, false);
+            self.pending_undo_shroud_reveals.pop_front();
+        }
+    }
+}
+
+/// The players, from the last in use down, whose bits are in the mask.
+fn players_in(mask: PlayerMask, player_count: usize) -> impl Iterator<Item = usize> {
+    (0..player_count).rev().filter(move |&p| mask & 1 << p != 0)
+}
+
+/// `DiscreteCircle`: a circle's scanlines from the center row up, each
+/// drawn mirrored below too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiscreteCircle {
+    /// `(x_start, x_end, y)`.
+    pub edges: Vec<(i32, i32, i32)>,
+    y_center: i32,
+}
+
+impl DiscreteCircle {
+    /// The constructor: Bresenham's edges, keeping only the last of each
+    /// row.
+    pub fn new(x_center: i32, y_center: i32, radius: i32) -> Self {
+        let mut edges: Vec<(i32, i32, i32)> = Vec::new();
+        let (mut x, mut y) = (0, radius);
+        let mut d = (1 - radius) << 1;
+        while y >= 0 {
+            edges.push((x_center - x, x_center + x, y_center + y));
+            if d + y > 0 {
+                y -= 1;
+                d -= (y << 1) - 1;
+            }
+            if x > d {
+                x += 1;
+                d += (x << 1) + 1;
+            }
+        }
+        let mut kept = Vec::with_capacity(edges.len());
+        for (i, &edge) in edges.iter().enumerate() {
+            if edges.get(i + 1).is_none_or(|next| next.2 != edge.2) {
+                kept.push(edge);
+            }
+        }
+        Self {
+            edges: kept,
+            y_center,
+        }
+    }
+
+    /// `drawCircle`.
+    pub fn draw(&self, mut f: impl FnMut(i32, i32, i32)) {
+        for &(x1, x2, y) in &self.edges {
+            f(x1, x2, y);
+            if y != self.y_center {
+                f(x1, x2, 2 * self.y_center - y);
+            }
+        }
+    }
+}
+
+/// `PartitionData::calcMaxCoiForShape`: every shape falls through to the
+/// box's count, the square of the cells across its diagonal, at least 4.
+fn calc_max_coi(pm: &PartitionManager, major: f32, minor: f32) -> usize {
+    let diagonal = (major * major + minor * minor).sqrt();
+    let cells = pm.world_to_cell_dist(diagonal * 2.0) + 1;
+    (cells * cells).max(4) as usize
+}
+
+/// `PartitionManager::registerObject` from `ThingFactory::newObject`:
+/// the object joins the front of the module list with its intersections
+/// allotted, and the front of the dirty list to have its cells found.
+pub(crate) fn register_object(list: &mut ObjectList, object: usize) {
+    let pm = &mut list.partition;
+    if pm.data.len() <= object {
+        pm.data.resize(object + 1, None);
+    }
+    if pm.data[object].is_some() {
+        return;
+    }
+    let geometry = list.objects[object].geometry;
+    pm.modules.push(object);
+    pm.data[object] = Some(PartitionData {
+        cells: Vec::new(),
+        coi_array_count: calc_max_coi(pm, geometry.major_radius, geometry.minor_radius),
+        dirty: DirtyStatus::NotDirty,
+        last_cell: None,
+    });
+    pm.make_dirty(object, true);
+}
+
+/// `PartitionManager::update`: each dirty object, from the front of the
+/// list, has its cells updated if need be and, if it is not immobile,
+/// its possible collisions found; then the contacts are processed and
+/// the lingering looks whose time has come are undone.
+pub fn update(list: &mut ObjectList, ctx: &NewObjectContext<'_>) -> io::Result<()> {
+    list.partition.updated_since_last_reset = true;
+    let mut contacts = ContactList::default();
+    while let Some(object) = list.partition.dirty.pop() {
+        let data = list.partition.data[object]
+            .as_mut()
+            .expect("a registered object");
+        let update_cells = data.dirty == DirtyStatus::NeedCellUpdateAndCollisionCheck;
+        let collide = data.dirty != DirtyStatus::NotDirty;
+        data.dirty = DirtyStatus::NotDirty;
+        if update_cells {
+            update_cells_touched(list, ctx, object);
+        }
+        let template = &ctx.things.templates[list.objects[object].template];
+        if collide && !is_kind_of(template, "IMMOBILE") {
+            add_possible_collisions(list, object, &mut contacts);
+        }
+    }
+    if !contacts.contacts.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "processing the partition's contacts is not ported",
+        ));
+    }
+    list.partition
+        .process_pending_undo_shroud_reveals(ctx.frame, ctx.players.player_count);
+    Ok(())
+}
+
+/// `PartitionContactList`: each pair of objects once, in the order
+/// found; the original processes them newest first.
+#[derive(Debug, Default)]
+struct ContactList {
+    contacts: Vec<(usize, usize)>,
+    seen: BTreeSet<(usize, usize)>,
+}
+
+impl ContactList {
+    /// `addToContactList`.
+    fn add(&mut self, a: usize, b: usize) {
+        if a != b && self.seen.insert((a.min(b), a.max(b))) {
+            self.contacts.push((a, b));
+        }
+    }
+}
+
+/// `PartitionData::addPossibleCollisions`: every other object in each
+/// cell the object shares.
+fn add_possible_collisions(list: &ObjectList, object: usize, contacts: &mut ContactList) {
+    let pm = &list.partition;
+    let data = pm.data[object].as_ref().expect("a registered object");
+    for &cell in &data.cells {
+        let cois = &pm.cells[cell].cois;
+        if cois.len() < 2 {
+            continue;
+        }
+        for &other in cois.iter().rev() {
+            contacts.add(object, other);
+        }
+    }
+}
+
+/// `PartitionData::updateCellsTouched`: the object's intersections are
+/// found again for its geometry, and if the cell holding its position
+/// changed, `Object::onPartitionCellChange` runs.
+fn update_cells_touched(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let o = &list.objects[object];
+    let (geometry, position, angle) = (o.geometry, o.position, o.orientation);
+    let center = [position[0], position[1]];
+    let pm = &mut list.partition;
+    pm.remove_all_touched_cells(object);
+    if geometry.is_small {
+        pm.small_fill(object, center, geometry.major_radius);
+    } else if GEOMETRY_NAMES[geometry.geometry_type] == "BOX" {
+        let half = [geometry.major_radius, geometry.minor_radius];
+        pm.rect_fill(object, center, half, angle);
+    } else {
+        pm.circle_fill(object, center, geometry.major_radius);
+    }
+    let (cx, cy) = pm.world_to_cell(center[0], center[1]);
+    let current = pm.cell_at(cx, cy);
+    let data = pm.data[object].as_mut().expect("a registered object");
+    if current != data.last_cell {
+        data.last_cell = current;
+        on_partition_cell_change(list, ctx, object);
+    }
+}
+
+/// `Object::onPartitionCellChange`: the object's look and shroud, then
+/// its value and threat, are taken back and made again where it is.
+fn on_partition_cell_change(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let count = ctx.players.player_count;
+    let frame = ctx.frame;
+    let sightings = &mut list.objects[object].sightings;
+
+    // unlook: the looks linger; the reveal to all goes only with a look.
+    let look = std::mem::take(&mut sightings.look);
+    let reveal_all = std::mem::take(&mut sightings.reveal_all_look);
+    let shroud = std::mem::take(&mut sightings.shroud);
+    let pm = &mut list.partition;
+    if !look.is_invalid() {
+        pm.queue_undo_shroud_reveal(look, frame);
+        if !reveal_all.is_invalid() {
+            pm.queue_undo_shroud_reveal(reveal_all, frame);
+        }
+    } else {
+        list.objects[object].sightings.reveal_all_look = reveal_all;
+    }
+    if !shroud.is_invalid() {
+        pm.shroud_cover(&shroud, count, false);
+    }
+    self_shroud(list, ctx, object);
+    self_look(list, ctx, object);
+
+    let value = std::mem::take(&mut list.objects[object].sightings.value);
+    if !value.is_invalid() {
+        list.partition.affect(&value, count, false, false);
+    }
+    add_value_or_threat(list, ctx, object, false);
+    let threat = std::mem::take(&mut list.objects[object].sightings.threat);
+    if !threat.is_invalid() {
+        list.partition.affect(&threat, count, true, false);
+    }
+    add_value_or_threat(list, ctx, object, true);
+}
+
+/// The relationship of one player to another's default team
+/// (`Player::getRelationship`): the teams' overrides come only from
+/// scripts.
+fn relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) -> Relationship {
+    let players = &ctx.players.players;
+    match players[to].default_team {
+        Some(team) => {
+            let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+            players[from]
+                .relations
+                .get(&owner)
+                .copied()
+                .unwrap_or(Relationship::Neutral)
+        }
+        None => Relationship::Neutral,
+    }
+}
+
+/// `Object::getShroudClearingRange`: a structure being built sees only
+/// itself.
+fn shroud_clearing_range(list: &ObjectList, object: usize) -> f32 {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        bounding_circle_radius(&o.geometry)
+    } else {
+        o.shroud_clearing_range
+    }
+}
+
+/// Whether the object's contain module (its first) is garrisonable: a
+/// garrison is, and an overlord redirecting to its first rider's contain
+/// is as that one is.
+fn is_garrisonable(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    let contain = o.modules.iter().find_map(|m| match m.kind {
+        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => Some((m, i)),
+        _ => None,
+    });
+    let Some((module, i)) = contain else {
+        return false;
+    };
+    match &module.state {
+        _ if nuggets[i].name == b"GarrisonContain" => true,
+        ModuleState::Overlord(overlord) => {
+            overlord.redirection_activated
+                && overlord
+                    .contained
+                    .first()
+                    .is_some_and(|&rider| is_garrisonable(list, ctx, rider))
+        }
+        _ => false,
+    }
+}
+
+/// `Object::look`: a living object outside a non-garrisonable container
+/// clears the shroud over its shroud clearing range for its allies (all
+/// players if it reveals to all), and over the template's reveal to all
+/// range for its enemies and neutrals unless it is built or hidden by
+/// stealth. No one spies through its eyes as a game starts.
+fn self_look(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_DESTROYED != 0 || o.effectively_dead {
+        return;
+    }
+    if o.contained_by
+        .is_some_and(|c| !is_garrisonable(list, ctx, c))
+    {
+        return;
+    }
+    let template = &ctx.things.templates[o.template];
+    let controller = controlling_player(list, ctx, object);
+    let count = ctx.players.player_count;
+    let position = o.position;
+    let status = o.status;
+    let range = shroud_clearing_range(list, object);
+    if range > 0.0 {
+        let mask = if is_kind_of(template, "REVEAL_TO_ALL") {
+            PLAYERMASK_ALL
+        } else {
+            (0..count)
+                .rev()
+                .filter(|&p| {
+                    relationship_to_default_team(ctx, controller, p) == Relationship::Allies
+                })
+                .fold(0, |mask, p| mask | 1 << p)
+        };
+        let look = SightingInfo {
+            location: position,
+            how_far: range,
+            for_whom: mask,
+            data: 0,
+        };
+        list.partition.shroud_reveal(&look, count, true);
+        list.objects[object].sightings.look = look;
+    }
+    let reveal_all_range = template.shroud_reveal_to_all_range;
+    if reveal_all_range > 0.0 && status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+        let hidden = status & OBJECT_STATUS_STEALTHED != 0
+            && status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0;
+        if !hidden {
+            // getPlayersWithRelationship(ALLOW_ENEMIES | ALLOW_NEUTRAL).
+            let mask = (0..count)
+                .filter(|&p| {
+                    p != controller
+                        && relationship_to_default_team(ctx, controller, p) != Relationship::Allies
+                })
+                .fold(0, |mask, p| mask | 1 << p);
+            let look = SightingInfo {
+                location: position,
+                how_far: reveal_all_range,
+                for_whom: mask,
+                data: 0,
+            };
+            list.partition.shroud_reveal(&look, count, true);
+            list.objects[object].sightings.reveal_all_look = look;
+        }
+    }
+}
+
+/// `Object::shroud`: a built, living object with a shroud range shrouds
+/// it for every player not its ally.
+fn self_shroud(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || o.effectively_dead
+        || o.shroud_range <= 0.0
+    {
+        return;
+    }
+    let controller = controlling_player(list, ctx, object);
+    let count = ctx.players.player_count;
+    let mask = (0..count)
+        .rev()
+        .filter(|&p| relationship_to_default_team(ctx, controller, p) != Relationship::Allies)
+        .fold(0, |mask, p| mask | 1 << p);
+    let shroud = SightingInfo {
+        location: o.position,
+        how_far: o.shroud_range,
+        for_whom: mask,
+        data: 0,
+    };
+    list.partition.shroud_cover(&shroud, count, true);
+    list.objects[object].sightings.shroud = shroud;
+}
+
+/// `Object::addValue` and `addThreat`: a built, living object that sees
+/// adds its template's build cost or threat over its vision range, for
+/// its player. With no vision range the record is invalid, so it is
+/// never taken back.
+fn add_value_or_threat(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    threat: bool,
+) {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || o.effectively_dead
+        || shroud_clearing_range(list, object) <= 0.0
+    {
+        return;
+    }
+    let template = &ctx.things.templates[o.template];
+    let controller = controlling_player(list, ctx, object);
+    let s = SightingInfo {
+        location: o.position,
+        how_far: o.vision_range,
+        for_whom: 1 << controller,
+        data: u32::from(if threat {
+            template.threat_value
+        } else {
+            template.build_cost
+        }),
+    };
+    list.partition
+        .affect(&s, ctx.players.player_count, threat, true);
+    let sightings = &mut list.objects[object].sightings;
+    if threat {
+        sightings.threat = s;
+    } else {
+        sightings.value = s;
+    }
+}

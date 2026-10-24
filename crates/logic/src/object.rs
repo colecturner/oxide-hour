@@ -10,6 +10,7 @@ use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
+use crate::partition::{self, PartitionManager, Sightings};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::terrain::Terrain;
@@ -108,6 +109,9 @@ pub struct Object {
     pub upgrades_completed: UpgradeMask,
     /// `m_commandSetStringOverride`.
     pub command_set_override: Vec<u8>,
+    /// Where the object last looked, shrouded, and added its value and
+    /// threat in the partition manager's cells.
+    pub sightings: Sightings,
 }
 
 /// `GameLogic`'s object list: objects in creation order (the original
@@ -122,10 +126,9 @@ pub struct ObjectList {
     /// The objects in the order `registerObject` lists them: the
     /// original's list is this reversed, as each joins its front.
     pub registered: Vec<usize>,
-    /// Whether the partition manager has updated since the objects were
-    /// made, which puts them in its cells; a new game does so only after
-    /// the map's objects.
-    pub partition_updated: bool,
+    /// The partition manager. A new game updates it, which puts the
+    /// objects in its cells, only after the map's objects are made.
+    pub partition: PartitionManager,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
 }
@@ -138,7 +141,7 @@ impl Default for ObjectList {
             objects: Vec::new(),
             lookup: BTreeMap::new(),
             registered: Vec::new(),
-            partition_updated: false,
+            partition: PartitionManager::default(),
             sleepy_updates: SleepyUpdates::default(),
         }
     }
@@ -206,10 +209,12 @@ fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
 /// makes them, drawing from the logic random stream in order, and
 /// `registerObject` schedules every update module. The name keys the
 /// original allocates on the way are allocated in the same order, and
-/// the AI module's `onObjectCreated` enters its idle state. Not ported
+/// the AI module's `onObjectCreated` enters its idle state. The object
+/// joins the partition manager after the create modules. Not ported
 /// yet: the other modules' constructors, `onObjectCreated` and
-/// `onCreate`, template overrides, power, the partition manager, the
-/// drawable, battle plans and single player difficulty bonuses.
+/// `onCreate`, template overrides, power, the drawable (and the ghost
+/// object an immobile one gets), battle plans and single player
+/// difficulty bonuses.
 pub fn new_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -358,6 +363,7 @@ pub fn new_object(
         },
         upgrades_completed: 0,
         command_set_override: Vec::new(),
+        sightings: Sightings::default(),
     });
 
     // The experience tracker starts at the level the player produces the
@@ -412,6 +418,7 @@ pub fn new_object(
             _ => {}
         }
     }
+    partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;
     Ok(index)
 }

@@ -13,6 +13,7 @@ use iron_dunes_logic::game_logic::{
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::partition;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
@@ -323,7 +324,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 use_trees: data.global_data.use_trees,
                 force_fluff_to_prop: false,
             };
+            // startNewGame: the partition manager is made for the map, and
+            // the replay observer sees all of it.
             let mut list = ObjectList::default();
+            list.partition.init(&data.global_data, Some(&terrain));
+            let observer = map.name_keys.name_to_key(b"ReplayObserver");
+            let observer = players.find_player_with_name_key(observer).unwrap();
+            list.partition.reveal_map_for_player_permanently(observer);
             let mut random = Random::new(0);
             let mut ctx = NewObjectContext {
                 things: &data.things,
@@ -382,9 +389,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     }
                 }
             }
-            // Frames 0 and 1 of the objects' updates, as far as they are
-            // ported: the first module update that is not stops the map.
-            let frames = update_objects(&mut list, &mut ctx)
+            // The partition update that ends startNewGame, then frames 0
+            // and 1 of the objects' updates, as far as they are ported: the
+            // first part that is not stops the map.
+            let frames = partition::update(&mut list, &ctx)
+                .and_then(|()| update_objects(&mut list, &mut ctx))
                 .and_then(|()| update_objects(&mut list, &mut ctx));
             match frames {
                 Ok(()) => updated += 1,
@@ -442,19 +451,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AIUpdateInterface", 110),
+            ("AIUpdateInterface", 10),
             ("AutoDepositUpdate", 5),
-            ("ChinookAIUpdate", 1),
-            ("DeliverPayloadAIUpdate", 1),
-            ("DozerAIUpdate", 3),
-            ("GarrisonContain", 25),
-            ("HackInternetAIUpdate", 1),
-            ("JetAIUpdate", 3),
+            ("DozerAIUpdate", 1),
+            ("GarrisonContain", 24),
             ("OCLUpdate", 4),
-            ("PhysicsBehavior", 1),
             ("ProductionUpdate", 1),
             ("SupplyWarehouseDockUpdate", 11),
-            ("TransportAIUpdate", 3),
+            ("processing the partition's contacts is not ported", 113),
         ]
     );
     Ok(())

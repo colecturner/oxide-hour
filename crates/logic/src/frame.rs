@@ -9,6 +9,7 @@
 //! naming the module.
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList};
+use crate::partition;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
 use iron_dunes_data::module::{ModuleData, DISABLED_HELD};
@@ -197,12 +198,13 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 }
 
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
-/// disabledness check, and the next frame. The script engine, terrain,
-/// CRC, recorder, commands, AI, build assistant, partition, destroy list,
-/// weapon and locomotor stores and victory conditions that run around
-/// them are not ported yet.
+/// partition manager, the disabledness check, and the next frame. The
+/// script engine, terrain, CRC, recorder, commands, AI, build assistant,
+/// destroy list, weapon and locomotor stores and victory conditions that
+/// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_sleepy_modules(list, ctx)?;
+    partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     ctx.frame += 1;
     Ok(())

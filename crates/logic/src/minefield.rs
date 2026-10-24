@@ -96,7 +96,7 @@ fn geometry_type(geometry: &GeometryInfo) -> &'static str {
 }
 
 /// `getBoundingCircleRadius`, which `calcBoundingStuff` keeps.
-fn bounding_circle_radius(geometry: &GeometryInfo) -> f32 {
+pub(crate) fn bounding_circle_radius(geometry: &GeometryInfo) -> f32 {
     match geometry_type(geometry) {
         "BOX" => (geometry.major_radius * geometry.major_radius
             + geometry.minor_radius * geometry.minor_radius)
@@ -295,7 +295,7 @@ fn place_mine_at(
         }
     }
     let orient = ctx.random.real_f32(-PI, PI);
-    if list.partition_updated {
+    if list.partition.updated_since_last_reset {
         return Err(unsupported("the partition's collision query is not ported"));
     }
 

@@ -944,6 +944,54 @@
     "sha256": "f70a266ef542b26f7c38c6eaff82a0f97fc2ba8532f7fb8c79ef36c202aa8b1a"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/PartitionManager.h",
+    "snapshot": "ea-PartitionManager.h",
+    "sha256": "33696f5b74626a953ce82337d42e7e051533c1dae025764eb4da0c282c779fe1"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/DiscreteCircle.cpp",
+    "snapshot": "ea-DiscreteCircle.cpp",
+    "sha256": "79cf8da4a15b439e9c1979e82ca95b8e85a1647f6dadf08d9e15692ff18bdf79"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/DiscreteCircle.h",
+    "snapshot": "ea-DiscreteCircle.h",
+    "sha256": "f2b2c076bf4b2ff1ddf4c7657075aa854523ead30c5af8c25e945901c8cfb394"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic/W3DTerrainLogic.cpp",
+    "snapshot": "ea-W3DTerrainLogic.cpp",
+    "sha256": "6ecf46ae4dc61aa07b9fdec7c600df21f11dac31e1b4b4b313f4ee023a5ae1a5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/Trig.cpp",
+    "snapshot": "ea-Trig.cpp",
+    "sha256": "00fdcd61863c31f27afc154fc8ade56e88de020e7eb7870b1df06ddb6294eecf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/GarrisonContain.h",
+    "snapshot": "ea-GarrisonContain.h",
+    "sha256": "ad05492cee9480612ac8b44ccabc5564e31951322dc16207dd0e17ad40273415"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -1886,5 +1934,53 @@
     "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/W3DTerrainVisual.cpp",
     "snapshot": "community-W3DTerrainVisual.cpp",
     "sha256": "e8ee182aff182ca0205895ac5e536c610980b7bd061282832c8b314f7f137edf"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/PartitionManager.h",
+    "snapshot": "community-PartitionManager.h",
+    "sha256": "faadf2df0c7aba1838350ead9a3d8110a96ddf3ee1fb531cc975ddae5a43b61b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/DiscreteCircle.cpp",
+    "snapshot": "community-DiscreteCircle.cpp",
+    "sha256": "0a73e0ddabbfcd7e64ec0e4e19b902cb208077f193ef1c57163bd1db230b5b12"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/Common/DiscreteCircle.h",
+    "snapshot": "community-DiscreteCircle.h",
+    "sha256": "7063502f5de8f00744b5bd388cdd4cad5286caa0e7bf9722cd84856bda66c908"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameLogic/W3DTerrainLogic.cpp",
+    "snapshot": "community-W3DTerrainLogic.cpp",
+    "sha256": "7e6216ef7a18636cfc1796a0fdb23e2a4e233bdab80fc4c7227aca9aa0610b28"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/Lib/Trig.cpp",
+    "snapshot": "community-Trig.cpp",
+    "sha256": "e5e627e4f8586f9dda65f8a62d383bbcc9c9e5674550ddfcd0d680180bfd891f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/GarrisonContain.h",
+    "snapshot": "community-GarrisonContain.h",
+    "sha256": "3cb75330a752af7a5aca1cecefec477869377edb40983532ad4f3ef4d94a4a28"
   }
 ]

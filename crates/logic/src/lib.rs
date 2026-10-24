@@ -12,6 +12,7 @@ pub mod locomotor;
 pub mod minefield;
 pub mod module;
 pub mod object;
+pub mod partition;
 pub mod player;
 pub mod properties;
 pub mod team;

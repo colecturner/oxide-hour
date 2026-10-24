@@ -1652,20 +1652,43 @@ same order.
    module, so a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
    and nothing a new game disables ends (all until `FOREVER`).
-4. Not ported: the rest of `startNewGame` after the map objects (the
-   partition manager's first update, which also checks the moving
-   objects' collisions, `PlayerList::newMap` and the single player rank
-   points), and every other part of the frame above.
+4. The partition manager (`crates/logic/src/partition.rs`) is ported
+   as far as its cells: `init` makes cells of `PartitionCellSize` over
+   the map's first boundary, counted with the original's ceiling, which
+   adds a cell when the map divides evenly (200 units at 40 is 6 cells),
+   each caching its ground range. `newObject` registers each object
+   after its create modules, allotting it the square of the cells across
+   its diagonal (every shape falls through to the box's count, at least
+   4) and putting it at the front of the dirty list. An update takes
+   each dirty object from the front, fills its cells (half-cell steps
+   over a box, a Bresenham circle for spheres and cylinders, the square
+   under a small object) and, when the cell holding its position
+   changes, runs `onPartitionCellChange`: its last look lingers in the
+   undo queue for `UnlookPersistDuration`, then it shrouds for non-allies
+   and looks for allies (everyone if `REVEAL_TO_ALL`, and enemies and
+   neutrals over `ShroudRevealToAllRange` unless built or hidden),
+   unless dead or inside a container that is not a garrison; then its
+   build cost and threat are spread over its vision range for its
+   player, falling off linearly, each taken back before it is added
+   again. An object with no vision range adds its value at a radius of
+   one cell but its record is invalid, so it is never taken back, as in
+   the original. Objects off the grid start with no cell and never look.
+   A new game reveals the whole map to the replay observer before any
+   object is made. Possible collisions, each pair once, are found for
+   every object that is not immobile; processing them is an error. The
+   objects' cached shroudedness and the display's shroud are not kept.
+5. Not ported: the partition's contacts, its queries,
+   `PlayerList::newMap` and the single player rank points at the end of
+   `startNewGame`, and every other part of the frame above.
 
-On the stock maps, one map runs frames 0 and 1 of its objects' updates;
-the others first need `AIUpdateInterface` (110 maps), `GarrisonContain`
-(25), `SupplyWarehouseDockUpdate` (11), `AutoDepositUpdate` (5),
-`OCLUpdate` (4), `DozerAIUpdate`, `JetAIUpdate` and `TransportAIUpdate`
-(3 each), and `ChinookAIUpdate`, `DeliverPayloadAIUpdate`,
-`HackInternetAIUpdate`, `PhysicsBehavior` and `ProductionUpdate` (one
-each). 71 module types are due on frame 1 across the maps, most often
-physics (11,177), the AI (10,886), the weapon status helper (10,673)
-and garrisons (8,994).
+On the stock maps, the first partition update, which ends
+`startNewGame`, finds possible collisions on 113 maps. Of the other 57,
+one runs frames 0 and 1 of its objects' updates; the others first need
+`GarrisonContain` (24 maps), `SupplyWarehouseDockUpdate` (11),
+`AIUpdateInterface` (10), `AutoDepositUpdate` (5), `OCLUpdate` (4), and
+`DozerAIUpdate` and `ProductionUpdate` (one each). 71 module types are
+due on frame 1 across the maps, most often physics (11,177), the AI
+(10,886), the weapon status helper (10,673) and garrisons (8,994).
 
 ## Evidence and limitations
 
