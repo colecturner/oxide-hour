@@ -51,8 +51,9 @@ included. The eventual engine will load assets from a user's own installation.
   random stream, object IDs, team membership, helper and behavior module
   order, starting veterancy, update scheduling with the sleepy update
   heap, and the first module constructors (those that draw random
-  integers), for all 91,580 objects of the stock maps. Most modules'
-  constructors are not ported yet.
+  integers, and the AI module with its turrets and locomotors), for all
+  91,580 objects of the stock maps. Most modules' constructors are not
+  ported yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -142,8 +143,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the AI module and its locomotors, and the other modules
-that draw logic random values as they are made, so a new game's random
-stream matches the original; then the `GameLogic` frame loop.
+Next milestone: the last modules that draw logic random values as they
+are made, so a new game's random stream matches the original; then the
+`GameLogic` frame loop.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

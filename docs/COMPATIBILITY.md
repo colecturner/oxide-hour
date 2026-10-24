@@ -1293,6 +1293,30 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
    - `EnemyNearUpdate` and `CheckpointUpdate`: a scan delay of
      `GameLogicRandomValue(0, ScanDelayTime)` and no wake frame; the
      checkpoint also keeps the object's geometry minor radius.
+   - `AIUpdateInterface`, the base of every AI module (the derived
+     constructors are not ported): first each turret, main then
+     alternate. A turret controlling no weapon slot is invalid data. Its
+     angle and pitch start natural, and its state machine enters the
+     idle state, which schedules the next idle scan
+     `GameLogicRandomValue(MinIdleScanInterval, MaxIdleScanInterval)`
+     frames on (both default to 9,999,999, an equal range that still
+     draws). The object's AI module is not set yet, so the mood check is
+     not reset and the state does not sleep. Then `chooseLocomotorSet`
+     makes the normal set's locomotors, in order, each drawing
+     `GameLogicRandomValueReal(-PI/6, PI/6)` for its wander angle,
+     `(PI/40) * (GameLogicRandomValueReal(0.8, 1.2) / WanderLengthFactor)`
+     for its increment and `GameLogicRandomValue(0, 1)` for its direction
+     (`PI` is `3.14159265359f`; `PI/6` and `PI/40` are the same floats
+     whether folded in single or double precision). Limits start at
+     `BIGNUM` (99,999), the braking factor at 1, and the donut timer
+     75 frames on. The set gathers its locomotors' surfaces and whether
+     any is downhill only. The set is chosen when the template's AI data
+     has a normal set at all: the parser's emptiness check uses the
+     map's `operator[]`, which makes an entry, so a set of only `None` is
+     chosen though empty, while no set leaves the set invalid. Last, the
+     module wakes next frame in the initial phase (`SLEEPY_AI`).
+     Choosing the current locomotor asks the pathfinder about the cell
+     at the origin, where the object still is, and is not ported.
 
    A delay below the lower bound makes an empty integer range, which
    returns the upper bound without drawing.
@@ -1312,10 +1336,11 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
 Not ported yet: the other behavior constructors (and the particle
 system, upgrade FX and removals of the self upgrade), so their state and
 wake frames are only what registration gives a module that sets none;
-and `onObjectCreated` and `onCreate`. Some draw logic random values as
-they are made: `MobMemberSlavedUpdate`, `ParachuteContain`, `EMPUpdate`
-and every `Locomotor` (which `AIUpdateInterface` makes as it chooses its
-normal locomotor set), all drawing floats as well. So the logic stream,
+the derived AI constructors, including the dozer, worker and supply
+truck state machines (a dozer's idle state sets the mine clearing
+weapon set flag); and `onObjectCreated` and `onCreate`. Three more draw
+logic random values as they are made, floats among them:
+`MobMemberSlavedUpdate`, `ParachuteContain` and `EMPUpdate`. So the logic stream,
 and with it the build variations picked after the first such module,
 does not yet match the original on stock maps. Template overrides, AI
 attitude, power, the radar, the partition manager, the drawable,
@@ -1323,8 +1348,9 @@ upgrades, battle plans and the single player difficulty bonuses are not
 ported either.
 
 On the stock maps, the 91,580 objects made schedule 635,931 update
-modules: 31,624 behavior modules are made by ported constructors and
-523,850 are not yet.
+modules: 43,344 behavior modules are made by ported constructors
+(11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets) and
+512,130 are not yet.
 
 ## Evidence and limitations
 

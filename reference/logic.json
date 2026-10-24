@@ -248,6 +248,62 @@
     "sha256": "33e85f5334c7ff93a1b324d0d864fa7343d1d76d0509b6bbe46b00db159a0189"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp",
+    "snapshot": "ea-AIUpdate.cpp",
+    "sha256": "2396a845dc3d8dd749b480126610c523c5ac5ec1ac586fff2718b38ead771d56"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp",
+    "snapshot": "ea-Locomotor.cpp",
+    "sha256": "3d1382a6273518a5430bf2aeb9019a93d9955a7ce8733245e012b6bfa115487c"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Locomotor.h",
+    "snapshot": "ea-Locomotor.h",
+    "sha256": "1c974564ddc0ef179d96808d51a17cc8aab1c893d4cab359778b54462f4eb95e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp",
+    "snapshot": "ea-TurretAI.cpp",
+    "sha256": "ef73a8180b233e87122fc16cbaef8234c86547720726fd4a6bba73d666852e8a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/TurretAI.h",
+    "snapshot": "ea-TurretAI.h",
+    "sha256": "e2d679a171196e6e2c0bd939e1ca6efdf35662fbd91c9a9b0d515396df55e98e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/StateMachine.cpp",
+    "snapshot": "ea-StateMachine.cpp",
+    "sha256": "4ae994b4d5c0da8c6a90ae31551dda0c83531cc5ba78b8e0e1fad508d8384efc"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/StateMachine.h",
+    "snapshot": "ea-StateMachine.h",
+    "sha256": "c21d1f35e2344767e327405b6181804d1591a43470cd329d337c082fdcc841c5"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -494,5 +550,61 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/AIUpdate.h",
     "snapshot": "community-AIUpdate.h",
     "sha256": "47244cdc6f43abc52d0a82678afaae51e4bcc744c9cc47449cc2c74866ffc141"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp",
+    "snapshot": "community-AIUpdate.cpp",
+    "sha256": "de532b67e5209e99151883a009d395a989df969122ba81c8ba6b818ac394b00c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Locomotor.cpp",
+    "snapshot": "community-Locomotor.cpp",
+    "sha256": "447cf9b82dbd1ead659dbfb0230a3cf7072580f2d5ef225d602947ad0658591d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Locomotor.h",
+    "snapshot": "community-Locomotor.h",
+    "sha256": "1a5fda3df3c4ed8a0ad7e51057387c36c3919e24a7c220788821557f2487041a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/TurretAI.cpp",
+    "snapshot": "community-TurretAI.cpp",
+    "sha256": "68cfdd0b9e55d2ee0c5f2116da040e4c9975ce7dd691a633d0ec2fcdbce0e827"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/TurretAI.h",
+    "snapshot": "community-TurretAI.h",
+    "sha256": "fa35402d98d0446573f18a915f73be29dda75880e6565e8ebbf660e371e9dbd7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/StateMachine.cpp",
+    "snapshot": "community-StateMachine.cpp",
+    "sha256": "cf7583efb1959147023ceea6652aeb17212183ac9c9f5280318efbcb7cd76a75"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/StateMachine.h",
+    "snapshot": "community-StateMachine.h",
+    "sha256": "16cb3d5571abeb785a10dd56aff08506cfbc63ff4eea439d2c7359df366634f3"
   }
 ]

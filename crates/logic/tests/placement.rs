@@ -134,6 +134,7 @@ fn placement_follows_the_original() {
     let mut random = Random::new(0);
     let mut ctx = NewObjectContext {
         things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -257,6 +258,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let mut counts = [0usize; 5];
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut unported) = (0, 0, 0);
+    let (mut locomotors, mut turrets) = (0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -303,6 +305,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let mut random = Random::new(0);
             let mut ctx = NewObjectContext {
                 things: &data.things,
+                locomotors: &data.locomotors,
                 players: &mut players,
                 teams: &mut teams,
                 name_keys: &mut map.name_keys,
@@ -328,9 +331,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
                 for module in &object.modules {
-                    match module.state {
+                    match &module.state {
                         ModuleState::Helper => {}
                         ModuleState::Unported => unported += 1,
+                        ModuleState::Ai(ai) => {
+                            ported += 1;
+                            locomotors += ai.locomotor_set.locomotors.len();
+                            turrets += ai.turrets.iter().flatten().count();
+                        }
                         _ => ported += 1,
                     }
                 }
@@ -357,12 +365,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     eprintln!(
         "{maps} maps: {} bridges, {} trees, {} props, {} objects (and {} neutral); \
          {created} made, {variations} as a build variation; {heap} sleepy updates, \
-         {ported} behavior modules made, {unported} not ported",
+         {ported} behavior modules made, {unported} not ported; {locomotors} locomotors, \
+         {turrets} turrets",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
     assert_eq!((created, variations), (91_580, 139));
-    assert_eq!((heap, ported, unported), (635_931, 31_624, 523_850));
+    assert_eq!((heap, ported, unported), (635_931, 43_344, 512_130));
+    assert_eq!((locomotors, turrets), (11_420, 3_768));
     Ok(())
 }

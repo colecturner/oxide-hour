@@ -160,6 +160,10 @@ pub struct AiUpdateModuleData {
     /// The object's `Locomotor` lines, indexed by [`LOCOMOTOR_SET_NAMES`]:
     /// locomotor name keys.
     pub locomotor_sets: [Vec<NameKey>; 8],
+    /// Bits indexed by [`LOCOMOTOR_SET_NAMES`]: the sets the original's
+    /// map holds, which includes any set named with only `None` (its
+    /// emptiness check makes the entry).
+    pub named_locomotor_sets: u8,
     /// `Turret` and `AltTurret`.
     pub turrets: [Option<TurretAiData>; 2],
     /// Bits indexed by [`AUTO_ACQUIRE_ENEMIES_NAMES`].
@@ -174,6 +178,7 @@ impl Default for AiUpdateModuleData {
     fn default() -> Self {
         Self {
             locomotor_sets: Default::default(),
+            named_locomotor_sets: 0,
             turrets: [None, None],
             auto_acquire_enemies_when_idle: 0,
             mood_attack_check_rate: 60,
@@ -194,6 +199,7 @@ impl AiUpdateModuleData {
         refs: &mut ModuleRefs<'_>,
     ) -> IniResult<()> {
         let set = ini.parse_index_list(&LOCOMOTOR_SET_NAMES)?;
+        self.named_locomotor_sets |= 1 << set;
         if !self.locomotor_sets[set].is_empty() && ini.load_type() != LoadType::CreateOverrides {
             return Err(invalid(ini, "a LocomotorSet named again"));
         }

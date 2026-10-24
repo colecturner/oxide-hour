@@ -1,0 +1,102 @@
+// Based on EA's Locomotor.cpp and .h; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Locomotors: the movement an AI module makes from its locomotor
+//! templates.
+use iron_dunes_core::name_key::NameKey;
+use iron_dunes_core::random::Random;
+use iron_dunes_data::locomotor::{LocomotorStore, LocomotorTemplate};
+
+/// `PI` (`BaseType.h`): `3.14159265359f` is the same float.
+const PI: f32 = std::f32::consts::PI;
+
+/// `BIGNUM`: no limit.
+pub const BIGNUM: f32 = 99_999.0;
+
+/// `DONUT_TIME_DELAY_SECONDS` at 30 frames a second.
+const DONUT_TIME_DELAY_FRAMES: u32 = 75;
+
+/// `Locomotor::LocoFlag` bits.
+pub const IS_CLOSE_ENOUGH_DIST_3D: u32 = 1 << 10;
+pub const OFFSET_INCREASING: u32 = 1 << 11;
+
+/// `Locomotor`, as its constructor leaves it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Locomotor {
+    /// The template's name key in the locomotor store.
+    pub template: NameKey,
+    pub braking_factor: f32,
+    pub max_lift: f32,
+    pub max_speed: f32,
+    pub max_accel: f32,
+    pub max_braking: f32,
+    pub max_turn_rate: f32,
+    /// `LocoFlag` bits.
+    pub flags: u32,
+    pub close_enough_dist: f32,
+    pub preferred_height: f32,
+    pub preferred_height_damping: f32,
+    /// The wander offset: a random angle within 30 degrees either way.
+    pub angle_offset: f32,
+    pub offset_increment: f32,
+    pub donut_timer: u32,
+}
+
+impl Locomotor {
+    /// `Locomotor::Locomotor(const LocomotorTemplate*)`: three logic
+    /// random draws, two of them floats.
+    pub fn new(key: NameKey, template: &LocomotorTemplate, now: u32, random: &mut Random) -> Self {
+        let mut flags = 0;
+        if template.is_close_enough_dist_3d {
+            flags |= IS_CLOSE_ENOUGH_DIST_3D;
+        }
+        let angle_offset = random.real_f32(-PI / 6.0, PI / 6.0);
+        let offset_increment =
+            (PI / 40.0) * (random.real_f32(0.8, 1.2) / template.wander_length_factor);
+        if random.inclusive_i32(0, 1) != 0 {
+            flags |= OFFSET_INCREASING;
+        }
+        Self {
+            template: key,
+            braking_factor: 1.0,
+            max_lift: BIGNUM,
+            max_speed: BIGNUM,
+            max_accel: BIGNUM,
+            max_braking: BIGNUM,
+            max_turn_rate: BIGNUM,
+            flags,
+            close_enough_dist: template.close_enough_dist,
+            preferred_height: template.preferred_height,
+            preferred_height_damping: template.preferred_height_damping,
+            angle_offset,
+            offset_increment,
+            donut_timer: now.wrapping_add(DONUT_TIME_DELAY_FRAMES),
+        }
+    }
+}
+
+/// `LocomotorSet`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LocomotorSet {
+    pub locomotors: Vec<Locomotor>,
+    /// Bits indexed by `SURFACE_TYPE_NAMES`: every locomotor's surfaces.
+    pub valid_surfaces: u32,
+    pub downhill_only: bool,
+}
+
+impl LocomotorSet {
+    /// `addLocomotor`, for each template in order (the parser only keeps
+    /// templates that exist).
+    pub fn add(&mut self, key: NameKey, store: &LocomotorStore, now: u32, random: &mut Random) {
+        let Some(template) = store.templates.get(&key) else {
+            return;
+        };
+        let locomotor = Locomotor::new(key, template, now, random);
+        self.valid_surfaces |= template.surfaces;
+        if template.downhill_only {
+            self.downhill_only = true;
+        }
+        self.locomotors.push(locomotor);
+    }
+}

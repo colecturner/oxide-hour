@@ -2,7 +2,8 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::module::{Helper, ModuleKind, ModuleState};
+use iron_dunes_logic::locomotor::{BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING};
+use iron_dunes_logic::module::{AiState, Helper, ModuleKind, ModuleState};
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, Object, ObjectList, CONSTRUCTION_COMPLETE, LAYER_GROUND,
 };
@@ -45,6 +46,40 @@ Object Unarmed
 End
 Object Varied
   BuildVariations = Tank Missing Unarmed
+End
+Locomotor Feet
+  Surfaces = GROUND
+  CloseEnoughDist3D = Yes
+  PreferredHeight = 3
+End
+Locomotor Hover
+  Surfaces = WATER AIR
+  WanderLengthFactor = 2
+End
+Object Soldier
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      NaturalTurretAngle = 90
+      MinIdleScanInterval = 1000
+      MaxIdleScanInterval = 2000
+    End
+    AltTurret
+      ControlledWeaponSlots = SECONDARY
+      InitiallyDisabled = Yes
+    End
+  End
+  Locomotor = SET_NORMAL Feet None Hover
+  Locomotor = SET_FREEFALL Feet
+End
+Object Statue
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL None
+End
+Object Idle
+  Behavior = WanderAIUpdate ModuleTag_AI
+  End
 End
 Object Healer
   Geometry = BOX
@@ -151,6 +186,7 @@ fn new_object_follows_the_original() {
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -268,6 +304,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -304,6 +341,7 @@ fn objects_of_an_inactive_player_are_neutral() {
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -334,6 +372,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -420,6 +459,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
+        locomotors: &data.locomotors,
         players: &mut players,
         teams: &mut teams,
         name_keys: &mut keys,
@@ -449,4 +489,93 @@ fn registered_update_modules_form_the_sleepy_heap() {
     }
     // The soonest is a module waking on frame 1 in the earliest phase.
     assert_eq!(priority(0) >> 2, 1);
+}
+
+fn ai(object: &Object, module: usize) -> &AiState {
+    match &object.modules[module].state {
+        ModuleState::Ai(state) => state,
+        state => panic!("not an AI module: {state:?}"),
+    }
+}
+
+#[test]
+fn ai_modules_make_turrets_and_the_normal_locomotors() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let mut random = Random::new(11);
+    let mut expected = random.clone();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+    };
+    let mut made = Vec::new();
+    for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
+        let template = data.things.find_index(name).unwrap();
+        made.push(new_object(&mut list, &mut ctx, template, None, 0).unwrap());
+    }
+    // The main turret's idle scan, the alternate's (both bounds the
+    // default), then each normal locomotor's three draws.
+    let scan = expected.inclusive_i32(30, 60) as u32;
+    let alt_scan = expected.inclusive_i32(9_999_999, 9_999_999) as u32;
+    let pi = std::f32::consts::PI;
+    let mut draws = Vec::new();
+    for length in [1.0f32, 2.0] {
+        let angle = expected.real_f32(-pi / 6.0, pi / 6.0);
+        let increment = (pi / 40.0) * (expected.real_f32(0.8, 1.2) / length);
+        let increasing = expected.inclusive_i32(0, 1) != 0;
+        draws.push((angle, increment, increasing));
+    }
+    assert_eq!(random, expected);
+
+    // Four helpers, then the AI module.
+    let soldier = &list.objects[made[0]];
+    let state = ai(soldier, 4);
+    let [Some(main), Some(alt)] = &state.turrets else {
+        panic!("two turrets");
+    };
+    assert_eq!(main.next_idle_scan, scan);
+    assert!(main.enabled && (main.angle - pi / 2.0).abs() < 1e-6);
+    assert_eq!(alt.next_idle_scan, alt_scan);
+    assert!(!alt.enabled);
+    assert_eq!(state.current_locomotor_set, Some(0));
+    let set = &state.locomotor_set;
+    assert_eq!(set.locomotors.len(), 2);
+    // GROUND | WATER | AIR (CLIFF lies between).
+    assert_eq!(set.valid_surfaces, 0b1011);
+    assert!(!set.downhill_only);
+    for (locomotor, &(angle, increment, increasing)) in set.locomotors.iter().zip(&draws) {
+        assert_eq!(locomotor.angle_offset.to_bits(), angle.to_bits());
+        assert_eq!(locomotor.offset_increment.to_bits(), increment.to_bits());
+        assert_eq!(locomotor.flags & OFFSET_INCREASING != 0, increasing);
+        assert_eq!(
+            (locomotor.max_speed, locomotor.braking_factor),
+            (BIGNUM, 1.0)
+        );
+        assert_eq!(locomotor.donut_timer, 75);
+    }
+    let feet = &set.locomotors[0];
+    assert_ne!(feet.flags & IS_CLOSE_ENOUGH_DIST_3D, 0);
+    assert_eq!(feet.preferred_height, 3.0);
+    assert_eq!(set.locomotors[1].flags & IS_CLOSE_ENOUGH_DIST_3D, 0);
+    // The AI module wakes next frame in the initial phase.
+    assert_eq!(schedule(soldier, 4), Some((1, Phase::Initial as u32)));
+
+    // A normal set of only `None` is chosen, empty; no set is none.
+    let statue = ai(&list.objects[made[1]], 4);
+    assert_eq!(statue.current_locomotor_set, Some(0));
+    assert!(statue.locomotor_set.locomotors.is_empty());
+    let idle = ai(&list.objects[made[2]], 4);
+    assert_eq!(idle.current_locomotor_set, None);
+    assert_eq!(idle.turrets, [None, None]);
 }

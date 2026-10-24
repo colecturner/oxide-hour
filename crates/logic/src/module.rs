@@ -5,10 +5,15 @@
 // See LICENSE.md.
 //! The modules an object is made with, as far as their constructors are
 //! ported.
+use crate::locomotor::LocomotorSet;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_UPDATE};
+use iron_dunes_data::locomotor::LocomotorStore;
+use iron_dunes_data::module::{
+    AiUpdateModuleData, ModuleData, TurretAiData, MODULEINTERFACE_UPDATE,
+};
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget};
+use std::io;
 
 /// The helper modules the `Object` constructor puts before the template's
 /// behavior modules, in that order, with their module tags.
@@ -90,6 +95,92 @@ pub enum ModuleState {
         enemy_scan_delay: u32,
         max_minor_radius: f32,
     },
+    /// `AIUpdateInterface` and the modules derived from it.
+    Ai(Box<AiState>),
+}
+
+/// The parts of `AIUpdateInterface` its constructor sets that are ported.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiState {
+    /// `m_turretAI`, the main turret then the alternate one.
+    pub turrets: [Option<Turret>; 2],
+    pub locomotor_set: LocomotorSet,
+    /// `m_curLocomotorSet`, an index into `LOCOMOTOR_SET_NAMES`; `None`
+    /// is `LOCOMOTORSET_INVALID`, when the template names no normal set.
+    pub current_locomotor_set: Option<usize>,
+}
+
+/// `TurretAI`, as its constructor leaves it: in its idle state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turret {
+    pub enabled: bool,
+    pub fires_while_turning: bool,
+    pub angle: f32,
+    pub pitch: f32,
+    /// The idle state's `m_nextIdleScan`.
+    pub next_idle_scan: u32,
+}
+
+/// `LOCOMOTORSET_NORMAL`.
+const LOCOMOTORSET_NORMAL: usize = 0;
+
+impl Turret {
+    /// `TurretAI::TurretAI`: its state machine starts idle, and entering
+    /// the idle state picks when to scan next. The object's AI module is
+    /// not set while it is being made, so the mood check is not reset and
+    /// the idle state does not sleep. A turret controlling no weapon slot
+    /// is invalid data.
+    fn new(data: &TurretAiData, now: u32, random: &mut Random) -> io::Result<Self> {
+        if data.weapon_slots == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a turret controlling no weapon slot",
+            ));
+        }
+        let (min, max) = (data.min_idle_scan_interval, data.max_idle_scan_interval);
+        let delay = random.inclusive_i32(min as i32, max as i32) as u32;
+        Ok(Self {
+            enabled: !data.initially_disabled,
+            fires_while_turning: data.fires_while_turning,
+            angle: data.natural_turret_angle,
+            pitch: data.natural_turret_pitch,
+            next_idle_scan: now.wrapping_add(delay),
+        })
+    }
+}
+
+impl AiState {
+    /// `AIUpdateInterface::AIUpdateInterface`: the turrets, then the
+    /// normal locomotor set (`chooseLocomotorSet`). A set named with only
+    /// `None` is chosen though empty. Choosing the current locomotor asks
+    /// the pathfinder about the cell at the origin, where the object still
+    /// is; that is not ported.
+    fn new(
+        data: &AiUpdateModuleData,
+        locomotors: &LocomotorStore,
+        now: u32,
+        random: &mut Random,
+    ) -> io::Result<Self> {
+        let mut turrets = [None, None];
+        for (slot, turret) in data.turrets.iter().enumerate() {
+            if let Some(turret) = turret {
+                turrets[slot] = Some(Turret::new(turret, now, random)?);
+            }
+        }
+        let mut locomotor_set = LocomotorSet::default();
+        let mut current_locomotor_set = None;
+        if data.named_locomotor_sets & (1 << LOCOMOTORSET_NORMAL) != 0 {
+            for &key in &data.locomotor_sets[LOCOMOTORSET_NORMAL] {
+                locomotor_set.add(key, locomotors, now, random);
+            }
+            current_locomotor_set = Some(LOCOMOTORSET_NORMAL);
+        }
+        Ok(Self {
+            turrets,
+            locomotor_set,
+            current_locomotor_set,
+        })
+    }
 }
 
 /// One of an object's modules, in `m_behaviors` order.
@@ -99,6 +190,14 @@ pub struct Module {
     /// The schedule of an update module.
     pub update: Option<UpdateSchedule>,
     pub state: ModuleState,
+}
+
+/// What behavior module constructors read besides their data.
+pub(crate) struct BehaviorRefs<'a> {
+    pub locomotors: &'a LocomotorStore,
+    pub geometry: &'a GeometryInfo,
+    /// `GameLogic::getFrame`.
+    pub now: u32,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -172,10 +271,10 @@ impl Module {
         index: usize,
         nugget: &ModuleNugget,
         data: &ModuleData,
-        geometry: &GeometryInfo,
-        now: u32,
+        refs: &BehaviorRefs<'_>,
         random: &mut Random,
-    ) -> Self {
+    ) -> io::Result<Self> {
+        let now = refs.now;
         let mut update =
             (nugget.interfaces & MODULEINTERFACE_UPDATE != 0).then(UpdateSchedule::default);
         let phase = behavior_update_phase(&nugget.name);
@@ -230,14 +329,25 @@ impl Module {
                 ally_near: false,
                 enemy_near: false,
                 enemy_scan_delay: random.inclusive_i32(0, d.enemy_scan_delay_time as i32) as u32,
-                max_minor_radius: geometry.minor_radius,
+                max_minor_radius: refs.geometry.minor_radius,
             },
+            // AIUpdate.cpp: the base constructor, which wakes next frame
+            // in the initial phase. The derived modules' constructors
+            // (FlightDeckBehavior's waking next frame too, already so) and
+            // the dozer, worker and supply truck state machines they make
+            // are not ported.
+            _ if data.ai_update().is_some() => {
+                let ai = data.ai_update().expect("AI module data");
+                let state = AiState::new(ai, refs.locomotors, now, random)?;
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::Ai(Box::new(state))
+            }
             _ => ModuleState::Unported,
         };
-        Self {
+        Ok(Self {
             kind: ModuleKind::Behavior(index),
             update,
             state,
-        }
+        })
     }
 }

@@ -6,12 +6,13 @@
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
 use crate::game_logic::is_kind_of;
-use crate::module::{Helper, Module};
+use crate::module::{BehaviorRefs, Helper, Module};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::update::{SleepyUpdates, UpdateRef};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
+use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use std::collections::BTreeMap;
 use std::io;
@@ -110,6 +111,7 @@ impl ObjectList {
 /// What making an object reads and changes besides the object list.
 pub struct NewObjectContext<'a> {
     pub things: &'a ThingFactory,
+    pub locomotors: &'a LocomotorStore,
     pub players: &'a mut PlayerList,
     pub teams: &'a mut TeamFactory,
     pub name_keys: &'a mut NameKeyGenerator,
@@ -218,10 +220,14 @@ pub fn new_object(
         ctx.name_keys.name_to_key(helper.tag());
         made.push(Module::helper(helper, now));
     }
+    let refs = BehaviorRefs {
+        locomotors: ctx.locomotors,
+        geometry: &thing.geometry,
+        now,
+    };
     for (i, nugget) in modules.iter().enumerate() {
         let data = &things.module_data[nugget.data].data;
-        let geometry = &thing.geometry;
-        made.push(Module::behavior(i, nugget, data, geometry, now, ctx.random));
+        made.push(Module::behavior(i, nugget, data, &refs, ctx.random)?);
         if i == 0 {
             ctx.name_keys.name_to_key(b"PhysicsBehavior");
         }
