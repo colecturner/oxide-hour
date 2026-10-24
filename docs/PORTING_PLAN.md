@@ -108,11 +108,13 @@ sleepy update heap `registerObject` fills, and the `AIUpdateInterface`
 constructor with its turrets and locomotors (using the float random
 mapping, ported provisionally), and `MobMemberSlavedUpdate`,
 `ParachuteContain` and `EMPUpdate`: every constructor found to draw
-logic random values directly, on every stock map. Next, the other
-constructors' wake frames, an audit of `onObjectCreated` and `onCreate`
-(and of what unported constructors call) for random draws, and the
-`GameLogic` frame loop, so a new game can run idle frames and be
-compared.
+logic random values directly, on every stock map. Every constructor's
+wake frame is ported too, with the lifetime draws an audit of indirect
+calls found. Next, `onObjectCreated` and `onCreate`, starting with what
+the audit found to draw (the contain payloads, which make objects, and
+logical audio from veterancy changes), and `initObject`'s upgrade
+modules; then the `GameLogic` frame loop, so a new game can run idle
+frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

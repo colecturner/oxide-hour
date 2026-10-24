@@ -120,6 +120,46 @@ Object Healer
   Behavior = CheckpointUpdate ModuleTag_Checkpoint
   End
 End
+Object Scheduled
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 1000
+    MaxLifetime = 2000
+  End
+  Behavior = DeletionUpdate ModuleTag_Delete
+    MinLifetime = 0
+    MaxLifetime = 0
+  End
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 100
+  End
+  Behavior = StealthUpdate ModuleTag_Granted
+    GrantedBySpecialPower = Yes
+    InnateStealth = No
+  End
+  Behavior = FireWeaponWhenDamagedBehavior ModuleTag_Continuous
+    StartsActive = Yes
+    ContinuousWeaponPristine = Gun
+  End
+  Behavior = FireWeaponWhenDamagedBehavior ModuleTag_Reaction
+    StartsActive = Yes
+    ReactionWeaponPristine = Gun
+  End
+  Behavior = MinefieldBehavior ModuleTag_Mine
+  End
+  Behavior = FlammableUpdate ModuleTag_Flammable
+  End
+  Behavior = BaseRegenerateUpdate ModuleTag_Regen
+  End
+  Behavior = HelicopterSlowDeathBehavior ModuleTag_Death
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+End
+Object BadDeath
+  Behavior = SlowDeathBehavior ModuleTag_Death
+    ProbabilityModifier = 0
+  End
+End
 ";
 
 fn kinds(object: &Object) -> Vec<ModuleKind> {
@@ -208,6 +248,7 @@ fn new_object_follows_the_original() {
         random: &mut random,
         enable_repulsors: true,
         frame: 7,
+        base_regen_health_percent_per_second: 0.0,
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -326,6 +367,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         random: &mut random,
         enable_repulsors: false,
         frame: 0,
+        base_regen_health_percent_per_second: 0.0,
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -363,6 +405,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         random: &mut random,
         enable_repulsors: false,
         frame: 0,
+        base_regen_health_percent_per_second: 0.0,
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -394,6 +437,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         random: &mut random,
         enable_repulsors: false,
         frame: 0,
+        base_regen_health_percent_per_second: 0.0,
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -481,6 +525,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         random: &mut random,
         enable_repulsors: false,
         frame: 0,
+        base_regen_health_percent_per_second: 0.0,
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -533,6 +578,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         random: &mut random,
         enable_repulsors: false,
         frame: 0,
+        base_regen_health_percent_per_second: 0.0,
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -623,6 +669,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         random: &mut random,
         enable_repulsors: false,
         frame: 4,
+        base_regen_health_percent_per_second: 0.0,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -664,4 +711,90 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
     // PARACHUTING, and the EMP's orientation, already within -PI..PI.
     assert_eq!(object.status, 1 << 8);
     assert_eq!(object.orientation.to_bits(), angle.to_bits());
+}
+
+#[test]
+fn constructors_set_wake_frames_and_lifetimes_draw() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+    let (scheduled, bad) = (template(b"Scheduled"), template(b"BadDeath"));
+    let mut list = ObjectList::default();
+    let mut random = Random::new(9);
+    let mut expected = random.clone();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 4,
+        base_regen_health_percent_per_second: 0.0,
+    };
+    let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
+    // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
+    // which waits a frame.
+    let life = expected.inclusive_i32(30, 60) as u32;
+    assert_eq!(expected.inclusive_i32(0, 0), 0);
+    assert_eq!(*ctx.random, expected);
+
+    let object = &list.objects[index];
+    let first = 4;
+    let normal = Phase::Normal as u32;
+    let (next, never) = (Some((5, normal)), Some((UPDATE_SLEEP_FOREVER, normal)));
+    let wakes: Vec<_> = (first..object.modules.len())
+        .map(|m| schedule(object, m))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            Some((4 + life, normal)),
+            Some((5, normal)),
+            next,
+            never,
+            next,
+            never,
+            next,
+            never,
+            never,
+            never,
+            Some((4, Phase::Physics as u32)),
+        ]
+    );
+    assert_eq!(
+        object.modules[first].state,
+        ModuleState::Lifetime {
+            die_frame: 4 + life
+        }
+    );
+    assert_eq!(
+        object.modules[first + 1].state,
+        ModuleState::Deletion { die_frame: 5 }
+    );
+    assert_eq!(
+        object.modules[first + 2].state,
+        ModuleState::Stealth {
+            stealth_allowed_frame: 7,
+            enabled: true
+        }
+    );
+    assert_eq!(
+        object.modules[first + 5].state,
+        ModuleState::FireWeaponWhenDamaged {
+            upgrade_executed: true
+        }
+    );
+    assert_eq!(object.modules[first + 6].state, ModuleState::Scheduled);
+    assert_eq!(object.modules[first + 10].state, ModuleState::Unported);
+    // CAN_STEALTH from the innate stealth, NO_ATTACK_FROM_AI from the mine.
+    assert_eq!(object.status, 1 << 18 | 1 << 26);
+
+    let error = new_object(&mut list, &mut ctx, bad, None, 0).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }

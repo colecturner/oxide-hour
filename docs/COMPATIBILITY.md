@@ -1332,6 +1332,38 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      `GameLogicRandomValueReal(TargetScaleMin, TargetScaleMax)`, and the
      object's orientation becomes `GameLogicRandomValueReal(-PI, PI)`,
      normalized.
+   - `LifetimeUpdate` and `DeletionUpdate` draw indirectly, through
+     `calcSleepDelay`: a delay of `GameLogicRandomValue(MinLifetime,
+     MaxLifetime)`, at least 1, which is both the wake delay and the die
+     frame. A hulk's lifetime override applies only once a script sets
+     it.
+   - `StealthUpdate`: never wakes if `GrantedBySpecialPower`, otherwise
+     next frame; innate stealth makes the object `CAN_STEALTH`. Its pulse
+     phase is a client random value, not drawn from the logic stream.
+   - `FireWeaponWhenDamagedBehavior`: an initially active one gives itself
+     its upgrade (next frame), then wakes next frame if it has a
+     continuous weapon and otherwise never. Its weapons are not modelled.
+   - `BaseRegenerateUpdate`: never wakes when `GameData`'s
+     `BaseRegenHealthPercentPerSecond` is 0, otherwise next frame.
+   - `MinefieldBehavior` wakes next frame and makes the object
+     `NO_ATTACK_FROM_AI`.
+   - Constructors that set only a wake frame. Next frame:
+     `BunkerBusterBehavior`, `CountermeasuresBehavior`,
+     `GrantStealthBehavior`, `ParkingPlaceBehavior`,
+     `PilotFindVehicleUpdate`, `PointDefenseLaserUpdate`,
+     `PropagandaTowerBehavior`, `SmartBombTargetHomingUpdate`,
+     `TechBuildingBehavior` and `WeaponBonusUpdate`. Never:
+     `CommandButtonHuntUpdate`, the default, spawn point and supply
+     center production exits, `FireSpreadUpdate`, `FlammableUpdate`,
+     `NeutronBlastBehavior`, `OverchargeBehavior`, `PoisonedBehavior`,
+     `PowerPlantUpdate`, `RadiusDecalUpdate`, `SpecialAbilityUpdate`,
+     `SpyVisionUpdate`, `StickyBombUpdate`, `StructureCollapseUpdate`,
+     `StructureToppleUpdate`, `SupplyWarehouseCripplingBehavior`,
+     `ToppleUpdate`, and `SlowDeathBehavior` with the four derived from it
+     (each rejecting a `ProbabilityModifier` below 1). Their own state is
+     not modelled.
+   - `PhysicsBehavior` sets no wake frame: `SLEEPY_PHYSICS` is not
+     defined, so registration wakes it in the physics phase.
 
    A delay below the lower bound makes an empty integer range, which
    returns the upper bound without drawing.
@@ -1348,26 +1380,36 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
     particle system in its constructor (a client effect either way).
 
-Not ported yet: the other behavior constructors (and the particle
-system, upgrade FX and removals of the self upgrade), so their state and
-wake frames are only what registration gives a module that sets none;
-the derived AI constructors, including the dozer, worker and supply
-truck state machines (a dozer's idle state sets the mine clearing
-weapon set flag); and `onObjectCreated` and `onCreate`. Every
-constructor found to draw logic random values directly is now ported
-(a search of the constructor, `onCreate` and `onObjectCreated` bodies
-under `GameLogic/Object`, and of what the AI and turret constructors
-call). Calls reached indirectly from unported constructors and from
-`onCreate` and `onObjectCreated` have not been audited, so the logic
-stream is not yet known to match the original on stock maps. Template overrides, AI
-attitude, power, the radar, the partition manager, the drawable,
-upgrades, battle plans and the single player difficulty bonuses are not
-ported either.
+Every behavior constructor that sets a wake frame is now ported, so the
+others leave theirs to registration as the original does. Not ported
+yet: the state of the constructors above that set only a wake frame,
+and of those that set none (and the particle system, upgrade FX and
+removals of the self upgrade); the derived AI constructors, including
+the dozer, worker and supply truck state machines (a dozer's idle state
+sets the mine clearing weapon set flag); and `onObjectCreated` and
+`onCreate`.
+
+The logic random draws were audited by following, from every
+constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
+`Common`, the calls to functions of the same name four levels deep. That
+found the lifetime draws above, and these, still to port:
+`onObjectCreated` of `GarrisonContain`, `HelixContain`, `OverlordContain`
+and `MobNexusContain` makes objects (initial payloads), each a new
+object with its own draws; and logical audio events
+(`AudioEventRTS::generateFilename` and `generatePlayInfo` draw from the
+logic stream for them) reached from veterancy changes
+(`VeterancyGainCreate::onCreate`, a starting veterancy) and
+`StickyBombUpdate::onObjectCreated`. `initObject`'s upgrade modules have
+not been audited, so the logic stream is not yet known to match the
+original on stock maps. Template overrides, AI attitude, power, the
+radar, the partition manager, the drawable, upgrades, battle plans and
+the single player difficulty bonuses are not ported either.
 
 On the stock maps, the 91,580 objects made schedule 635,931 update
-modules: 43,356 behavior modules are made by ported constructors
-(11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets) and
-512,118 are not yet.
+modules: 86,389 behavior modules are made by ported constructors
+(11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets),
+171,792 by constructors whose wake frame is ported but not their state,
+and 297,293 by constructors not ported yet, which set no wake frame.
 
 ## Evidence and limitations
 

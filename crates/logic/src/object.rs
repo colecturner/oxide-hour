@@ -122,6 +122,8 @@ pub struct NewObjectContext<'a> {
     pub enable_repulsors: bool,
     /// `GameLogic::getFrame`.
     pub frame: u32,
+    /// `GlobalData::m_baseRegenHealthPercentPerSecond`.
+    pub base_regen_health_percent_per_second: f32,
 }
 
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
@@ -225,6 +227,7 @@ pub fn new_object(
         locomotors: ctx.locomotors,
         geometry: &thing.geometry,
         now,
+        base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
     };
     let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {

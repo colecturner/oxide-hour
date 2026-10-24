@@ -11,7 +11,8 @@ use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{
-    AiUpdateModuleData, ModuleData, TurretAiData, MODULEINTERFACE_UPDATE,
+    AiUpdateModuleData, ModuleData, SlowDeathBehaviorModuleData, TurretAiData,
+    MODULEINTERFACE_UPDATE,
 };
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget};
 use std::io;
@@ -71,6 +72,10 @@ pub enum ModuleState {
     /// schedule is only what `registerObject` gives a module that sets
     /// none.
     Unported,
+    /// A behavior module whose constructor sets its wake frame (and
+    /// perhaps object status) and draws nothing: its schedule is ported,
+    /// its own state is not.
+    Scheduled,
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
@@ -109,6 +114,21 @@ pub enum ModuleState {
         pitch_rate: f32,
         roll_rate: f32,
     },
+    /// `DeletionUpdate` and `LifetimeUpdate`: the frame the object goes.
+    Deletion {
+        die_frame: u32,
+    },
+    Lifetime {
+        die_frame: u32,
+    },
+    Stealth {
+        stealth_allowed_frame: u32,
+        enabled: bool,
+    },
+    FireWeaponWhenDamaged {
+        /// The upgrade mux's `m_upgradeExecuted`.
+        upgrade_executed: bool,
+    },
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -127,8 +147,53 @@ pub(crate) struct ObjectChanges {
     pub orientation: Option<f32>,
 }
 
-/// `OBJECT_STATUS_PARACHUTING`.
+/// `OBJECT_STATUS_PARACHUTING`, `OBJECT_STATUS_CAN_STEALTH` and
+/// `OBJECT_STATUS_NO_ATTACK_FROM_AI`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
+const OBJECT_STATUS_CAN_STEALTH: u128 = 1 << 18;
+const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
+
+/// Behavior modules whose constructors only set a wake frame: next frame
+/// or never. (`MinefieldBehavior` also wakes next frame, and the slow
+/// death modules never.)
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 10] = [
+    b"BunkerBusterBehavior",
+    b"CountermeasuresBehavior",
+    b"GrantStealthBehavior",
+    b"ParkingPlaceBehavior",
+    b"PilotFindVehicleUpdate",
+    b"PointDefenseLaserUpdate",
+    b"PropagandaTowerBehavior",
+    b"SmartBombTargetHomingUpdate",
+    b"TechBuildingBehavior",
+    b"WeaponBonusUpdate",
+];
+const SLEEP_FOREVER_MODULES: [&[u8]; 18] = [
+    b"CommandButtonHuntUpdate",
+    b"DefaultProductionExitUpdate",
+    b"FireSpreadUpdate",
+    b"FlammableUpdate",
+    b"NeutronBlastBehavior",
+    b"OverchargeBehavior",
+    b"PoisonedBehavior",
+    b"PowerPlantUpdate",
+    b"RadiusDecalUpdate",
+    b"SpawnPointProductionExitUpdate",
+    b"SpecialAbilityUpdate",
+    b"SpyVisionUpdate",
+    b"StickyBombUpdate",
+    b"StructureCollapseUpdate",
+    b"StructureToppleUpdate",
+    b"SupplyCenterProductionExitUpdate",
+    b"SupplyWarehouseCripplingBehavior",
+    b"ToppleUpdate",
+];
+
+/// `calcSleepDelay` of `DeletionUpdate` and `LifetimeUpdate`: a logic
+/// random delay of at least a frame.
+fn calc_sleep_delay(min: u32, max: u32, random: &mut Random) -> u32 {
+    (random.inclusive_i32(min as i32, max as i32) as u32).max(1)
+}
 
 /// `REAL_TO_UNSIGNEDINT`: through a float, truncated, then rounded.
 fn real_to_unsigned_int(value: f32) -> u32 {
@@ -219,6 +284,18 @@ impl AiState {
     }
 }
 
+/// The `SlowDeathBehaviorModuleData` part of slow death module data.
+fn slow_death(data: &ModuleData) -> Option<&SlowDeathBehaviorModuleData> {
+    Some(match data {
+        ModuleData::SlowDeath(d) => d,
+        ModuleData::JetSlowDeath(d) => &d.slow_death,
+        ModuleData::HelicopterSlowDeath(d) => &d.slow_death,
+        ModuleData::BattleBusSlowDeath(d) => &d.slow_death,
+        ModuleData::NeutronMissileSlowDeath(d) => &d.slow_death,
+        _ => return None,
+    })
+}
+
 /// One of an object's modules, in `m_behaviors` order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Module {
@@ -234,6 +311,8 @@ pub(crate) struct BehaviorRefs<'a> {
     pub geometry: &'a GeometryInfo,
     /// `GameLogic::getFrame`.
     pub now: u32,
+    /// `GlobalData::m_baseRegenHealthPercentPerSecond`.
+    pub base_regen_health_percent_per_second: f32,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -419,6 +498,94 @@ impl Module {
                     tint_env_fade_frames: die_frame.wrapping_sub(tint_env_play_frame),
                     target_scale,
                 }
+            }
+            // DeletionUpdate.cpp and LifetimeUpdate.cpp. A hulk's lifetime
+            // is overridden only once a script sets it, never as a game
+            // starts.
+            ModuleData::DeletionUpdate(d) => {
+                let delay = calc_sleep_delay(d.min_frames, d.max_frames, random);
+                wake(delay);
+                ModuleState::Deletion {
+                    die_frame: now.wrapping_add(delay),
+                }
+            }
+            ModuleData::LifetimeUpdate(d) => {
+                let delay = calc_sleep_delay(d.min_frames, d.max_frames, random);
+                wake(delay);
+                ModuleState::Lifetime {
+                    die_frame: now.wrapping_add(delay),
+                }
+            }
+            // StealthUpdate.cpp: its pulse phase is a client random value.
+            ModuleData::StealthUpdate(d) => {
+                if d.innate_stealth {
+                    changes.status |= OBJECT_STATUS_CAN_STEALTH;
+                }
+                wake(if d.granted_by_special_power {
+                    UPDATE_SLEEP_FOREVER
+                } else {
+                    UPDATE_SLEEP_NONE
+                });
+                ModuleState::Stealth {
+                    stealth_allowed_frame: now.wrapping_add(d.stealth_delay),
+                    enabled: !d.team_disguised,
+                }
+            }
+            // FireWeaponWhenDamagedBehavior.cpp: an active one gives itself
+            // its upgrade (waking next frame), then sleeps unless it has a
+            // continuous weapon. Its weapons are not modelled.
+            ModuleData::FireWeaponWhenDamagedBehavior(d) => {
+                if d.initially_active {
+                    wake(UPDATE_SLEEP_NONE);
+                }
+                let continuous = d.continuous_weapon_pristine.is_some()
+                    || d.continuous_weapon_damaged.is_some()
+                    || d.continuous_weapon_really_damaged.is_some()
+                    || d.continuous_weapon_rubble.is_some();
+                wake(if d.initially_active && continuous {
+                    UPDATE_SLEEP_NONE
+                } else {
+                    UPDATE_SLEEP_FOREVER
+                });
+                ModuleState::FireWeaponWhenDamaged {
+                    upgrade_executed: d.initially_active,
+                }
+            }
+            // BaseRenerateUpdate.cpp: never, without base regeneration.
+            _ if nugget.name == b"BaseRegenerateUpdate" => {
+                wake(if refs.base_regen_health_percent_per_second == 0.0 {
+                    UPDATE_SLEEP_FOREVER
+                } else {
+                    UPDATE_SLEEP_NONE
+                });
+                ModuleState::Scheduled
+            }
+            // MinefieldBehavior.cpp: the AI may not attack a mine.
+            _ if nugget.name == b"MinefieldBehavior" => {
+                changes.status |= OBJECT_STATUS_NO_ATTACK_FROM_AI;
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::Scheduled
+            }
+            _ if WAKE_NEXT_FRAME_MODULES.contains(&nugget.name.as_slice()) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::Scheduled
+            }
+            // SlowDeathBehavior.cpp, also the base of the jet, helicopter,
+            // battle bus and neutron missile ones, which set nothing more.
+            _ if slow_death(data).is_some() => {
+                let d = slow_death(data).expect("slow death data");
+                if d.probability_modifier < 1 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a slow death ProbabilityModifier below 1",
+                    ));
+                }
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Scheduled
+            }
+            _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Scheduled
             }
             _ => ModuleState::Unported,
         };
