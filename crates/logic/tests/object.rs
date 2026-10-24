@@ -4,6 +4,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::locomotor::{BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING};
+use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiState, Helper, ModuleKind, ModuleState};
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, Object, ObjectList, CONSTRUCTION_COMPLETE, LAYER_GROUND,
@@ -164,6 +165,33 @@ Object Scheduled
   End
   Behavior = PhysicsBehavior ModuleTag_Physics
   End
+End
+Object FieldMine
+  KindOf = STICK_TO_TERRAIN_SLOPE IMMOBILE MINE
+  Behavior = MinefieldBehavior ModuleTag_Mine
+    NumVirtualMines = 8
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 30.0
+  GeometryHeight = 1.0
+End
+Object Minelayer
+  KindOf = STRUCTURE IMMOBILE
+  Behavior = GenerateMinefieldBehavior ModuleTag_Field
+    TriggeredBy = Upgrade_Mines
+    MineName = FieldMine
+    SmartBorder = Yes
+    AlwaysCircular = Yes
+    Upgradable = Yes
+    RandomJitter = 10%
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 30.0
+  GeometryMinorRadius = 40.0
+  GeometryHeight = 10.0
+End
+Upgrade Upgrade_Mines
+  Type = OBJECT
 End
 Upgrade Upgrade_Cost
   Type = OBJECT
@@ -398,6 +426,8 @@ fn new_object_follows_the_original() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -520,6 +550,8 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -561,6 +593,8 @@ fn objects_of_an_inactive_player_are_neutral() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -596,6 +630,8 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -691,6 +727,8 @@ fn registered_update_modules_form_the_sleepy_heap() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -747,6 +785,8 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -850,6 +890,8 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -919,6 +961,8 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
     // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
@@ -969,7 +1013,13 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
     );
     assert_eq!(object.modules[first + 5].state, ModuleState::Scheduled);
     assert!(object.modules[first + 5].upgrade.as_ref().unwrap().executed);
-    assert_eq!(object.modules[first + 6].state, ModuleState::Scheduled);
+    let ModuleState::Minefield(mine) = &object.modules[first + 6].state else {
+        panic!("a MinefieldBehavior");
+    };
+    assert_eq!(
+        (mine.virtual_mines_remaining, mine.scoot_frames_left),
+        (1, 0)
+    );
     assert_eq!(object.modules[first + 10].state, ModuleState::Unported);
     // CAN_STEALTH from the innate stealth, NO_ATTACK_FROM_AI from the mine.
     assert_eq!(object.status, 1 << 18 | 1 << 26);
@@ -1003,6 +1053,8 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         force_idle_frames: 10,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     // The normal (hover) locomotor, the idle offset, then the taxiing
@@ -1057,6 +1109,8 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, template, Some(player), 0).unwrap();
     // onCreate grants the player upgrade (the module is exempt while under
@@ -1150,6 +1204,8 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let mask = |level: &str, ctx: &mut NewObjectContext<'_>| {
         let name = format!("Upgrade_Veterancy_{level}");
@@ -1213,6 +1269,8 @@ fn map_properties_reach_the_body_and_the_script_status() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     ctx.body.health_bonus = [1.0, 1.2, 1.3, 1.5];
 
@@ -1335,6 +1393,8 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     // Made elite, the hero's AI chooses its upgraded normal set, drawing
     // for its two locomotors, and gets the upgraded weapon set flag.
@@ -1377,6 +1437,8 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
     };
     let index = new_object(&mut list, &mut ctx, carrier, Some(player), 0).unwrap();
     assert_eq!(index, 0);
@@ -1437,4 +1499,87 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         })
         .collect();
     assert_eq!(offsets, draws.into_iter().map(Some).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_minefield_rings_its_object_once_upgraded() {
+    use iron_dunes_logic::minefield::GenerateMinefield;
+    use iron_dunes_logic::properties::update_obj_values_from_map_properties;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let layer = data.things.find_index(b"Minelayer").unwrap();
+    let mine = data.things.find_index(b"FieldMine").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(3);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let index = new_object(&mut list, &mut ctx, layer, Some(player), 0).unwrap();
+    list.objects[index].position = [100.0, 200.0, 0.0];
+    let mut expected = ctx.random.clone();
+    let mut properties = Dict::default();
+    let key = ctx.name_keys.name_to_key(b"objectGrantUpgrade0");
+    properties.set(key, DictValue::AsciiString(b"Upgrade_Mines".to_vec()));
+    update_obj_values_from_map_properties(&mut list, index, &properties, &mut ctx).unwrap();
+
+    // The box's bounding circle (50) and a mine's radius: one ring of
+    // ceil(2 pi 80 / 60) mines, as the next would be past 40.
+    let radius = 80.0f32;
+    let pi = std::f32::consts::PI;
+    let inc = 2.0 * pi / 9.0;
+    let mines: Vec<_> = list.objects[1..].iter().collect();
+    assert_eq!(mines.len(), 9);
+    let mut angle = 0.0f32;
+    for made in &mines {
+        let x = 100.0 + radius * angle.cos() + expected.real_f32(-3.0, 3.0);
+        let y = 200.0 + radius * angle.sin() + expected.real_f32(-3.0, 3.0);
+        let orient = expected.real_f32(-pi, pi);
+        assert_eq!(made.template, mine);
+        assert_eq!(made.team, player);
+        assert_eq!((made.position, made.orientation), ([x, y, 0.0], orient));
+        assert_eq!(made.producer, list.objects[index].id);
+        let ModuleState::Minefield(field) = &made.modules[made.modules.len() - 1].state else {
+            panic!("a MinefieldBehavior");
+        };
+        assert_eq!(
+            (field.virtual_mines_remaining, field.scoot_frames_left),
+            (8, 0)
+        );
+        angle += inc;
+    }
+    assert_eq!(*ctx.random, expected);
+    let state = list.objects[index]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::GenerateMinefield(g) => Some(g),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        **state,
+        GenerateMinefield {
+            generated: true,
+            mine_list: (2..=10).collect(),
+            ..GenerateMinefield::default()
+        }
+    );
 }

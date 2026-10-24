@@ -9,10 +9,12 @@ use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
+use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_map::logical::LogicalMap;
 use iron_dunes_map::map_object::{MapObject, FLAG_BRIDGE_POINT1, FLAG_DRAWS_IN_MIRROR};
@@ -127,6 +129,7 @@ fn placement_follows_the_original() {
         data: vec![16; 36],
         ..WorldHeightMap::default()
     };
+    let terrain = Terrain::new(&terrain, &[], false, &objects);
     let options = PlacementOptions {
         use_trees: false,
         force_fluff_to_prop: true,
@@ -147,9 +150,10 @@ fn placement_follows_the_original() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
     };
-    let placements =
-        place_map_objects(&mut objects, &terrain, &mut list, &mut ctx, options).unwrap();
+    let placements = place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
     let z = 1.0 + 16.0 * MAP_HEIGHT_SCALE;
     let angle = 7.0 - 2.0 * std::f32::consts::PI;
     let at = [20.0, 20.0, z];
@@ -306,6 +310,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             players.new_game(&mut teams, &mut map.sides, &mut ctx)?;
             let terrain = WorldHeightMap::load(&bytes, 1)?;
             logic.new_map(&terrain);
+            let terrain = Terrain::new(
+                &terrain,
+                &map.polygon_triggers.triggers,
+                logic.water_grid_enabled,
+                &map.objects,
+            );
             let options = PlacementOptions {
                 use_trees: data.global_data.use_trees,
                 force_fluff_to_prop: false,
@@ -327,10 +337,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 force_idle_frames: data.ai_data.force_idle_frames_count,
                 upgrades: &data.upgrades,
                 body: BodyGlobals::new(&data.global_data),
+                minefield: MinefieldGlobals::new(&data.global_data),
+                terrain: Some(&terrain),
             };
-            let placements =
-                place_map_objects(&mut map.objects, &terrain, &mut list, &mut ctx, options)
-                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let placements = place_map_objects(&mut map.objects, &mut list, &mut ctx, options)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
             variations += placements
                 .iter()
                 .filter(|p| match p {
@@ -397,14 +408,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     );
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
-    assert_eq!((created, variations), (91_622, 139));
+    assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_267, 178_329, 171_904, 205_367)
+        (636_589, 178_867, 171_904, 205_013)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
-    assert_eq!(upgraded, 518);
-    assert_eq!(veterans, [91_468, 66, 36, 52]);
+    assert_eq!(upgraded, 564);
+    assert_eq!(veterans, [91_514, 66, 36, 52]);
     assert_eq!((named, disabled, dead, contained), (6_173, 239, 20_601, 42));
     Ok(())
 }

@@ -31,6 +31,40 @@ pub struct PolygonTrigger {
     pub points: Vec<[i32; 3]>,
 }
 
+impl PolygonTrigger {
+    /// `pointInTrigger`: within the points' bounds, and inside by the
+    /// crossings of a ray towards +x, horizontal edges ignored.
+    pub fn point_in_trigger(&self, point: [i32; 2]) -> bool {
+        let [x, y] = point;
+        let lo_x = self.points.iter().map(|p| p[0]).min().unwrap_or(0x7f_fff0);
+        let lo_y = self.points.iter().map(|p| p[1]).min().unwrap_or(0x7f_fff0);
+        let hi_x = self.points.iter().map(|p| p[0]).max().unwrap_or(-0x7f_fff0);
+        let hi_y = self.points.iter().map(|p| p[1]).max().unwrap_or(-0x7f_fff0);
+        if x < lo_x || y < lo_y || x > hi_x || y > hi_y {
+            return false;
+        }
+        let mut inside = false;
+        for (i, pt1) in self.points.iter().enumerate() {
+            let pt2 = self.points[(i + 1) % self.points.len()];
+            if pt1[1] == pt2[1] {
+                continue;
+            }
+            if (pt1[1] < y && pt2[1] < y) || (pt1[1] >= y && pt2[1] >= y) {
+                continue;
+            }
+            if pt1[0] < x && pt2[0] < x {
+                continue;
+            }
+            let (dy, dx) = (pt2[1] - pt1[1], pt2[0] - pt1[0]);
+            let intersection_x = pt1[0] as f32 + dx.wrapping_mul(y - pt1[1]) as f32 / dy as f32;
+            if intersection_x >= x as f32 {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+}
+
 /// What `ParsePolygonTriggersDataChunk` leaves: the triggers in file order
 /// and `s_currentID`, the next id new triggers take.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,4 +150,26 @@ pub fn parse_polygon_triggers<U>(
         triggers,
         next_id: max_trigger_id + 1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_in_a_trigger_follow_the_crossings() {
+        let trigger = PolygonTrigger {
+            points: vec![[0, 0, 5], [10, 0, 5], [10, 10, 5], [5, 4, 5], [0, 10, 5]],
+            ..PolygonTrigger::default()
+        };
+        // Inside, in the notch, outside the bounds, and on the edges: the
+        // ray counts an edge the point is on, so the right edge is inside
+        // and the left one outside; the bottom is outside.
+        assert!(trigger.point_in_trigger([2, 2]));
+        assert!(!trigger.point_in_trigger([5, 8]));
+        assert!(!trigger.point_in_trigger([11, 2]));
+        assert!(!trigger.point_in_trigger([0, 2]));
+        assert!(trigger.point_in_trigger([10, 2]));
+        assert!(!trigger.point_in_trigger([2, 0]));
+    }
 }

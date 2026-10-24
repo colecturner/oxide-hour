@@ -116,11 +116,12 @@ upgrades as objects are made: `initObject`'s upgrade modules,
 `GrantUpgradeCreate` and map objects' `onBuildComplete`, with the
 upgrade implementations that run on stock maps, starting veterancy
 (`VeterancyGainCreate` and `onVeterancyLevelChanged`), the bodies'
-health, the map objects' properties, and the overlords' initial
-payloads. Next, `GenerateMinefieldBehavior`'s mines (which make objects,
-and need the partition manager and terrain queries) and the remaining
-`onObjectCreated` and `onCreate`; then the `GameLogic` frame loop, so a
-new game can run idle frames and be compared.
+health, the map objects' properties, the overlords' initial payloads,
+and `GenerateMinefieldBehavior`'s mines, with the terrain's water and
+cliff queries (the partition holds nothing in its cells while a new
+game makes its map objects). Next, the `GameLogic` frame loop, so a new
+game can run idle frames and be compared, and the remaining
+`onObjectCreated` and `onCreate` as they matter.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

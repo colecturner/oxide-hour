@@ -8,6 +8,7 @@
 use crate::body::{ActiveBody, BodyGlobals};
 use crate::contain::OverlordContain;
 use crate::locomotor::LocomotorSet;
+use crate::minefield::{GenerateMinefield, Minefield};
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
@@ -141,6 +142,8 @@ pub enum ModuleState {
     /// `InactiveBody`, which has no health.
     InactiveBody,
     Overlord(Box<OverlordContain>),
+    GenerateMinefield(Box<GenerateMinefield>),
+    Minefield(Box<Minefield>),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -733,10 +736,14 @@ impl Module {
                 ModuleState::Scheduled
             }
             // MinefieldBehavior.cpp: the AI may not attack a mine.
-            _ if nugget.name == b"MinefieldBehavior" => {
+            ModuleData::MinefieldBehavior(d) => {
                 changes.status |= OBJECT_STATUS_NO_ATTACK_FROM_AI;
                 wake(UPDATE_SLEEP_NONE);
-                ModuleState::Scheduled
+                ModuleState::Minefield(Box::new(Minefield::new(d)))
+            }
+            // GenerateMinefieldBehavior.cpp: no wake frame.
+            ModuleData::GenerateMinefieldBehavior(_) => {
+                ModuleState::GenerateMinefield(Box::default())
             }
             _ if WAKE_NEXT_FRAME_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_NONE);

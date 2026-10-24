@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! Upgrades: their masks, the upgrade mux of each upgrade module, and how
 //! completed upgrades reach an object's modules.
+use crate::minefield;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -206,15 +207,15 @@ fn give_self_upgrade(
     for mask in removal_masks(mux_data, ctx.upgrades, ctx.name_keys)? {
         remove_upgrade(list, object, mask, ctx)?;
     }
-    upgrade_implementation(list, object, module, data, ctx);
+    upgrade_implementation(list, object, module, data, ctx)?;
     let made = &mut list.objects[object].modules[module];
     made.upgrade.as_mut().expect("an upgrade module").executed = true;
     Ok(())
 }
 
 /// `upgradeImplementation`, for the ported modules: those that wake next
-/// frame, cost modifiers, radars, command sets, weapon sets and
-/// locomotor sets. The others' effects are not ported, though they count
+/// frame, cost modifiers, radars, command sets, weapon sets, locomotor
+/// sets and minefields. The others' effects are not ported, though they count
 /// as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
@@ -222,9 +223,12 @@ fn upgrade_implementation(
     module: usize,
     data: &ModuleData,
     ctx: &mut NewObjectContext<'_>,
-) {
+) -> io::Result<()> {
     let player = controlling_player(list, ctx, object);
     match data {
+        ModuleData::GenerateMinefieldBehavior(d) => {
+            minefield::place_mines(list, object, module, d, ctx)?;
+        }
         ModuleData::CostModifierUpgrade(d) => {
             ctx.players.players[player].add_kind_of_production_cost_change(d.kind_of, d.percentage);
         }
@@ -275,7 +279,7 @@ fn upgrade_implementation(
         ModuleData::Upgrade(_) => {
             let made = &mut list.objects[object];
             let ModuleKind::Behavior(i) = made.modules[module].kind else {
-                return;
+                return Ok(());
             };
             match ctx.things.templates[made.template].behavior_modules[i]
                 .name
@@ -291,7 +295,7 @@ fn upgrade_implementation(
                         .iter()
                         .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
                     let Some(ai) = ai else {
-                        return;
+                        return Ok(());
                     };
                     let data = module_data(list, ctx, object, ai).and_then(ModuleData::ai_update);
                     if let (Some(data), ModuleState::Ai(state)) =
@@ -328,6 +332,7 @@ fn upgrade_implementation(
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// `Object::removeUpgrade`: the object loses the upgrade, and each of its

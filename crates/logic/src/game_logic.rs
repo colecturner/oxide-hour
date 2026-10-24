@@ -7,19 +7,18 @@
 use crate::dict::ascii;
 use crate::object::{new_object, NewObjectContext, ObjectList};
 use crate::properties::update_obj_values_from_map_properties;
+use crate::terrain::ground_height;
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::multiplayer::MultiplayerSettings;
 use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES};
-use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::map_object::{
     normalize_angle, MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
     FLAG_ROAD_POINT1, FLAG_ROAD_POINT2,
 };
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::ground_height;
 use std::io;
 
 /// `MAX_PLAYER_COUNT`: `SidesList::addSide` ignores further sides.
@@ -201,16 +200,16 @@ fn handle_name_change(object: &mut MapObject) {
 /// `onBuildComplete`, as if built.
 pub fn place_map_objects(
     objects: &mut [MapObject],
-    terrain: &WorldHeightMap,
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     options: PlacementOptions,
 ) -> io::Result<Vec<Placement>> {
     let things = ctx.things;
     let mut placements = Vec::new();
+    let terrain = ctx.terrain;
     let at = |object: &MapObject| -> io::Result<([f32; 3], f32)> {
         let [x, y, z] = object.location;
-        let position = [x, y, z + ground_height(Some(terrain), x, y)];
+        let position = [x, y, z + ground_height(terrain, x, y)];
         Ok((position, normalize_angle(object.angle)?))
     };
     let mut templates: Vec<_> = objects.iter().map(|o| things.find_index(&o.name)).collect();

@@ -1354,7 +1354,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
    - `BaseRegenerateUpdate`: never wakes when `GameData`'s
      `BaseRegenHealthPercentPerSecond` is 0, otherwise next frame.
    - `MinefieldBehavior` wakes next frame and makes the object
-     `NO_ATTACK_FROM_AI`.
+     `NO_ATTACK_FROM_AI`; its state (the regeneration and virtual mines
+     from its data, no scooting or immunes) is ported, and
+     `GenerateMinefieldBehavior`'s (no target, nothing generated), which
+     sets no wake frame.
    - Constructors that set only a wake frame. Next frame:
      `BunkerBusterBehavior`, `CountermeasuresBehavior`,
      `GrantStealthBehavior`, `ParkingPlaceBehavior`,
@@ -1517,6 +1520,51 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     stealthed container (none is yet), the armed riders' weapon set, and
     the partition. `GarrisonContain`, `HelixContain` and `MobNexusContain`
     payloads are not ported; no stock map has one.
+19. Minefields (`GenerateMinefieldBehavior::placeMines`, its upgrade
+    implementation): once, with the mine template (the upgraded one once
+    upgraded; a missing one places none), around the target (the
+    object's position unless given; an object upgraded inside
+    `newObject`, before the map pass places it, rings the origin, as on
+    one test map). A smart border starts from the object's footprint, or
+    a mine's with one mine at the centre when the interior is not
+    skipped; always circular makes it a cylinder of its bounding circle;
+    it grows by a mine's radius, then each ring
+    (`placeMinesAroundCircle`: `ceil(2 pi r / mine diameter)` mines, at
+    least one, from angle 0 while below `2 pi` less half a step, each
+    moved by two jitter draws) is followed by growing a mine's diameter,
+    until the bounding circle reaches the distance around the object
+    (`StandardMinefieldDistance` by default). Each mine
+    (`placeMineAt`): none underwater (the highest water area holding the
+    point rounded to whole units, from 0 up, above the ground) or on a
+    cliff cell (the cell holding the point, clamped); the orientation
+    draw; then the structure check, which asks the partition manager for
+    potential collisions. The partition puts objects in its cells only
+    when it updates, and a new game first updates it after all the map
+    objects, so during the map pass it finds nothing in both trees and
+    no mine is skipped; the query itself is not ported, and is an error
+    once the partition has updated. The mine is made on the default team
+    of the object's controlling player (its constructors draw), placed
+    (on the ground, as it sticks to the slope; the tilt is not
+    modelled), oriented, given its producer, and scooted
+    (`setScootParms`: a mine below its start falls for at least
+    `ceil(sqrt(2 dz / |gravity|))` frames; with no time or nowhere to go
+    it is put at its end on the ground, otherwise it starts at its
+    producer with a speed and deceleration, and wakes every frame), and
+    an upgradable field keeps its ID. `MinefieldBehavior`'s constructor
+    state is ported, except the detonators, none at first. Not ported:
+    border-only, rectangular and footprint minefields (none in the stock
+    data, which are all circular smart borders, and errors here), the
+    bridge and wall layers (`getHighestLayerForDestination`, which
+    would place a mine on a bridge or wall without the water and cliff
+    checks; a mine within 200 units of a bridge's line or of a bridge or
+    wall object is an error instead, and none of the stock fields is),
+    the water grid's height (an error on maps with `WaveGuide1`), the
+    upgrade to the EMP mines, which the frame loop runs, and the
+    generation FX, a client effect. Cos and Sin are `cosf` and `sinf`
+    here, as everywhere so far, so the mines' positions are provisional.
+    The community tree divides the circumference safely (one mine for a
+    zero diameter, as the retail arithmetic also gives) and otherwise
+    matches.
 
 Every behavior constructor that sets a wake frame is now ported, so the
 others leave theirs to registration as the original does. Not ported
@@ -1527,10 +1575,8 @@ constructors, including the dozer, worker and supply truck state
 machines (a dozer's idle state sets the mine clearing weapon set flag);
 the other modules' `onObjectCreated`, `onCreate` and `onBuildComplete`;
 and the other upgrade implementations, which count as executed without
-their effects. On the stock maps those are five
-`GenerateMinefieldBehavior`s (which place mines, objects of their own,
-and draw), four of them triggered by an upgrade their map properties
-give, and the drawable's `SubObjectsUpgrade`s.
+their effects. On the stock maps those are the drawable's
+`SubObjectsUpgrade`s.
 
 The logic random draws were audited by following, from every
 constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
@@ -1542,20 +1588,23 @@ maps those are the laser turrets of 42 Avenger tanks (`OverlordContain`)
 on campaign and test maps, ported above.
 Audio events draw from the logic stream only when logical, which only
 script actions make them, so the sounds of veterancy changes and sticky
-bombs do not. `GenerateMinefieldBehavior`'s mines are not ported, so the
-logic stream is not yet known to match the original on every stock map.
-Template overrides, power, the partition manager, the pathfinder, the
+bombs do not. With the minefields' mines, every logic draw a new game
+makes as its map objects are made is ported, though the trigonometry
+and the float mapping are provisional. Template overrides, power, the partition manager, the pathfinder, the
 drawable, battle plans and the single player difficulty bonuses are not
 ported either.
 
-On the stock maps, 91,622 objects are made (42 of them payloads, each
-contained) and schedule 636,267 update modules. 178,329 behavior modules
-are made by ported constructors (the bodies, and 11,762 AI modules, with
-11,420 locomotors and 3,810 turrets), 171,904 by constructors whose wake
-frame is ported but not their state, and 205,367 by constructors not
-ported yet, which set no wake frame. 518 upgrade modules have executed once the objects are
-built: 202 self upgrades in constructors (auto heals, and fire weapon
-when damaged), 88 auto heals of elite and heroic units, 65
+On the stock maps, 91,668 objects are made (42 of them payloads, each
+contained, and 46 mines of five minefields, on a test map and a
+campaign intro, none skipped for water or cliffs) and schedule 636,589
+update modules. 178,867 behavior modules are made by ported
+constructors (the bodies, and 11,762 AI modules, with 11,420 locomotors
+and 3,810 turrets), 171,904 by constructors whose wake frame is ported
+but not their state, and 205,013 by constructors not ported yet, which
+set no wake frame. 564 upgrade modules have executed once the objects
+are built: 248 self upgrades in constructors (auto heals, including the
+mines', and fire weapon when damaged), 88 auto heals of elite and
+heroic units, 65
 `CostModifierUpgrade`s of tech oil refineries, 129 `RadarUpgrade`s of
 command centers and radar vans, five each of `GenerateMinefieldBehavior`
 and `CommandSetUpgrade`, ten `WeaponSetUpgrade`s, three heroic units'

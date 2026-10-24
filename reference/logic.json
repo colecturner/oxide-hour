@@ -896,6 +896,54 @@
     "sha256": "ce37d03d35c02a77c01b60d1011eb25a5368d82e13f180f96b2b91bb8fbeb3ad"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/GenerateMinefieldBehavior.cpp",
+    "snapshot": "ea-GenerateMinefieldBehavior.cpp",
+    "sha256": "feb47e025af2adf58e39c4a44ad634b17a8beeb16401ca8b54d8fef224ec21c6"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp",
+    "snapshot": "ea-PartitionManager.cpp",
+    "sha256": "5e373f65f775837384f0e8d7de93a7190fcdd87f13c8d85827d66f2ce0b90b5e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Map/TerrainLogic.cpp",
+    "snapshot": "ea-TerrainLogic.cpp",
+    "sha256": "feb9f57ef9ccb8d4152802d82a9fa7daeb73530aeab5168b95cca5596b874d82"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp",
+    "snapshot": "ea-BaseHeightMap.cpp",
+    "sha256": "14ca47d510836f115fc7b2f21a818085215922af7e8efb520af1b3fcab443a8a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DBridgeBuffer.cpp",
+    "snapshot": "ea-W3DBridgeBuffer.cpp",
+    "sha256": "64d1027e9a9456c5c433e6662d031eef08f13b6c666d8cda090d236e39e24462"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DTerrainVisual.cpp",
+    "snapshot": "ea-W3DTerrainVisual.cpp",
+    "sha256": "f70a266ef542b26f7c38c6eaff82a0f97fc2ba8532f7fb8c79ef36c202aa8b1a"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -1790,5 +1838,53 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/OpenContain.cpp",
     "snapshot": "community-OpenContain.cpp",
     "sha256": "2696fd0246e4c068e84393aea221cba8e3bd0af6d96a6d90740fb20e002e099e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/GenerateMinefieldBehavior.cpp",
+    "snapshot": "community-GenerateMinefieldBehavior.cpp",
+    "sha256": "0c5956a709d2c5bffcb1ab9db2767aac249c9cf7350b0368e725cce53cdf2981"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/PartitionManager.cpp",
+    "snapshot": "community-PartitionManager.cpp",
+    "sha256": "1300b4177f9d8dcdc22faed9a15c8cbabead6da42a60e36e532299706596d127"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameLogic/Map/TerrainLogic.cpp",
+    "snapshot": "community-TerrainLogic.cpp",
+    "sha256": "9a22fd62f0ab9c845e1d13614208a7686a430216a05dfda11786e280627c15b2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/BaseHeightMap.cpp",
+    "snapshot": "community-BaseHeightMap.cpp",
+    "sha256": "912d03bc18f6b8b062eb943b652b4164a6557f446795b569c1c913d64b8327ac"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DBridgeBuffer.cpp",
+    "snapshot": "community-W3DBridgeBuffer.cpp",
+    "sha256": "96dd260a69679023b063e7f352b1d874ab086dc17ae3a1f1be3908ef6e0b7c32"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/W3DTerrainVisual.cpp",
+    "snapshot": "community-W3DTerrainVisual.cpp",
+    "sha256": "e8ee182aff182ca0205895ac5e536c610980b7bd061282832c8b314f7f137edf"
   }
 ]

@@ -8,9 +8,11 @@
 use crate::body::{self, set_max_height_above_position, BodyGlobals};
 use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
+use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
+use crate::terrain::Terrain;
 use crate::update::{SleepyUpdates, UpdateRef};
 use crate::upgrade::{
     give_upgrade, grant_upgrade, template_mask, update_upgrade_modules, UpgradeMask,
@@ -81,6 +83,8 @@ pub struct Object {
     /// The experience tracker's `m_experienceSink`: the object given the
     /// experience this one earns, if any.
     pub experience_sink: ObjectId,
+    /// `m_producerID`.
+    pub producer: ObjectId,
     /// `m_disabledTillFrame` and `m_disabledMask`, indexed by
     /// `DisabledType`.
     pub disabled_till_frame: [u32; DISABLED_COUNT],
@@ -117,6 +121,10 @@ pub struct ObjectList {
     /// The objects in the order `registerObject` lists them: the
     /// original's list is this reversed, as each joins its front.
     pub registered: Vec<usize>,
+    /// Whether the partition manager has updated since the objects were
+    /// made, which puts them in its cells; a new game does so only after
+    /// the map's objects.
+    pub partition_updated: bool,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
 }
@@ -129,6 +137,7 @@ impl Default for ObjectList {
             objects: Vec::new(),
             lookup: BTreeMap::new(),
             registered: Vec::new(),
+            partition_updated: false,
             sleepy_updates: SleepyUpdates::default(),
         }
     }
@@ -173,6 +182,9 @@ pub struct NewObjectContext<'a> {
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
     pub body: BodyGlobals,
+    pub minefield: MinefieldGlobals,
+    /// The map's terrain, if loaded.
+    pub terrain: Option<&'a Terrain<'a>>,
 }
 
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
@@ -325,6 +337,7 @@ pub fn new_object(
         contained_by: None,
         contained_by_frame: 0,
         experience_sink: INVALID_ID,
+        producer: INVALID_ID,
         disabled_till_frame: [0; DISABLED_COUNT],
         disabled_mask: 0,
         veterancy_level: 0,

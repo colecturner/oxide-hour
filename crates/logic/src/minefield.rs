@@ -1,0 +1,407 @@
+// Based on EA's GenerateMinefieldBehavior.cpp, MinefieldBehavior.cpp,
+// Geometry.cpp, PartitionManager.cpp, Thing.cpp and TerrainLogic.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Minefields: `GenerateMinefieldBehavior`, whose upgrade places mines
+//! around its object, and the `MinefieldBehavior` state of each mine.
+use crate::game_logic::is_kind_of;
+use crate::module::ModuleState;
+use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::terrain::ground_height;
+use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil};
+use iron_dunes_data::global_data::GlobalData;
+use iron_dunes_data::module::{
+    GenerateMinefieldBehaviorModuleData, MinefieldBehaviorModuleData, ModuleData,
+};
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use std::io;
+
+const PI: f32 = std::f32::consts::PI;
+
+/// `MAX_IMMUNITY`.
+const MAX_IMMUNITY: usize = 3;
+
+/// How near a bridge or a wall piece a mine may be placed before the
+/// layers, which are not ported, could matter.
+const LAYER_GUARD_DISTANCE: f32 = 200.0;
+
+/// The `GlobalData` values minefields read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MinefieldGlobals {
+    /// `m_standardMinefieldDistance`, which `DistanceAroundObject`
+    /// defaults to.
+    pub standard_minefield_distance: f32,
+    pub gravity: f32,
+}
+
+impl MinefieldGlobals {
+    pub fn new(global: &GlobalData) -> Self {
+        Self {
+            standard_minefield_distance: global.standard_minefield_distance,
+            gravity: global.gravity,
+        }
+    }
+}
+
+/// A `GenerateMinefieldBehavior`'s state.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GenerateMinefield {
+    pub target: [f32; 3],
+    pub generated: bool,
+    pub has_target: bool,
+    pub upgraded: bool,
+    /// `m_mineList`: the mines placed, if upgradable.
+    pub mine_list: Vec<ObjectId>,
+}
+
+/// A `MinefieldBehavior`'s state. Its detonators, none as it is made,
+/// are not modelled yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Minefield {
+    pub next_death_check_frame: u32,
+    pub scoot_frames_left: u32,
+    pub scoot_vel: [f32; 3],
+    pub scoot_accel: [f32; 3],
+    pub ignore_damage: bool,
+    pub regenerates: bool,
+    pub draining: bool,
+    pub virtual_mines_remaining: u32,
+    /// `m_immunes`: each object and its collide time.
+    pub immunes: [(ObjectId, u32); MAX_IMMUNITY],
+}
+
+impl Minefield {
+    /// The constructor's state.
+    pub(crate) fn new(data: &MinefieldBehaviorModuleData) -> Self {
+        Self {
+            next_death_check_frame: 0,
+            scoot_frames_left: 0,
+            scoot_vel: [0.0; 3],
+            scoot_accel: [0.0; 3],
+            ignore_damage: false,
+            regenerates: data.regenerates,
+            draining: false,
+            virtual_mines_remaining: data.num_virtual_mines,
+            immunes: [(INVALID_ID, 0); MAX_IMMUNITY],
+        }
+    }
+}
+
+fn geometry_type(geometry: &GeometryInfo) -> &'static str {
+    GEOMETRY_NAMES[geometry.geometry_type]
+}
+
+/// `getBoundingCircleRadius`, which `calcBoundingStuff` keeps.
+fn bounding_circle_radius(geometry: &GeometryInfo) -> f32 {
+    match geometry_type(geometry) {
+        "BOX" => (geometry.major_radius * geometry.major_radius
+            + geometry.minor_radius * geometry.minor_radius)
+            .sqrt(),
+        _ => geometry.major_radius,
+    }
+}
+
+/// `expandFootprint`.
+fn expand_footprint(geometry: &mut GeometryInfo, radius: f32) {
+    geometry.major_radius += radius;
+    geometry.minor_radius += radius;
+}
+
+/// `REAL_TO_INT_CEIL`.
+fn real_to_int_ceil(value: f32) -> i32 {
+    fast_float2long_round(fast_float_ceil(value))
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
+}
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+fn generate(list: &mut ObjectList, object: usize, module: usize) -> &mut GenerateMinefield {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::GenerateMinefield(state) => state,
+        _ => unreachable!("a GenerateMinefieldBehavior module"),
+    }
+}
+
+/// `placeMines`, once: rings of mines around the target (the object's
+/// position unless given), from the object's footprint (or a mine's,
+/// with one mine at the centre, when the interior is not skipped), each
+/// ring a mine's diameter out, until past the distance around the
+/// object. Only smart borders of circles are ported, which are all the
+/// stock data has; the generation FX is a client effect.
+pub(crate) fn place_mines(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let state = generate(list, object, module);
+    if state.generated {
+        return Ok(());
+    }
+    state.generated = true;
+    let name = if state.upgraded {
+        &data.mine_name_upgraded
+    } else {
+        &data.mine_name
+    };
+    // A missing mine is a debug crash, and no mines.
+    let Some(mine) = ctx.things.find_index(name) else {
+        return Ok(());
+    };
+    let target = if state.has_target {
+        state.target
+    } else {
+        list.objects[object].position
+    };
+    if !data.smart_border {
+        return Err(unsupported("only smart border minefields are ported"));
+    }
+    let mine_geometry = ctx.things.templates[mine].geometry;
+    let mut geometry = list.objects[object].geometry;
+    if !data.smart_border_skip_interior {
+        geometry = mine_geometry;
+        place_mine_at(list, object, module, target, mine, data, ctx)?;
+    }
+    if data.always_circular {
+        // `set(GEOMETRY_CYLINDER, false, 1, r, r)`.
+        let radius = bounding_circle_radius(&geometry);
+        geometry = GeometryInfo {
+            geometry_type: GEOMETRY_NAMES
+                .iter()
+                .position(|&n| n == "CYLINDER")
+                .unwrap(),
+            is_small: false,
+            height: 1.0,
+            major_radius: radius,
+            minor_radius: radius,
+        };
+    }
+    let mine_radius = bounding_circle_radius(&mine_geometry);
+    let mine_diameter = mine_radius * 2.0;
+    expand_footprint(&mut geometry, mine_radius);
+    let distance = data.distance_around_object(ctx.minefield.standard_minefield_distance);
+    loop {
+        if geometry_type(&geometry) == "BOX" && !data.always_circular {
+            return Err(unsupported("rectangular minefields are not ported"));
+        }
+        place_mines_around_circle(
+            list,
+            object,
+            module,
+            target,
+            geometry.major_radius,
+            mine,
+            data,
+            ctx,
+        )?;
+        expand_footprint(&mut geometry, mine_diameter);
+        if bounding_circle_radius(&geometry) >= distance {
+            return Ok(());
+        }
+    }
+}
+
+/// `placeMinesAroundCircle`: as many mines as a mine's diameter goes into
+/// the circumference (at least one), evenly from angle 0 and each moved
+/// by the jitter. Cos and Sin are the C library's `cosf` and `sinf`
+/// here, so the points are provisional.
+#[allow(clippy::too_many_arguments)]
+fn place_mines_around_circle(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    radius: f32,
+    mine: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let circum = 2.0 * PI * radius;
+    let mine_radius = bounding_circle_radius(&ctx.things.templates[mine].geometry);
+    let mine_diameter = mine_radius * 2.0;
+    let mine_jitter = mine_radius * data.random_jitter;
+    let num_mines = real_to_int_ceil(circum / mine_diameter).max(1);
+    let angle_inc = (2.0 * PI) / num_mines as f32;
+    let angle_lim = (2.0 * PI) - angle_inc * 0.5;
+    let mut angle = 0.0f32;
+    while angle < angle_lim {
+        let x = pos[0] + radius * angle.cos();
+        let y = pos[1] + radius * angle.sin();
+        let mut pt = [x, y, ground_height(ctx.terrain, x, y)];
+        // offsetBySmallRandomAmount.
+        pt[0] += ctx.random.real_f32(-mine_jitter, mine_jitter);
+        pt[1] += ctx.random.real_f32(-mine_jitter, mine_jitter);
+        place_mine_at(list, object, module, pt, mine, data, ctx)?;
+        angle += angle_inc;
+    }
+    Ok(())
+}
+
+/// Whether a point could be on a bridge or a wall, whose layers
+/// `getHighestLayerForDestination` would choose and which are not ported.
+fn near_bridge_or_wall(list: &ObjectList, ctx: &NewObjectContext<'_>, pt: [f32; 3]) -> bool {
+    let terrain_bridge = ctx
+        .terrain
+        .is_some_and(|t| t.near_bridge(pt[0], pt[1], LAYER_GUARD_DISTANCE));
+    terrain_bridge
+        || list.objects.iter().any(|o| {
+            let thing = &ctx.things.templates[o.template];
+            if !thing.is_bridge && !is_kind_of(thing, "WALK_ON_TOP_OF_WALL") {
+                return false;
+            }
+            let reach = bounding_circle_radius(&o.geometry) + LAYER_GUARD_DISTANCE;
+            let (dx, dy) = (o.position[0] - pt[0], o.position[1] - pt[1]);
+            dx * dx + dy * dy < reach * reach
+        })
+}
+
+/// `placeMineAt`: on the ground, not underwater or on a cliff cell; with
+/// a random orientation; not mostly under a structure; made on the
+/// default team of the object's controlling player, placed, with the
+/// object as its producer, then scooted from it.
+///
+/// Whether the mine would be under a structure asks the partition
+/// manager, which holds no objects in its cells until its first update;
+/// a new game runs that after all the map objects are made, so nothing
+/// is found then. Once the partition updates this is an error, as the
+/// query is not ported.
+fn place_mine_at(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    pt: [f32; 3],
+    mine: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    if near_bridge_or_wall(list, ctx, pt) {
+        return Err(unsupported(
+            "a mine near a bridge or a wall, whose layers are not ported",
+        ));
+    }
+    if let Some(terrain) = ctx.terrain {
+        if terrain.is_underwater(pt[0], pt[1])? || terrain.is_cliff_cell(pt[0], pt[1]) {
+            return Ok(());
+        }
+    }
+    let orient = ctx.random.real_f32(-PI, PI);
+    if list.partition_updated {
+        return Err(unsupported("the partition's collision query is not ported"));
+    }
+
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player]
+        .default_team
+        .ok_or_else(|| invalid("a minefield's player has no default team"))?;
+    let made = new_object(list, ctx, mine, Some(team), 0)?;
+    set_position(list, made, pt, ctx);
+    let producer = list.objects[object].id;
+    let producer_position = list.objects[object].position;
+    let made_object = &mut list.objects[made];
+    made_object.orientation = orient;
+    made_object.producer = producer;
+    let land_mine = made_object
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Minefield(_)));
+    if let Some(land_mine) = land_mine {
+        set_scoot_parms(list, made, land_mine, producer_position, pt, ctx);
+    }
+    if data.upgradable {
+        let id = list.objects[made].id;
+        generate(list, object, module).mine_list.push(id);
+    }
+    Ok(())
+}
+
+/// `Thing::setPosition`: an object that sticks to the terrain's slope
+/// (`alignOnTerrain`, on the ground) is put on the ground; its tilt is
+/// not modelled.
+fn set_position(list: &mut ObjectList, index: usize, pos: [f32; 3], ctx: &NewObjectContext<'_>) {
+    let object = &mut list.objects[index];
+    object.position = pos;
+    if is_kind_of(
+        &ctx.things.templates[object.template],
+        "STICK_TO_TERRAIN_SLOPE",
+    ) {
+        object.position[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+    }
+}
+
+/// `MinefieldBehavior::setScootParms`: a mine lower than its start falls
+/// for at least the time a fall takes; with no time, or nowhere to go,
+/// it is put on the ground at its end. Otherwise it starts at the start
+/// and scoots there, decelerating, and wakes every frame.
+fn set_scoot_parms(
+    list: &mut ObjectList,
+    index: usize,
+    module: usize,
+    start: [f32; 3],
+    end: [f32; 3],
+    ctx: &NewObjectContext<'_>,
+) {
+    let Some(ModuleData::MinefieldBehavior(d)) = module_data(list, ctx, index, module) else {
+        return;
+    };
+    let mut scoot_time = d.scoot_from_starting_point_time;
+    let end_on_ground = [end[0], end[1], ground_height(ctx.terrain, end[0], end[1])];
+    let gravity = ctx.minefield.gravity;
+    if start[2] > end_on_ground[2] {
+        let falling = (2.0 * (start[2] - end_on_ground[2]) / gravity.abs()).sqrt();
+        scoot_time = scoot_time.max(real_to_int_ceil(falling) as u32);
+    }
+    let (dx, dy, dz) = (
+        end_on_ground[0] - start[0],
+        end_on_ground[1] - start[1],
+        end_on_ground[2] - start[2],
+    );
+    let dist = (dx * dx + dy * dy).sqrt();
+    if scoot_time == 0 || (dist <= 0.1 && dz.abs() <= 0.1) {
+        set_position(list, index, end_on_ground, ctx);
+        if let ModuleState::Minefield(m) = &mut list.objects[index].modules[module].state {
+            m.scoot_frames_left = 0;
+        }
+        return;
+    }
+    let t = scoot_time as f32;
+    let speed = dist / t;
+    let accel = (2.0 * (dist - speed * t) / (t * t)).abs();
+    let (dx_norm, dy_norm) = if dist <= 0.1 {
+        (0.0, 0.0)
+    } else {
+        (dx / dist, dy / dist)
+    };
+    set_position(list, index, start, ctx);
+    let made = &mut list.objects[index];
+    if let ModuleState::Minefield(m) = &mut made.modules[module].state {
+        m.scoot_vel[0] = dx_norm * speed;
+        m.scoot_vel[1] = dy_norm * speed;
+        m.scoot_accel = [-dx_norm * accel, -dy_norm * accel, gravity];
+        m.scoot_frames_left = scoot_time;
+    }
+    // calcSleepTime, while scooting.
+    let phase =
+        made.modules[module].update_phase(&ctx.things.templates[made.template].behavior_modules);
+    if made.modules[module].update.is_some() {
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            UpdateRef {
+                object: index,
+                module,
+            },
+            ctx.frame,
+            UPDATE_SLEEP_NONE,
+            phase,
+        );
+    }
+}
