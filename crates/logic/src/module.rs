@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! The modules an object is made with, as far as their constructors are
 //! ported.
+use crate::body::{ActiveBody, BodyGlobals};
 use crate::locomotor::LocomotorSet;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
@@ -12,10 +13,10 @@ use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{
-    AiUpdateModuleData, ModuleData, SlowDeathBehaviorModuleData, TurretAiData,
-    MODULEINTERFACE_UPDATE, MODULEINTERFACE_UPGRADE,
+    ActiveBodyModuleData, AiUpdateModuleData, ModuleData, SlowDeathBehaviorModuleData,
+    TurretAiData, MODULEINTERFACE_UPDATE, MODULEINTERFACE_UPGRADE,
 };
-use iron_dunes_data::thing::{GeometryInfo, ModuleNugget};
+use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingTemplate};
 use std::io;
 
 /// The helper modules the `Object` constructor puts before the template's
@@ -134,6 +135,10 @@ pub enum ModuleState {
     Create {
         need_to_run_on_build_complete: bool,
     },
+    /// `ActiveBody` and the bodies derived from it.
+    ActiveBody(ActiveBody),
+    /// `InactiveBody`, which has no health.
+    InactiveBody,
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -150,6 +155,10 @@ pub(crate) struct ObjectChanges {
     pub status: u128,
     /// The last orientation set, not yet normalized.
     pub orientation: Option<f32>,
+    /// `setGeometryInfoZ`, from a body made as rubble.
+    pub max_height_above_position: Option<f32>,
+    /// `setEffectivelyDead(true)`, from an `InactiveBody`.
+    pub effectively_dead: bool,
 }
 
 /// `OBJECT_STATUS_PARACHUTING`, `OBJECT_STATUS_CAN_STEALTH` and
@@ -219,6 +228,11 @@ pub struct AiState {
     /// `m_nextMoodCheckTime` and `m_randomlyOffsetMoodCheck`.
     pub next_mood_check_time: u32,
     pub randomly_offset_mood_check: bool,
+    /// `m_attitude`, an `AttitudeType` (`AI_NORMAL`, 0, at first).
+    pub attitude: i32,
+    pub is_recruitable: bool,
+    /// `m_upgradedLocomotors`.
+    pub upgraded_locomotors: bool,
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
@@ -241,8 +255,10 @@ pub struct Turret {
     pub next_idle_scan: u32,
 }
 
-/// `LOCOMOTORSET_NORMAL` and `LOCOMOTORSET_TAXIING`.
+/// `LOCOMOTORSET_NORMAL`, `LOCOMOTORSET_NORMAL_UPGRADED` and
+/// `LOCOMOTORSET_TAXIING`.
 const LOCOMOTORSET_NORMAL: usize = 0;
+const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
 const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
@@ -298,15 +314,18 @@ impl AiState {
             machine: None,
             next_mood_check_time: 0,
             randomly_offset_mood_check: false,
+            attitude: 0,
+            is_recruitable: true,
+            upgraded_locomotors: false,
         };
         state.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random);
         Ok(state)
     }
 
-    /// `chooseLocomotorSet` (the upgraded normal set is never chosen as an
-    /// object is made) and `chooseLocomotorSetExplicit`: a set the
-    /// template names replaces the current one, its locomotors made in
-    /// order.
+    /// `chooseLocomotorSet` (the normal set is the upgraded one once the
+    /// locomotors are upgraded) and `chooseLocomotorSetExplicit`: a set
+    /// the template names replaces the current one, its locomotors made
+    /// in order.
     fn choose_locomotor_set(
         &mut self,
         data: &AiUpdateModuleData,
@@ -315,6 +334,11 @@ impl AiState {
         now: u32,
         random: &mut Random,
     ) -> bool {
+        let set = if set == LOCOMOTORSET_NORMAL && self.upgraded_locomotors {
+            LOCOMOTORSET_NORMAL_UPGRADED
+        } else {
+            set
+        };
         if self.current_locomotor_set == Some(set) {
             return true;
         }
@@ -327,6 +351,24 @@ impl AiState {
         }
         self.current_locomotor_set = Some(set);
         true
+    }
+
+    /// `setLocomotorUpgrade`: the normal set is chosen again if current.
+    pub(crate) fn set_locomotor_upgrade(
+        &mut self,
+        data: &AiUpdateModuleData,
+        upgraded: bool,
+        locomotors: &LocomotorStore,
+        now: u32,
+        random: &mut Random,
+    ) {
+        self.upgraded_locomotors = upgraded;
+        if matches!(
+            self.current_locomotor_set,
+            Some(LOCOMOTORSET_NORMAL | LOCOMOTORSET_NORMAL_UPGRADED)
+        ) {
+            self.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random);
+        }
     }
 
     /// `resetNextMoodCheckTime`.
@@ -398,6 +440,8 @@ pub(crate) struct BehaviorRefs<'a> {
     pub now: u32,
     /// `GlobalData::m_baseRegenHealthPercentPerSecond`.
     pub base_regen_health_percent_per_second: f32,
+    pub thing: &'a ThingTemplate,
+    pub body: BodyGlobals,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -502,7 +546,20 @@ impl Module {
                 update.set_wake_frame_unlisted(now, delay, phase);
             }
         };
+        let body = |data: &ActiveBodyModuleData, changes: &mut ObjectChanges| {
+            let immortal = nugget.name == b"ImmortalBody";
+            ModuleState::ActiveBody(ActiveBody::new(
+                data, immortal, refs.thing, &refs.body, changes,
+            ))
+        };
         let state = match data {
+            ModuleData::ActiveBody(d) => body(d, changes),
+            ModuleData::HiveStructureBody(d) => body(&d.body, changes),
+            ModuleData::UndeadBody(d) => body(&d.body, changes),
+            _ if nugget.name == b"InactiveBody" => {
+                changes.effectively_dead = true;
+                ModuleState::InactiveBody
+            }
             // AutoHealBehavior.cpp: an active one gives itself its upgrade
             // (waking next frame), then picks a random first heal.
             ModuleData::AutoHealBehavior(d) => {

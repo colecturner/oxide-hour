@@ -114,11 +114,12 @@ calls found, and the AI module's `onObjectCreated`, which enters its
 idle state with one more draw; each player's rank and sciences; and
 upgrades as objects are made: `initObject`'s upgrade modules,
 `GrantUpgradeCreate` and map objects' `onBuildComplete`, with the
-upgrade implementations that run on stock maps, and starting veterancy
-(`VeterancyGainCreate` and `onVeterancyLevelChanged`). Next, the
-contain payloads (which make objects), the map objects' properties and
-the remaining `onObjectCreated` and `onCreate`; then the `GameLogic`
-frame loop, so a new game can run idle frames and be compared.
+upgrade implementations that run on stock maps, starting veterancy
+(`VeterancyGainCreate` and `onVeterancyLevelChanged`), the bodies'
+health, and the map objects' properties. Next, the contain payloads
+and `GenerateMinefieldBehavior`'s mines (which make objects) and the
+remaining `onObjectCreated` and `onCreate`; then the `GameLogic` frame
+loop, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

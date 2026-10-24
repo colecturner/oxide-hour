@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
+use crate::body::{self, set_max_height_above_position, BodyGlobals};
 use crate::game_logic::is_kind_of;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
@@ -16,7 +17,7 @@ use crate::upgrade::{
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_BODY};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use iron_dunes_data::upgrade::UpgradeCenter;
@@ -39,6 +40,8 @@ pub const OBJECT_STATUS_UNDER_CONSTRUCTION: u128 = 1 << 3;
 
 /// `LAYER_GROUND`, the `PathfindLayerEnum` every object starts on.
 pub const LAYER_GROUND: u8 = 1;
+/// `DISABLED_COUNT`, the number of `DisabledType`s.
+pub const DISABLED_COUNT: usize = 13;
 
 /// `Object`, as far as its constructor and `initObject` are ported.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +66,18 @@ pub struct Object {
     /// `m_behaviors`: the helpers, then the template's behavior modules,
     /// in the order they are made.
     pub modules: Vec<Module>,
+    /// `m_body`: the index in `modules` of the last body module.
+    pub body: Option<usize>,
+    /// The private `EFFECTIVELY_DEAD` status.
+    pub effectively_dead: bool,
+    /// `m_name`, the name scripts know the object by.
+    pub name: Vec<u8>,
+    /// `m_scriptStatus`, `ObjectScriptStatusBit`s.
+    pub script_status: u32,
+    /// `m_disabledTillFrame` and `m_disabledMask`, indexed by
+    /// `DisabledType`.
+    pub disabled_till_frame: [u32; DISABLED_COUNT],
+    pub disabled_mask: u32,
     /// The experience tracker's level, an index into `VETERANCY_NAMES`,
     /// and its experience points.
     pub veterancy_level: usize,
@@ -146,6 +161,7 @@ pub struct NewObjectContext<'a> {
     pub force_idle_frames: u32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
+    pub body: BodyGlobals,
 }
 
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
@@ -166,9 +182,9 @@ fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
 /// `registerObject` schedules every update module. The name keys the
 /// original allocates on the way are allocated in the same order, and
 /// the AI module's `onObjectCreated` enters its idle state. Not ported
-/// yet: the other modules' constructors and `onObjectCreated`, `onCreate`, template overrides, AI attitude, power, the radar, the
-/// partition manager, the drawable, upgrades, battle plans and single
-/// player difficulty bonuses.
+/// yet: the other modules' constructors, `onObjectCreated` and
+/// `onCreate`, template overrides, power, the partition manager, the
+/// drawable, battle plans and single player difficulty bonuses.
 pub fn new_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -250,6 +266,8 @@ pub fn new_object(
         geometry: &thing.geometry,
         now,
         base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
+        thing,
+        body: ctx.body,
     };
     let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {
@@ -266,6 +284,15 @@ pub fn new_object(
             ctx.name_keys.name_to_key(b"PhysicsBehavior");
         }
     }
+    // The object's body is the last one made.
+    let body = modules
+        .iter()
+        .rposition(|m| m.interfaces & MODULEINTERFACE_BODY != 0)
+        .map(|i| helpers.len() + i);
+    let mut geometry = thing.geometry;
+    if let Some(z) = changes.max_height_above_position {
+        set_max_height_above_position(&mut geometry, z);
+    }
 
     list.objects.push(Object {
         id,
@@ -275,11 +302,17 @@ pub fn new_object(
         status: status | changes.status,
         layer: LAYER_GROUND,
         construction_percent: CONSTRUCTION_COMPLETE,
-        geometry: thing.geometry,
+        geometry,
         vision_range,
         shroud_clearing_range,
         shroud_range: 0.0,
         modules: made,
+        body,
+        effectively_dead: changes.effectively_dead,
+        name: Vec::new(),
+        script_status: 0,
+        disabled_till_frame: [0; DISABLED_COUNT],
+        disabled_mask: 0,
         veterancy_level: 0,
         experience: 0,
         weapon_set_flags: 0,
@@ -356,7 +389,7 @@ const WEAPONBONUSCONDITION_VETERANCY: [u32; 3] = [1 << 9, 1 << 10, 1 << 11];
 
 /// `ExperienceTracker::setVeterancyLevel`: a new level brings its minimum
 /// experience.
-fn set_veterancy_level(
+pub(crate) fn set_veterancy_level(
     list: &mut ObjectList,
     index: usize,
     level: usize,
@@ -385,10 +418,9 @@ fn set_min_veterancy_level(
 
 /// The new level and experience, then `Object::onVeterancyLevelChanged`:
 /// the upgrade modules run, the new level's veterancy upgrade is given
-/// (the old one is kept), and the level's weapon set flag and bonus
-/// condition replace the others. The body's scaling and the weapons'
-/// response are not modelled; the promotion animation and sound are
-/// client effects.
+/// (the old one is kept), the body responds, and the level's weapon set
+/// flag and bonus condition replace the others. The weapons' response is
+/// not modelled; the promotion animation and sound are client effects.
 fn change_veterancy_level(
     list: &mut ObjectList,
     index: usize,
@@ -397,6 +429,7 @@ fn change_veterancy_level(
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[index].template];
     let object = &mut list.objects[index];
+    let old = object.veterancy_level;
     object.veterancy_level = level;
     object.experience = thing.experience_required[level];
     update_upgrade_modules(list, index, ctx)?;
@@ -404,6 +437,7 @@ fn change_veterancy_level(
         give_upgrade(list, index, template_mask(upgrade), ctx)?;
     }
     let object = &mut list.objects[index];
+    body::on_veterancy_level_changed(object, thing, &ctx.body, old, level);
     object.weapon_set_flags &= !WEAPONSET_VETERANCY.iter().sum::<u32>();
     object.weapon_bonus_condition &= !WEAPONBONUSCONDITION_VETERANCY.iter().sum::<u32>();
     if level > 0 {

@@ -207,6 +207,14 @@ impl Player {
         }
     }
 
+    /// `removeRadar`; the "radar offline" sound is not logical.
+    pub fn remove_radar(&mut self, disable_proof: bool) {
+        self.radar_count -= 1;
+        if disable_proof {
+            self.disable_proof_radar_count -= 1;
+        }
+    }
+
     /// `hasScience`.
     pub fn has_science(&self, science: ScienceType) -> bool {
         self.sciences.contains(&science)

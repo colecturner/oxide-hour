@@ -2,6 +2,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::locomotor::{BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING};
 use iron_dunes_logic::module::{AiState, Helper, ModuleKind, ModuleState};
 use iron_dunes_logic::object::{
@@ -234,6 +235,50 @@ Object Recruit
     StartingLevel = REGULAR
   End
 End
+Object Bunker
+  KindOf = STRUCTURE SELECTABLE
+  IsTrainable = Yes
+  ExperienceRequired = 0 50 100 200
+  Body = StructureBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = GrantUpgradeCreate ModuleTag_GrantRadar
+    UpgradeToGrant = Upgrade_Radar
+    ExemptStatus = UNDER_CONSTRUCTION
+  End
+  Behavior = RadarUpgrade ModuleTag_Radar
+    TriggeredBy = Upgrade_Radar
+  End
+End
+Object Ruin
+  KindOf = STRUCTURE
+  Geometry = BOX
+  GeometryHeight = 30
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 0
+  End
+End
+Object Hero
+  IsTrainable = Yes
+  ExperienceRequired = 0 50 100 200
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Feet
+  Locomotor = SET_NORMAL_UPGRADED Hover Feet
+  Behavior = LocomotorSetUpgrade ModuleTag_Fast
+    TriggeredBy = Upgrade_Veterancy_ELITE
+  End
+  Behavior = WeaponSetUpgrade ModuleTag_Guns
+    TriggeredBy = Upgrade_Veterancy_ELITE
+  End
+  Behavior = VeterancyGainCreate ModuleTag_Elite
+    StartingLevel = ELITE
+  End
+End
 Object Untrained
   Behavior = VeterancyGainCreate ModuleTag_Elite
     StartingLevel = ELITE
@@ -337,6 +382,7 @@ fn new_object_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -458,6 +504,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -498,6 +545,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -532,6 +580,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -626,6 +675,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -681,6 +731,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -783,6 +834,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -851,6 +903,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
     // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
@@ -934,6 +987,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     // The normal (hover) locomotor, the idle offset, then the taxiing
@@ -987,6 +1041,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let index = new_object(&mut list, &mut ctx, template, Some(player), 0).unwrap();
     // onCreate grants the player upgrade (the module is exempt while under
@@ -1079,6 +1134,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let mask = |level: &str, ctx: &mut NewObjectContext<'_>| {
         let name = format!("Upgrade_Veterancy_{level}");
@@ -1111,4 +1167,171 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
     let index = new_object(&mut list, &mut ctx, untrained, Some(player), 0).unwrap();
     let object = &list.objects[index];
     assert_eq!((object.veterancy_level, object.upgrades_completed), (0, 0));
+}
+
+#[test]
+fn map_properties_reach_the_body_and_the_script_status() {
+    use iron_dunes_core::dict::Dict;
+    use iron_dunes_logic::body::{health, ActiveBody, BODY_RUBBLE};
+    use iron_dunes_logic::properties::update_obj_values_from_map_properties;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+    let (bunker, ruin, rock) = (template(b"Bunker"), template(b"Ruin"), template(b"Rock"));
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
+    };
+    ctx.body.health_bonus = [1.0, 1.2, 1.3, 1.5];
+
+    // An inactive body has no health and is dead from the start; a
+    // structure made with none is rubble.
+    let index = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
+    assert!(list.objects[index].effectively_dead);
+    assert_eq!(health(&list.objects[index]), 0.0);
+    let index = new_object(&mut list, &mut ctx, ruin, None, 0).unwrap();
+    let object = &list.objects[index];
+    let body = object.modules[object.body.unwrap()].state.clone();
+    assert!(matches!(
+        body,
+        ModuleState::ActiveBody(ActiveBody {
+            damage_state: BODY_RUBBLE,
+            ..
+        })
+    ));
+    assert_eq!((object.geometry.height, object.status), (1.0, 1 << 5));
+    assert!(!object.effectively_dead);
+
+    // The radar is granted as the bunker is made.
+    let index = new_object(&mut list, &mut ctx, bunker, Some(player), 0).unwrap();
+    assert_eq!(ctx.players.players[1].radar_count, 1);
+    let mut properties = Dict::default();
+    let mut set = |ctx: &mut NewObjectContext<'_>, key: &str, value| {
+        properties.set(ctx.name_keys.name_to_key(key.as_bytes()), value)
+    };
+    set(
+        &mut ctx,
+        "objectName",
+        DictValue::AsciiString(b"Bunker1".to_vec()),
+    );
+    set(&mut ctx, "objectMaxHPs", DictValue::Int(300));
+    set(&mut ctx, "objectInitialHealth", DictValue::Int(50));
+    set(&mut ctx, "objectVeterancy", DictValue::Int(1));
+    set(&mut ctx, "objectAggressiveness", DictValue::Int(2));
+    set(&mut ctx, "objectRecruitableAI", DictValue::Bool(false));
+    set(&mut ctx, "objectSelectable", DictValue::Bool(false));
+    set(&mut ctx, "objectEnabled", DictValue::Bool(false));
+    set(&mut ctx, "objectPowered", DictValue::Bool(true));
+    set(&mut ctx, "objectIndestructible", DictValue::Bool(true));
+    set(&mut ctx, "objectTargetable", DictValue::Bool(true));
+    set(&mut ctx, "objectVisualRange", DictValue::Int(-5));
+    set(
+        &mut ctx,
+        "objectGrantUpgrade0",
+        DictValue::AsciiString(b"Nope".to_vec()),
+    );
+    set(
+        &mut ctx,
+        "objectGrantUpgrade1",
+        DictValue::AsciiString(b"Upgrade_Other".to_vec()),
+    );
+    set(
+        &mut ctx,
+        "objectGrantUpgrade3",
+        DictValue::AsciiString(b"Upgrade_Cost".to_vec()),
+    );
+    update_obj_values_from_map_properties(&mut list, index, &properties, &mut ctx).unwrap();
+
+    let object = &list.objects[index];
+    assert_eq!(object.name, b"Bunker1");
+    // 300 most, then half of it, then a veteran's 1.2 times, half kept.
+    let ModuleState::ActiveBody(body) = &object.modules[object.body.unwrap()].state else {
+        panic!("no active body");
+    };
+    assert_eq!(
+        (body.max_health, body.initial_health, body.current_health),
+        (360.0, 360.0, 180.0)
+    );
+    assert_eq!((body.indestructible, body.armor_set_flags), (true, 1));
+    assert_eq!(object.veterancy_level, 1);
+    let ai = object.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Ai(ai) => Some(ai),
+        _ => None,
+    });
+    let ai = ai.unwrap();
+    assert_eq!((ai.attitude, ai.is_recruitable), (2, false));
+    assert!(!object.is_selectable);
+    // Script disabled (not unpowered) and targetable; disabling takes the
+    // radar back.
+    assert_eq!(object.script_status, 0x01 | 0x10);
+    assert_eq!(object.disabled_mask, 1 << 11);
+    assert_eq!(ctx.players.players[1].radar_count, 0);
+    assert_eq!(object.vision_range, 0.0);
+    // An unknown upgrade is skipped; the missing third key ends the list.
+    let upgrade = |name: &[u8], ctx: &mut NewObjectContext<'_>| {
+        1u128 << ctx.upgrades.find(name, ctx.name_keys).unwrap().mask_bit
+    };
+    let other = upgrade(b"Upgrade_Other", &mut ctx);
+    let cost = upgrade(b"Upgrade_Cost", &mut ctx);
+    let object = &list.objects[index];
+    assert_ne!(object.upgrades_completed & other, 0);
+    assert_eq!(object.upgrades_completed & cost, 0);
+}
+
+#[test]
+fn set_upgrades_change_the_locomotors_and_weapon_flags() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let hero = data.things.find_index(b"Hero").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
+    };
+    // Made elite, the hero's AI chooses its upgraded normal set, drawing
+    // for its two locomotors, and gets the upgraded weapon set flag.
+    let index = new_object(&mut list, &mut ctx, hero, Some(player), 0).unwrap();
+    let object = &list.objects[index];
+    let ai = object.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Ai(ai) => Some(ai),
+        _ => None,
+    });
+    let ai = ai.unwrap();
+    assert!(ai.upgraded_locomotors);
+    assert_eq!(ai.current_locomotor_set, Some(1));
+    assert_eq!(ai.locomotor_set.locomotors.len(), 2);
+    assert_eq!(object.weapon_set_flags, 1 << 1 | 1 << 3);
 }

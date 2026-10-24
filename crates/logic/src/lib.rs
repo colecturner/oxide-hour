@@ -3,12 +3,14 @@
 // See LICENSE.md.
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides, and the objects it makes from the map's objects.
+pub mod body;
 pub mod dict;
 pub mod game_logic;
 pub mod locomotor;
 pub mod module;
 pub mod object;
 pub mod player;
+pub mod properties;
 pub mod team;
 pub mod update;
 pub mod upgrade;

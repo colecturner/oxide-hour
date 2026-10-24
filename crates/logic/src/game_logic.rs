@@ -6,6 +6,7 @@
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::dict::ascii;
 use crate::object::{new_object, NewObjectContext, ObjectList};
+use crate::properties::update_obj_values_from_map_properties;
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -226,6 +227,7 @@ pub fn place_map_objects(
         let made = &mut list.objects[created];
         made.orientation = angle;
         made.position = position;
+        update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
         placements.push(Placement::Bridge {
             object: index,
             template,
@@ -283,6 +285,7 @@ pub fn place_map_objects(
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
         made.orientation = angle;
         made.position = position;
+        update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
         // Made as if built.
         on_build_complete(list, created, ctx)?;
         // The original activates the team it asked for, which is null

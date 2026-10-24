@@ -137,7 +137,10 @@ pub(crate) fn removal_masks(
 }
 
 /// The data of an object's behavior module.
-fn module_data<'a>(
+/// `WEAPONSET_PLAYER_UPGRADE`.
+const WEAPONSET_PLAYER_UPGRADE: u32 = 1 << 3;
+
+pub(crate) fn module_data<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
     object: usize,
@@ -152,7 +155,11 @@ fn module_data<'a>(
 }
 
 /// The player that controls an object: its team's owner.
-fn controlling_player(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> usize {
+pub(crate) fn controlling_player(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> usize {
     let team = &ctx.teams.teams[list.objects[object].team];
     ctx.teams.prototypes[team.prototype].owner
 }
@@ -206,8 +213,9 @@ fn give_self_upgrade(
 }
 
 /// `upgradeImplementation`, for the ported modules: those that wake next
-/// frame, cost modifiers, radars and command sets. The others' effects
-/// are not ported, though they count as executed.
+/// frame, cost modifiers, radars, command sets, weapon sets and
+/// locomotor sets. The others' effects are not ported, though they count
+/// as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
     object: usize,
@@ -263,6 +271,43 @@ fn upgrade_implementation(
                 Some(_) => d.new_command_set_alt.clone(),
                 None => d.new_command_set.clone(),
             };
+        }
+        ModuleData::Upgrade(_) => {
+            let made = &mut list.objects[object];
+            let ModuleKind::Behavior(i) = made.modules[module].kind else {
+                return;
+            };
+            match ctx.things.templates[made.template].behavior_modules[i]
+                .name
+                .as_slice()
+            {
+                // The weapon set chooser picks the upgraded set later.
+                b"WeaponSetUpgrade" => made.weapon_set_flags |= WEAPONSET_PLAYER_UPGRADE,
+                // The object's AI module (the last one) chooses its normal
+                // set again, drawing for each upgraded locomotor.
+                b"LocomotorSetUpgrade" => {
+                    let ai = made
+                        .modules
+                        .iter()
+                        .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
+                    let Some(ai) = ai else {
+                        return;
+                    };
+                    let data = module_data(list, ctx, object, ai).and_then(ModuleData::ai_update);
+                    if let (Some(data), ModuleState::Ai(state)) =
+                        (data, &mut list.objects[object].modules[ai].state)
+                    {
+                        state.set_locomotor_upgrade(
+                            data,
+                            true,
+                            ctx.locomotors,
+                            ctx.frame,
+                            ctx.random,
+                        );
+                    }
+                }
+                _ => {}
+            }
         }
         ModuleData::AutoHealBehavior(_)
         | ModuleData::CountermeasuresBehavior(_)

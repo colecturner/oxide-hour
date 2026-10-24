@@ -1417,7 +1417,11 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     `RadarUpdate`, done at now plus `RadarExtendTime`, a float sum
     truncated; `CommandSetUpgrade` sets the command set override, the
     alternate when `TriggerAlt` is complete for the player or the
-    object.
+    object; `WeaponSetUpgrade` sets the `PLAYER_UPGRADE` weapon set flag;
+    `LocomotorSetUpgrade` upgrades the locomotors of the object's AI
+    module (the last), which, in its normal set, chooses it again: the
+    upgraded normal set, if the template names one, drawing for each
+    locomotor.
 13. `GrantUpgradeCreate`: `onCreate` grants only if `ExemptStatus` has
     `UNDER_CONSTRUCTION` and the object is not under construction;
     `onBuildComplete`, once, grants regardless. A player upgrade joins
@@ -1426,8 +1430,8 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     (`onUpgradeCompleted`); an object upgrade is given to the object
     (`giveUpgrade`), which runs its upgrade modules. The second pass of
     map objects runs every create module's `onBuildComplete` after
-    positioning the object (its map properties and layer are not
-    ported), as if built; bridges do not.
+    positioning the object and applying its map properties (its layer
+    is not ported), as if built; bridges do not.
 14. Veterancy (`ExperienceTracker`, `VeterancyGainCreate`): the
     constructor sets the level the player produces the template at
     (`setVeterancyLevel`, before `onObjectCreated`), and
@@ -1438,15 +1442,55 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     upgrade modules run, the level's `Upgrade_Veterancy_` upgrade is
     given to the object (earlier levels' upgrades are kept), and the
     level's weapon set flag and weapon bonus condition replace the other
-    levels'. The body's response and the promotion animation and sound
-    are not modelled (the sound is not logical).
-15. The community tree matches these, except that it announces the new
+    levels'. The body responds (below); the promotion animation and
+    sound are client effects (the sound is not logical).
+15. Bodies: the object's body is the last body module made. An
+    `ActiveBody` (and `StructureBody`, `HighlanderBody`,
+    `HiveStructureBody` and `UndeadBody`, which differ only in taking
+    damage) starts at the data's initial health of its maximum, in the
+    damage state of their ratio: above `UnitDamagedThreshold` pristine,
+    above `UnitReallyDamagedThreshold` damaged, above 0 really damaged,
+    otherwise rubble (as is 0 of 0). A structure turned to rubble, even
+    in its constructor, drops its geometry to its rubble height (the
+    default when not positive: a sphere's radius, otherwise its height)
+    and stops colliding. Changing the health caps it to the maximum and
+    0 (an `ImmortalBody` keeps 1), sets the damage state again and marks
+    the object effectively dead at 0. `setMaxHealth` sets the initial
+    health too; the health is changed as asked (a veterancy change keeps
+    its ratio) and clipped. A veterancy change scales the maximum by the
+    ratio of the levels' `HealthBonus` values and replaces the level's
+    armor set flag. An `InactiveBody` has no health, ignores these, and
+    marks the object effectively dead in its constructor. Damage,
+    healing, subdual, the armor and damage FX chosen, and the pathfinder
+    and radar updates are not ported yet.
+16. Map properties (`updateObjValuesFromMapProperties`), after
+    positioning bridges and objects: the script name; `objectMaxHPs`
+    (unless negative) as the body's maximum, keeping the current health;
+    `objectInitialHealth` as a percentage of the initial health; a
+    trainable object's `objectVeterancy`; the AI module's attitude and
+    recruitability; selectability, set if it differs from what
+    `isSelectable` says; the script status bits, where disabling or
+    unpowering the object disables it (until `FOREVER`) as scripts do;
+    indestructibility (a bridge's towers are not made yet); the vision
+    and shroud clearing ranges, negative ones made 0; then the upgrades
+    named by `objectGrantUpgrade0`, `1` and on (each key allocated as it
+    is asked for), given to the object until a key is missing or names
+    nothing, unknown names skipped. The first disabledness runs
+    `onDisabledEdge`, where an upgraded `RadarUpgrade` takes its radar
+    from the player (and a producer's power and a dozer's task would
+    change; not ported, nor pausing special powers). A stopping distance
+    needs the current locomotor, which the pathfinder chooses, and is
+    not ported; the stock maps give only 0, which is ignored as below
+    0.5. Time of day, weather and ambient sound are drawable effects.
+17. The community tree matches these, except that it announces the new
     object (making its drawable) at the end of the constructor rather
     than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
     particle system in its constructor (a client effect either way). Its
-    veterancy changes skip dead objects only outside retail CRC builds,
-    and its tracker keeps the template's trainable flag, set as it is
-    made.
+    veterancy changes skip dead objects (every `InactiveBody`) only
+    outside retail CRC builds, as does adjusting power while under
+    construction; its tracker keeps the template's trainable flag, set
+    as it is made; and keeping the health ratio divides safely (0 for a
+    maximum of 0).
 
 Every behavior constructor that sets a wake frame is now ported, so the
 others leave theirs to registration as the original does. Not ported
@@ -1457,9 +1501,10 @@ constructors, including the dozer, worker and supply truck state
 machines (a dozer's idle state sets the mine clearing weapon set flag);
 the other modules' `onObjectCreated`, `onCreate` and `onBuildComplete`;
 and the other upgrade implementations, which count as executed without
-their effects. On the stock maps those are one `GenerateMinefieldBehavior`
-(which places mines, objects of their own, and draws) on a campaign
-map's `Infa_ChinaBunker`.
+their effects. On the stock maps those are five
+`GenerateMinefieldBehavior`s (which place mines, objects of their own,
+and draw), four of them triggered by an upgrade their map properties
+give, and the drawable's `SubObjectsUpgrade`s.
 
 The logic random draws were audited by following, from every
 constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
@@ -1471,23 +1516,29 @@ object with its own draws. On the stock maps those are 42 Avenger tanks
 (`OverlordContain` with its laser turret) on campaign and test maps.
 Audio events draw from the logic stream only when logical, which only
 script actions make them, so the sounds of veterancy changes and sticky
-bombs do not. `GenerateMinefieldBehavior`'s mines are not ported, so the logic stream is not yet
-known to match the original on every stock map. Template overrides, AI
-attitude, power, the partition manager, the drawable, battle plans and
-the single player difficulty bonuses are not ported either.
+bombs do not. `GenerateMinefieldBehavior`'s mines are not ported, so the
+logic stream is not yet known to match the original on every stock map.
+Template overrides, power, the partition manager, the pathfinder, the
+drawable, battle plans and the single player difficulty bonuses are not
+ported either.
 
 On the stock maps, the 91,580 objects made schedule 635,931 update
-modules: 86,577 behavior modules are made by ported constructors
-(11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets),
-171,904 by constructors whose wake frame is ported but not their state,
-and 296,993 by constructors not ported yet, which set no wake frame.
-398 upgrade modules have executed once the objects are built: 202 of
-them self upgrades in constructors (auto heals, and fire weapon when
-damaged), then 65 `CostModifierUpgrade`s of tech oil refineries, 129
-`RadarUpgrade`s of command centers and radar vans, and one each of
-`GenerateMinefieldBehavior` and `CommandSetUpgrade`. 25 objects start
-as veterans, and their veterancy upgrades trigger no stock module; the
-veterancy a map object's properties give is not ported yet.
+modules. 178,157 behavior modules are made by ported constructors
+(91,580 bodies, and 11,720 AI modules, with 11,420 locomotors and 3,768
+turrets), 171,904 by constructors whose wake frame is ported but not
+their state, and 205,413 by constructors not ported yet, which set no
+wake frame. 518 upgrade modules have executed once the objects are
+built: 202 self upgrades in constructors (auto heals, and fire weapon
+when damaged), 88 auto heals of elite and heroic units, 65
+`CostModifierUpgrade`s of tech oil refineries, 129 `RadarUpgrade`s of
+command centers and radar vans, five each of `GenerateMinefieldBehavior`
+and `CommandSetUpgrade`, ten `WeaponSetUpgrade`s, three heroic units'
+`LocomotorSetUpgrade`s, and the bomb trucks' seven fire weapon when
+dead and four `SubObjectsUpgrade`s. 154 objects start above regular
+(66 veterans, 36 elite, 52 heroic), mostly by their map properties;
+6,173 have a script name, 197 are disabled by their properties, and
+20,601 are effectively dead (inactive bodies, and those made with no
+health).
 
 ## Evidence and limitations
 

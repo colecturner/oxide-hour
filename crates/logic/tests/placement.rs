@@ -5,6 +5,7 @@ use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
@@ -145,6 +146,7 @@ fn placement_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
     };
     let placements =
         place_map_objects(&mut objects, &terrain, &mut list, &mut ctx, options).unwrap();
@@ -264,6 +266,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
     let (mut upgraded, mut veterans) = (0, [0usize; 4]);
+    let (mut named, mut disabled, mut dead) = (0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -323,6 +326,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     .base_regen_health_percent_per_second,
                 force_idle_frames: data.ai_data.force_idle_frames_count,
                 upgrades: &data.upgrades,
+                body: BodyGlobals::new(&data.global_data),
             };
             let placements =
                 place_map_objects(&mut map.objects, &terrain, &mut list, &mut ctx, options)
@@ -342,6 +346,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
                 veterans[object.veterancy_level] += 1;
+                named += usize::from(!object.name.is_empty());
+                disabled += usize::from(object.disabled_mask != 0);
+                dead += usize::from(object.effectively_dead);
                 for module in &object.modules {
                     upgraded += usize::from(module.upgrade.as_ref().is_some_and(|u| u.executed));
                     match &module.state {
@@ -382,7 +389,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
          {created} made, {variations} as a build variation; {heap} sleepy updates, \
          {ported} behavior modules made, {scheduled} only scheduled, {unported} not ported; \
          {locomotors} locomotors, {idle} AI machines idle, {upgraded} upgrades executed, \
-         {turrets} turrets, veterancy levels {veterans:?}",
+         {turrets} turrets, veterancy levels {veterans:?}; \
+         {named} named, {disabled} disabled, {dead} effectively dead",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     assert_eq!(maps, 170);
@@ -390,10 +398,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_580, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (635_931, 86_577, 171_904, 296_993)
+        (635_931, 178_157, 171_904, 205_413)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_768, 11_720));
-    assert_eq!(upgraded, 398);
-    assert_eq!(veterans, [91_555, 25, 0, 0]);
+    assert_eq!(upgraded, 518);
+    assert_eq!(veterans, [91_426, 66, 36, 52]);
+    assert_eq!((named, disabled, dead), (6_173, 197, 20_601));
     Ok(())
 }
