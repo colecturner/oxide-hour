@@ -15,6 +15,7 @@ pub mod locomotor;
 pub mod minefield;
 pub mod module;
 pub mod object;
+pub mod ocl;
 pub mod partition;
 pub mod pathfind;
 pub mod physics;

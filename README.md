@@ -67,7 +67,9 @@ included. The eventual engine will load assets from a user's own installation.
   update of an idle unit, which claims its goal cells and steps onto
   them on frame 1, with its turrets' idle state, and physics' update
   of objects at rest or falling, and the empty garrisons, docks, money
-  deposits and base regeneration: 51 stock maps run their first frames,
+  deposits and base regeneration, the object creation timers and the
+  partition's closest object query (for repulsors): 75 stock maps run
+  their first frames,
   and the others report what each needs next.
   Most modules' own state is not ported yet.
 - INI block parsing with the original field tables, defaults, error rules
@@ -159,7 +161,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the partition's queries and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
+Next milestone: the dozers' and workers' state machines, the mood
+target search and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
 be compared with the original.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

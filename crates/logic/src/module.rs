@@ -10,6 +10,7 @@ use crate::contain::OverlordContain;
 use crate::deposit::AutoDeposit;
 use crate::locomotor::{surface, LocomotorSet};
 use crate::minefield::{GenerateMinefield, Minefield};
+use crate::ocl::OclUpdate;
 use crate::physics::Physics;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
@@ -148,6 +149,7 @@ pub enum ModuleState {
     Minefield(Box<Minefield>),
     Physics(Box<Physics>),
     AutoDeposit(AutoDeposit),
+    Ocl(OclUpdate),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -758,6 +760,7 @@ impl Module {
                     die_frame: now.wrapping_add(delay),
                 }
             }
+            ModuleData::OCLUpdate(_) => ModuleState::Ocl(OclUpdate::default()),
             ModuleData::AutoDepositUpdate(d) => ModuleState::AutoDeposit(AutoDeposit::new(d, now)),
             // StealthUpdate.cpp: its pulse phase is a client random value.
             ModuleData::StealthUpdate(d) => {

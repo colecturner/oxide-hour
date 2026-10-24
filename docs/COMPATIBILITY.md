@@ -1663,8 +1663,9 @@ same order.
    constant rounded to single precision), claiming again from there; an
    object that sticks to the slope stays on the ground, and moving more
    than a hundredth dirties its partition cells. Then a unit that can be
-   repulsed looks for a repulsor (a partition query, an error) when
-   `EnableRepulsors` is on; the crate check never finds one, as the
+   repulsed looks for a repulsor within its vision range when
+   `EnableRepulsors` is on (the partition's closest object query, item
+   7; finding one, which moves the unit away, is an error); the crate check never finds one, as the
    original clears the crate's ID before looking it up; and unless
    asleep (a computer player's unit with attitude `AI_SLEEP`, never a
    mob member) or disabled by hacking, EMP, paralysis, being unmanned or
@@ -1725,7 +1726,19 @@ same order.
    sold or at full health; healing a damaged structure is an error. The
    weapon status helper sets the drawable's firing conditions every
    frame (client state); reading a weapon's clip for the drawable also
-   refreshes its status, left for the weapons' port. Any other due
+   refreshes its status, left for the weapons' port. `OCLUpdate`
+   updates every frame: a disabled object puts its next creation back a
+   frame (the community's fix for a subdued building under construction
+   is not retail compatible and not followed); a faction triggered one
+   waits while no playable side controls it and starts its timer again
+   on capture or when the controlling player's color changes. Built,
+   when the creation frame comes, the first time only starts the timer
+   (a logic random delay between its least and most); later the timer
+   starts again and the list runs (an error). `ProductionUpdate` changes
+   its doors and construction complete state only as it produces;
+   nothing queues production yet, so it does nothing, every frame.
+   `TransportAIUpdate` is the AI update (it adds only passengers'
+   orders). Any other due
    update is an error naming the module, so
    a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
@@ -1827,7 +1840,24 @@ same order.
    unit or aircraft goal. Not ported: zones, the bridge and wall layers
    (every object stays on the ground layer), removing footprints, units'
    positions, and paths.
-7. Not ported: the partition's queries, `PlayerList::newMap` and the
+7. The partition's closest object query (`getClosestObjects`, with
+   `FASTER_GCO` defined) is ported for distances between bounding
+   circles across the ground (`FROM_BOUNDINGSPHERE_2D`). `init` files
+   every cell offset across the grid, row by row, under the least
+   distance in whole cells between points of the two cells (from their
+   corners, in double precision through a single precision square root,
+   with the ceiling's quirk). The search goes out ring by ring from the
+   object's cell to the range in cells (`worldToCellDist`, again with
+   the quirk), each cell's objects front first and each object once: an
+   object nearer than the best so far (at first the range, compared
+   strictly) that the filters allow becomes the best, and the first one
+   found ends the search with its ring. As in the original, an object
+   whose circle is within range but whose cells lie beyond the searched
+   rings is not found. The repulsor filter allows an object with the
+   repulsor status, or a living enemy that is a structure or not inert
+   and is able to attack (an error: weapons are not modelled); stealthed
+   objects are rejected unless detected or disguised.
+8. Not ported: the partition's other queries, `PlayerList::newMap` and the
    single player rank points at the end of `startNewGame`, and every
    other part of the frame above.
 
@@ -1835,18 +1865,18 @@ On the stock maps, the first partition update, which ends
 `startNewGame`, stops 29 maps at a collision: the force of physics on
 an object without AI (9), idle units on top of each other (7), car bomb
 and weapon collides (4 each), railroads (3), and a minefield and a
-toppling (one each). Of the others, 51 run frames 0 and 1 of their
-objects' updates; the rest first need `OCLUpdate` and
-`ProductionUpdate` (12 maps each), `TransportAIUpdate` and the
-repulsor search (9 each), `JetAIUpdate` (6), `BoneFXUpdate` and
-`DozerAIUpdate` (5 each), `ChinookAIUpdate`, `RailroadBehavior`,
-`WorkerAIUpdate` and holding a hover locomotor's position (4 each),
+toppling (one each). Of the others, 75 run frames 0 and 1 of their
+objects' updates; the rest first need `DozerAIUpdate` (11 maps),
+`JetAIUpdate` (9), `BoneFXUpdate` (6), `ChinookAIUpdate` (5),
+`RailroadBehavior`, `WorkerAIUpdate` and holding a hover locomotor's
+position (4 each), `FloatUpdate` and `SpawnBehavior` (3 each),
 `AssaultTransportAIUpdate`, `DeliverPayloadAIUpdate`,
 `DeployStyleAIUpdate`, `FireWeaponWhenDamagedBehavior` and
-`FloatUpdate` (2 each), and `BridgeBehavior`, `FlightDeckBehavior`,
-`StealthUpdate`, `SupplyTruckAIUpdate`, holding a winged locomotor's
-position and a unit on a water grid map whose locomotor is unknown
-(one each). The pathfinder classifies the cells of
+`StealthUpdate` (2 each), and `BridgeBehavior`, `FlightDeckBehavior`,
+`RadarUpdate`, `SupplyTruckAIUpdate`, a turret's idle scan, holding a
+winged locomotor's position and a unit on a water grid map whose
+locomotor is unknown (one each). No repulsor is in range of any unit as
+the maps start. The pathfinder classifies the cells of
 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
 of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a

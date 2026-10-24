@@ -1144,6 +1144,30 @@
     "sha256": "01095a6bad21ef2b640cb4b8cbd6a8d1e0d49e02c17ce138d1d2d5340bf001c7"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/OCLUpdate.cpp",
+    "snapshot": "ea-OCLUpdate.cpp",
+    "sha256": "3b625e0b935c7c71798e55703710355f138281dc77bb4349c695f21fc06acd09"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionUpdate.cpp",
+    "snapshot": "ea-ProductionUpdate.cpp",
+    "sha256": "9d80aa33d27940a7d35dea5246a937cbc12dda538566d2f30c5bc57707f462db"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/TransportAIUpdate.cpp",
+    "snapshot": "ea-TransportAIUpdate.cpp",
+    "sha256": "45911f6580d3e890d8e46bf8761503c88459ac9dad4acd862f3c7adfc3f8966b"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2286,5 +2310,29 @@
     "path": "GeneralsMD/Code/GameEngine/Include/Common/ScoreKeeper.h",
     "snapshot": "community-ScoreKeeper.h",
     "sha256": "135654f25809ff027105c053a206a531d9c85ae1479248e0ca1600c4cdb35ec7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/OCLUpdate.cpp",
+    "snapshot": "community-OCLUpdate.cpp",
+    "sha256": "c07e86eb34a9c266db913757768f9b5c4b5ad4056f6a124d0068861b6c955a33"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionUpdate.cpp",
+    "snapshot": "community-ProductionUpdate.cpp",
+    "sha256": "05a8759532e9a74912ce226136ee241f88d005819885ef9dfc204ab83b655076"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/TransportAIUpdate.cpp",
+    "snapshot": "community-TransportAIUpdate.cpp",
+    "sha256": "83981ba41548bd184846cadffcdd99c94b8b59983c9f6c78adcc46e51a87faba"
   }
 ]

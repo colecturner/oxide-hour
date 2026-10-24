@@ -11,6 +11,7 @@ use crate::ai;
 use crate::deposit;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::ocl;
 use crate::partition;
 use crate::physics;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -110,7 +111,10 @@ fn update_module(
 ) -> io::Result<u32> {
     let data = module_data(list, ctx, at.object, at.module);
     match module_name(list, ctx, at).as_str() {
-        "AIUpdateInterface" => return ai::update(list, ctx, at.object, at.module),
+        // TransportAIUpdate only adds orders for its passengers.
+        "AIUpdateInterface" | "TransportAIUpdate" => {
+            return ai::update(list, ctx, at.object, at.module)
+        }
         "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
         "BaseRegenerateUpdate" => return base_regenerate(list, at),
         // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
@@ -175,6 +179,11 @@ fn update_module(
             | ModuleData::SupplyCenterDockUpdate(_)
             | ModuleData::RepairDockUpdate(_),
         ) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
+        // ProductionUpdate.cpp: its doors and construction complete state
+        // change only as it produces, so with an empty queue (nothing
+        // queues production yet) it does nothing, every frame.
+        Some(ModuleData::ProductionUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::AutoDepositUpdate(d)) => {
             Ok(deposit::update(list, ctx, at.object, at.module, d))
         }

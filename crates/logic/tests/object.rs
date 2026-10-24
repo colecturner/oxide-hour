@@ -67,6 +67,12 @@ End
 Upgrade Upgrade_Boost
   Type = PLAYER
 End
+Object Spawner
+  Behavior = OCLUpdate ModuleTag_OCL
+    MinDelay = 1000
+    MaxDelay = 2000
+  End
+End
 Object Barrel
   Body = ActiveBody ModuleTag_Body
   End
@@ -97,6 +103,15 @@ Locomotor Legs
   Appearance = TWO_LEGS
 End
 Object Walker
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Scout
+  KindOf = CAN_BE_REPULSED
+  VisionRange = 100
   Behavior = AIUpdateInterface ModuleTag_AI
   End
   Locomotor = SET_NORMAL Legs
@@ -2305,4 +2320,139 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
     assert_eq!(next(b"ModuleTag_Dock"), 7);
     assert_eq!(next(b"ModuleTag_Garrison"), 7);
     assert_eq!(next(b"ModuleTag_Regen"), UPDATE_SLEEP_FOREVER);
+}
+
+#[test]
+fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::ocl::OclUpdate;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let spawner = data.things.find_index(b"Spawner").unwrap();
+    let made = new_object(&mut list, &mut ctx, spawner, player, 0).unwrap();
+    let mut expected = ctx.random.clone();
+    let ocl = |list: &ObjectList| {
+        list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Ocl(o) => Some(o.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ocl(&list), OclUpdate::default());
+    // First called on frame 1, which only starts the timer: 30 to 60
+    // frames.
+    update_objects(&mut list, &mut ctx).unwrap();
+    let delay = expected.inclusive_i32(30, 60) as u32;
+    assert_eq!(
+        ocl(&list),
+        OclUpdate {
+            next_creation_frame: 1 + delay,
+            timer_started_frame: 1,
+            ..OclUpdate::default()
+        }
+    );
+    assert_eq!(*ctx.random, expected);
+    // Running the list when the timer is up is not ported.
+    while ctx.frame < 1 + delay {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let error = update_objects(&mut list, &mut ctx).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "running an OCLUpdate's object creation list is not ported"
+    );
+}
+
+#[test]
+fn an_idle_unit_finds_a_repulsor_within_its_vision() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let run = |repulsor_at: [f32; 3]| {
+        let Game {
+            mut data,
+            mut players,
+            mut teams,
+        } = new_game(false);
+        let height_map = WorldHeightMap {
+            width: 41,
+            height: 41,
+            data: vec![0; 41 * 41],
+            boundaries: vec![(40, 40)],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false, &[]);
+        let mut list = ObjectList::default();
+        list.partition.init(&data.global_data, Some(&terrain));
+        let player = players.players[1].default_team;
+        let mut random = Random::new(1);
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: true,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 0,
+            upgrades: &data.upgrades,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+        };
+        pathfind::new_map(&mut list, &ctx);
+        let scout = data.things.find_index(b"Scout").unwrap();
+        let rock = data.things.find_index(b"Rock").unwrap();
+        let made = new_object(&mut list, &mut ctx, scout, player, 0).unwrap();
+        list.objects[made].position = [105.0, 105.0, 0.0];
+        let repulsor = new_object(&mut list, &mut ctx, rock, player, 0).unwrap();
+        list.objects[repulsor].position = repulsor_at;
+        list.objects[repulsor].status |= 1 << 9;
+        update_objects(&mut list, &mut ctx)?;
+        update_objects(&mut list, &mut ctx)
+    };
+    // Measured between the bounding circles (radii 5 and 1), but only in
+    // the cells within the range's 101 (1 unit) cells: 104.5 between
+    // centers is within 100 of the circles, yet its cells are too far.
+    run([211.0, 105.0, 0.0]).unwrap();
+    run([209.5, 105.0, 0.0]).unwrap();
+    let error = run([205.0, 105.0, 0.0]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "moving away from repulsors is not ported"
+    );
 }

@@ -8,6 +8,7 @@
 //! unit does on finding something to do (fleeing a repulsor, attacking
 //! a mood target), a turret's idle scan, dying and moving are not
 //! ported.
+use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
@@ -15,11 +16,12 @@ use crate::locomotor::{
 };
 use crate::module::{AiState, ModuleState, Turret, IDLE_COUNTDOWN_DELAY};
 use crate::object::{set_position, NewObjectContext, ObjectList};
+use crate::partition::closest_object;
 use crate::pathfind::{goal_position, update_goal};
 use crate::physics::{
     is_doing_ground_movement, physics_module, APPLY_FRICTION2D_WHEN_AIRBORNE, STICK_TO_GROUND,
 };
-use crate::player::PlayerType;
+use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
@@ -33,6 +35,10 @@ use std::io;
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+/// `OBJECT_STATUS_REPULSOR`, `DETECTED` and `DISGUISED`.
+const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
+const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 
 /// The disabled types under which an AI's turrets and mood targeting
@@ -221,10 +227,12 @@ fn idle_update(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "CAN_BE_REPULSED") && ctx.enable_repulsors {
-        return Err(unsupported(
-            "finding the closest repulsor, a partition query, is not ported",
-        ));
+        let range = o.vision_range;
+        if closest_repulsor(list, ctx, object, range)?.is_some() {
+            return Err(unsupported("moving away from repulsors is not ported"));
+        }
     }
+    let o = &list.objects[object];
     // checkForCrateToPickup clears the crate it was told of before
     // looking it up, so it never finds one.
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
@@ -513,4 +521,39 @@ fn maintain_current_position(
         }
     }
     Ok(requires_constant_calling)
+}
+
+/// `AI::findClosestRepulsor` (repulsors are enabled): the closest object
+/// within range that `PartitionFilterRepulsor` allows (one with the
+/// repulsor status, or a living enemy: a structure or a unit that is not
+/// inert, either able to attack, which is not ported) and that is not
+/// stealthed unless detected or disguised.
+fn closest_repulsor(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    range: f32,
+) -> io::Result<Option<usize>> {
+    closest_object(list, object, range, |other| {
+        let o = &list.objects[other];
+        let repulsor = if o.status & OBJECT_STATUS_REPULSOR != 0 {
+            true
+        } else if o.effectively_dead
+            || relationship(list, ctx, object, other) != Relationship::Enemies
+        {
+            false
+        } else {
+            let thing = &ctx.things.templates[o.template];
+            if !is_kind_of(thing, "STRUCTURE") && is_kind_of(thing, "INERT") {
+                false
+            } else {
+                return Err(unsupported(
+                    "whether a repulsing enemy is able to attack is not ported",
+                ));
+            }
+        };
+        Ok(repulsor
+            && !(o.status & OBJECT_STATUS_STEALTHED != 0
+                && o.status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0))
+    })
 }

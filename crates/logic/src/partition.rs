@@ -219,6 +219,11 @@ pub struct PartitionManager {
     pub pending_undo_shroud_reveals: VecDeque<SightingInfo>,
     /// `GlobalData::m_unlookPersistDuration`.
     pub unlook_persist_duration: u32,
+    /// `m_maxGcoRadius`.
+    pub max_gco_radius: i32,
+    /// `m_radiusVec`: by radius, the cell offsets whose objects could be
+    /// that many cells away (`FASTER_GCO` is defined).
+    pub radius_vec: Vec<Vec<[i32; 2]>>,
 }
 
 impl Default for PartitionManager {
@@ -236,6 +241,8 @@ impl Default for PartitionManager {
             updated_since_last_reset: false,
             pending_undo_shroud_reveals: VecDeque::new(),
             unlook_persist_duration: 0,
+            max_gco_radius: 0,
+            radius_vec: Vec::new(),
         }
     }
 }
@@ -291,6 +298,57 @@ impl PartitionManager {
             }
         }
         self.cells = cells;
+        self.calc_radius_vec();
+    }
+
+    /// `calcMinRadius`: the least distance, in whole cells (rounded up),
+    /// between points of cell (0, 0) and of the cell at the offset,
+    /// taken between their corners in double precision.
+    fn calc_min_radius(&self, cur: [i32; 2]) -> i32 {
+        let half = (f64::from(self.cell_size) * 0.5) as f32;
+        let centers = [[-half, -half], [half, -half], [-half, half], [half, half]];
+        let x = cur[0] as f32 * self.cell_size;
+        let y = cur[1] as f32 * self.cell_size;
+        let others = [
+            [x - half, y - half],
+            [x + half, y - half],
+            [x - half, y + half],
+            [x + half, y + half],
+        ];
+        let mut min_dist_sqr = 1e12f64;
+        for c in centers {
+            for o in others {
+                let dx = f64::from(c[0] - o[0]);
+                let dy = f64::from(c[1] - o[1]);
+                let d = dx * dx + dy * dy;
+                if min_dist_sqr > d {
+                    min_dist_sqr = d;
+                }
+            }
+        }
+        // sqrtf, then back to double.
+        let dist = f64::from((min_dist_sqr as f32).sqrt());
+        real_to_int_ceil((dist / f64::from(self.cell_size)) as f32)
+    }
+
+    /// `calcRadiusVec`: every offset across the grid, row by row, filed
+    /// under its least radius.
+    fn calc_radius_vec(&mut self) {
+        let [cx, cy] = self.cell_count;
+        let dx = f64::from(cx) * f64::from(self.cell_size);
+        let dy = f64::from(cy) * f64::from(self.cell_size);
+        let max_possible = (dx * dx + dy * dy).sqrt();
+        self.max_gco_radius = real_to_int_ceil((max_possible / f64::from(self.cell_size)) as f32);
+        let mut radius_vec = vec![Vec::new(); self.max_gco_radius as usize + 1];
+        for y in -cy + 1..cy {
+            for x in -cx + 1..cx {
+                let r = self.calc_min_radius([x, y]);
+                if r <= self.max_gco_radius {
+                    radius_vec[r as usize].push([x, y]);
+                }
+            }
+        }
+        self.radius_vec = radius_vec;
     }
 
     /// `worldToCell`.
@@ -962,4 +1020,75 @@ fn add_value_or_threat(
     } else {
         sightings.value = s;
     }
+}
+
+/// `distCalcProc_BoundaryAndBoundary_2D`: the squared distance between
+/// the objects' bounding circles across the ground, 0 if they overlap,
+/// and whether it is below the limit.
+fn boundary_distance_2d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32) -> (bool, f32) {
+    let (oa, ob) = (&list.objects[a], &list.objects[b]);
+    let dx = ob.position[0] - oa.position[0];
+    let dy = ob.position[1] - oa.position[1];
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&oa.geometry) + bounding_circle_radius(&ob.geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    (dist_sqr < max_dist_sqr, dist_sqr)
+}
+
+/// `getClosestObject` from an object, measured `FROM_BOUNDINGSPHERE_2D`
+/// (the only measure ported): the cells are searched radius by radius
+/// from the object's, each cell's objects front first and each object
+/// once, and an object the filters allow that is nearer than the best so
+/// far (at first the range) becomes the best. Once one is found, the
+/// search ends with its radius.
+pub(crate) fn closest_object(
+    list: &ObjectList,
+    object: usize,
+    max_dist: f32,
+    mut allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let pm = &list.partition;
+    let pos = list.objects[object].position;
+    let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
+    let mut closest = None;
+    let mut closest_dist_sqr = max_dist * max_dist;
+    let mut max_radius = pm.max_gco_radius;
+    if max_dist < HUGE_DIST {
+        max_radius = max_radius.min(pm.world_to_cell_dist(max_dist));
+    }
+    let mut limit = max_radius;
+    let mut done = BTreeSet::new();
+    let mut radius = 0;
+    while radius <= limit {
+        for &[x, y] in &pm.radius_vec[radius as usize] {
+            let Some(cell) = pm.cell_at(center_x + x, center_y + y) else {
+                continue;
+            };
+            for &other in pm.cells[cell].cois.iter().rev() {
+                if other == object || !done.insert(other) {
+                    continue;
+                }
+                let (within, dist_sqr) =
+                    boundary_distance_2d(list, object, other, closest_dist_sqr);
+                if !within || !allow(other)? {
+                    continue;
+                }
+                if closest.is_none() {
+                    limit = radius;
+                }
+                closest = Some(other);
+                closest_dist_sqr = dist_sqr;
+            }
+        }
+        radius += 1;
+    }
+    Ok(closest)
 }

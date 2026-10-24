@@ -127,11 +127,13 @@ collisions follow, with physics' state and the collide responses an
 object at rest can have, and the pathfinder's ground cells, which
 pick the AI's current locomotor, the AI update of an idle unit with
 its turrets' idle state, physics' update of objects at rest, and the
-empty garrisons, docks, money deposits and base regeneration, with
-which 51 stock maps run their first frames.
-Next, the partition's distance queries (repulsors and mood targets),
+empty garrisons, docks, money deposits and base regeneration, the
+object creation timers and the partition's closest object query, with
+which 75 stock maps run their first frames.
+Next, the dozers' and workers' own state machines, the jets, the
+mood target search,
 then the other module updates in the order the maps need
-them (object creation lists, production, transports), and the rest of `startNewGame` and the
+them (bone effects, Chinooks, railroads), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
