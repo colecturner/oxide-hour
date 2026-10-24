@@ -321,7 +321,7 @@ impl PartitionManager {
     }
 
     /// `makeDirty`: an object not yet in the dirty list joins its front.
-    fn make_dirty(&mut self, object: usize, need_cells: bool) {
+    pub(crate) fn make_dirty(&mut self, object: usize, need_cells: bool) {
         let data = self.data[object].as_mut().expect("a registered object");
         if data.dirty == DirtyStatus::NotDirty {
             data.dirty = if need_cells {

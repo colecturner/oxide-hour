@@ -15,9 +15,14 @@ const PI: f32 = std::f32::consts::PI;
 pub const BIGNUM: f32 = 99_999.0;
 
 /// `DONUT_TIME_DELAY_SECONDS` at 30 frames a second.
-const DONUT_TIME_DELAY_FRAMES: u32 = 75;
+pub(crate) const DONUT_TIME_DELAY_FRAMES: u32 = 75;
 
 /// `Locomotor::LocoFlag` bits.
+pub const IS_BRAKING: u32 = 1 << 0;
+pub const MAINTAIN_POS_IS_VALID: u32 = 1 << 2;
+pub const PRECISE_Z_POS: u32 = 1 << 3;
+pub const NO_SLOW_DOWN_AS_APPROACHING_DEST: u32 = 1 << 4;
+pub const ULTRA_ACCURATE: u32 = 1 << 6;
 pub const IS_CLOSE_ENOUGH_DIST_3D: u32 = 1 << 10;
 pub const OFFSET_INCREASING: u32 = 1 << 11;
 
@@ -41,6 +46,8 @@ pub struct Locomotor {
     pub angle_offset: f32,
     pub offset_increment: f32,
     pub donut_timer: u32,
+    /// `m_maintainPos`, valid with `MAINTAIN_POS_IS_VALID`.
+    pub maintain_pos: [f32; 3],
 }
 
 impl Locomotor {
@@ -72,6 +79,7 @@ impl Locomotor {
             angle_offset,
             offset_increment,
             donut_timer: now.wrapping_add(DONUT_TIME_DELAY_FRAMES),
+            maintain_pos: [0.0; 3],
         }
     }
 }

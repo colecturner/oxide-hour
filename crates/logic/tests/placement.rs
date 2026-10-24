@@ -492,7 +492,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AIUpdateInterface", 84),
             ("AutoDepositUpdate", 5),
             ("ChinookAIUpdate", 1),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
@@ -500,17 +499,28 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("DozerAIUpdate", 2),
             ("FireWeaponCollide's onCollide is not ported", 4),
             ("GarrisonContain", 25),
-            ("JetAIUpdate", 3),
+            ("JetAIUpdate", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("OCLUpdate", 4),
-            ("PhysicsBehavior", 1),
+            ("PhysicsBehavior", 25),
             ("ProductionUpdate", 1),
             ("RailroadBehavior's onCollide is not ported", 3),
+            ("RailroadBehavior", 3),
             ("SupplyWarehouseDockUpdate", 11),
-            ("TransportAIUpdate", 2),
+            ("TransportAIUpdate", 3),
+            ("a turret", 48),
+            (
+                "finding the closest repulsor, a partition query, is not ported",
+                5
+            ),
+            ("holding a WINGS locomotor's position is not ported", 1),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 7
+            ),
+            (
+                "the current locomotor, which the pathfinder's cells pick, is not known",
+                1
             ),
             ("the force of a physics collision is not ported", 9),
             ("toppling an object is not ported", 1),

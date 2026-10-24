@@ -17,14 +17,17 @@ use std::io;
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
 /// `DISABLED_UNMANNED` and `DISABLED_HELD`.
-const DISABLED_UNMANNED: u32 = 1 << 5;
+pub(crate) const DISABLED_UNMANNED: u32 = 1 << 5;
 const DISABLED_HELD: u32 = 1 << 3;
 
 /// `PATHFIND_CELL_SIZE_F`.
 const PATHFIND_CELL_SIZE_F: f32 = 10.0;
 
-/// `PhysicsFlagsType`: `ALLOW_BOUNCE` and `ALLOW_COLLIDE_FORCE`.
+/// `PhysicsFlagsType`: `STICK_TO_GROUND`, `ALLOW_BOUNCE`,
+/// `APPLY_FRICTION2D_WHEN_AIRBORNE` and `ALLOW_COLLIDE_FORCE`.
+pub const STICK_TO_GROUND: u32 = 0x0001;
 pub const ALLOW_BOUNCE: u32 = 0x0002;
+pub const APPLY_FRICTION2D_WHEN_AIRBORNE: u32 = 0x0004;
 pub const ALLOW_COLLIDE_FORCE: u32 = 0x0020;
 
 /// The modules with a `ProjectileUpdateInterface`.
@@ -97,6 +100,22 @@ impl Physics {
     }
 }
 
+/// The index of the object's `PhysicsBehavior` module.
+pub(crate) fn physics_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    o.modules.iter().position(|m| match (&m.kind, &m.state) {
+        (ModuleKind::Behavior(i), ModuleState::Physics(_)) => {
+            nuggets[*i].name == b"PhysicsBehavior"
+        }
+        _ => false,
+    })
+}
+
 /// `Object::getPhysics`: the module named `PhysicsBehavior`.
 pub(crate) fn physics<'a>(
     list: &'a ObjectList,
@@ -132,7 +151,7 @@ fn ai(list: &ObjectList, object: usize) -> Option<&AiState> {
 /// the answer is given only when it does not depend on it: no
 /// locomotors, all of them able to fly, or none able to fly and one
 /// for the ground.
-fn is_doing_ground_movement(
+pub(crate) fn is_doing_ground_movement(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

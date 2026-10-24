@@ -1470,8 +1470,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     positioning bridges and objects: the script name; `objectMaxHPs`
     (unless negative) as the body's maximum, keeping the current health;
     `objectInitialHealth` as a percentage of the initial health; a
-    trainable object's `objectVeterancy`; the AI module's attitude and
-    recruitability; selectability, set if it differs from what
+    trainable object's `objectVeterancy`; the AI module's attitude (which
+    the object's constructor first takes from its team's
+    `teamAggressiveness`; the team's attack priority, a script engine
+    list, is not ported) and recruitability; selectability, set if it differs from what
     `isSelectable` says; the script status bits, where disabling or
     unpowering the object disables it (until `FOREVER`) as scripts do;
     indestructibility (a bridge's towers are not made yet); the vision
@@ -1648,8 +1650,44 @@ same order.
    forever) and `GenerateMinefieldBehavior` (an upgradable field, once
    generated, watches every frame for the object's
    `Upgrade_ChinaEMPMines`, whose lookup makes its name key; replacing
-   the mines is an error). Any other due update is an error naming the
-   module, so a frame either matches as far as it goes or stops.
+   the mines is an error), and the base `AIUpdateInterface` of an idle
+   unit (`crates/logic/src/ai.rs`; the derived AI modules are still
+   errors). Its state machine sleeps until `m_sleepTill`; awake, the idle
+   state runs. Its first update, for a unit moving on the ground and not
+   at the origin, claims the goal cells around the unit
+   (`updateGoal`: `getRadiusAndCenter` from the bounding circle, up to
+   two cells around, on a cell's middle for an odd count across and its
+   corner otherwise, each claimed cell taking a cell info) and, unless
+   the locomotor is ultra-accurate, moves the unit onto the goal on
+   frames 0 and 1 (the goal's corner is at 0.05 of a cell, a double
+   constant rounded to single precision), claiming again from there; an
+   object that sticks to the slope stays on the ground, and moving more
+   than a hundredth dirties its partition cells. Then a unit that can be
+   repulsed looks for a repulsor (a partition query, an error) when
+   `EnableRepulsors` is on; the crate check never finds one, as the
+   original clears the crate's ID before looking it up; and unless
+   asleep (a computer player's unit with attitude `AI_SLEEP`, never a
+   mob member) or disabled by hacking, EMP, paralysis, being unmanned or
+   subdued, the mood target is looked for: none for the dead, a unit
+   using an ability or one not acquiring enemies while idle (no team
+   has a common target as a game starts), none before the next mood
+   check, and at it the search is an error, as is a stealthed unit's.
+   The state sleeps `IDLE_COUNTDOWN_DELAY` (60 frames) plus its random
+   offset, or until the next mood check if sooner, keeping the offset.
+   Turrets (when not dead or disabled as above) are an error. The
+   locomotor (an immobile object sleeps forever) is chosen again for the
+   cell under the unit, keeping the current one when none fits, and a
+   newly chosen one loses its precise height, no-slowdown and
+   ultra-accurate flags; it sets physics' extra friction (plus 0.5 if
+   ultra-accurate), airborne friction and sticking to the ground, then
+   holds the position: legs, climbers, wheels, motorcycles and treads
+   need no further calls, other locomotors do, and thrust, hover and
+   wings are errors, as is stopping a moving object; a height behavior
+   other than none is an error unless its preferred height is 0. The
+   unit is an airborne target above its locomotor's targeting height.
+   The module sleeps the least of its parts: forever once the locomotor
+   needs nothing. Any other due update is an error naming the module, so
+   a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
    and nothing a new game disables ends (all until `FOREVER`).
 4. The partition manager (`crates/logic/src/partition.rs`) is ported
@@ -1744,8 +1782,11 @@ same order.
    ground. On maps with `WaveGuide1`, whose water grid height comes from
    the client's mesh, the cells are unknown, and so are the locomotors
    they pick, as they are before `newMap`, where the original has no
-   cells to read. Not ported: zones, the bridge and wall layers (every
-   object stays on the ground layer), removing footprints, and paths.
+   cells to read. Units' goals (item 2) share the cells' infos with
+   obstacles: a cell gives its info back once it holds no obstacle,
+   unit or aircraft goal. Not ported: zones, the bridge and wall layers
+   (every object stays on the ground layer), removing footprints, units'
+   positions, and paths.
 7. Not ported: the partition's queries, `PlayerList::newMap` and the
    single player rank points at the end of `startNewGame`, and every
    other part of the frame above.
@@ -1755,12 +1796,14 @@ On the stock maps, the first partition update, which ends
 an object without AI (9), idle units on top of each other (7), car bomb
 and weapon collides (4 each), railroads (3), and a minefield and a
 toppling (one each). Of the others, one runs frames 0 and 1 of its
-objects' updates; the rest first need `AIUpdateInterface` (84 maps),
-`GarrisonContain` (25), `SupplyWarehouseDockUpdate` (11),
-`AutoDepositUpdate` (5), `OCLUpdate` (4), `JetAIUpdate` (3),
-`DozerAIUpdate` and `TransportAIUpdate` (2 each), and
-`ChinookAIUpdate`, `DeliverPayloadAIUpdate`, `PhysicsBehavior` and
-`ProductionUpdate` (one each). The pathfinder classifies the cells of
+objects' updates; the rest first need a turret's update (48 maps),
+`GarrisonContain` and `PhysicsBehavior` (25 each),
+`SupplyWarehouseDockUpdate` (11), `AutoDepositUpdate` and the
+repulsor search (5 each), `OCLUpdate` and `JetAIUpdate` (4 each),
+`RailroadBehavior` and `TransportAIUpdate` (3 each), `DozerAIUpdate`
+(2), and `ChinookAIUpdate`, `DeliverPayloadAIUpdate`,
+`ProductionUpdate`, holding a winged locomotor's position and a unit
+on a water grid map whose locomotor is unknown (one each). The pathfinder classifies the cells of
 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
 of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a

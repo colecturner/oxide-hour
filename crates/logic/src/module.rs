@@ -245,6 +245,16 @@ pub struct AiState {
     /// Whether `current_locomotor` is known: not when the pathfinder's
     /// cell that picked it was unknown.
     pub current_locomotor_known: bool,
+    /// `m_pathfindGoalCell`, `[-1, -1]` for none.
+    pub pathfind_goal_cell: [i32; 2],
+    /// The object's `m_destinationLayer`, which its constructor leaves
+    /// unset: `None` until a goal sets it.
+    pub destination_layer: Option<u8>,
+    /// `m_isBlocked` and `m_blockedFrames`.
+    pub is_blocked: bool,
+    pub blocked_frames: u32,
+    /// `m_curMaxBlockedSpeed`.
+    pub cur_max_blocked_speed: f32,
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
@@ -254,6 +264,8 @@ pub struct AiMachine {
     /// `AIIdleState`'s `m_initialSleepOffset` and `m_inited`.
     pub idle_initial_sleep_offset: u16,
     pub idle_inited: bool,
+    /// `StateMachine::m_sleepTill`, 0 when awake.
+    pub sleep_till: u32,
 }
 
 /// `TurretAI`, as its constructor leaves it: in its idle state.
@@ -274,7 +286,7 @@ const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
 const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
-const IDLE_COUNTDOWN_DELAY: i32 = 60;
+pub(crate) const IDLE_COUNTDOWN_DELAY: i32 = 60;
 
 impl Turret {
     /// `TurretAI::TurretAI`: its state machine starts idle, and entering
@@ -331,6 +343,11 @@ impl AiState {
             upgraded_locomotors: false,
             current_locomotor: None,
             current_locomotor_known: true,
+            pathfind_goal_cell: [-1, -1],
+            destination_layer: None,
+            is_blocked: false,
+            blocked_frames: 0,
+            cur_max_blocked_speed: 0.0,
         };
         state.choose_locomotor_set(
             data,
@@ -444,6 +461,7 @@ impl Module {
             state.machine = Some(AiMachine {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
+                sleep_till: 0,
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {

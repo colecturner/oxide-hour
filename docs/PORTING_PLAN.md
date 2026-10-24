@@ -125,9 +125,11 @@ partition manager's cells, dirty list and sight, shroud, threat and
 value, with the stock maps reporting what each needs next. The partition's
 collisions follow, with physics' state and the collide responses an
 object at rest can have, and the pathfinder's ground cells, which
-pick the AI's current locomotor. Next, the partition's distance
-queries, which the AI's idle update needs, then the module updates in the order the maps need
-them (the AI first, then garrisons, supply warehouses and physics), and the rest of `startNewGame` and the
+pick the AI's current locomotor, and the AI update of an idle unit.
+Next, the turrets' idle update and physics' update, which most of the
+maps now need, the partition's distance queries (repulsors and mood
+targets), then the other module updates in the order the maps need
+them (garrisons, supply warehouses), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

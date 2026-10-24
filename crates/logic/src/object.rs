@@ -371,6 +371,21 @@ pub fn new_object(
         command_set_override: Vec::new(),
         sightings: Sightings::default(),
     });
+    // The constructor gives the AI module its team's initial attitude.
+    // The team's attack priority, which the script engine names, is not
+    // ported.
+    let attitude = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
+        .template
+        .initial_team_attitude;
+    if let Some(ModuleState::Ai(ai)) = list.objects[index]
+        .modules
+        .iter_mut()
+        .rev()
+        .map(|m| &mut m.state)
+        .find(|s| matches!(s, ModuleState::Ai(_)))
+    {
+        ai.attitude = attitude;
+    }
 
     // The experience tracker starts at the level the player produces the
     // template at.
@@ -519,4 +534,39 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
         };
         list.sleepy_updates.push(&mut list.objects, at);
     }
+}
+
+/// `Thing::setPosition` and `Object::reactToTransformChange`: an object
+/// that sticks to the terrain's slope is put on the ground (its tilt is
+/// not modelled). Moving more than a hundredth on any axis dirties its
+/// partition cells, and a container redeploys its occupants, which is not
+/// ported. Trigger areas and the off-map status are not kept.
+pub(crate) fn set_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let object = &mut list.objects[index];
+    let old = object.position;
+    object.position = pos;
+    if is_kind_of(
+        &ctx.things.templates[object.template],
+        "STICK_TO_TERRAIN_SLOPE",
+    ) {
+        object.position[2] = crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]);
+    }
+    let new = object.position;
+    if (0..3).any(|i| (old[i] - new[i]).abs() > 0.01) {
+        if list.partition.data.get(index).is_some_and(Option::is_some) {
+            list.partition.make_dirty(index, true);
+        }
+        if list.objects.iter().any(|o| o.contained_by == Some(index)) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "redeploying a container's occupants is not ported",
+            ));
+        }
+    }
+    Ok(())
 }

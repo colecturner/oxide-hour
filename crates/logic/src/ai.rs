@@ -1,0 +1,448 @@
+// Based on EA's AIUpdate.cpp, AIStates.cpp, StateMachine.cpp,
+// Locomotor.cpp, AI.cpp and PhysicsUpdate.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `AIUpdateInterface::update` for an idle unit: its state machine in the
+//! idle state, then its locomotor holding it where it is. What an idle
+//! unit does on finding something to do (fleeing a repulsor, attacking
+//! a mood target), turrets, dying and moving are not ported.
+use crate::game_logic::is_kind_of;
+use crate::locomotor::{
+    surface, Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
+    NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
+};
+use crate::module::{AiState, ModuleState, IDLE_COUNTDOWN_DELAY};
+use crate::object::{set_position, NewObjectContext, ObjectList};
+use crate::pathfind::{goal_position, update_goal};
+use crate::physics::{
+    is_doing_ground_movement, physics_module, APPLY_FRICTION2D_WHEN_AIRBORNE, STICK_TO_GROUND,
+};
+use crate::player::PlayerType;
+use crate::terrain::ground_height;
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::locomotor::{
+    LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
+};
+use iron_dunes_data::module::ModuleData;
+use std::io;
+
+/// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
+/// `OBJECT_STATUS_IS_USING_ABILITY`.
+const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
+
+/// The disabled types under which an AI's turrets and mood targeting
+/// rest: hacked, EMP, paralyzed, unmanned and subdued.
+const DISABLED_STOPS_TARGETING: u32 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 10;
+
+/// `AI_SLEEP`, the attitude that ignores everything while idle.
+const AI_SLEEP: i32 = -2;
+
+/// `AAS_Idle`.
+const AAS_IDLE: u32 = 0x01;
+
+/// `FAST_AS_POSSIBLE`.
+const FAST_AS_POSSIBLE: f32 = 999_999.0;
+
+/// `EXTRA_FRIC`, an ultra-accurate locomotor's extra friction.
+const EXTRA_FRIC: f32 = 0.5;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+fn ai(list: &ObjectList, object: usize, module: usize) -> &AiState {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai,
+        _ => unreachable!("an AI module"),
+    }
+}
+
+fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai,
+        _ => unreachable!("an AI module"),
+    }
+}
+
+fn template<'a>(ctx: &NewObjectContext<'a>, locomotor: &Locomotor) -> &'a LocomotorTemplate {
+    ctx.locomotors
+        .templates
+        .get(&locomotor.template)
+        .expect("a locomotor's template")
+}
+
+/// `AIUpdateInterface::update` of the base module: the state machine
+/// (only its idle state is ported), the turrets, then the locomotor.
+/// Units sleep for as long as each part allows. No path is queued or
+/// completed as a game starts, and no AI is dead yet (dying does not
+/// mark it).
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let mut sleep = UPDATE_SLEEP_FOREVER;
+    if let Some(frames) = update_state_machine(list, ctx, object, module)? {
+        sleep = sleep.min(frames);
+    } else {
+        sleep = UPDATE_SLEEP_NONE;
+    }
+    let o = &list.objects[object];
+    let targeting = !o.effectively_dead && o.disabled_mask & DISABLED_STOPS_TARGETING == 0;
+    if targeting && ai(list, object, module).turrets.iter().any(Option::is_some) {
+        return Err(unsupported("a turret's update is not ported"));
+    }
+    Ok(sleep.min(do_locomotor(list, ctx, object, module)?))
+}
+
+/// `StateMachine::updateStateMachine` in the idle state: asleep, it
+/// sleeps on (the idle state has no transitions to check); awake, the
+/// state updates and may sleep. Returns the frames to sleep, `None` to
+/// run next frame.
+fn update_state_machine(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Option<u32>> {
+    let now = ctx.frame;
+    let Some(machine) = &mut ai_mut(list, object, module).machine else {
+        return Err(unsupported("an AI without its state machine"));
+    };
+    if machine.sleep_till != 0 && now < machine.sleep_till {
+        return Ok(Some(machine.sleep_till - now));
+    }
+    machine.sleep_till = 0;
+    let frames = idle_update(list, ctx, object, module)?;
+    let machine = ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine");
+    machine.sleep_till = now + frames;
+    Ok(Some(frames))
+}
+
+/// `AIIdleState::update`: once, the idle state's first update puts a
+/// unit moving on the ground at its goal (on the first frames, moving it
+/// there); then it looks for something to do and sleeps two seconds and
+/// its random offset, or until its next mood check if sooner (keeping
+/// the offset for next time).
+fn idle_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    do_init_idle_state(list, ctx, object, module)?;
+    let now = ctx.frame;
+    let machine = ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine");
+    let mut time_to_sleep =
+        IDLE_COUNTDOWN_DELAY as u32 + u32::from(machine.idle_initial_sleep_offset);
+    let old_offset = machine.idle_initial_sleep_offset;
+    machine.idle_initial_sleep_offset = 0;
+
+    // The machine is never locked as a game starts.
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    if is_kind_of(thing, "CAN_BE_REPULSED") && ctx.enable_repulsors {
+        return Err(unsupported(
+            "finding the closest repulsor, a partition query, is not ported",
+        ));
+    }
+    // checkForCrateToPickup clears the crate it was told of before
+    // looking it up, so it never finds one.
+    if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
+        && !mood_action_adjustment_ignores_all(list, ctx, object, module)
+    {
+        next_mood_target(list, ctx, object, module)?;
+    }
+    let ai = ai_mut(list, object, module);
+    if ai.next_mood_check_time > now {
+        let mood_sleep = ai.next_mood_check_time - now;
+        if mood_sleep < time_to_sleep {
+            time_to_sleep = mood_sleep;
+            ai.machine
+                .as_mut()
+                .expect("a machine")
+                .idle_initial_sleep_offset = old_offset;
+        }
+    }
+    Ok(time_to_sleep)
+}
+
+/// `AIIdleState::doInitIdleState`, once: an idle unit moving on the
+/// ground, anywhere but the origin, claims the cells around it and,
+/// unless its locomotor is ultra-accurate, is put at its goal on frames
+/// 0 and 1 (later it would slide there, which is compiled out) and
+/// claims them again. Its locomotor goal and victim are none, as they
+/// already are.
+fn do_init_idle_state(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let machine = ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine");
+    if !machine.idle_inited {
+        return Ok(());
+    }
+    machine.idle_inited = false;
+    let state = ai(list, object, module);
+    let ultra_accurate = state
+        .current_locomotor
+        .is_some_and(|i| state.locomotor_set.locomotors[i].flags & ULTRA_ACCURATE != 0);
+    if !is_doing_ground_movement(list, ctx, object, state)? {
+        return Ok(());
+    }
+    let pos = list.objects[object].position;
+    if pos == [0.0; 3] {
+        return Ok(());
+    }
+    update_goal(list, ctx, object, pos)?;
+    if ultra_accurate {
+        return Ok(());
+    }
+    if let Some(goal) = goal_position(list, ctx, object) {
+        if ctx.frame <= 1 {
+            set_position(list, ctx, object, goal)?;
+        }
+        update_goal(list, ctx, object, goal)?;
+    }
+    Ok(())
+}
+
+/// `getMoodMatrixActionAdjustment(MM_Action_Idle)` includes
+/// `MAA_Affect_Range_IgnoreAll`: only for a computer player's unit
+/// asleep, and never for a mob member (infantry ignored in the GUI).
+fn mood_action_adjustment_ignores_all(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI") {
+        return false;
+    }
+    let player = controlling_player(list, ctx, object);
+    ctx.players.players[player].player_type != PlayerType::Human
+        && ai(list, object, module).attitude == AI_SLEEP
+}
+
+/// `getNextMoodTarget(calledByAI, calledDuringIdle)`: no target for the
+/// dead, those using an ability, or modules that do not acquire enemies
+/// while idle; no team targets anything as a game starts. Before the
+/// next mood check, none; at it, the search (drawing a random offset for
+/// the check after) is not ported, nor is a stealthed unit's.
+fn next_mood_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead || o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+        return Ok(());
+    }
+    let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update);
+    let data = data.expect("AI module data");
+    if data.auto_acquire_enemies_when_idle & AAS_IDLE == 0 {
+        return Ok(());
+    }
+    if o.status & OBJECT_STATUS_STEALTHED != 0 {
+        return Err(unsupported(
+            "a stealthed unit's mood targeting is not ported",
+        ));
+    }
+    if ctx.frame < ai(list, object, module).next_mood_check_time {
+        return Ok(());
+    }
+    Err(unsupported(
+        "searching for a mood target, a partition query, is not ported",
+    ))
+}
+
+/// `chooseGoodLocomotorFromCurrentSet`, with the current locomotor
+/// before it: the first for the surfaces of the cell under the object,
+/// else the one it had (for one that slid onto a cell it cannot move
+/// on), else the first for the ground. A locomotor newly current loses
+/// its precise height, no-slowdown and ultra-accurate flags.
+fn choose_good_locomotor(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let [x, y, _] = list.objects[object].position;
+    let Some(surfaces) = list.pathfinder.valid_surfaces_at(x, y) else {
+        return Err(unsupported(
+            "the current locomotor, which the pathfinder's cells pick, is not known",
+        ));
+    };
+    let store: &LocomotorStore = ctx.locomotors;
+    let ai = ai_mut(list, object, module);
+    let find = |ai: &AiState, mask: u32| {
+        ai.locomotor_set
+            .locomotors
+            .iter()
+            .position(|l| store.templates.get(&l.template).map_or(0, |t| t.surfaces) & mask != 0)
+    };
+    let previous = ai.current_locomotor;
+    let chosen = find(ai, surfaces)
+        .or(previous)
+        .or_else(|| find(ai, surface("GROUND")));
+    ai.current_locomotor = chosen;
+    ai.current_locomotor_known = true;
+    if chosen != previous {
+        if let Some(i) = chosen {
+            ai.locomotor_set.locomotors[i].flags &=
+                !(PRECISE_Z_POS | NO_SLOW_DOWN_AS_APPROACHING_DEST | ULTRA_ACCURATE);
+        }
+    }
+    Ok(())
+}
+
+/// `AIUpdateInterface::doLocomotor` with no locomotor goal and no final
+/// position to reach, as for an idle unit: an immobile object sleeps; the
+/// current locomotor is chosen again where the object is, sets physics'
+/// options and holds the object's position; then the object is an
+/// airborne target if above the locomotor's targeting height. It sleeps
+/// forever once nothing needs calling every frame.
+fn do_locomotor(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    if is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "IMMOBILE",
+    ) {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    choose_good_locomotor(list, ctx, object, module)?;
+    let state = ai_mut(list, object, module);
+    state.blocked_frames = if state.is_blocked {
+        state.blocked_frames + 1
+    } else {
+        0
+    };
+    state.is_blocked = false;
+    let Some(current) = state.current_locomotor else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    let loco = template(ctx, &state.locomotor_set.locomotors[current]);
+    let ultra = state.locomotor_set.locomotors[current].flags & ULTRA_ACCURATE != 0;
+    if let Some(p) = physics_module(list, ctx, object) {
+        let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state else {
+            unreachable!("a physics module");
+        };
+        physics.extra_friction = loco.extra_2d_friction + if ultra { EXTRA_FRIC } else { 0.0 };
+        for (flag, on) in [
+            (
+                APPLY_FRICTION2D_WHEN_AIRBORNE,
+                loco.apply_2d_friction_when_airborne,
+            ),
+            (STICK_TO_GROUND, loco.stick_to_ground),
+        ] {
+            if on {
+                physics.flags |= flag;
+            } else {
+                physics.flags &= !flag;
+            }
+        }
+    }
+    let requires_constant_calling = maintain_current_position(list, ctx, object, module, current)?;
+    let [x, y, z] = list.objects[object].position;
+    let height = z - ground_height(ctx.terrain, x, y);
+    let o = &mut list.objects[object];
+    if height > loco.airborne_targeting_height as f32 {
+        o.status |= OBJECT_STATUS_AIRBORNE_TARGET;
+    } else {
+        o.status &= !OBJECT_STATUS_AIRBORNE_TARGET;
+    }
+    ai_mut(list, object, module).cur_max_blocked_speed = FAST_AS_POSSIBLE;
+    Ok(if requires_constant_calling {
+        UPDATE_SLEEP_NONE
+    } else {
+        UPDATE_SLEEP_FOREVER
+    })
+}
+
+/// `Locomotor::locoUpdate_maintainCurrentPosition`: the position to hold
+/// is where the object first held; the donut timer restarts and the
+/// locomotor stops braking. Legs, climbers, wheels, motorcycles, treads
+/// and other locomotors only stop turning and stop a moving object
+/// (none is moving yet); the first five then need no calling. Thrust,
+/// hover and wings, and a height to keep, are not ported.
+fn maintain_current_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+) -> io::Result<bool> {
+    let pos = list.objects[object].position;
+    let now = ctx.frame;
+    let has_physics = physics_module(list, ctx, object);
+    let state = ai_mut(list, object, module);
+    let locomotor = &mut state.locomotor_set.locomotors[current];
+    if locomotor.flags & MAINTAIN_POS_IS_VALID == 0 {
+        locomotor.maintain_pos = pos;
+        locomotor.flags |= MAINTAIN_POS_IS_VALID;
+    }
+    locomotor.donut_timer = now + DONUT_TIME_DELAY_FRAMES;
+    locomotor.flags &= !IS_BRAKING;
+    let Some(p) = has_physics else {
+        return Ok(true);
+    };
+    let loco = template(ctx, locomotor);
+    let preferred_height = locomotor.preferred_height;
+    let precise = locomotor.flags & PRECISE_Z_POS != 0;
+    let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
+        unreachable!("a physics module");
+    };
+    // maintainCurrentPositionOther: a motive object has its velocity
+    // scrubbed.
+    let mut requires_constant_calling = match APPEARANCE_NAMES[loco.appearance] {
+        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => false,
+        "OTHER" => true,
+        name => {
+            return Err(unsupported(&format!(
+                "holding a {name} locomotor's position is not ported"
+            )))
+        }
+    };
+    if physics.motive_force_expires > now {
+        return Err(unsupported("stopping a moving object is not ported"));
+    }
+    // handleBehaviorZ.
+    match BEHAVIOR_Z_NAMES[loco.behavior_z] {
+        "NO_Z_MOTIVE_FORCE" => {}
+        "SURFACE_RELATIVE_HEIGHT" | "ABSOLUTE_HEIGHT" | "RELATIVE_TO_HIGHEST_LAYER" => {
+            requires_constant_calling = true;
+            if preferred_height != 0.0 || precise {
+                return Err(unsupported(
+                    "a locomotor's lift toward its preferred height is not ported",
+                ));
+            }
+        }
+        name => {
+            return Err(unsupported(&format!(
+                "a locomotor's {name} height is not ported"
+            )))
+        }
+    }
+    Ok(requires_constant_calling)
+}

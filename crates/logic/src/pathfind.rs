@@ -8,14 +8,19 @@
 //! from the terrain, then each structure placed marks the cells under it
 //! as obstacles and closes off the pinched cells around it. A new game
 //! asks them which locomotor an AI module starts with. Zones, bridge and
-//! wall layers, removing obstacles, and paths are not ported.
+//! wall layers, removing obstacles, and paths are not ported. Units
+//! claim the cells around their goals, as idle units do once their AI
+//! first updates.
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
-use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectId, ObjectList};
+use crate::minefield::bounding_circle_radius;
+use crate::module::{AiState, ModuleState};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
+use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Terrain};
-use iron_dunes_data::thing::GEOMETRY_NAMES;
+use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
 
@@ -43,22 +48,47 @@ pub enum CellType {
     Impassable = 6,
 }
 
-/// The obstacle a cell's `PathfindCellInfo` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Obstacle {
-    pub id: ObjectId,
-    pub is_fence: bool,
+/// `PathfindCellInfo`, as far as obstacles and goals use it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CellInfo {
+    pub obstacle: ObjectId,
+    pub obstacle_is_fence: bool,
     /// `CAN_SEE_THROUGH_STRUCTURE`.
-    pub is_transparent: bool,
+    pub obstacle_is_transparent: bool,
+    pub goal_unit: ObjectId,
+    pub pos_unit: ObjectId,
+    pub goal_aircraft: ObjectId,
 }
 
-/// `PathfindCell`, as far as the map's classification goes.
+/// `PathfindCell::CellFlags`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CellFlags {
+    #[default]
+    NoUnits = 0x00,
+    UnitGoal = 0x01,
+    UnitPresentMoving = 0x02,
+    UnitPresentFixed = 0x03,
+    UnitGoalOtherMoving = 0x05,
+}
+
+/// `PathfindCell`, as far as the map's classification and the units'
+/// goals go.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PathfindCell {
     pub kind: CellType,
     pub pinched: bool,
-    /// The cell's info, which only obstacles hold so far.
-    pub info: Option<Obstacle>,
+    pub flags: CellFlags,
+    pub aircraft_goal: bool,
+    /// The cell's info, from the pool.
+    pub info: Option<CellInfo>,
+}
+
+impl PathfindCell {
+    /// `getGoalUnit`.
+    pub fn goal_unit(&self) -> ObjectId {
+        self.info.map_or(INVALID_ID, |i| i.goal_unit)
+    }
 }
 
 /// The pathfinder's ground layer.
@@ -130,44 +160,117 @@ impl Pathfinder {
         Some(valid_surfaces_for_cell_type(kind))
     }
 
+    /// `allocateInfo`: false when the pool is empty.
+    fn allocate_info(&mut self, x: i32, y: i32) -> bool {
+        if self.get(x, y).info.is_some() {
+            return true;
+        }
+        if self.infos_in_use == CELL_INFOS_TO_ALLOCATE {
+            return false;
+        }
+        self.infos_in_use += 1;
+        self.get(x, y).info = Some(CellInfo::default());
+        true
+    }
+
+    /// `releaseInfo`: not while the cell is an obstacle, holds units or
+    /// an aircraft's goal.
+    fn release_info(&mut self, x: i32, y: i32) {
+        let cell = self.get(x, y);
+        if cell.kind == CellType::Obstacle || cell.flags != CellFlags::NoUnits || cell.aircraft_goal
+        {
+            return;
+        }
+        if cell.info.take().is_some() {
+            self.infos_in_use -= 1;
+        }
+    }
+
     /// `PathfindCell::setTypeAsObstacle`: only a clear or impassable cell
     /// takes an obstacle; rubble makes it rubble. With no cell info left,
     /// the cell is an obstacle all the same, but the call fails.
     fn set_type_as_obstacle(&mut self, x: i32, y: i32, obstacle: &Footprint, is_fence: bool) {
-        let mut infos = self.infos_in_use;
         let cell = self.get(x, y);
         if cell.kind != CellType::Clear && cell.kind != CellType::Impassable {
             return;
         }
         if obstacle.is_rubble {
             cell.kind = CellType::Rubble;
-            if cell.info.take().is_some() {
-                infos -= 1;
+            if let Some(info) = &mut cell.info {
+                info.obstacle = INVALID_ID;
+                self.release_info(x, y);
             }
-        } else {
-            cell.kind = CellType::Obstacle;
-            if cell.info.is_some() || infos < CELL_INFOS_TO_ALLOCATE {
-                if cell.info.is_none() {
-                    infos += 1;
-                }
-                cell.info = Some(Obstacle {
-                    id: obstacle.id,
-                    is_fence,
-                    is_transparent: obstacle.is_transparent,
-                });
-            }
+            return;
         }
-        self.infos_in_use = infos;
+        cell.kind = CellType::Obstacle;
+        if self.allocate_info(x, y) {
+            let info = self.get(x, y).info.as_mut().expect("an allocated info");
+            info.obstacle = obstacle.id;
+            info.obstacle_is_fence = is_fence;
+            info.obstacle_is_transparent = obstacle.is_transparent;
+        }
     }
 
     /// `PathfindCell::setType`: a cell holding an obstacle stays one.
     fn set_type(&mut self, x: i32, y: i32, kind: CellType) {
         let cell = self.get(x, y);
-        cell.kind = if cell.info.is_some() {
+        cell.kind = if cell.info.is_some_and(|i| i.obstacle != INVALID_ID) {
             CellType::Obstacle
         } else {
             kind
         };
+    }
+
+    /// `PathfindCell::setGoalUnit`: a unit's goal joins the cell's info,
+    /// or leaves it. Out of infos, the goal is dropped, after the
+    /// original's "fatal error" assertion.
+    fn set_goal_unit(&mut self, x: i32, y: i32, unit: ObjectId) {
+        if unit == INVALID_ID {
+            let cell = self.get(x, y);
+            let Some(info) = &mut cell.info else {
+                return;
+            };
+            info.goal_unit = INVALID_ID;
+            if info.pos_unit == INVALID_ID {
+                cell.flags = CellFlags::NoUnits;
+                self.release_info(x, y);
+            } else {
+                cell.flags = CellFlags::UnitPresentMoving;
+            }
+            return;
+        }
+        if !self.allocate_info(x, y) {
+            return;
+        }
+        let cell = self.get(x, y);
+        let info = cell.info.as_mut().expect("an allocated info");
+        info.goal_unit = unit;
+        cell.flags = if unit == info.pos_unit {
+            CellFlags::UnitPresentFixed
+        } else if info.pos_unit == INVALID_ID {
+            CellFlags::UnitGoal
+        } else {
+            CellFlags::UnitGoalOtherMoving
+        };
+    }
+
+    /// `PathfindCell::setGoalAircraft`.
+    fn set_goal_aircraft(&mut self, x: i32, y: i32, unit: ObjectId) {
+        if unit == INVALID_ID {
+            let cell = self.get(x, y);
+            if let Some(info) = &mut cell.info {
+                info.goal_aircraft = INVALID_ID;
+                cell.aircraft_goal = false;
+                self.release_info(x, y);
+            }
+            return;
+        }
+        if !self.allocate_info(x, y) {
+            return;
+        }
+        let cell = self.get(x, y);
+        cell.info.as_mut().expect("an allocated info").goal_aircraft = unit;
+        cell.aircraft_goal = true;
     }
 
     /// `classifyMapCell`: a cliff where the cell's top left corner is a
@@ -192,6 +295,7 @@ impl Pathfinder {
             kind = CellType::Obstacle;
         }
         self.set_type(i, j, kind);
+        self.release_info(i, j);
         Ok(())
     }
 
@@ -488,4 +592,233 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
         return;
     }
     list.pathfinder.internal_classify_footprint(&footprint);
+}
+
+/// The object's AI module (`getAIUpdateInterface`), the last one made.
+pub(crate) fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
+    list.objects[object]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+fn ai_state(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai,
+        _ => unreachable!("an AI module"),
+    }
+}
+
+/// `getRadiusAndCenter`: how many cells around its goal cell a unit
+/// claims, at most 2, and whether it sits in the middle of a cell (an
+/// odd number of cells across) or on a corner.
+pub fn radius_and_center(geometry: &GeometryInfo) -> (i32, bool) {
+    let mut diameter = 2.0 * bounding_circle_radius(geometry);
+    if diameter > PATHFIND_CELL_SIZE_F && diameter < 2.0 * PATHFIND_CELL_SIZE_F {
+        diameter = 2.0 * PATHFIND_CELL_SIZE_F;
+    }
+    let mut radius = real_to_int_floor(diameter / PATHFIND_CELL_SIZE_F + 0.3);
+    if radius == 0 {
+        radius += 1;
+    }
+    let mut center = radius & 1 != 0;
+    radius /= 2;
+    if radius > 2 {
+        radius = 2;
+        center = true;
+    }
+    (radius, center)
+}
+
+/// The goal cell of a point: the cell holding it for a unit in the
+/// middle of cells, the nearest corner otherwise.
+fn goal_cell(pos: [f32; 3], center: bool) -> [i32; 2] {
+    let offset = if center { 0.0 } else { 0.5 };
+    [
+        real_to_int_floor(offset + pos[0] / PATHFIND_CELL_SIZE_F),
+        real_to_int_floor(offset + pos[1] / PATHFIND_CELL_SIZE_F),
+    ]
+}
+
+/// The cells a unit with a goal cell claims.
+fn claimed(cell: [i32; 2], radius: i32, center: bool) -> impl Iterator<Item = (i32, i32)> {
+    let above = radius + i32::from(center);
+    (cell[0] - radius..cell[0] + above)
+        .flat_map(move |i| (cell[1] - radius..cell[1] + above).map(move |j| (i, j)))
+}
+
+/// `Pathfinder::updateGoal` on the ground layer: a mobile AI unit moving
+/// on the ground claims the cells around the goal's cell, after giving
+/// up its old ones, unless the cell and layer are the same; others take
+/// an aircraft goal. Bridge layers are not ported.
+pub(crate) fn update_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    if is_kind_of(thing, "IMMOBILE") {
+        return Ok(());
+    }
+    let Some(module) = ai_module(list, object) else {
+        return Ok(());
+    };
+    let ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    if !is_doing_ground_movement(list, ctx, object, ai)? {
+        let unmanned_helicopter =
+            is_kind_of(thing, "PRODUCED_AT_HELIPAD") && o.disabled_mask & DISABLED_UNMANNED != 0;
+        if !unmanned_helicopter {
+            return update_aircraft_goal(list, ctx, object, pos);
+        }
+    }
+    let layer_changed = ai.destination_layer != Some(LAYER_GROUND);
+    let (radius, center) = radius_and_center(&o.geometry);
+    let new_cell = goal_cell(pos, center);
+    if !layer_changed && new_cell == ai.pathfind_goal_cell {
+        return Ok(());
+    }
+    remove_goal(list, ctx, object)?;
+    let id = list.objects[object].id;
+    let ai = ai_state(list, object, module);
+    ai.destination_layer = Some(LAYER_GROUND);
+    ai.pathfind_goal_cell = new_cell;
+    for (i, j) in claimed(new_cell, radius, center) {
+        if list.pathfinder.cell(i, j).is_some() {
+            list.pathfinder.set_goal_unit(i, j, id);
+        }
+    }
+    Ok(())
+}
+
+/// `Pathfinder::updateAircraftGoal`: an aircraft that adjusts its
+/// destination (one hovering or on wings) claims its goal's cells.
+fn update_aircraft_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    remove_goal(list, ctx, object)?;
+    let module = ai_module(list, object).expect("an AI module");
+    let o = &list.objects[object];
+    let ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    if is_doing_ground_movement(list, ctx, object, ai)? {
+        return Ok(());
+    }
+    if !ai.current_locomotor_known {
+        return Err(unsupported(
+            "the current locomotor, which the pathfinder's cells pick, is not known",
+        ));
+    }
+    let adjusts = ai.current_locomotor.is_some_and(|i| {
+        let key = ai.locomotor_set.locomotors[i].template;
+        ctx.locomotors
+            .templates
+            .get(&key)
+            .is_some_and(|t| matches!(APPEARANCE_NAMES[t.appearance], "HOVER" | "WINGS"))
+    });
+    if !adjusts {
+        return Ok(());
+    }
+    let (radius, center) = radius_and_center(&o.geometry);
+    let new_cell = goal_cell(pos, center);
+    if new_cell == ai.pathfind_goal_cell {
+        return Ok(());
+    }
+    let id = o.id;
+    ai_state(list, object, module).pathfind_goal_cell = new_cell;
+    for (i, j) in claimed(new_cell, radius, center) {
+        if list.pathfinder.cell(i, j).is_some() {
+            list.pathfinder.set_goal_aircraft(i, j, id);
+        }
+    }
+    Ok(())
+}
+
+/// `Pathfinder::removeGoal`: a mobile AI unit gives up the cells it
+/// claimed, at least those one cell around its goal.
+pub(crate) fn remove_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") {
+        return Ok(());
+    }
+    let Some(module) = ai_module(list, object) else {
+        return Ok(());
+    };
+    let (mut radius, center) = radius_and_center(&o.geometry);
+    if radius == 0 {
+        radius += 1;
+    }
+    let id = o.id;
+    let ai = ai_state(list, object, module);
+    let goal = ai.pathfind_goal_cell;
+    if goal == [-1, -1] {
+        return Ok(());
+    }
+    ai.pathfind_goal_cell = [-1, -1];
+    if goal[0] < 0 || goal[1] < 0 {
+        return Ok(());
+    }
+    if ai.destination_layer.is_some_and(|l| l != LAYER_GROUND) {
+        return Err(unsupported("a goal on a bridge layer is not ported"));
+    }
+    for (i, j) in claimed(goal, radius, center) {
+        let Some(cell) = list.pathfinder.cell(i, j) else {
+            continue;
+        };
+        let (unit, aircraft) = cell.info.map_or((INVALID_ID, INVALID_ID), |info| {
+            (info.goal_unit, info.goal_aircraft)
+        });
+        if unit == id {
+            list.pathfinder.set_goal_unit(i, j, INVALID_ID);
+        }
+        if aircraft == id {
+            list.pathfinder.set_goal_aircraft(i, j, INVALID_ID);
+        }
+    }
+    Ok(())
+}
+
+/// `Pathfinder::goalPosition`: where an AI unit's goal cell puts it, in
+/// the middle of the cell or near its corner, on the ground.
+pub(crate) fn goal_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<[f32; 3]> {
+    let module = ai_module(list, object)?;
+    let o = &list.objects[object];
+    let ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let (_, center) = radius_and_center(&o.geometry);
+    let [x, y] = ai.pathfind_goal_cell;
+    if x < 0 || y < 0 {
+        return None;
+    }
+    let to_world = |v: i32| {
+        if center {
+            (v as f32 + 0.5) * PATHFIND_CELL_SIZE_F
+        } else {
+            // A double constant: the sum is rounded to the x87 unit's
+            // single precision, then multiplied.
+            ((f64::from(v) + 0.05) as f32) * PATHFIND_CELL_SIZE_F
+        }
+    };
+    let (x, y) = (to_world(x), to_world(y));
+    Some([x, y, ground_height(ctx.terrain, x, y)])
+}
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
 }

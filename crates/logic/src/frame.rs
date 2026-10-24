@@ -7,6 +7,7 @@
 //! whose frame has come, each object's disabledness, and the frame count.
 //! Module updates that are not ported yet stop the frame with an error
 //! naming the module.
+use crate::ai;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition;
@@ -103,6 +104,9 @@ fn update_module(
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<u32> {
     let data = module_data(list, ctx, at.object, at.module);
+    if module_name(list, ctx, at) == "AIUpdateInterface" {
+        return ai::update(list, ctx, at.object, at.module);
+    }
     match data {
         // TechBuildingBehavior.cpp: the captured model condition follows
         // whether a playable side controls the building (a drawable

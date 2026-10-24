@@ -64,6 +64,17 @@ Locomotor Hover
   Surfaces = WATER AIR
   WanderLengthFactor = 2
 End
+Locomotor Legs
+  Surfaces = GROUND
+  Appearance = TWO_LEGS
+End
+Object Walker
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Soldier
   Behavior = AIUpdateInterface ModuleTag_AI
     Turret
@@ -1917,7 +1928,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
     assert_eq!(obstacles, expected);
     assert_eq!(pathfinder.infos_in_use, 63);
     let info = pathfinder.cell(7, 6).unwrap().info.unwrap();
-    assert_eq!(info.id, list.objects[first].id);
+    assert_eq!(info.obstacle, list.objects[first].id);
     // Clear cells beside it, but not only diagonally, are pinched.
     let pinched = |x, y| pathfinder.cell(x, y).unwrap().pinched;
     assert!(pinched(6, 10) && pinched(6, 6) && !pinched(6, 5));
@@ -1932,4 +1943,91 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
     assert_eq!(list.pathfinder.cell(0, 0).unwrap().kind, CellType::Obstacle);
     let hoverer = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();
     assert_eq!(current(&list, hoverer), (Some(1), true));
+}
+
+#[test]
+fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::pathfind::{self, CellFlags};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let made = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[made].position = [101.3, 57.8, 0.0];
+    // A 10 wide unit sits in the middle of one cell, which it claims.
+    assert_eq!(
+        pathfind::radius_and_center(&list.objects[made].geometry),
+        (0, true)
+    );
+    let ai = |list: &ObjectList| {
+        list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => Some(ai.as_ref().clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let offset = u32::from(ai(&list).machine.unwrap().idle_initial_sleep_offset);
+
+    // Frame 0 updates nothing; on frame 1 the idle state puts the unit in
+    // the middle of its cell.
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(list.objects[made].position, [101.3, 57.8, 0.0]);
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(list.objects[made].position, [105.0, 55.0, 0.0]);
+    let state = ai(&list);
+    assert_eq!(state.pathfind_goal_cell, [10, 5]);
+    let cell = list.pathfinder.cell(10, 5).unwrap();
+    assert_eq!(cell.goal_unit(), list.objects[made].id);
+    assert_eq!(cell.flags, CellFlags::UnitGoal);
+    assert_eq!(list.pathfinder.infos_in_use, 1);
+    // Its idle state sleeps two seconds and its offset; without physics
+    // its locomotor wants calling every frame.
+    assert_eq!(state.machine.unwrap().sleep_till, 1 + 60 + offset);
+    assert_eq!(state.current_locomotor, Some(0));
+    let module = list.objects[made]
+        .modules
+        .iter()
+        .find(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    assert_eq!(module.update.unwrap().next_call_frame(), 2);
 }
