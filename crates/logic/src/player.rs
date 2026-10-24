@@ -90,6 +90,8 @@ pub struct Player {
     pub color: u32,
     pub night_color: u32,
     pub money: u32,
+    /// `ScoreKeeper::m_totalMoneyEarned`.
+    pub money_earned: i32,
     pub handicap: Handicap,
     pub display_name: Vec<u16>,
     pub name: Vec<u8>,
@@ -150,6 +152,7 @@ impl Player {
             color: 0,
             night_color: 0,
             money: 0,
+            money_earned: 0,
             handicap: NEW_HANDICAP,
             display_name: Vec::new(),
             name: Vec::new(),
@@ -266,6 +269,8 @@ impl Player {
         self.can_build_units = true;
         self.observer = false;
         self.list_in_score_screen = true;
+        // m_scoreKeeper.reset.
+        self.money_earned = 0;
         self.player_type = PlayerType::Computer;
         self.template = template.map(|(index, _)| index);
         match template {

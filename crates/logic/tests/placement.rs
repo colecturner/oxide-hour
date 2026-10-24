@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 190_044, 171_904, 193_836)
+        (636_589, 190_733, 171_904, 193_147)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -488,33 +488,30 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 1);
+    assert_eq!(updated, 51);
     assert_eq!(
         blocked,
         [
             ("AssaultTransportAIUpdate", 2),
-            ("AutoDepositUpdate", 9),
-            ("BaseRegenerateUpdate", 5),
-            ("BoneFXUpdate", 1),
+            ("BoneFXUpdate", 5),
+            ("BridgeBehavior", 1),
             ("ChinookAIUpdate", 4),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
             ("DeliverPayloadAIUpdate", 2),
             ("DeployStyleAIUpdate", 2),
             ("DozerAIUpdate", 5),
             ("FireWeaponCollide's onCollide is not ported", 4),
+            ("FireWeaponWhenDamagedBehavior", 2),
             ("FlightDeckBehavior", 1),
-            ("FloatUpdate", 1),
-            ("GarrisonContain", 39),
-            ("HealContain", 1),
+            ("FloatUpdate", 2),
             ("JetAIUpdate", 6),
             ("MinefieldBehavior's onCollide is not ported", 1),
-            ("OCLUpdate", 5),
-            ("ProductionUpdate", 3),
+            ("OCLUpdate", 12),
+            ("ProductionUpdate", 12),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 4),
             ("StealthUpdate", 1),
             ("SupplyTruckAIUpdate", 1),
-            ("SupplyWarehouseDockUpdate", 20),
             ("TransportAIUpdate", 9),
             ("WorkerAIUpdate", 4),
             (

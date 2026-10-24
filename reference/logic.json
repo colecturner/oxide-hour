@@ -1080,6 +1080,70 @@
     "sha256": "255334fe157908152e4528eecee4d87b445854983b989bafedaf4c395a6e6466"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/GarrisonContain.cpp",
+    "snapshot": "ea-GarrisonContain.cpp",
+    "sha256": "678a256b80b675ece9603333c5823d702cec28e16a008a6495b0e21302cfe6cd"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/HealContain.cpp",
+    "snapshot": "ea-HealContain.cpp",
+    "sha256": "9c79eddf8900940dbc3ed338627937f6ab9f9e3a8d54ab3a89a3c98fe6b85b14"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/DockUpdate.cpp",
+    "snapshot": "ea-DockUpdate.cpp",
+    "sha256": "a9be099f678235c1b15d37326430d1e120cebf3313c19ec399396e459c54b47e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp",
+    "snapshot": "ea-SupplyCenterDockUpdate.cpp",
+    "sha256": "b81ace2a1817069eb3c6b4af114f30cfee5b7bbdd653ff078cbbe9e4db282dfb"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp",
+    "snapshot": "ea-AutoDepositUpdate.cpp",
+    "sha256": "5dd9f61634d1e1400ed3281e917618230e7464ef30c510646651142842a9bd21"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/Money.cpp",
+    "snapshot": "ea-Money.cpp",
+    "sha256": "dc1ebd216f4f3ccbf3b31ac1175d6274536f8dffd33a7229f0fbf42bfba1fa3a"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/ScoreKeeper.cpp",
+    "snapshot": "ea-ScoreKeeper.cpp",
+    "sha256": "5dddfe206eea9d0f7a68e1f43a55013a55efa472fef02a4554717225c218720f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ScoreKeeper.h",
+    "snapshot": "ea-ScoreKeeper.h",
+    "sha256": "01095a6bad21ef2b640cb4b8cbd6a8d1e0d49e02c17ce138d1d2d5340bf001c7"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2158,5 +2222,69 @@
     "path": "Core/Libraries/Source/WWVegas/WWMath/wwmath.h",
     "snapshot": "community-wwmath.h",
     "sha256": "62d55dc1128aaf3807658704a63505075db66934d9271db4d56a5afd1886e2c5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/GarrisonContain.cpp",
+    "snapshot": "community-GarrisonContain.cpp",
+    "sha256": "e19ae1b2a1ddf8e00f5d5e55c7c61c67f95b9d563dfc9905bf353dd2105a0402"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/HealContain.cpp",
+    "snapshot": "community-HealContain.cpp",
+    "sha256": "5fe465e90cdba0a28cccb5acc257befabb83d906c1388f9b92bd989b5b1e8573"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/DockUpdate.cpp",
+    "snapshot": "community-DockUpdate.cpp",
+    "sha256": "024f5c6c6548f62a08f24e366c40525c6cb59c71aeb3b0cf0268ffab46a141fd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DockUpdate/SupplyCenterDockUpdate.cpp",
+    "snapshot": "community-SupplyCenterDockUpdate.cpp",
+    "sha256": "ec3528dac0313e86fb626cc47c83cd7a94d18e0e6cf71d98a2b6b03ab26044e4"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AutoDepositUpdate.cpp",
+    "snapshot": "community-AutoDepositUpdate.cpp",
+    "sha256": "9e459650db07ddcd0248abee58c2286da20b469416e5adfafa49ace88623943e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/Money.cpp",
+    "snapshot": "community-Money.cpp",
+    "sha256": "a8aad529df53772e8c0ce5b97b85240c1f069d97fc1b9bc0c5245451f2751780"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/ScoreKeeper.cpp",
+    "snapshot": "community-ScoreKeeper.cpp",
+    "sha256": "4ea142fa295ba511e7b4103fd6a1c58e42eb2ec2f1775ec608b7fac5cfa2c6e4"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/ScoreKeeper.h",
+    "snapshot": "community-ScoreKeeper.h",
+    "sha256": "135654f25809ff027105c053a206a531d9c85ae1479248e0ca1600c4cdb35ec7"
   }
 ]

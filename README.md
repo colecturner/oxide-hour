@@ -66,7 +66,9 @@ included. The eventual engine will load assets from a user's own installation.
   structures placed, which pick each AI's first locomotor; and the AI
   update of an idle unit, which claims its goal cells and steps onto
   them on frame 1, with its turrets' idle state, and physics' update
-  of objects at rest or falling; the stock maps report what each needs next.
+  of objects at rest or falling, and the empty garrisons, docks, money
+  deposits and base regeneration: 51 stock maps run their first frames,
+  and the others report what each needs next.
   Most modules' own state is not ported yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against

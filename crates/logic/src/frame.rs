@@ -8,8 +8,9 @@
 //! Module updates that are not ported yet stop the frame with an error
 //! naming the module.
 use crate::ai;
+use crate::deposit;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition;
 use crate::physics;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -23,6 +24,9 @@ const DISABLED_HACKED: usize = 1;
 const DISABLED_EMP: usize = 2;
 const DISABLED_UNDERPOWERED: usize = 6;
 const DISABLED_SUBDUED: usize = 10;
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// `DISABLEDMASK_ALL`.
 const DISABLED_MASK_ALL: u32 = u32::MAX;
@@ -108,6 +112,13 @@ fn update_module(
     match module_name(list, ctx, at).as_str() {
         "AIUpdateInterface" => return ai::update(list, ctx, at.object, at.module),
         "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
+        "BaseRegenerateUpdate" => return base_regenerate(list, at),
+        // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
+        // sets the drawable's firing conditions (client state), every
+        // frame. Its weapons are not modelled; the drawable's clip status
+        // reads each weapon's status, which refreshes it once it can fire
+        // again.
+        "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
         _ => {}
     }
     match data {
@@ -150,11 +161,64 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        // GarrisonContain.cpp and HealContain.cpp, with OpenContain's
+        // update: an empty container has no door closing and no one
+        // waiting to enter or exit; its model condition changes redeploy
+        // only occupants, and the station points they would take are
+        // read from the art (a drawable's bones). It updates every frame.
+        // DockUpdate.cpp (SupplyCenterDockUpdate adds only a debug
+        // check): a dock with no active docker, and not crippled, lets in
+        // the first docker to reach its approach position. Docking and
+        // crippling are not ported, so no dock has either yet.
+        Some(
+            ModuleData::SupplyWarehouseDockUpdate(_)
+            | ModuleData::SupplyCenterDockUpdate(_)
+            | ModuleData::RepairDockUpdate(_),
+        ) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::AutoDepositUpdate(d)) => {
+            Ok(deposit::update(list, ctx, at.object, at.module, d))
+        }
+        Some(ModuleData::GarrisonContain(_) | ModuleData::HealContain(_)) => {
+            if list
+                .objects
+                .iter()
+                .any(|o| o.contained_by == Some(at.object))
+            {
+                return Err(unsupported(format!(
+                    "{}'s occupants are not ported",
+                    module_name(list, ctx, at)
+                )));
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         _ => Err(unsupported(format!(
             "{}'s update is not ported",
             module_name(list, ctx, at)
         ))),
     }
+}
+
+/// `BaseRegenerateUpdate::update`: waits out construction, then sleeps
+/// forever once sold or at full health (until damaged); healing 3
+/// frames' worth every 3 frames is not ported.
+fn base_regenerate(list: &ObjectList, at: UpdateRef) -> io::Result<u32> {
+    let object = &list.objects[at.object];
+    if object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if object.status & OBJECT_STATUS_SOLD != 0 {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let (health, max) = match object.body.map(|m| &object.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => (body.current_health, body.max_health),
+        _ => (0.0, 0.0),
+    };
+    if health == max {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    Err(unsupported(
+        "regenerating a damaged base structure is not ported".to_owned(),
+    ))
 }
 
 /// The sleepy update loop of `GameLogic::update`: while the soonest

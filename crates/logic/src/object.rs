@@ -138,6 +138,10 @@ pub struct ObjectList {
     pub pathfinder: Pathfinder,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
+    /// `AutoDepositUpdate::getUpgradedSupplyBoost`'s function `static`
+    /// once looked up (the mask of the upgrade it found, if any). The
+    /// original's lasts for the process, not a game.
+    pub auto_deposit_boost_upgrade: Option<Option<crate::upgrade::UpgradeMask>>,
 }
 
 impl Default for ObjectList {
@@ -151,6 +155,7 @@ impl Default for ObjectList {
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
             sleepy_updates: SleepyUpdates::default(),
+            auto_deposit_boost_upgrade: None,
         }
     }
 }
@@ -411,6 +416,14 @@ pub fn new_object(
         if let ModuleData::OverlordContain(d) = data {
             create_payload(list, index, at, d, ctx)?;
             continue;
+        }
+        if let ModuleData::GarrisonContain(d) = data {
+            if d.initial_roster.count > 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a garrison's initial roster is not ported",
+                ));
+            }
         }
         let made = &mut list.objects[index].modules;
         if made[at].on_object_created(data, &refs, ctx.random) {

@@ -7,6 +7,7 @@
 //! ported.
 use crate::body::{ActiveBody, BodyGlobals};
 use crate::contain::OverlordContain;
+use crate::deposit::AutoDeposit;
 use crate::locomotor::{surface, LocomotorSet};
 use crate::minefield::{GenerateMinefield, Minefield};
 use crate::physics::Physics;
@@ -146,6 +147,7 @@ pub enum ModuleState {
     GenerateMinefield(Box<GenerateMinefield>),
     Minefield(Box<Minefield>),
     Physics(Box<Physics>),
+    AutoDeposit(AutoDeposit),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -756,6 +758,7 @@ impl Module {
                     die_frame: now.wrapping_add(delay),
                 }
             }
+            ModuleData::AutoDepositUpdate(d) => ModuleState::AutoDeposit(AutoDeposit::new(d, now)),
             // StealthUpdate.cpp: its pulse phase is a client random value.
             ModuleData::StealthUpdate(d) => {
                 if d.innate_stealth {

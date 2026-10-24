@@ -1,0 +1,98 @@
+// Based on EA's AutoDepositUpdate.cpp, Money.cpp and ScoreKeeper.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `AutoDepositUpdate`: money paid to the controlling player at a fixed
+//! interval.
+use crate::module::ModuleState;
+use crate::object::{NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE};
+use crate::update::UPDATE_SLEEP_NONE;
+use crate::upgrade::{controlling_player, template_mask, UpgradeMask};
+use iron_dunes_data::module::AutoDepositUpdateModuleData;
+
+/// `AutoDepositUpdate`'s state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoDeposit {
+    /// `m_depositOnFrame`: the constructor's frame plus the timing.
+    pub deposit_on_frame: u32,
+    pub award_initial_capture_bonus: bool,
+    pub initialized: bool,
+}
+
+impl AutoDeposit {
+    pub(crate) fn new(data: &AutoDepositUpdateModuleData, now: u32) -> Self {
+        Self {
+            deposit_on_frame: now.wrapping_add(data.deposit_frame),
+            award_initial_capture_bonus: false,
+            initialized: false,
+        }
+    }
+}
+
+/// `AutoDepositUpdate::update`, every frame: once the deposit frame has
+/// come, the next is set (the first time also allowing the capture
+/// bonus), and a complete object of a player other than the neutral one
+/// deposits its amount plus the upgrade boost. The deposit's sound, the
+/// academy's income record (advice for the user interface) and the
+/// floating text are not modelled.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &AutoDepositUpdateModuleData,
+) -> u32 {
+    let now = ctx.frame;
+    let ModuleState::AutoDeposit(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AutoDepositUpdate module");
+    };
+    if now < state.deposit_on_frame {
+        return UPDATE_SLEEP_NONE;
+    }
+    if !state.initialized {
+        state.award_initial_capture_bonus = true;
+        state.initialized = true;
+    }
+    state.deposit_on_frame = now.wrapping_add(data.deposit_frame);
+    let player = controlling_player(list, ctx, object);
+    if player == 0 || data.deposit_amount <= 0 {
+        return UPDATE_SLEEP_NONE;
+    }
+    if list.objects[object].construction_percent != CONSTRUCTION_COMPLETE {
+        return UPDATE_SLEEP_NONE;
+    }
+    let amount = data
+        .deposit_amount
+        .wrapping_add(upgraded_supply_boost(list, ctx, player, data));
+    if data.is_actual_money {
+        let player = &mut ctx.players.players[player];
+        // Money::deposit takes it unsigned.
+        player.money = player.money.wrapping_add(amount as u32);
+        player.money_earned = player.money_earned.wrapping_add(data.deposit_amount);
+    }
+    UPDATE_SLEEP_NONE
+}
+
+/// `getUpgradedSupplyBoost`: the first pair whose upgrade the player has
+/// completed gives its boost. The upgrade is a function `static`, looked
+/// up from the first pair the function ever reaches and then compared
+/// for every pair of every module.
+fn upgraded_supply_boost(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    data: &AutoDepositUpdateModuleData,
+) -> i32 {
+    for pair in &data.upgrade_boost {
+        let mask: Option<UpgradeMask> = *list.auto_deposit_boost_upgrade.get_or_insert_with(|| {
+            ctx.upgrades
+                .find(&pair.upgrade_type, ctx.name_keys)
+                .map(template_mask)
+        });
+        if mask.is_some_and(|m| ctx.players.players[player].upgrades_completed & m != 0) {
+            return pair.amount;
+        }
+    }
+    0
+}

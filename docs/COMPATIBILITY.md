@@ -1702,7 +1702,31 @@ same order.
    set again from the rotation (its angle the double precision `atan2`
    of the matrix, rounded to single), and moving or turning more than a
    hundredth dirties the partition cells (a container with occupants is
-   an error). Any other due update is an error naming the module, so
+   an error). `GarrisonContain` and `HealContain` update every frame;
+   empty (an occupant, or a garrison's initial roster, is an error),
+   their `OpenContain` part has no door to close and no one waiting to
+   enter or exit, and a model condition change redeploys only occupants
+   (the station points they would take come from the art's bones). The
+   docks (`SupplyWarehouseDockUpdate`, `SupplyCenterDockUpdate` and
+   `RepairDockUpdate`) update every frame, letting in the first docker
+   to reach an approach position unless crippled; docking and crippling
+   are not ported, so none has either. `AutoDepositUpdate` updates every
+   frame: from its deposit frame (made at construction from
+   `DepositTiming`) it sets the next and, the first time, allows the
+   capture bonus; a complete object of a player other than the neutral
+   one then deposits its amount plus the boost, and the score keeper
+   counts the amount alone. The boost's upgrade is a function `static`
+   in the original: the first pair ever reached is looked up once, and
+   every pair of every module then compares that upgrade, giving its own
+   boost (the port keeps it for the object list, the original for the
+   process). The deposit sound, the academy's income record (user
+   interface advice) and the floating text are not modelled.
+   `BaseRegenerateUpdate` waits out construction and sleeps forever once
+   sold or at full health; healing a damaged structure is an error. The
+   weapon status helper sets the drawable's firing conditions every
+   frame (client state); reading a weapon's clip for the drawable also
+   refreshes its status, left for the weapons' port. Any other due
+   update is an error naming the module, so
    a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
    and nothing a new game disables ends (all until `FOREVER`).
@@ -1811,19 +1835,18 @@ On the stock maps, the first partition update, which ends
 `startNewGame`, stops 29 maps at a collision: the force of physics on
 an object without AI (9), idle units on top of each other (7), car bomb
 and weapon collides (4 each), railroads (3), and a minefield and a
-toppling (one each). Of the others, one runs frames 0 and 1 of its
-objects' updates; the rest first need `GarrisonContain` (39 maps),
-`SupplyWarehouseDockUpdate` (20), `AutoDepositUpdate`,
-`TransportAIUpdate` and the repulsor search (9 each), `JetAIUpdate`
-(6), `BaseRegenerateUpdate`, `DozerAIUpdate` and `OCLUpdate` (5 each),
-`ChinookAIUpdate`, `RailroadBehavior`, `WorkerAIUpdate` and holding a
-hover locomotor's position (4 each), `ProductionUpdate` (3),
-`AssaultTransportAIUpdate`, `DeliverPayloadAIUpdate` and
-`DeployStyleAIUpdate` (2 each), and `BoneFXUpdate`,
-`FlightDeckBehavior`, `FloatUpdate`, `HealContain`, `StealthUpdate`,
-`SupplyTruckAIUpdate`, holding a winged locomotor's position and a unit
-on a water grid map whose locomotor is unknown (one each); turrets and
-physics no longer stop any. The pathfinder classifies the cells of
+toppling (one each). Of the others, 51 run frames 0 and 1 of their
+objects' updates; the rest first need `OCLUpdate` and
+`ProductionUpdate` (12 maps each), `TransportAIUpdate` and the
+repulsor search (9 each), `JetAIUpdate` (6), `BoneFXUpdate` and
+`DozerAIUpdate` (5 each), `ChinookAIUpdate`, `RailroadBehavior`,
+`WorkerAIUpdate` and holding a hover locomotor's position (4 each),
+`AssaultTransportAIUpdate`, `DeliverPayloadAIUpdate`,
+`DeployStyleAIUpdate`, `FireWeaponWhenDamagedBehavior` and
+`FloatUpdate` (2 each), and `BridgeBehavior`, `FlightDeckBehavior`,
+`StealthUpdate`, `SupplyTruckAIUpdate`, holding a winged locomotor's
+position and a unit on a water grid map whose locomotor is unknown
+(one each). The pathfinder classifies the cells of
 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
 of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a

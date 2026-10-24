@@ -7,6 +7,7 @@ pub mod ai;
 pub mod body;
 pub mod collide;
 pub mod contain;
+pub mod deposit;
 pub mod dict;
 pub mod frame;
 pub mod game_logic;

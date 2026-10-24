@@ -45,6 +45,28 @@ Object Tank
   Behavior = PhysicsBehavior ModuleTag_Physics
   End
 End
+Object Derrick
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AutoDepositUpdate ModuleTag_Deposit
+    DepositTiming = 100
+    DepositAmount = 10
+    UpgradedBoost = UpgradeType:Upgrade_Boost Boost:5
+  End
+  Behavior = SupplyWarehouseDockUpdate ModuleTag_Dock
+  End
+  Behavior = GarrisonContain ModuleTag_Garrison
+    ContainMax = 5
+  End
+  Behavior = BaseRegenerateUpdate ModuleTag_Regen
+  End
+End
+Upgrade Upgrade_Boost
+  Type = PLAYER
+End
 Object Barrel
   Body = ActiveBody ModuleTag_Body
   End
@@ -2183,4 +2205,104 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         alt.sleep_until,
         1 + iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
     );
+}
+
+#[test]
+fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
+    use iron_dunes_logic::deposit::AutoDeposit;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let money = players.players[1].money;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.02,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let derrick = data.things.find_index(b"Derrick").unwrap();
+    let made = new_object(&mut list, &mut ctx, derrick, player, 0).unwrap();
+    let deposit = |list: &ObjectList| {
+        list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::AutoDeposit(d) => Some(d.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // 100 ms is 3 frames.
+    assert_eq!(
+        deposit(&list),
+        AutoDeposit {
+            deposit_on_frame: 3,
+            award_initial_capture_bonus: false,
+            initialized: false,
+        }
+    );
+    for _ in 0..3 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert_eq!(ctx.players.players[1].money, money);
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ctx.players.players[1].money, money + 10);
+    assert_eq!(ctx.players.players[1].money_earned, 10);
+    assert_eq!(
+        deposit(&list),
+        AutoDeposit {
+            deposit_on_frame: 6,
+            award_initial_capture_bonus: true,
+            initialized: true,
+        }
+    );
+    // The boost, once the player has its upgrade; the score counts only
+    // the amount.
+    let boost = ctx.upgrades.find(b"Upgrade_Boost", ctx.name_keys).unwrap();
+    ctx.players.players[1].upgrades_completed |= iron_dunes_logic::upgrade::template_mask(boost);
+    for _ in 0..3 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert_eq!(ctx.players.players[1].money, money + 25);
+    assert_eq!(ctx.players.players[1].money_earned, 20);
+    // The dock and the garrison update every frame; the regeneration,
+    // at full health, slept forever after its first update.
+    let next = |tag: &[u8]| {
+        let template = &data.things.templates[derrick];
+        let i = template
+            .behavior_modules
+            .iter()
+            .position(|m| m.tag == tag)
+            .unwrap();
+        list.objects[made]
+            .modules
+            .iter()
+            .find(|m| m.kind == ModuleKind::Behavior(i))
+            .unwrap()
+            .update
+            .unwrap()
+            .next_call_frame()
+    };
+    assert_eq!(next(b"ModuleTag_Dock"), 7);
+    assert_eq!(next(b"ModuleTag_Garrison"), 7);
+    assert_eq!(next(b"ModuleTag_Regen"), UPDATE_SLEEP_FOREVER);
 }
