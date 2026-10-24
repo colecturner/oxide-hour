@@ -11,6 +11,7 @@ use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::partition::{self, PartitionManager, Sightings};
+use crate::pathfind::Pathfinder;
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::terrain::Terrain;
@@ -129,6 +130,8 @@ pub struct ObjectList {
     /// The partition manager. A new game updates it, which puts the
     /// objects in its cells, only after the map's objects are made.
     pub partition: PartitionManager,
+    /// The pathfinder's ground cells, made by [`pathfind::new_map`].
+    pub pathfinder: Pathfinder,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
 }
@@ -142,6 +145,7 @@ impl Default for ObjectList {
             lookup: BTreeMap::new(),
             registered: Vec::new(),
             partition: PartitionManager::default(),
+            pathfinder: Pathfinder::default(),
             sleepy_updates: SleepyUpdates::default(),
         }
     }
@@ -298,6 +302,8 @@ pub fn new_object(
         base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
         thing,
         body: ctx.body,
+        // The object is still at the origin.
+        origin_surfaces: list.pathfinder.valid_surfaces_at(0.0, 0.0),
     };
     let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {

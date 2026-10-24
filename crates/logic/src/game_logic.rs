@@ -6,6 +6,7 @@
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::dict::ascii;
 use crate::object::{new_object, NewObjectContext, ObjectList};
+use crate::pathfind;
 use crate::properties::update_obj_values_from_map_properties;
 use crate::terrain::ground_height;
 use crate::upgrade::on_build_complete;
@@ -196,8 +197,10 @@ fn handle_name_change(object: &mut MapObject) {
 /// the same templates. Not ported yet: the map properties the objects
 /// read, their pathfinding layer (all stay on the ground, including any
 /// on a bridge), and registering bridges and wall pieces with the
-/// terrain and the pathfinder. Objects of the second pass then run
-/// `onBuildComplete`, as if built.
+/// terrain and the pathfinder. Between the passes the pathfinder's
+/// cells are classified ([`pathfind::new_map`]); objects of the second
+/// pass then run `onBuildComplete`, as if built, and mark their
+/// footprints on the cells.
 pub fn place_map_objects(
     objects: &mut [MapObject],
     list: &mut ObjectList,
@@ -227,6 +230,8 @@ pub fn place_map_objects(
         made.orientation = angle;
         made.position = position;
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
+        // Walls' pieces are kept for the pathfinder's wall layer, which
+        // is not ported.
         placements.push(Placement::Bridge {
             object: index,
             template,
@@ -235,6 +240,9 @@ pub fn place_map_objects(
             angle,
         });
     }
+
+    // The pathfinder's cells are classified before the other objects.
+    pathfind::new_map(list, ctx);
 
     for (index, object) in objects.iter_mut().enumerate() {
         if object.flags & ROAD_OR_BRIDGE != 0 {
@@ -292,6 +300,7 @@ pub fn place_map_objects(
         if let Some(team) = team {
             ctx.teams.teams[team].active = true;
         }
+        pathfind::add_object_to_pathfind_map(list, ctx, created);
         placements.push(Placement::Object {
             object: index,
             template,

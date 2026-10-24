@@ -6,7 +6,7 @@
 //! templates.
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_core::random::Random;
-use iron_dunes_data::locomotor::{LocomotorStore, LocomotorTemplate};
+use iron_dunes_data::locomotor::{LocomotorStore, LocomotorTemplate, SURFACE_TYPE_NAMES};
 
 /// `PI` (`BaseType.h`): `3.14159265359f` is the same float.
 const PI: f32 = std::f32::consts::PI;
@@ -99,4 +99,12 @@ impl LocomotorSet {
         }
         self.locomotors.push(locomotor);
     }
+}
+
+/// The bit of a locomotor surface (`LocomotorSurfaceType`).
+pub(crate) fn surface(name: &str) -> u32 {
+    1 << SURFACE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == name)
+        .expect("a surface")
 }

@@ -44,12 +44,12 @@ const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 const HUGE_DIST: f32 = 1_000_000.0;
 
 /// `REAL_TO_INT_CEIL`.
-fn real_to_int_ceil(f: f32) -> i32 {
+pub(crate) fn real_to_int_ceil(f: f32) -> i32 {
     fast_float2long_round(fast_float_ceil(f))
 }
 
 /// `REAL_TO_INT_FLOOR`.
-fn real_to_int_floor(f: f32) -> i32 {
+pub(crate) fn real_to_int_floor(f: f32) -> i32 {
     fast_float2long_round(fast_float_floor(f))
 }
 

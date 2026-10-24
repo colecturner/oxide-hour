@@ -1695,10 +1695,10 @@ same order.
      unless it is immobile; crushing needs motion. An AI object leaves
      the collision to its AI unless dead or parachuting into something
      immobile, and the AI ignores it unless both objects move on the
-     ground. Which locomotor is current comes from the pathfinder's cell
-     at the origin while the object is made, so the answer is given
-     only where it cannot matter (no locomotors, all flying, or none
-     flying and one for the ground). Two idle units half a pathfinding
+     ground (item 6 picks the current locomotor; where the cells are
+     unknown, the answer is given only where it cannot matter: no
+     locomotors, all flying, or none flying and one for the ground).
+     Two idle units half a pathfinding
      cell or more apart ignore each other; nearer, they are moved apart
      through the pathfinder, which is an error, as are a projectile's
      collisions and the force physics applies to an object without AI.
@@ -1712,7 +1712,41 @@ same order.
      error.
    - The crates: `CrateCollide::isValidToExecute`, after which each
      crate's own checks and effect are errors.
-6. Not ported: the partition's queries, `PlayerList::newMap` and the
+6. The pathfinder's ground cells (`crates/logic/src/pathfind.rs`):
+   `startNewGame` runs `newMap` after the bridge pass, over the cells
+   the largest boundary covers (`getMaximumPathfindExtent`, cells of 10
+   units). Each cell is a cliff where its top left corner is a cliff
+   cell and water where any corner is under water; then every clear cell
+   beside a type with the cliff bit (`& CELL_CLIFF`, as the original
+   tests it, a bit rubble and impassable share) becomes a cliff, and
+   the clear cells around those are pinched. The objects already made
+   then mark their footprints, newest first, and each object of the
+   second pass marks its own once built (`addObjectToPathfindMap`).
+   Mines, projectiles and bridge towers mark nothing; a fence that is
+   not a defensive wall marks a line a tenth of a cell wide; otherwise
+   only an immobile (or disabled), not small structure at most a cell
+   above the ground, or a blast crater, marks cells: a box in half-cell
+   steps (counted with the ceiling that adds a step to whole numbers),
+   a sphere or cylinder as a circle grown by 0.4 cells. Neither reaches
+   the last row or column of cells. Only a clear or impassable cell
+   takes the obstacle, which makes it rubble if the body is rubble.
+   Then, within two cells of what it marked, a clear cell with fewer
+   than two clear orthogonal neighbors or four in all becomes
+   impassable, and a clear cell beside an obstacle (not only
+   diagonally) is pinched. An obstacle cell holds one of the pool's
+   30,000 cell infos; with none left it is an obstacle without its
+   record. The AI's current locomotor is picked when its set is chosen,
+   from the cell under the object: at the origin while it is made (and
+   for a jet's taxiing set), at its place for a locomotor upgrade on
+   being built. It is the first locomotor for the cell's surfaces
+   (clear: ground or air; water, rubble and cliff: those or air; the
+   rest: air; off the map counts as clear), else the first for the
+   ground. On maps with `WaveGuide1`, whose water grid height comes from
+   the client's mesh, the cells are unknown, and so are the locomotors
+   they pick, as they are before `newMap`, where the original has no
+   cells to read. Not ported: zones, the bridge and wall layers (every
+   object stays on the ground layer), removing footprints, and paths.
+7. Not ported: the partition's queries, `PlayerList::newMap` and the
    single player rank points at the end of `startNewGame`, and every
    other part of the frame above.
 
@@ -1726,7 +1760,12 @@ objects' updates; the rest first need `AIUpdateInterface` (84 maps),
 `AutoDepositUpdate` (5), `OCLUpdate` (4), `JetAIUpdate` (3),
 `DozerAIUpdate` and `TransportAIUpdate` (2 each), and
 `ChinookAIUpdate`, `DeliverPayloadAIUpdate`, `PhysicsBehavior` and
-`ProductionUpdate` (one each). 71 module types are due on frame 1
+`ProductionUpdate` (one each). The pathfinder classifies the cells of
+167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
+obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
+of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a
+current locomotor and 966 with none; the 494 on the three water grid
+maps are unknown. 71 module types are due on frame 1
 across the maps, most often physics (11,177), the AI (10,886), the
 weapon status helper (10,673) and garrisons (8,994).
 

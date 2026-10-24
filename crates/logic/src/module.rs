@@ -7,7 +7,7 @@
 //! ported.
 use crate::body::{ActiveBody, BodyGlobals};
 use crate::contain::OverlordContain;
-use crate::locomotor::LocomotorSet;
+use crate::locomotor::{surface, LocomotorSet};
 use crate::minefield::{GenerateMinefield, Minefield};
 use crate::physics::Physics;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -240,6 +240,11 @@ pub struct AiState {
     pub is_recruitable: bool,
     /// `m_upgradedLocomotors`.
     pub upgraded_locomotors: bool,
+    /// `m_curLocomotor`, an index into the set's locomotors.
+    pub current_locomotor: Option<usize>,
+    /// Whether `current_locomotor` is known: not when the pathfinder's
+    /// cell that picked it was unknown.
+    pub current_locomotor_known: bool,
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
@@ -299,12 +304,12 @@ impl Turret {
 impl AiState {
     /// `AIUpdateInterface::AIUpdateInterface`: the turrets, then the
     /// normal locomotor set (`chooseLocomotorSet`). A set named with only
-    /// `None` is chosen though empty. Choosing the current locomotor asks
-    /// the pathfinder about the cell at the origin, where the object still
-    /// is; that is not ported.
+    /// `None` is chosen though empty. The current locomotor is chosen
+    /// from the pathfinder's cell at the origin, where the object still
+    /// is.
     fn new(
         data: &AiUpdateModuleData,
-        locomotors: &LocomotorStore,
+        refs: &BehaviorRefs<'_>,
         now: u32,
         random: &mut Random,
     ) -> io::Result<Self> {
@@ -324,15 +329,25 @@ impl AiState {
             attitude: 0,
             is_recruitable: true,
             upgraded_locomotors: false,
+            current_locomotor: None,
+            current_locomotor_known: true,
         };
-        state.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random);
+        state.choose_locomotor_set(
+            data,
+            LOCOMOTORSET_NORMAL,
+            refs.locomotors,
+            now,
+            random,
+            refs.origin_surfaces,
+        );
         Ok(state)
     }
 
     /// `chooseLocomotorSet` (the normal set is the upgraded one once the
     /// locomotors are upgraded) and `chooseLocomotorSetExplicit`: a set
     /// the template names replaces the current one, its locomotors made
-    /// in order.
+    /// in order, and the current locomotor is chosen from it for the
+    /// surfaces the pathfinder's cell under the object accepts.
     fn choose_locomotor_set(
         &mut self,
         data: &AiUpdateModuleData,
@@ -340,6 +355,7 @@ impl AiState {
         locomotors: &LocomotorStore,
         now: u32,
         random: &mut Random,
+        surfaces: Option<u32>,
     ) -> bool {
         let set = if set == LOCOMOTORSET_NORMAL && self.upgraded_locomotors {
             LOCOMOTORSET_NORMAL_UPGRADED
@@ -357,7 +373,27 @@ impl AiState {
             self.locomotor_set.add(key, locomotors, now, random);
         }
         self.current_locomotor_set = Some(set);
+        self.choose_good_locomotor(locomotors, surfaces);
         true
+    }
+
+    /// `chooseGoodLocomotorFromCurrentSet` with no locomotor before it,
+    /// as after choosing a set: the first locomotor for the surfaces
+    /// (`chooseBestLocomotorForPosition`), or else the first for the
+    /// ground, as for an object made inside an obstacle.
+    fn choose_good_locomotor(&mut self, store: &LocomotorStore, surfaces: Option<u32>) {
+        let Some(surfaces) = surfaces else {
+            self.current_locomotor = None;
+            self.current_locomotor_known = false;
+            return;
+        };
+        let find = |mask: u32| {
+            self.locomotor_set.locomotors.iter().position(|l| {
+                store.templates.get(&l.template).map_or(0, |t| t.surfaces) & mask != 0
+            })
+        };
+        self.current_locomotor = find(surfaces).or_else(|| find(surface("GROUND")));
+        self.current_locomotor_known = true;
     }
 
     /// `setLocomotorUpgrade`: the normal set is chosen again if current.
@@ -368,13 +404,14 @@ impl AiState {
         locomotors: &LocomotorStore,
         now: u32,
         random: &mut Random,
+        surfaces: Option<u32>,
     ) {
         self.upgraded_locomotors = upgraded;
         if matches!(
             self.current_locomotor_set,
             Some(LOCOMOTORSET_NORMAL | LOCOMOTORSET_NORMAL_UPGRADED)
         ) {
-            self.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random);
+            self.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random, surfaces);
         }
     }
 
@@ -410,7 +447,15 @@ impl Module {
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {
-            state.choose_locomotor_set(ai, LOCOMOTORSET_TAXIING, refs.locomotors, refs.now, random);
+            let surfaces = refs.origin_surfaces;
+            state.choose_locomotor_set(
+                ai,
+                LOCOMOTORSET_TAXIING,
+                refs.locomotors,
+                refs.now,
+                random,
+                surfaces,
+            );
         }
         true
     }
@@ -449,6 +494,9 @@ pub(crate) struct BehaviorRefs<'a> {
     pub base_regen_health_percent_per_second: f32,
     pub thing: &'a ThingTemplate,
     pub body: BodyGlobals,
+    /// The surfaces the pathfinder's cell at the origin accepts, if
+    /// known, which pick an AI module's current locomotor.
+    pub origin_surfaces: Option<u32>,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -622,7 +670,7 @@ impl Module {
             // are not ported.
             _ if data.ai_update().is_some() => {
                 let ai = data.ai_update().expect("AI module data");
-                let state = AiState::new(ai, refs.locomotors, now, random)?;
+                let state = AiState::new(ai, refs, now, random)?;
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Ai(Box::new(state))
             }

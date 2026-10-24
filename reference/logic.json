@@ -1024,6 +1024,14 @@
     "sha256": "ab020a188262eb4d1fed76834d05375c11192634eb59f0ad5dc0232b9f91286f"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/AIPathfind.h",
+    "snapshot": "ea-AIPathfind.h",
+    "sha256": "c042d551686fc8bcdfa51903d17c598cd90deff171b41c7a7a3016eaf8a9f8b6"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2046,5 +2054,13 @@
     "path": "Core/GameEngine/Source/GameLogic/AI/AIPathfind.cpp",
     "snapshot": "community-AIPathfind.cpp",
     "sha256": "2524584e5ba08dce18a6174a41c92a5394f75c7d9ac9731876ee54833285609e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameLogic/AIPathfind.h",
+    "snapshot": "community-AIPathfind.h",
+    "sha256": "0f58aa70defd88c923c1c2f0d770f0dad8390f8b33a543fdb6a1c3bd158e29f2"
   }
 ]

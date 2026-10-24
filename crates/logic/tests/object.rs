@@ -1844,3 +1844,92 @@ fn collide_tests_follow_the_original_geometry() {
     assert!(collide_test(&c, &d, &mut cinfo));
     assert_eq!(cinfo.loc[2], (4.0 + 0.0 + 10.0) * 0.5);
 }
+
+#[test]
+fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::pathfind::{self, CellType};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+    };
+    let soldier = data.things.find_index(b"Soldier").unwrap();
+    let structure = data.things.find_index(b"Minelayer").unwrap();
+    let current = |list: &ObjectList, object: usize| {
+        list.objects[object]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => Some((ai.current_locomotor, ai.current_locomotor_known)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // Before the map is classified, the current locomotor is unknown.
+    let early = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();
+    assert_eq!(current(&list, early), (None, false));
+
+    // A structure made before newMap is marked by it: a 60 by 80 box
+    // steps in half cells, 13 by 17 steps by the original's ceiling.
+    let first = new_object(&mut list, &mut ctx, structure, player, 0).unwrap();
+    list.objects[first].position = [100.0, 100.0, 0.0];
+    pathfind::new_map(&mut list, &ctx);
+    let pathfinder = &list.pathfinder;
+    assert_eq!(pathfinder.extent_hi, [19, 19]);
+    let kind = |x, y| pathfinder.cell(x, y).unwrap().kind;
+    let obstacles: Vec<_> = (0..20)
+        .flat_map(|x| (0..20).map(move |y| (x, y)))
+        .filter(|&(x, y)| kind(x, y) == CellType::Obstacle)
+        .collect();
+    let expected: Vec<_> = (7..14).flat_map(|x| (6..15).map(move |y| (x, y))).collect();
+    assert_eq!(obstacles, expected);
+    assert_eq!(pathfinder.infos_in_use, 63);
+    let info = pathfinder.cell(7, 6).unwrap().info.unwrap();
+    assert_eq!(info.id, list.objects[first].id);
+    // Clear cells beside it, but not only diagonally, are pinched.
+    let pinched = |x, y| pathfinder.cell(x, y).unwrap().pinched;
+    assert!(pinched(6, 10) && pinched(6, 6) && !pinched(6, 5));
+    assert_eq!(kind(6, 10), CellType::Clear);
+
+    // On a clear cell the soldier walks; made inside an obstacle at the
+    // origin it hovers, its first locomotor that flies.
+    let walker = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();
+    assert_eq!(current(&list, walker), (Some(0), true));
+    let second = new_object(&mut list, &mut ctx, structure, player, 0).unwrap();
+    pathfind::add_object_to_pathfind_map(&mut list, &ctx, second);
+    assert_eq!(list.pathfinder.cell(0, 0).unwrap().kind, CellType::Obstacle);
+    let hoverer = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();
+    assert_eq!(current(&list, hoverer), (Some(1), true));
+}

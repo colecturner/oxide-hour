@@ -14,6 +14,7 @@ pub mod minefield;
 pub mod module;
 pub mod object;
 pub mod partition;
+pub mod pathfind;
 pub mod physics;
 pub mod player;
 pub mod properties;

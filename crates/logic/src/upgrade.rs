@@ -298,6 +298,8 @@ fn upgrade_implementation(
                         return Ok(());
                     };
                     let data = module_data(list, ctx, object, ai).and_then(ModuleData::ai_update);
+                    let [x, y, _] = list.objects[object].position;
+                    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
                     if let (Some(data), ModuleState::Ai(state)) =
                         (data, &mut list.objects[object].modules[ai].state)
                     {
@@ -307,6 +309,7 @@ fn upgrade_implementation(
                             ctx.locomotors,
                             ctx.frame,
                             ctx.random,
+                            surfaces,
                         );
                     }
                 }

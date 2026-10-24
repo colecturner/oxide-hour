@@ -23,6 +23,7 @@ use iron_dunes_map::map_object::{MapObject, FLAG_BRIDGE_POINT1, FLAG_DRAWS_IN_MI
 use iron_dunes_map::script::ScriptTemplateKeys;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 use iron_dunes_map::terrain_logic::TerrainLogic;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -269,12 +270,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     paths.sort();
     paths.dedup();
     let mut counts = [0usize; 5];
-    let (mut updated, mut blocked) = (0, std::collections::BTreeMap::new());
+    let (mut updated, mut blocked) = (0, BTreeMap::new());
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
     let (mut upgraded, mut veterans) = (0, [0usize; 4]);
     let (mut named, mut disabled, mut dead, mut contained) = (0, 0, 0, 0);
+    let (mut cells, mut unknown_cells, mut max_infos) = (BTreeMap::new(), BTreeMap::new(), 0);
+    let mut current_locomotors = [0usize; 3];
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -365,6 +368,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     _ => false,
                 })
                 .count();
+            let pathfinder = &list.pathfinder;
+            for cell in &pathfinder.cells {
+                *cells.entry(cell.kind).or_insert(0usize) += 1;
+            }
+            if let Some(reason) = &pathfinder.unknown {
+                *unknown_cells.entry(reason.clone()).or_insert(0usize) += 1;
+            }
+            max_infos = max_infos.max(pathfinder.infos_in_use);
             created += list.objects.len();
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
@@ -384,6 +395,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                             locomotors += ai.locomotor_set.locomotors.len();
                             turrets += ai.turrets.iter().flatten().count();
                             idle += usize::from(ai.machine.is_some());
+                            let current = match (ai.current_locomotor_known, ai.current_locomotor) {
+                                (false, _) => 2,
+                                (true, None) => 1,
+                                (true, Some(_)) => 0,
+                            };
+                            current_locomotors[current] += 1;
                         }
                         _ => ported += 1,
                     }
@@ -430,6 +447,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
          {named} named, {disabled} disabled, {dead} effectively dead, {contained} contained",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
+    eprintln!(
+        "pathfinder cells {cells:?}, at most {max_infos} cell infos; unknown on {unknown_cells:?}; \
+         current locomotors (some, none, unknown) {current_locomotors:?}"
+    );
     eprintln!("{updated} maps run frames 0 and 1; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
@@ -442,6 +463,26 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(upgraded, 564);
     assert_eq!(veterans, [91_514, 66, 36, 52]);
     assert_eq!((named, disabled, dead, contained), (6_173, 239, 20_601, 42));
+    // The pathfinder's ground cells, and the locomotors they pick for
+    // the AI modules (unknown on the maps whose cells are).
+    use iron_dunes_logic::pathfind::CellType;
+    assert_eq!(
+        cells.into_iter().collect::<Vec<_>>(),
+        [
+            (CellType::Clear, 11_877_227),
+            (CellType::Water, 2_029_090),
+            (CellType::Cliff, 3_420_528),
+            (CellType::Rubble, 1_877),
+            (CellType::Obstacle, 709_639),
+            (CellType::Impassable, 18_300),
+        ]
+    );
+    assert_eq!(max_infos, 28_442);
+    assert_eq!(
+        unknown_cells.into_iter().collect::<Vec<_>>(),
+        [("the water grid's height is not ported".to_owned(), 3)]
+    );
+    assert_eq!(current_locomotors, [10_302, 966, 494]);
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()

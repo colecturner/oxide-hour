@@ -8,9 +8,9 @@
 //! AI, which ignores them unless both objects move on the ground; what it
 //! does then, and the force a collision applies, are not ported.
 use crate::game_logic::is_kind_of;
+use crate::locomotor::surface;
 use crate::module::{AiState, ModuleKind, ModuleState};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
-use iron_dunes_data::locomotor::SURFACE_TYPE_NAMES;
 use iron_dunes_data::module::PhysicsBehaviorModuleData;
 use std::io;
 
@@ -126,18 +126,10 @@ fn ai(list: &ObjectList, object: usize) -> Option<&AiState> {
         })
 }
 
-/// The bit of a locomotor surface.
-fn surface(name: &str) -> u32 {
-    1 << SURFACE_TYPE_NAMES
-        .iter()
-        .position(|&n| n == name)
-        .expect("a surface")
-}
-
-/// `AIUpdateInterface::isDoingGroundMovement`. Which locomotor is current
-/// (`m_curLocomotor`) comes from the pathfinder's cell at the origin,
-/// where `chooseLocomotorSet` asks while the object is made, and is not
-/// ported; the answer is given only when it does not depend on it: no
+/// `AIUpdateInterface::isDoingGroundMovement`: not for an air-only set,
+/// no current locomotor or one that flies, or a held object. Where the
+/// pathfinder's cells, which pick the current locomotor, are unknown,
+/// the answer is given only when it does not depend on it: no
 /// locomotors, all of them able to fly, or none able to fly and one
 /// for the ground.
 fn is_doing_ground_movement(
@@ -155,28 +147,31 @@ fn is_doing_ground_movement(
     if ai.locomotor_set.valid_surfaces == air {
         return Ok(false);
     }
-    let surfaces: Vec<u32> = ai
-        .locomotor_set
-        .locomotors
-        .iter()
-        .map(|l| {
-            ctx.locomotors
-                .templates
-                .get(&l.template)
-                .map_or(0, |t| t.surfaces)
-        })
-        .collect();
+    let legal = |l: &crate::locomotor::Locomotor| {
+        ctx.locomotors
+            .templates
+            .get(&l.template)
+            .map_or(0, |t| t.surfaces)
+    };
+    let held = o.disabled_mask & DISABLED_HELD != 0;
+    // Physics' ALLOW_TO_FALL is never set as a game starts.
+    if ai.current_locomotor_known {
+        let current = ai
+            .current_locomotor
+            .map(|i| &ai.locomotor_set.locomotors[i]);
+        return Ok(current.is_some_and(|l| legal(l) & air == 0) && !held);
+    }
+    let surfaces: Vec<u32> = ai.locomotor_set.locomotors.iter().map(legal).collect();
     if surfaces.is_empty() || surfaces.iter().all(|&s| s & air != 0) {
         return Ok(false);
     }
     let ground = surface("GROUND");
     if !(surfaces.iter().all(|&s| s & air == 0) && surfaces.iter().any(|&s| s & ground != 0)) {
         return Err(unsupported(
-            "the current locomotor, which the pathfinder's cells pick, is not ported",
+            "the current locomotor, which the pathfinder's cells pick, is not known",
         ));
     }
-    // Physics' ALLOW_TO_FALL is never set as a game starts.
-    Ok(o.disabled_mask & DISABLED_HELD == 0)
+    Ok(!held)
 }
 
 /// `AIUpdateInterface::processCollision`: whether physics should push
