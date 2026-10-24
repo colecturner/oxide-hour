@@ -415,7 +415,7 @@ impl Module {
 }
 
 /// The `SlowDeathBehaviorModuleData` part of slow death module data.
-fn slow_death(data: &ModuleData) -> Option<&SlowDeathBehaviorModuleData> {
+pub(crate) fn slow_death(data: &ModuleData) -> Option<&SlowDeathBehaviorModuleData> {
     Some(match data {
         ModuleData::SlowDeath(d) => d,
         ModuleData::JetSlowDeath(d) => &d.slow_death,
@@ -451,7 +451,7 @@ pub(crate) struct BehaviorRefs<'a> {
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
 /// the initial phase.
-const AI_UPDATE_MODULES: [&[u8]; 15] = [
+pub(crate) const AI_UPDATE_MODULES: [&[u8]; 15] = [
     b"AIUpdateInterface",
     b"AssaultTransportAIUpdate",
     b"ChinookAIUpdate",

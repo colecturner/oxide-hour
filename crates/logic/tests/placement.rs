@@ -6,6 +6,7 @@ use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
@@ -149,6 +150,7 @@ fn placement_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
@@ -266,6 +268,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     paths.sort();
     paths.dedup();
     let mut counts = [0usize; 5];
+    let (mut updated, mut blocked) = (0, std::collections::BTreeMap::new());
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
@@ -336,6 +339,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     .base_regen_health_percent_per_second,
                 force_idle_frames: data.ai_data.force_idle_frames_count,
                 upgrades: &data.upgrades,
+                player_templates: &data.player_templates,
                 body: BodyGlobals::new(&data.global_data),
                 minefield: MinefieldGlobals::new(&data.global_data),
                 terrain: Some(&terrain),
@@ -378,6 +382,17 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     }
                 }
             }
+            // Frames 0 and 1 of the objects' updates, as far as they are
+            // ported: the first module update that is not stops the map.
+            let frames = update_objects(&mut list, &mut ctx)
+                .and_then(|()| update_objects(&mut list, &mut ctx));
+            match frames {
+                Ok(()) => updated += 1,
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    *blocked.entry(e.to_string()).or_insert(0usize) += 1;
+                }
+                Err(e) => panic!("{name}: {e}"),
+            }
             data.name_keys = std::mem::take(&mut map.name_keys);
             for placement in &placements {
                 let kind = match placement {
@@ -406,6 +421,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
          {named} named, {disabled} disabled, {dead} effectively dead, {contained} contained",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
+    eprintln!("{updated} maps run frames 0 and 1; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
     assert_eq!((created, variations), (91_668, 139));
@@ -417,5 +433,29 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(upgraded, 564);
     assert_eq!(veterans, [91_514, 66, 36, 52]);
     assert_eq!((named, disabled, dead, contained), (6_173, 239, 20_601, 42));
+    // Progress of the frame loop: the module update each map first needs.
+    let blocked: Vec<_> = blocked
+        .iter()
+        .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
+        .collect();
+    assert_eq!(updated, 1);
+    assert_eq!(
+        blocked,
+        [
+            ("AIUpdateInterface", 110),
+            ("AutoDepositUpdate", 5),
+            ("ChinookAIUpdate", 1),
+            ("DeliverPayloadAIUpdate", 1),
+            ("DozerAIUpdate", 3),
+            ("GarrisonContain", 25),
+            ("HackInternetAIUpdate", 1),
+            ("JetAIUpdate", 3),
+            ("OCLUpdate", 4),
+            ("PhysicsBehavior", 1),
+            ("ProductionUpdate", 1),
+            ("SupplyWarehouseDockUpdate", 11),
+            ("TransportAIUpdate", 3),
+        ]
+    );
     Ok(())
 }

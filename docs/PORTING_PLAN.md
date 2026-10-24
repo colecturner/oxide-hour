@@ -119,9 +119,12 @@ upgrade implementations that run on stock maps, starting veterancy
 health, the map objects' properties, the overlords' initial payloads,
 and `GenerateMinefieldBehavior`'s mines, with the terrain's water and
 cliff queries (the partition holds nothing in its cells while a new
-game makes its map objects). Next, the `GameLogic` frame loop, so a new
-game can run idle frames and be compared, and the remaining
-`onObjectCreated` and `onCreate` as they matter.
+game makes its map objects). The frame loop has started: the sleepy
+update loop with the disabled filter and two module updates, with the
+stock maps reporting the update each needs next. Next, the module
+updates in the order the maps need them (the AI first, then garrisons,
+supply warehouses and physics), and the rest of `startNewGame` and the
+frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

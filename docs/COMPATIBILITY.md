@@ -1616,6 +1616,57 @@ dead and four `SubObjectsUpgrade`s. 154 objects start above regular
 20,601 are effectively dead (inactive bodies, and those made with no
 health).
 
+## Findings on the frame loop
+
+`GameLogic::update` runs, in order: the script engine, the terrain
+logic, the CRC on its interval, statistics, the recorder, the command
+list, the sleepy update modules, the AI, the build assistant, the
+partition manager, the destroy list, the weapon and locomotor stores,
+the victory conditions, each disabled object's `checkDisabledStatus`,
+and then the next frame. A new game starts inside the first call, on
+frame 0, so that frame runs the rest of it; the community tree has the
+same order.
+
+1. The sleepy update loop (`crates/logic/src/frame.rs`) is ported:
+   while the soonest module in the heap is due (its frame not after
+   now), it updates unless its object is disabled in a way the module
+   does not process (`getDisabledTypesToProcess`: none by default; held
+   for the AI modules, countermeasures, auto heal, stealth and stealth
+   detection; underpowered for base regeneration; every type for
+   physics (and railroads), slow deaths, `OCLUpdate`, poison, propaganda
+   towers and the firing tracker, defection, subdual, status damage and
+   temporary weapon bonus helpers; subdued, underpowered, EMP and hacked
+   for the particle cannon and the spectre gunship's two modules; and a
+   production update's own `DisabledTypesToProcess`), in which case it
+   waits a frame. Its new frame is now plus the sleep (at least one
+   frame), with the module's own phase, and the heap rebalances from
+   the top. Registration wakes every module that set no frame on frame 1,
+   so frame 0 updates nothing.
+2. Module updates ported so far: `TechBuildingBehavior` (the captured
+   model condition is a drawable state; it pulses its FX, a client
+   effect, while a playable side controls it, and otherwise sleeps
+   forever) and `GenerateMinefieldBehavior` (an upgradable field, once
+   generated, watches every frame for the object's
+   `Upgrade_ChinaEMPMines`, whose lookup makes its name key; replacing
+   the mines is an error). Any other due update is an error naming the
+   module, so a frame either matches as far as it goes or stops.
+3. `checkDisabledStatus` is checked: ending a disabledness is an error,
+   and nothing a new game disables ends (all until `FOREVER`).
+4. Not ported: the rest of `startNewGame` after the map objects (the
+   partition manager's first update, which also checks the moving
+   objects' collisions, `PlayerList::newMap` and the single player rank
+   points), and every other part of the frame above.
+
+On the stock maps, one map runs frames 0 and 1 of its objects' updates;
+the others first need `AIUpdateInterface` (110 maps), `GarrisonContain`
+(25), `SupplyWarehouseDockUpdate` (11), `AutoDepositUpdate` (5),
+`OCLUpdate` (4), `DozerAIUpdate`, `JetAIUpdate` and `TransportAIUpdate`
+(3 each), and `ChinookAIUpdate`, `DeliverPayloadAIUpdate`,
+`HackInternetAIUpdate`, `PhysicsBehavior` and `ProductionUpdate` (one
+each). 71 module types are due on frame 1 across the maps, most often
+physics (11,177), the AI (10,886), the weapon status helper (10,673)
+and garrisons (8,994).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

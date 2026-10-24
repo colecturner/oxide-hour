@@ -15,8 +15,11 @@ use iron_dunes_logic::update::{Phase, UPDATE_SLEEP_FOREVER};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
+FXList FX_Nothing
+End
 PlayerTemplate FactionAmerica
   Side = America
+  PlayableSide = Yes
   ProductionVeterancyLevel = Tank VETERAN
   ProductionVeterancyLevel = Recruit VETERAN
 End
@@ -189,6 +192,25 @@ Object Minelayer
   GeometryMajorRadius = 30.0
   GeometryMinorRadius = 40.0
   GeometryHeight = 10.0
+End
+Object TechHut
+  KindOf = STRUCTURE
+  Behavior = TechBuildingBehavior ModuleTag_Tech
+    PulseFX = FX_Nothing
+    PulseFXRate = 500
+  End
+End
+Object Trap
+  Behavior = DemoTrapUpdate ModuleTag_Trap
+  End
+End
+Object Minefield
+  Behavior = GenerateMinefieldBehavior ModuleTag_Field
+    TriggeredBy = Upgrade_Mines
+    MineName = FieldMine
+    SmartBorder = Yes
+    Upgradable = Yes
+  End
 End
 Upgrade Upgrade_Mines
   Type = OBJECT
@@ -425,6 +447,7 @@ fn new_object_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -549,6 +572,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -592,6 +616,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -629,6 +654,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -726,6 +752,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -784,6 +811,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -889,6 +917,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -960,6 +989,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1052,6 +1082,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1108,6 +1139,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1203,6 +1235,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1268,6 +1301,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1392,6 +1426,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1436,6 +1471,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1528,6 +1564,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
@@ -1582,4 +1619,76 @@ fn a_minefield_rings_its_object_once_upgraded() {
             ..GenerateMinefield::default()
         }
     );
+}
+
+#[test]
+fn due_update_modules_run_in_heap_order_and_sleep() {
+    use iron_dunes_logic::frame::update_objects;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+    let (hut, trap, field) = (
+        template(b"TechHut"),
+        template(b"Trap"),
+        template(b"Minefield"),
+    );
+    let (neutral, player) = (
+        players.players[0].default_team,
+        players.players[1].default_team,
+    );
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let neutral_hut = new_object(&mut list, &mut ctx, hut, neutral, 0).unwrap();
+    let captured_hut = new_object(&mut list, &mut ctx, hut, player, 0).unwrap();
+    let held_trap = new_object(&mut list, &mut ctx, trap, player, 0).unwrap();
+    let watching = new_object(&mut list, &mut ctx, field, player, 0).unwrap();
+    // Held, the trap does not update, so its unported update is not reached.
+    list.objects[held_trap].disabled_mask = 1 << 3;
+    list.objects[held_trap].disabled_till_frame[3] = UPDATE_SLEEP_FOREVER;
+
+    // Nothing is due on frame 0: registration wakes modules on frame 1.
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ctx.frame, 1);
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ctx.frame, 2);
+    let last = |object: usize| {
+        schedule(
+            &list.objects[object],
+            list.objects[object].modules.len() - 1,
+        )
+    };
+    // A neutral tech building sleeps forever; a playable side's pulses
+    // every 500 ms.
+    assert_eq!(last(neutral_hut), Some((UPDATE_SLEEP_FOREVER, 2)));
+    assert_eq!(last(captured_hut), Some((1 + 15, 2)));
+    // The held trap and the upgradable minefield wake next frame.
+    assert_eq!(last(held_trap), Some((2, 2)));
+    assert_eq!(last(watching), Some((2, 2)));
+
+    // Once the trap is no longer disabled, its update is reached.
+    list.objects[held_trap].disabled_mask = 0;
+    let error = update_objects(&mut list, &mut ctx).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(error.to_string(), "DemoTrapUpdate's update is not ported");
 }

@@ -6,6 +6,7 @@
 pub mod body;
 pub mod contain;
 pub mod dict;
+pub mod frame;
 pub mod game_logic;
 pub mod locomotor;
 pub mod minefield;

@@ -133,6 +133,12 @@ impl SleepyUpdates {
         self.rebalance_child(objects, i);
     }
 
+    /// `rebalanceSleepyUpdate`: up, then down.
+    pub fn rebalance(&mut self, objects: &mut [Object], i: usize) {
+        let i = self.rebalance_parent(objects, i);
+        self.rebalance_child(objects, i);
+    }
+
     /// `rebalanceChildSleepyUpdate`: moves a module down past its children
     /// while the higher priority child (the first, on a tie) is of higher
     /// priority.

@@ -57,6 +57,10 @@ included. The eventual engine will load assets from a user's own installation.
   bodies' health, their map properties, the payloads overlords are
   made with and the mines minefields place (with the terrain's water and
   cliff queries), for all 91,668 objects of the stock maps.
+- The first part of the frame loop: the sleepy update modules called in
+  heap order with the disabled filter, rescheduled in their phases, and
+  the first two module updates; the stock maps report the module update
+  each needs next.
   Most modules' own state is not ported yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
@@ -89,8 +93,8 @@ included. The eventual engine will load assets from a user's own installation.
     `ShellMenuScheme`, `WindowTransition` and `Credits`.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), rendering, game loop, object
-modules, AI, audio, networking, saves, or replay playback exists yet. The RNG
+No zlib decompression (one base-game map), rendering, most of the game
+loop and object modules, AI, audio, networking, saves, or replay playback exists yet. The RNG
 CRC is deliberately pending, and the float mapping is unconfirmed against the
 retail executable. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
@@ -147,7 +151,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the `GameLogic` frame loop, so a new game can run idle
-frames and be compared with the original.
+Next milestone: the module updates the frame loop needs, starting with
+the AI, and the rest of the frame, so a new game can run idle frames and
+be compared with the original.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

@@ -21,6 +21,7 @@ use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_BODY};
+use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use iron_dunes_data::upgrade::UpgradeCenter;
@@ -181,6 +182,7 @@ pub struct NewObjectContext<'a> {
     pub force_idle_frames: u32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
+    pub player_templates: &'a PlayerTemplateStore,
     pub body: BodyGlobals,
     pub minefield: MinefieldGlobals,
     /// The map's terrain, if loaded.
