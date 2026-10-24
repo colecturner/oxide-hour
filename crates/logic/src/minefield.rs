@@ -29,13 +29,15 @@ const MAX_IMMUNITY: usize = 3;
 /// layers, which are not ported, could matter.
 const LAYER_GUARD_DISTANCE: f32 = 200.0;
 
-/// The `GlobalData` values minefields read.
+/// The `GlobalData` values minefields, and physics, read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinefieldGlobals {
     /// `m_standardMinefieldDistance`, which `DistanceAroundObject`
     /// defaults to.
     pub standard_minefield_distance: f32,
     pub gravity: f32,
+    /// `m_groundStiffness`, for bounces.
+    pub ground_stiffness: f32,
 }
 
 impl MinefieldGlobals {
@@ -43,6 +45,7 @@ impl MinefieldGlobals {
         Self {
             standard_minefield_distance: global.standard_minefield_distance,
             gravity: global.gravity,
+            ground_stiffness: global.ground_stiffness,
         }
     }
 }

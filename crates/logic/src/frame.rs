@@ -11,6 +11,7 @@ use crate::ai;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition;
+use crate::physics;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
 use iron_dunes_data::module::{ModuleData, DISABLED_HELD};
@@ -104,8 +105,10 @@ fn update_module(
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<u32> {
     let data = module_data(list, ctx, at.object, at.module);
-    if module_name(list, ctx, at) == "AIUpdateInterface" {
-        return ai::update(list, ctx, at.object, at.module);
+    match module_name(list, ctx, at).as_str() {
+        "AIUpdateInterface" => return ai::update(list, ctx, at.object, at.module),
+        "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
+        _ => {}
     }
     match data {
         // TechBuildingBehavior.cpp: the captured model condition follows

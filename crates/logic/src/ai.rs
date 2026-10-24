@@ -6,13 +6,14 @@
 //! `AIUpdateInterface::update` for an idle unit: its state machine in the
 //! idle state, then its locomotor holding it where it is. What an idle
 //! unit does on finding something to do (fleeing a repulsor, attacking
-//! a mood target), turrets, dying and moving are not ported.
+//! a mood target), a turret's idle scan, dying and moving are not
+//! ported.
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
-use crate::module::{AiState, ModuleState, IDLE_COUNTDOWN_DELAY};
+use crate::module::{AiState, ModuleState, Turret, IDLE_COUNTDOWN_DELAY};
 use crate::object::{set_position, NewObjectContext, ObjectList};
 use crate::pathfind::{goal_position, update_goal};
 use crate::physics::{
@@ -76,7 +77,8 @@ fn template<'a>(ctx: &NewObjectContext<'a>, locomotor: &Locomotor) -> &'a Locomo
 }
 
 /// `AIUpdateInterface::update` of the base module: the state machine
-/// (only its idle state is ported), the turrets, then the locomotor.
+/// (only its idle state is ported), the turrets unless the object is
+/// dead or disabled from targeting, then the locomotor.
 /// Units sleep for as long as each part allows. No path is queued or
 /// completed as a game starts, and no AI is dead yet (dying does not
 /// mark it).
@@ -93,11 +95,77 @@ pub(crate) fn update(
         sleep = UPDATE_SLEEP_NONE;
     }
     let o = &list.objects[object];
-    let targeting = !o.effectively_dead && o.disabled_mask & DISABLED_STOPS_TARGETING == 0;
-    if targeting && ai(list, object, module).turrets.iter().any(Option::is_some) {
-        return Err(unsupported("a turret's update is not ported"));
+    if !o.effectively_dead && o.disabled_mask & DISABLED_STOPS_TARGETING == 0 {
+        for slot in 0..2 {
+            if ai(list, object, module).turrets[slot].is_some() {
+                sleep = sleep.min(update_turret(list, ctx, object, module, slot)?);
+            }
+        }
     }
     Ok(sleep.min(do_locomotor(list, ctx, object, module)?))
+}
+
+fn turret(list: &mut ObjectList, object: usize, module: usize, slot: usize) -> &mut Turret {
+    ai_mut(list, object, module).turrets[slot]
+        .as_mut()
+        .expect("a turret")
+}
+
+/// `TurretAI::updateTurretAI` in the idle state: asleep, it sleeps on;
+/// a disabled turret sleeps forever. Its state machine, asleep, sleeps
+/// on; awake, the idle state looks for a mood target, then sleeps until
+/// the AI's next mood check or the turret's next idle scan, whichever is
+/// sooner (or runs next frame if that has passed). Reaching the idle
+/// scan is not ported, nor are the turret's sounds, a client effect.
+fn update_turret(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    let t = turret(list, object, module, slot);
+    if t.sleep_until != 0 && now < t.sleep_until {
+        return Ok(t.sleep_until - now);
+    }
+    let mut sleep = UPDATE_SLEEP_FOREVER;
+    if t.enabled {
+        if t.machine_sleep_till != 0 && now < t.machine_sleep_till {
+            sleep = t.machine_sleep_till - now;
+        } else {
+            t.machine_sleep_till = 0;
+            if now >= t.next_idle_scan {
+                return Err(unsupported("a turret's idle scan is not ported"));
+            }
+            check_for_idle_mood_target(list, ctx, object, module)?;
+            let next_mood = ai(list, object, module).next_mood_check_time;
+            let t = turret(list, object, module, slot);
+            let wake = next_mood.min(t.next_idle_scan);
+            if wake > now {
+                sleep = wake - now;
+                t.machine_sleep_till = wake;
+            } else {
+                sleep = UPDATE_SLEEP_NONE;
+            }
+        }
+    }
+    turret(list, object, module, slot).sleep_until = now.wrapping_add(sleep);
+    Ok(sleep)
+}
+
+/// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target,
+/// unless its mood ignores everything while idle.
+fn check_for_idle_mood_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if mood_action_adjustment_ignores_all(list, ctx, object, module) {
+        return Ok(());
+    }
+    next_mood_target(list, ctx, object, module)
 }
 
 /// `StateMachine::updateStateMachine` in the idle state: asleep, it

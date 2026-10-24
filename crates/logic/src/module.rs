@@ -277,6 +277,10 @@ pub struct Turret {
     pub pitch: f32,
     /// The idle state's `m_nextIdleScan`.
     pub next_idle_scan: u32,
+    /// `m_sleepUntil`, 0 at first.
+    pub sleep_until: u32,
+    /// The turret state machine's `m_sleepTill`.
+    pub machine_sleep_till: u32,
 }
 
 /// `LOCOMOTORSET_NORMAL`, `LOCOMOTORSET_NORMAL_UPGRADED` and
@@ -309,6 +313,8 @@ impl Turret {
             angle: data.natural_turret_angle,
             pitch: data.natural_turret_pitch,
             next_idle_scan: now.wrapping_add(delay),
+            sleep_until: 0,
+            machine_sleep_till: 0,
         })
     }
 }

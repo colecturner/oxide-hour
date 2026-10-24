@@ -106,6 +106,10 @@ pub struct Object {
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
     pub orientation: f32,
+    /// The rotation column of the transform's x axis (`Row[0][0]` and
+    /// `Row[1][0]`) once the transform is set whole; `None` while it is
+    /// `setOrientation`'s, the cosine and sine of `orientation`.
+    pub rotation: Option<[f32; 2]>,
     /// `m_objectUpgradesCompleted`.
     pub upgrades_completed: UpgradeMask,
     /// `m_commandSetStringOverride`.
@@ -363,6 +367,7 @@ pub fn new_object(
         is_receiving_difficulty_bonus: true,
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
+        rotation: None,
         orientation: match changes.orientation {
             Some(angle) => normalize_angle(angle)?,
             None => 0.0,
@@ -536,11 +541,9 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
     }
 }
 
-/// `Thing::setPosition` and `Object::reactToTransformChange`: an object
-/// that sticks to the terrain's slope is put on the ground (its tilt is
-/// not modelled). Moving more than a hundredth on any axis dirties its
-/// partition cells, and a container redeploys its occupants, which is not
-/// ported. Trigger areas and the off-map status are not kept.
+/// `Thing::setPosition`: an object that sticks to the terrain's slope is
+/// put on the ground (its tilt is not modelled). Trigger areas and the
+/// off-map status are not kept.
 pub(crate) fn set_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -556,8 +559,38 @@ pub(crate) fn set_position(
     ) {
         object.position[2] = crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]);
     }
+    let angle = object.orientation;
+    react_to_transform_change(list, index, old, angle)
+}
+
+/// `Thing::setTransformMatrix`, for a transform whose rotation stays
+/// what it was: the position and the orientation the transform gives.
+pub(crate) fn set_transform(
+    list: &mut ObjectList,
+    index: usize,
+    pos: [f32; 3],
+    angle: f32,
+) -> io::Result<()> {
+    let object = &mut list.objects[index];
+    let (old, old_angle) = (object.position, object.orientation);
+    object.position = pos;
+    object.orientation = angle;
+    react_to_transform_change(list, index, old, old_angle)
+}
+
+/// `Object::reactToTransformChange`: moving or turning more than a
+/// hundredth dirties the partition cells, and a container redeploys its
+/// occupants, which is not ported.
+fn react_to_transform_change(
+    list: &mut ObjectList,
+    index: usize,
+    old: [f32; 3],
+    old_angle: f32,
+) -> io::Result<()> {
+    let object = &list.objects[index];
     let new = object.position;
-    if (0..3).any(|i| (old[i] - new[i]).abs() > 0.01) {
+    let moved = (0..3).any(|i| (old[i] - new[i]).abs() > 0.01);
+    if moved || (old_angle - object.orientation).abs() > 0.01 {
         if list.partition.data.get(index).is_some_and(Option::is_some) {
             list.partition.make_dirty(index, true);
         }

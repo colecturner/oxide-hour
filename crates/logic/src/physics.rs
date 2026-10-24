@@ -10,8 +10,13 @@
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::module::{AiState, ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
-use iron_dunes_data::module::PhysicsBehaviorModuleData;
+use crate::object::{
+    set_transform, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+};
+use crate::terrain::ground_height;
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::upgrade::module_data;
+use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
@@ -28,6 +33,13 @@ const PATHFIND_CELL_SIZE_F: f32 = 10.0;
 pub const STICK_TO_GROUND: u32 = 0x0001;
 pub const ALLOW_BOUNCE: u32 = 0x0002;
 pub const APPLY_FRICTION2D_WHEN_AIRBORNE: u32 = 0x0004;
+pub const UPDATE_EVER_RUN: u32 = 0x0008;
+pub const WAS_AIRBORNE_LAST_FRAME: u32 = 0x0010;
+pub const ALLOW_TO_FALL: u32 = 0x0040;
+pub const HAS_PITCHROLLYAW: u32 = 0x0080;
+pub const IMMUNE_TO_FALLING_DAMAGE: u32 = 0x0100;
+pub const IS_IN_FREEFALL: u32 = 0x0200;
+pub const IS_STUNNED: u32 = 0x0800;
 pub const ALLOW_COLLIDE_FORCE: u32 = 0x0020;
 
 /// The modules with a `ProjectileUpdateInterface`.
@@ -285,4 +297,199 @@ pub(crate) fn on_collide(
     Err(unsupported(
         "the force of a physics collision is not ported",
     ))
+}
+
+/// `INVALID_VEL_MAG`.
+const INVALID_VEL_MAG: f32 = -1.0;
+/// `DEFAULT_LATERAL_FRICTION`.
+const DEFAULT_LATERAL_FRICTION: f32 = 0.15;
+/// `OBJECT_STATUS_BRAKING`.
+const OBJECT_STATUS_BRAKING: u128 = 1 << 15;
+/// `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
+const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
+/// `DISABLED_FREEFALL`.
+const DISABLED_FREEFALL: u32 = 1 << 7;
+
+/// `applyYPRDamping`.
+fn apply_ypr_damping(p: &mut Physics, factor: f32) {
+    p.pitch_rate *= factor;
+    p.roll_rate *= factor;
+    p.yaw_rate *= factor;
+    if p.pitch_rate != 0.0 || p.roll_rate != 0.0 || p.yaw_rate != 0.0 {
+        p.flags |= HAS_PITCHROLLYAW;
+    } else {
+        p.flags &= !HAS_PITCHROLLYAW;
+    }
+}
+
+/// `PhysicsBehavior::update` for an object not spinning, pushed or
+/// moving across the ground: gravity pulls it, the ground stops it (or
+/// keeps it, if it sticks to the ground), and the transform, its
+/// rotation unchanged, is set again, which takes the orientation from
+/// it (`Get_Z_Rotation`, a double `atan2` rounded to single precision).
+/// It sleeps forever once at rest on the ground. Friction on a moving
+/// object, spinning, a bounce that pushes back, landing, falling
+/// damage, freefall and killing objects resting on the ground are not
+/// ported, nor are a carrier deck's height and an object tilted to the
+/// terrain's slope.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let globals = ctx.minefield;
+    let now = ctx.frame;
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module) else {
+        unreachable!("a physics module");
+    };
+    let height_above = |pos: [f32; 3]| pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    let airborne_at_start = height_above(o.position) > 0.0;
+    let held = o.disabled_mask & DISABLED_HELD != 0;
+    let significantly_above = height_above(o.position) > -(3.0 * 3.0) * globals.gravity;
+    let (status, layer, pos) = (o.status, o.layer, o.position);
+    let rotation = o
+        .rotation
+        .unwrap_or([o.orientation.cos(), o.orientation.sin()]);
+    let stick_to_slope = is_kind_of(thing, "STICK_TO_TERRAIN_SLOPE");
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    if p.flags & UPDATE_EVER_RUN == 0 {
+        set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_start);
+    }
+    p.prev_accel = p.accel;
+    let mut new_pos = pos;
+    if !held {
+        if stick_to_slope {
+            return Err(unsupported(
+                "an object tilted to the terrain's slope moving with physics is not ported",
+            ));
+        }
+        p.accel[2] += globals.gravity;
+        // applyFrictionalForces: the deck height offset never applies yet.
+        if status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0 {
+            return Err(unsupported("a carrier deck's height is not ported"));
+        }
+        if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above {
+            apply_ypr_damping(p, 1.0 - DEFAULT_LATERAL_FRICTION);
+            if p.vel[0] != 0.0 || p.vel[1] != 0.0 {
+                return Err(unsupported("friction on a moving object is not ported"));
+            }
+        } else {
+            let aerodynamics = -data.aerodynamic_friction;
+            for i in 0..3 {
+                p.accel[i] += p.vel[i] * aerodynamics;
+            }
+            apply_ypr_damping(p, 1.0 + aerodynamics);
+        }
+        for i in 0..3 {
+            p.vel[i] += p.accel[i];
+            if p.vel[i].abs() < 0.001 {
+                p.vel[i] = 0.0;
+            }
+        }
+        p.vel_mag = INVALID_VEL_MAG;
+        let old_z = pos[2];
+        // Braking keeps x and y, which no velocity moves yet.
+        if status & OBJECT_STATUS_BRAKING == 0 {
+            new_pos[0] += p.vel[0];
+            new_pos[1] += p.vel[1];
+        }
+        new_pos[2] += p.vel[2];
+        if p.flags & IS_STUNNED != 0 {
+            return Err(unsupported("a stunned object's physics is not ported"));
+        }
+        if p.flags & HAS_PITCHROLLYAW != 0 {
+            return Err(unsupported("a spinning object's physics is not ported"));
+        }
+        if layer != LAYER_GROUND {
+            return Err(unsupported("physics on a bridge layer is not ported"));
+        }
+        let ground_z = ground_height(ctx.terrain, new_pos[0], new_pos[1]);
+        // handleBounce: the angles it sets are replaced by the transform
+        // below unless the bounce pushes back.
+        if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {
+            let stiffness = globals.ground_stiffness.clamp(0.01, 0.99);
+            let vz = p.vel[2];
+            let desired_accel_z = if old_z > ground_z && vz < 0.0 {
+                vz.abs() * stiffness
+            } else {
+                0.0
+            };
+            apply_ypr_damping(p, 0.7);
+            if p.mass * desired_accel_z > 0.0 {
+                return Err(unsupported("a bounce off the ground is not ported"));
+            }
+            set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
+        }
+        if new_pos[2] <= ground_z {
+            let dz = ground_z - new_pos[2];
+            p.vel[2] += dz;
+            if p.vel[2] > 0.0 {
+                p.vel[2] = 0.0;
+            }
+            p.vel_mag = INVALID_VEL_MAG;
+            new_pos[2] = ground_z;
+            p.flags &= !ALLOW_TO_FALL;
+        } else if p.flags & IS_IN_FREEFALL != 0 {
+            return Err(unsupported("freefall is not ported"));
+        } else if p.flags & STICK_TO_GROUND != 0 && p.flags & ALLOW_TO_FALL == 0 {
+            new_pos[2] = ground_z;
+        }
+    }
+    p.accel = [0.0; 3];
+    p.previous_overlap = p.current_overlap;
+    p.current_overlap = INVALID_ID;
+    let airborne_at_end = height_above(if held { pos } else { new_pos }) > 0.0;
+    if p.flags & WAS_AIRBORNE_LAST_FRAME != 0
+        && !airborne_at_end
+        && p.flags & IMMUNE_TO_FALLING_DAMAGE == 0
+    {
+        return Err(unsupported("landing on the ground is not ported"));
+    }
+    if !airborne_at_end {
+        p.flags &= !IS_IN_FREEFALL;
+    }
+    let small = p.vel.iter().all(|v| v.abs() < 0.01);
+    if data.kill_when_resting_on_ground && !airborne_at_end && small {
+        return Err(unsupported(
+            "killing an object resting on the ground is not ported",
+        ));
+    }
+    p.flags |= UPDATE_EVER_RUN;
+    set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
+    // calcSleepTime (SLEEPY_PHYSICS).
+    let asleep = p.vel == [0.0; 3]
+        && p.flags & HAS_PITCHROLLYAW == 0
+        && p.motive_force_expires <= now
+        && layer == LAYER_GROUND
+        && !airborne_at_end
+        && p.previous_overlap == INVALID_ID;
+    if !held {
+        // setTransformMatrix with the rotation it had.
+        let [c, s] = rotation;
+        list.objects[object].rotation = Some(rotation);
+        let angle = (f64::from(s).atan2(f64::from(c))) as f32;
+        set_transform(list, object, new_pos, angle)?;
+    }
+    let o = &list.objects[object];
+    if !airborne_at_end && o.disabled_mask & DISABLED_FREEFALL != 0 {
+        return Err(unsupported("ending freefall is not ported"));
+    }
+    Ok(if asleep {
+        UPDATE_SLEEP_FOREVER
+    } else {
+        UPDATE_SLEEP_NONE
+    })
+}
+
+fn set_flag(p: &mut Physics, flag: u32, on: bool) {
+    if on {
+        p.flags |= flag;
+    } else {
+        p.flags &= !flag;
+    }
 }

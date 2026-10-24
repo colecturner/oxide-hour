@@ -45,6 +45,12 @@ Object Tank
   Behavior = PhysicsBehavior ModuleTag_Physics
   End
 End
+Object Barrel
+  Body = ActiveBody ModuleTag_Body
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+End
 Object Unarmed
   VisionRange = 100
   ShroudClearingRange = 300
@@ -2030,4 +2036,151 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         .find(|m| matches!(m.state, ModuleState::Ai(_)))
         .unwrap();
     assert_eq!(module.update.unwrap().next_call_frame(), 2);
+}
+
+#[test]
+fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+    };
+    let tank = data.things.find_index(b"Barrel").unwrap();
+    let resting = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
+    list.objects[resting].position = [50.0, 50.0, 0.0];
+    list.objects[resting].orientation = 0.7;
+    let falling = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
+    list.objects[falling].position = [150.0, 150.0, 5.0];
+    let physics = |list: &ObjectList, object: usize| {
+        let module = list.objects[object]
+            .modules
+            .iter()
+            .find(|m| matches!(m.state, ModuleState::Physics(_)))
+            .unwrap();
+        let ModuleState::Physics(p) = &module.state else {
+            unreachable!()
+        };
+        (p.as_ref().clone(), module.update.unwrap().next_call_frame())
+    };
+    // First called on frame 1.
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+
+    // Gravity's pull is taken back by the ground; at rest, the module
+    // sleeps forever. The transform set again gives the orientation as
+    // its rotation's atan2.
+    let (p, next) = physics(&list, resting);
+    assert_eq!((p.vel, p.accel, p.prev_accel[2]), ([0.0; 3], [0.0; 3], 0.0));
+    assert_eq!(next, UPDATE_SLEEP_FOREVER);
+    let angle = (f64::from(0.7f32.sin()).atan2(f64::from(0.7f32.cos()))) as f32;
+    assert_eq!(list.objects[resting].orientation, angle);
+    assert_eq!(list.objects[resting].position, [50.0, 50.0, 0.0]);
+
+    // One above the ground falls a unit a frame, faster each frame.
+    let (p, next) = physics(&list, falling);
+    assert_eq!(
+        (p.vel, list.objects[falling].position[2]),
+        ([0.0, 0.0, -1.0], 4.0)
+    );
+    assert_eq!(next, 2);
+    update_objects(&mut list, &mut ctx).unwrap();
+    let (p, _) = physics(&list, falling);
+    assert_eq!((p.vel[2], list.objects[falling].position[2]), (-2.0, 2.0));
+    // Landing next frame is not ported.
+    let error = update_objects(&mut list, &mut ctx).unwrap_err();
+    assert_eq!(error.to_string(), "landing on the ground is not ported");
+}
+
+#[test]
+fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::pathfind;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 40,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let soldier = data.things.find_index(b"Soldier").unwrap();
+    let made = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();
+    let turrets = |list: &ObjectList| {
+        list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => Some(ai.turrets.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let scan = turrets(&list)[0].as_ref().unwrap().next_idle_scan;
+    // Scans come 1 to 2 seconds out, after the mood check at frame 40.
+    assert!((30..=60).contains(&scan));
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let [main, alt] = turrets(&list);
+    let (main, alt) = (main.unwrap(), alt.unwrap());
+    let wake = scan.min(40);
+    assert_eq!((main.sleep_until, main.machine_sleep_till), (wake, wake));
+    // The disabled turret sleeps forever.
+    assert_eq!(
+        alt.sleep_until,
+        1 + iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
+    );
 }
