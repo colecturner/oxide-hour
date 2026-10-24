@@ -6,6 +6,7 @@
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
 use crate::body::{self, set_max_height_above_position, BodyGlobals};
+use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
@@ -74,6 +75,12 @@ pub struct Object {
     pub name: Vec<u8>,
     /// `m_scriptStatus`, `ObjectScriptStatusBit`s.
     pub script_status: u32,
+    /// `m_containedBy`, an index in the list, and `m_containedByFrame`.
+    pub contained_by: Option<usize>,
+    pub contained_by_frame: u32,
+    /// The experience tracker's `m_experienceSink`: the object given the
+    /// experience this one earns, if any.
+    pub experience_sink: ObjectId,
     /// `m_disabledTillFrame` and `m_disabledMask`, indexed by
     /// `DisabledType`.
     pub disabled_till_frame: [u32; DISABLED_COUNT],
@@ -107,6 +114,9 @@ pub struct ObjectList {
     pub next_id: ObjectId,
     pub objects: Vec<Object>,
     lookup: BTreeMap<ObjectId, usize>,
+    /// The objects in the order `registerObject` lists them: the
+    /// original's list is this reversed, as each joins its front.
+    pub registered: Vec<usize>,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
 }
@@ -118,6 +128,7 @@ impl Default for ObjectList {
             next_id: 1,
             objects: Vec::new(),
             lookup: BTreeMap::new(),
+            registered: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),
         }
     }
@@ -311,6 +322,9 @@ pub fn new_object(
         effectively_dead: changes.effectively_dead,
         name: Vec::new(),
         script_status: 0,
+        contained_by: None,
+        contained_by_frame: 0,
+        experience_sink: INVALID_ID,
         disabled_till_frame: [0; DISABLED_COUNT],
         disabled_mask: 0,
         veterancy_level: 0,
@@ -338,14 +352,20 @@ pub fn new_object(
     let level = levels.get(&key).copied().unwrap_or(0);
     set_veterancy_level(list, index, level, ctx)?;
 
-    // onObjectCreated, in module order, once every module is made.
-    let made = &mut list.objects[index].modules;
-    let ai_module = made
+    // onObjectCreated, in module order, once every module is made. An
+    // overlord makes its payload, each a whole new object, then.
+    let ai_module = list.objects[index]
+        .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
     for (i, nugget) in modules.iter().enumerate() {
         let data = &things.module_data[nugget.data].data;
         let at = helpers.len() + i;
+        if let ModuleData::OverlordContain(d) = data {
+            create_payload(list, index, at, d, ctx)?;
+            continue;
+        }
+        let made = &mut list.objects[index].modules;
         if made[at].on_object_created(data, &refs, ctx.random) {
             if let Some(ModuleState::Ai(ai)) = ai_module.map(|m| &mut made[m].state) {
                 ai.reset_next_mood_check_time(now, ctx.force_idle_frames);
@@ -454,6 +474,7 @@ fn change_veterancy_level(
 fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget], frame: u32) {
     let id = list.objects[index].id;
     list.lookup.insert(id, index);
+    list.registered.push(index);
     let now = frame.max(1);
     for module in 0..list.objects[index].modules.len() {
         let made = &mut list.objects[index].modules[module];

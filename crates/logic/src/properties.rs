@@ -23,7 +23,9 @@ pub const OBJECT_STATUS_SCRIPT_UNSELLABLE: u32 = 0x04;
 pub const OBJECT_STATUS_SCRIPT_UNSTEALTHED: u32 = 0x08;
 pub const OBJECT_STATUS_SCRIPT_TARGETABLE: u32 = 0x10;
 
-/// `DISABLED_SCRIPT_DISABLED` and `DISABLED_SCRIPT_UNDERPOWERED`.
+/// `DISABLED_HELD`, `DISABLED_SCRIPT_DISABLED` and
+/// `DISABLED_SCRIPT_UNDERPOWERED`.
+pub const DISABLED_HELD: usize = 3;
 pub const DISABLED_SCRIPT_DISABLED: usize = 11;
 pub const DISABLED_SCRIPT_UNDERPOWERED: usize = 12;
 const _: () = assert!(DISABLED_SCRIPT_UNDERPOWERED < DISABLED_COUNT);
@@ -199,10 +201,11 @@ fn set_script_status(
 }
 
 /// `setDisabled`, until `FOREVER`: the first disabledness runs
-/// `onDisabledEdge`. Not ported: pausing the special powers, a
-/// container's rider and a spawner's slaves (which share it), and the
-/// drawable's tint; neither script type plays a sound.
-fn set_disabled(
+/// `onDisabledEdge`. Not ported: pausing the special powers (never for
+/// `DISABLED_HELD`), a container's rider and a spawner's slaves (which
+/// share it), the drawable's tint, and what an unmanned vehicle loses;
+/// none of the types used yet plays a sound.
+pub(crate) fn set_disabled(
     list: &mut ObjectList,
     index: usize,
     disabled: usize,

@@ -279,6 +279,21 @@ Object Hero
     StartingLevel = ELITE
   End
 End
+Object Turret
+  KindOf = PORTABLE_STRUCTURE SELECTABLE
+  TransportSlotCount = 1
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+End
+Object Carrier
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PayloadTemplateName = Turret Missing Unarmed Turret
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+End
 Object Untrained
   Behavior = VeterancyGainCreate ModuleTag_Elite
     StartingLevel = ELITE
@@ -1334,4 +1349,92 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
     assert_eq!(ai.current_locomotor_set, Some(1));
     assert_eq!(ai.locomotor_set.locomotors.len(), 2);
     assert_eq!(object.weapon_set_flags, 1 << 1 | 1 << 3);
+}
+
+#[test]
+fn an_overlord_makes_its_payload_inside_its_constructor() {
+    use iron_dunes_logic::contain::OverlordContain;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let carrier = data.things.find_index(b"Carrier").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        body: BodyGlobals::new(&data.global_data),
+    };
+    let index = new_object(&mut list, &mut ctx, carrier, Some(player), 0).unwrap();
+    assert_eq!(index, 0);
+    // The payload is made in order (a missing template is skipped), each
+    // registered before the carrier; only the first turret fits.
+    let made: Vec<_> = list.objects.iter().map(|o| (o.id, o.template)).collect();
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+    assert_eq!(
+        made,
+        [
+            (1, carrier),
+            (2, template(b"Turret")),
+            (3, template(b"Unarmed")),
+            (4, template(b"Turret"))
+        ]
+    );
+    assert_eq!(list.registered, [1, 2, 3, 0]);
+    let ModuleState::Overlord(contain) =
+        &list.objects[0].modules[list.objects[0].modules.len() - 2].state
+    else {
+        panic!("no overlord");
+    };
+    assert_eq!(
+        **contain,
+        OverlordContain {
+            contained: vec![1],
+            stealth_units_contained: 0,
+            player_entered_mask: 1 << 1,
+            load_sounds_enabled: true,
+            extra_slots_in_use: 0,
+            redirection_activated: true,
+            payload_created: true,
+        }
+    );
+    let turret = &list.objects[1];
+    assert_eq!(
+        (turret.contained_by, turret.contained_by_frame),
+        (Some(0), 2)
+    );
+    assert_eq!((turret.disabled_mask, turret.experience_sink), (1 << 3, 1));
+    assert_eq!(turret.status & (1 << 4), 1 << 4);
+    for other in [2, 3] {
+        assert_eq!(list.objects[other].contained_by, None);
+    }
+
+    // The payload's AI modules draw before the carrier's own.
+    let mut expected = Random::new(1);
+    let draws: Vec<_> = (0..3)
+        .map(|_| expected.inclusive_i32(0, 60) as u16)
+        .collect();
+    let offsets: Vec<_> = [1, 3, 0]
+        .iter()
+        .map(|&o| {
+            list.objects[o].modules.iter().find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => ai.machine.as_ref().map(|m| m.idle_initial_sleep_offset),
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(offsets, draws.into_iter().map(Some).collect::<Vec<_>>());
 }

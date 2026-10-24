@@ -6,6 +6,7 @@
 //! The modules an object is made with, as far as their constructors are
 //! ported.
 use crate::body::{ActiveBody, BodyGlobals};
+use crate::contain::OverlordContain;
 use crate::locomotor::LocomotorSet;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
@@ -139,6 +140,7 @@ pub enum ModuleState {
     ActiveBody(ActiveBody),
     /// `InactiveBody`, which has no health.
     InactiveBody,
+    Overlord(Box<OverlordContain>),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -555,6 +557,7 @@ impl Module {
         let state = match data {
             ModuleData::ActiveBody(d) => body(d, changes),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
+            ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::UndeadBody(d) => body(&d.body, changes),
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;

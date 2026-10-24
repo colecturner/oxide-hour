@@ -1490,7 +1490,33 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     outside retail CRC builds, as does adjusting power while under
     construction; its tracker keeps the template's trainable flag, set
     as it is made; and keeping the health ratio divides safely (0 for a
-    maximum of 0).
+    maximum of 0). Containers also count their heroes, refuse riders
+    once destroyed, and outside retail CRC builds place riders after
+    `onContaining` rather than before.
+18. Initial payloads (`OverlordContain::onObjectCreated`): in its turn
+    among the modules' `onObjectCreated`, the overlord makes each payload
+    template that exists, in order, on its own team, as a whole new
+    object: its ID, constructor (with its draws), registration, `onCreate`
+    and upgrades all come before the rest of the container's
+    `onObjectCreated` and its registration, so the payload joins the
+    object list and the update heap first. The container takes a payload
+    (`TransportContain::isValidContainerFor`, its capacity checked) of an
+    allowed and not forbidden kind, of a relationship it lets in (the
+    rider's player's view of the container's: none is neutral), of the
+    same controlling player, transportable, and fitting its free slots;
+    one it cannot take stays where it was made. Taking it (`addToContain`,
+    with the load sounds off): the rider joins the list (the first rider
+    of an overlord is not enclosed, so it stays in the world), the
+    entering player's bit is kept, the rider is disabled as held (its
+    first disabledness, so `onDisabledEdge` runs) and takes its extra
+    slots; a portable structure turns on the redirection to its own
+    container and, with `ExperienceSinkForRider`, gives the container its
+    experience; then the rider is unselectable, not masked, and contained
+    since this frame. Not ported: placing riders at the art's fire points,
+    the booby trap check (no object has one yet), stealth granted by a
+    stealthed container (none is yet), the armed riders' weapon set, and
+    the partition. `GarrisonContain`, `HelixContain` and `MobNexusContain`
+    payloads are not ported; no stock map has one.
 
 Every behavior constructor that sets a wake frame is now ported, so the
 others leave theirs to registration as the original does. Not ported
@@ -1509,11 +1535,11 @@ give, and the drawable's `SubObjectsUpgrade`s.
 The logic random draws were audited by following, from every
 constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
 `Common`, the calls to functions of the same name four levels deep. That
-found the lifetime draws above, and these, still to port:
-`onObjectCreated` of `GarrisonContain`, `HelixContain`, `OverlordContain`
-and `MobNexusContain` makes objects (initial payloads), each a new
-object with its own draws. On the stock maps those are 42 Avenger tanks
-(`OverlordContain` with its laser turret) on campaign and test maps.
+found the lifetime draws above, and the initial payloads of
+`GarrisonContain`, `HelixContain`, `OverlordContain` and
+`MobNexusContain`, each a new object with its own draws; on the stock
+maps those are the laser turrets of 42 Avenger tanks (`OverlordContain`)
+on campaign and test maps, ported above.
 Audio events draw from the logic stream only when logical, which only
 script actions make them, so the sounds of veterancy changes and sticky
 bombs do not. `GenerateMinefieldBehavior`'s mines are not ported, so the
@@ -1522,12 +1548,12 @@ Template overrides, power, the partition manager, the pathfinder, the
 drawable, battle plans and the single player difficulty bonuses are not
 ported either.
 
-On the stock maps, the 91,580 objects made schedule 635,931 update
-modules. 178,157 behavior modules are made by ported constructors
-(91,580 bodies, and 11,720 AI modules, with 11,420 locomotors and 3,768
-turrets), 171,904 by constructors whose wake frame is ported but not
-their state, and 205,413 by constructors not ported yet, which set no
-wake frame. 518 upgrade modules have executed once the objects are
+On the stock maps, 91,622 objects are made (42 of them payloads, each
+contained) and schedule 636,267 update modules. 178,329 behavior modules
+are made by ported constructors (the bodies, and 11,762 AI modules, with
+11,420 locomotors and 3,810 turrets), 171,904 by constructors whose wake
+frame is ported but not their state, and 205,367 by constructors not
+ported yet, which set no wake frame. 518 upgrade modules have executed once the objects are
 built: 202 self upgrades in constructors (auto heals, and fire weapon
 when damaged), 88 auto heals of elite and heroic units, 65
 `CostModifierUpgrade`s of tech oil refineries, 129 `RadarUpgrade`s of
@@ -1536,7 +1562,8 @@ and `CommandSetUpgrade`, ten `WeaponSetUpgrade`s, three heroic units'
 `LocomotorSetUpgrade`s, and the bomb trucks' seven fire weapon when
 dead and four `SubObjectsUpgrade`s. 154 objects start above regular
 (66 veterans, 36 elite, 52 heroic), mostly by their map properties;
-6,173 have a script name, 197 are disabled by their properties, and
+6,173 have a script name, 197 are disabled by their properties and the
+42 payloads as held, and
 20,601 are effectively dead (inactive bodies, and those made with no
 health).
 
