@@ -111,10 +111,12 @@ mapping, ported provisionally), and `MobMemberSlavedUpdate`,
 logic random values directly, on every stock map. Every constructor's
 wake frame is ported too, with the lifetime draws an audit of indirect
 calls found, and the AI module's `onObjectCreated`, which enters its
-idle state with one more draw. Next, the rest of `onObjectCreated` and
-`onCreate`, starting with what the audit found to draw (the contain
-payloads, which make objects, and logical audio from veterancy
-changes), and `initObject`'s upgrade modules; then the `GameLogic` frame loop, so a new game can run idle
+idle state with one more draw; each player's rank and sciences; and
+upgrades as objects are made: `initObject`'s upgrade modules,
+`GrantUpgradeCreate` and map objects' `onBuildComplete`, with the
+upgrade implementations that run on stock maps. Next, starting
+veterancy (`VeterancyGainCreate`), the contain payloads (which make
+objects) and the remaining `onObjectCreated` and `onCreate`; then the `GameLogic` frame loop, so a new game can run idle
 frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

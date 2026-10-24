@@ -855,6 +855,36 @@ impl ModuleData {
         self.ai_update().is_some()
     }
 
+    /// The `UpgradeMuxData` of a module that is an upgrade mux: the
+    /// upgrade modules and the behaviors that are upgrades too.
+    pub fn upgrade_mux(&self) -> Option<&UpgradeMuxData> {
+        Some(match self {
+            Self::AutoHealBehavior(d) => &d.upgrade_mux,
+            Self::FxListDie(d) => &d.upgrade_mux,
+            Self::FireWeaponWhenDeadBehavior(d) => &d.upgrade_mux,
+            Self::CountermeasuresBehavior(d) => &d.upgrade_mux,
+            Self::GenerateMinefieldBehavior(d) => &d.upgrade_mux,
+            Self::FireOCLAfterWeaponCooldownUpdate(d) => &d.upgrade_mux,
+            Self::FireWeaponWhenDamagedBehavior(d) => &d.upgrade_mux,
+            Self::SpyVisionUpdate(d) => &d.upgrade_mux,
+            Self::Upgrade(d) => &d.upgrade_mux,
+            Self::ActiveShroudUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::CommandSetUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::CostModifierUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::ExperienceScalarUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::GrantScienceUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::MaxHealthUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::ModelConditionUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::ObjectCreationUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::RadarUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::ReplaceObjectUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::StatusBitsUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::SubObjectsUpgrade(d) => &d.upgrade.upgrade_mux,
+            Self::UnpauseSpecialPowerUpgrade(d) => &d.upgrade.upgrade_mux,
+            _ => return None,
+        })
+    }
+
     /// The `AIUpdateModuleData` part of AI module data.
     pub fn ai_update(&self) -> Option<&AiUpdateModuleData> {
         Some(match self {

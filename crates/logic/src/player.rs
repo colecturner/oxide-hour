@@ -9,6 +9,7 @@
 //! energy, AI, scores and the user interface are not ported yet.
 use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::team::{TeamFactory, TeamTemplateInfo};
+use crate::upgrade::{PlayerUpgrade, UpgradeMask};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
 use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
 use iron_dunes_data::rank::RankStore;
@@ -116,6 +117,23 @@ pub struct Player {
     pub science_purchase_points: i32,
     /// `m_sciences`, in the order they were gained.
     pub sciences: Vec<ScienceType>,
+    /// `m_upgradeList`, newest first, and its masks.
+    pub upgrades: Vec<PlayerUpgrade>,
+    pub upgrades_in_progress: UpgradeMask,
+    pub upgrades_completed: UpgradeMask,
+    /// `m_kindOfPercentProductionChangeList`, in the order added.
+    pub kind_of_production_cost_changes: Vec<KindOfProductionCostChange>,
+    pub radar_count: i32,
+    pub disable_proof_radar_count: i32,
+}
+
+/// `KindOfPercentProductionChange`: a cost change for objects of any of
+/// the kinds, counted once for each upgrade that added it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindOfProductionCostChange {
+    pub kind_of: u128,
+    pub percent: f32,
+    pub ref_count: u32,
 }
 
 impl Player {
@@ -155,6 +173,37 @@ impl Player {
             level_down: 0,
             science_purchase_points: 0,
             sciences: Vec::new(),
+            upgrades: Vec::new(),
+            upgrades_in_progress: 0,
+            upgrades_completed: 0,
+            kind_of_production_cost_changes: Vec::new(),
+            radar_count: 0,
+            disable_proof_radar_count: 0,
+        }
+    }
+
+    /// `addKindOfProductionCostChange`: an equal change is counted again.
+    pub fn add_kind_of_production_cost_change(&mut self, kind_of: u128, percent: f32) {
+        let changes = &mut self.kind_of_production_cost_changes;
+        match changes
+            .iter_mut()
+            .find(|c| c.percent == percent && c.kind_of == kind_of)
+        {
+            Some(change) => change.ref_count += 1,
+            None => changes.push(KindOfProductionCostChange {
+                kind_of,
+                percent,
+                ref_count: 1,
+            }),
+        }
+    }
+
+    /// `addRadar`; the "radar online" sound needs the logic to be updating
+    /// a frame after the first, so it never plays as a game starts.
+    pub fn add_radar(&mut self, disable_proof: bool) {
+        self.radar_count += 1;
+        if disable_proof {
+            self.disable_proof_radar_count += 1;
         }
     }
 
@@ -193,6 +242,13 @@ impl Player {
     /// of 0 becomes the game info's starting cash, or `GameData`'s default
     /// without one.
     fn init(&mut self, template: Option<(usize, &PlayerTemplate)>, ctx: &mut NewGameContext<'_>) {
+        // deleteUpgradeList.
+        self.upgrades.clear();
+        self.upgrades_in_progress = 0;
+        self.upgrades_completed = 0;
+        self.kind_of_production_cost_changes.clear();
+        self.radar_count = 0;
+        self.disable_proof_radar_count = 0;
         self.is_preorder = false;
         self.is_player_dead = false;
         self.build_list.clear();

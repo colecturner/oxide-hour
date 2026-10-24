@@ -6,6 +6,7 @@
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::dict::ascii;
 use crate::object::{new_object, NewObjectContext, ObjectList};
+use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::multiplayer::MultiplayerSettings;
@@ -194,8 +195,9 @@ fn handle_name_change(object: &mut MapObject) {
 /// (case-sensitive); the original looks it up as the map loads, against
 /// the same templates. Not ported yet: the map properties the objects
 /// read, their pathfinding layer (all stay on the ground, including any
-/// on a bridge), `onBuildComplete`, and registering bridges and wall
-/// pieces with the terrain and the pathfinder.
+/// on a bridge), and registering bridges and wall pieces with the
+/// terrain and the pathfinder. Objects of the second pass then run
+/// `onBuildComplete`, as if built.
 pub fn place_map_objects(
     objects: &mut [MapObject],
     terrain: &WorldHeightMap,
@@ -281,6 +283,8 @@ pub fn place_map_objects(
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
         made.orientation = angle;
         made.position = position;
+        // Made as if built.
+        on_build_complete(list, created, ctx)?;
         // The original activates the team it asked for, which is null
         // (and crashes) where validateTeam finds none.
         if let Some(team) = team {

@@ -1392,7 +1392,42 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     module it is. `pushSleepyUpdate` appends and swaps up while the
     parent's priority is greater (strictly), so equal priorities keep
     the order they arrive in, as the original's heap does.
-12. The community tree matches these, except that it announces the new
+12. After the constructor, `newObject` runs each create module's
+    `onCreate`, then `initObject`, which runs the upgrade modules
+    (`updateUpgradeModules`): unless under construction or destroyed,
+    each upgrade module not yet executed tries the controlling player's
+    completed upgrades with the object's. `wouldUpgrade` needs
+    activation conditions (`TriggeredBy`) and a non-empty key, all of
+    them met with `RequiresAllTriggers` and any otherwise, and no
+    `ConflictsWith`; so with no upgrades complete, nothing upgrades.
+    Each module computes its masks the first time it is asked, which is
+    here for every upgrade module: a name that is no upgrade throws
+    (`None` or an empty name dereferences null). Upgrading
+    (`giveSelfUpgrade`) plays the upgrade FX (a client effect), removes
+    `RemovesUpgrades` from the object (resetting the modules they
+    trigger, effects kept), runs `upgradeImplementation`, then marks the
+    module executed. Ported implementations: `AutoHealBehavior`,
+    `CountermeasuresBehavior` and `FireWeaponWhenDamagedBehavior` wake
+    next frame (a listed module's new priority rebalances the heap up,
+    then down, the first child winning ties); `CostModifierUpgrade` adds
+    a kind-of cost change to the player (an equal one is counted again);
+    `RadarUpgrade` adds a radar to the player (its "radar online" sound
+    needs a frame after the first) and extends the object's first
+    `RadarUpdate`, done at now plus `RadarExtendTime`, a float sum
+    truncated; `CommandSetUpgrade` sets the command set override, the
+    alternate when `TriggerAlt` is complete for the player or the
+    object.
+13. `GrantUpgradeCreate`: `onCreate` grants only if `ExemptStatus` has
+    `UNDER_CONSTRUCTION` and the object is not under construction;
+    `onBuildComplete`, once, grants regardless. A player upgrade joins
+    the front of the player's list and, complete, runs the upgrade
+    modules of every object on every team of the player's prototypes
+    (`onUpgradeCompleted`); an object upgrade is given to the object
+    (`giveUpgrade`), which runs its upgrade modules. The second pass of
+    map objects runs every create module's `onBuildComplete` after
+    positioning the object (its map properties and layer are not
+    ported), as if built; bridges do not.
+14. The community tree matches these, except that it announces the new
     object (making its drawable) at the end of the constructor rather
     than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
     particle system in its constructor (a client effect either way).
@@ -1401,10 +1436,14 @@ Every behavior constructor that sets a wake frame is now ported, so the
 others leave theirs to registration as the original does. Not ported
 yet: the state of the constructors above that set only a wake frame,
 and of those that set none (and the particle system, upgrade FX and
-removals of the self upgrade); the derived AI constructors, including
-the dozer, worker and supply truck state machines (a dozer's idle state
-sets the mine clearing weapon set flag); the other modules'
-`onObjectCreated`; and `onCreate`.
+removals of a self upgrade in a constructor); the derived AI
+constructors, including the dozer, worker and supply truck state
+machines (a dozer's idle state sets the mine clearing weapon set flag);
+the other modules' `onObjectCreated`, `onCreate` and `onBuildComplete`;
+and the other upgrade implementations, which count as executed without
+their effects. On the stock maps those are one `GenerateMinefieldBehavior`
+(which places mines, objects of their own, and draws) on a campaign
+map's `Infa_ChinaBunker`.
 
 The logic random draws were audited by following, from every
 constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
@@ -1412,21 +1451,27 @@ constructor, `onCreate` and `onObjectCreated` under `GameLogic` and
 found the lifetime draws above, and these, still to port:
 `onObjectCreated` of `GarrisonContain`, `HelixContain`, `OverlordContain`
 and `MobNexusContain` makes objects (initial payloads), each a new
-object with its own draws; and logical audio events
-(`AudioEventRTS::generateFilename` and `generatePlayInfo` draw from the
-logic stream for them) reached from veterancy changes
-(`VeterancyGainCreate::onCreate`, a starting veterancy) and
-`StickyBombUpdate::onObjectCreated`. `initObject`'s upgrade modules have
-not been audited, so the logic stream is not yet known to match the
-original on stock maps. Template overrides, AI attitude, power, the
-radar, the partition manager, the drawable, upgrades, battle plans and
+object with its own draws. On the stock maps those are 42 Avenger tanks
+(`OverlordContain` with its laser turret) on campaign and test maps.
+Audio events draw from the logic stream only when logical, which only
+script actions make them, so the sounds of veterancy changes and sticky
+bombs do not. Veterancy gained as objects are made
+(`VeterancyGainCreate::onCreate`, a starting veterancy) is not ported,
+nor `GenerateMinefieldBehavior`'s mines, so the logic stream is not yet
+known to match the original on every stock map. Template overrides, AI
+attitude, power, the partition manager, the drawable, battle plans and
 the single player difficulty bonuses are not ported either.
 
 On the stock maps, the 91,580 objects made schedule 635,931 update
-modules: 86,389 behavior modules are made by ported constructors
+modules: 86,577 behavior modules are made by ported constructors
 (11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets),
-171,792 by constructors whose wake frame is ported but not their state,
-and 297,293 by constructors not ported yet, which set no wake frame.
+171,904 by constructors whose wake frame is ported but not their state,
+and 296,993 by constructors not ported yet, which set no wake frame.
+398 upgrade modules have executed once the objects are built: 202 of
+them self upgrades in constructors (auto heals, and fire weapon when
+damaged), then 65 `CostModifierUpgrade`s of tech oil refineries, 129
+`RadarUpgrade`s of command centers and radar vans, and one each of
+`GenerateMinefieldBehavior` and `CommandSetUpgrade`.
 
 ## Evidence and limitations
 

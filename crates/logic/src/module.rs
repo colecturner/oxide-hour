@@ -7,12 +7,13 @@
 //! ported.
 use crate::locomotor::LocomotorSet;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::upgrade::UpgradeMux;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{
     AiUpdateModuleData, ModuleData, SlowDeathBehaviorModuleData, TurretAiData,
-    MODULEINTERFACE_UPDATE,
+    MODULEINTERFACE_UPDATE, MODULEINTERFACE_UPGRADE,
 };
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget};
 use std::io;
@@ -79,8 +80,6 @@ pub enum ModuleState {
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
-        /// The upgrade mux's `m_upgradeExecuted`.
-        upgrade_executed: bool,
     },
     Horde {
         in_horde: bool,
@@ -125,9 +124,15 @@ pub enum ModuleState {
         stealth_allowed_frame: u32,
         enabled: bool,
     },
-    FireWeaponWhenDamaged {
-        /// The upgrade mux's `m_upgradeExecuted`.
-        upgrade_executed: bool,
+    /// `RadarUpdate`.
+    Radar {
+        radar_active: bool,
+        extend_done_frame: u32,
+        extend_complete: bool,
+    },
+    /// A create module's `CreateModule` part: `GrantUpgradeCreate`.
+    Create {
+        need_to_run_on_build_complete: bool,
     },
     Emp {
         current_scale: f32,
@@ -380,6 +385,8 @@ pub struct Module {
     pub kind: ModuleKind,
     /// The schedule of an update module.
     pub update: Option<UpdateSchedule>,
+    /// The upgrade mux of an upgrade module.
+    pub upgrade: Option<UpgradeMux>,
     pub state: ModuleState,
 }
 
@@ -454,6 +461,7 @@ impl Module {
         Self {
             kind: ModuleKind::Helper(helper),
             update: Some(update),
+            upgrade: None,
             state: ModuleState::Helper,
         }
     }
@@ -472,6 +480,23 @@ impl Module {
         let mut update =
             (nugget.interfaces & MODULEINTERFACE_UPDATE != 0).then(UpdateSchedule::default);
         let phase = behavior_update_phase(&nugget.name);
+        let mut upgrade = None;
+        if nugget.interfaces & MODULEINTERFACE_UPGRADE != 0 {
+            if data.upgrade_mux().is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "an upgrade module without upgrade mux data",
+                ));
+            }
+            upgrade = Some(UpgradeMux::default());
+        }
+        // giveSelfUpgrade in a constructor; its upgrade FX and removals
+        // are not ported.
+        let mut give_self_upgrade = || {
+            if let Some(upgrade) = upgrade.as_mut() {
+                upgrade.executed = true;
+            }
+        };
         let mut wake = |delay: u32| {
             if let Some(update) = update.as_mut() {
                 update.set_wake_frame_unlisted(now, delay, phase);
@@ -482,6 +507,7 @@ impl Module {
             // (waking next frame), then picks a random first heal.
             ModuleData::AutoHealBehavior(d) => {
                 if d.initially_active {
+                    give_self_upgrade();
                     wake(UPDATE_SLEEP_NONE);
                     wake(random.inclusive_i32(1, d.healing_delay as i32) as u32);
                 } else {
@@ -490,7 +516,6 @@ impl Module {
                 ModuleState::AutoHeal {
                     soonest_heal_frame: 0,
                     stopped: false,
-                    upgrade_executed: d.initially_active,
                 }
             }
             // HordeUpdate.cpp.
@@ -614,6 +639,7 @@ impl Module {
             // continuous weapon. Its weapons are not modelled.
             ModuleData::FireWeaponWhenDamagedBehavior(d) => {
                 if d.initially_active {
+                    give_self_upgrade();
                     wake(UPDATE_SLEEP_NONE);
                 }
                 let continuous = d.continuous_weapon_pristine.is_some()
@@ -625,10 +651,18 @@ impl Module {
                 } else {
                     UPDATE_SLEEP_FOREVER
                 });
-                ModuleState::FireWeaponWhenDamaged {
-                    upgrade_executed: d.initially_active,
-                }
+                ModuleState::Scheduled
             }
+            // RadarUpdate.cpp.
+            ModuleData::RadarUpdate(_) => ModuleState::Radar {
+                radar_active: false,
+                extend_done_frame: 0,
+                extend_complete: false,
+            },
+            // GrantUpgradeCreate.cpp: granted as it is built.
+            ModuleData::GrantUpgradeCreate(_) => ModuleState::Create {
+                need_to_run_on_build_complete: true,
+            },
             // BaseRenerateUpdate.cpp: never, without base regeneration.
             _ if nugget.name == b"BaseRegenerateUpdate" => {
                 wake(if refs.base_regen_health_percent_per_second == 0.0 {
@@ -670,6 +704,7 @@ impl Module {
         Ok(Self {
             kind: ModuleKind::Behavior(index),
             update,
+            upgrade,
             state,
         })
     }

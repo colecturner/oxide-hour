@@ -161,6 +161,59 @@ Object Scheduled
   Behavior = PhysicsBehavior ModuleTag_Physics
   End
 End
+Upgrade Upgrade_Cost
+  Type = OBJECT
+End
+Upgrade Upgrade_Radar
+End
+Upgrade Upgrade_Other
+End
+Object BadUpgrade
+  Behavior = CostModifierUpgrade ModuleTag_Cost
+    TriggeredBy = Upgrade_Missing
+  End
+End
+Object Refinery
+  Behavior = GrantUpgradeCreate ModuleTag_GrantCost
+    UpgradeToGrant = Upgrade_Cost
+  End
+  Behavior = GrantUpgradeCreate ModuleTag_GrantRadar
+    UpgradeToGrant = Upgrade_Radar
+    ExemptStatus = UNDER_CONSTRUCTION
+  End
+  Behavior = AutoHealBehavior ModuleTag_Heal
+    TriggeredBy = Upgrade_Cost
+  End
+  Behavior = CostModifierUpgrade ModuleTag_Cost
+    TriggeredBy = Upgrade_Cost
+    EffectKindOf = INFANTRY
+    Percentage = -10%
+  End
+  Behavior = CostModifierUpgrade ModuleTag_SameCost
+    TriggeredBy = Upgrade_Cost
+    EffectKindOf = INFANTRY
+    Percentage = -10%
+  End
+  Behavior = RadarUpgrade ModuleTag_Radar
+    TriggeredBy = Upgrade_Radar
+    DisableProof = Yes
+  End
+  Behavior = RadarUpdate ModuleTag_RadarUpdate
+    RadarExtendTime = 1000
+  End
+  Behavior = CommandSetUpgrade ModuleTag_Both
+    TriggeredBy = Upgrade_Cost Upgrade_Radar
+    RequiresAllTriggers = Yes
+    ConflictsWith = Upgrade_Other
+    CommandSet = Both
+  End
+  Behavior = CommandSetUpgrade ModuleTag_Commands
+    TriggeredBy = Upgrade_Cost
+    CommandSet = Plain
+    CommandSetAlt = Fancy
+    TriggerAlt = Upgrade_Radar
+  End
+End
 Object BadDeath
   Behavior = SlowDeathBehavior ModuleTag_Death
     ProbabilityModifier = 0
@@ -257,6 +310,7 @@ fn new_object_follows_the_original() {
         frame: 7,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -377,6 +431,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -416,6 +471,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -449,6 +505,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -481,18 +538,22 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         .iter()
         .map(|m| m.state.clone())
         .collect();
+    // The active one gave itself its upgrade.
+    let executed = |m: usize| healer.modules[m].upgrade.as_ref().map(|u| u.executed);
+    assert_eq!(
+        (executed(first), executed(first + 1)),
+        (Some(true), Some(false))
+    );
     assert_eq!(
         states,
         [
             ModuleState::AutoHeal {
                 soonest_heal_frame: 0,
                 stopped: false,
-                upgrade_executed: true
             },
             ModuleState::AutoHeal {
                 soonest_heal_frame: 0,
                 stopped: false,
-                upgrade_executed: false
             },
             ModuleState::Horde {
                 in_horde: false,
@@ -538,6 +599,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -592,6 +654,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -693,6 +756,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -760,6 +824,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
     // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
@@ -808,12 +873,8 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             enabled: true
         }
     );
-    assert_eq!(
-        object.modules[first + 5].state,
-        ModuleState::FireWeaponWhenDamaged {
-            upgrade_executed: true
-        }
-    );
+    assert_eq!(object.modules[first + 5].state, ModuleState::Scheduled);
+    assert!(object.modules[first + 5].upgrade.as_ref().unwrap().executed);
     assert_eq!(object.modules[first + 6].state, ModuleState::Scheduled);
     assert_eq!(object.modules[first + 10].state, ModuleState::Unported);
     // CAN_STEALTH from the innate stealth, NO_ATTACK_FROM_AI from the mine.
@@ -846,6 +907,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         frame: 3,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
+        upgrades: &data.upgrades,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     // The normal (hover) locomotor, the idle offset, then the taxiing
@@ -872,4 +934,96 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         offset
     );
     assert_eq!(state.next_mood_check_time, 13);
+}
+
+#[test]
+fn granted_upgrades_reach_the_upgrade_modules() {
+    use iron_dunes_logic::upgrade::on_build_complete;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = data.things.find_index(b"Refinery").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+    };
+    let index = new_object(&mut list, &mut ctx, template, Some(player), 0).unwrap();
+    // onCreate grants the player upgrade (the module is exempt while under
+    // construction, and this object is not); the radar extends 30 frames
+    // from now. The rest wait to be built.
+    let object = &list.objects[index];
+    let executed: Vec<_> = object.modules[4..]
+        .iter()
+        .map(|m| m.upgrade.as_ref().map(|u| u.executed))
+        .collect();
+    assert_eq!(
+        executed,
+        [
+            None,
+            None,
+            Some(false),
+            Some(false),
+            Some(false),
+            Some(true),
+            None,
+            Some(false),
+            Some(false)
+        ]
+    );
+    assert_eq!(
+        (
+            ctx.players.players[1].radar_count,
+            ctx.players.players[1].disable_proof_radar_count
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        object.modules[10].state,
+        ModuleState::Radar {
+            radar_active: true,
+            extend_done_frame: 32,
+            extend_complete: false
+        }
+    );
+    // The auto heal sleeps until upgraded.
+    assert_eq!(schedule(object, 6), Some((UPDATE_SLEEP_FOREVER, 2)));
+
+    // Built: the object upgrade runs the rest; the second grant had run.
+    on_build_complete(&mut list, index, &mut ctx).unwrap();
+    let object = &list.objects[index];
+    assert!(object.modules[4..]
+        .iter()
+        .all(|m| m.upgrade.as_ref().is_none_or(|u| u.executed)));
+    let changes = &ctx.players.players[1].kind_of_production_cost_changes;
+    assert_eq!(changes.len(), 1);
+    assert_eq!((changes[0].percent, changes[0].ref_count), (-0.1, 2));
+    // The radar upgrade is complete for the player, so the alternate set.
+    assert_eq!(object.command_set_override, b"Fancy");
+    // Both triggers, no conflict: the first command set upgrade ran too,
+    // before the last replaced its set.
+    assert!(object.modules[11].upgrade.as_ref().unwrap().executed);
+    // The auto heal, already listed, wakes next frame.
+    assert_eq!(schedule(object, 6), Some((3, 2)));
+    let radar = &ctx.players.players[1].upgrades;
+    assert_eq!(radar.len(), 1);
+
+    // Upgrade modules ask for their masks as the object is made.
+    let bad = data.things.find_index(b"BadUpgrade").unwrap();
+    let error = new_object(&mut list, &mut ctx, bad, None, 0).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }

@@ -11,3 +11,4 @@ pub mod object;
 pub mod player;
 pub mod team;
 pub mod update;
+pub mod upgrade;

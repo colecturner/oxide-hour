@@ -10,10 +10,13 @@ use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::update::{SleepyUpdates, UpdateRef};
+use crate::upgrade::{grant_upgrade, update_upgrade_modules, UpgradeMask};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
+use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
+use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_map::map_object::normalize_angle;
 use std::collections::BTreeMap;
 use std::io;
@@ -26,6 +29,10 @@ pub const INVALID_ID: ObjectId = 0;
 
 /// `CONSTRUCTION_COMPLETE`: an object's construction percent when built.
 pub const CONSTRUCTION_COMPLETE: f32 = -1.0;
+
+/// `OBJECT_STATUS_DESTROYED` and `OBJECT_STATUS_UNDER_CONSTRUCTION`.
+pub const OBJECT_STATUS_DESTROYED: u128 = 1 << 1;
+pub const OBJECT_STATUS_UNDER_CONSTRUCTION: u128 = 1 << 3;
 
 /// `LAYER_GROUND`, the `PathfindLayerEnum` every object starts on.
 pub const LAYER_GROUND: u8 = 1;
@@ -63,6 +70,10 @@ pub struct Object {
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
     pub orientation: f32,
+    /// `m_objectUpgradesCompleted`.
+    pub upgrades_completed: UpgradeMask,
+    /// `m_commandSetStringOverride`.
+    pub command_set_override: Vec<u8>,
 }
 
 /// `GameLogic`'s object list: objects in creation order (the original
@@ -126,6 +137,8 @@ pub struct NewObjectContext<'a> {
     pub base_regen_health_percent_per_second: f32,
     /// `AIData`'s `ForceIdleMSEC`, in frames.
     pub force_idle_frames: u32,
+    /// `TheUpgradeCenter`.
+    pub upgrades: &'a UpgradeCenter,
 }
 
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
@@ -297,8 +310,22 @@ pub fn new_object(
             Some(angle) => normalize_angle(angle)?,
             None => 0.0,
         },
+        upgrades_completed: 0,
+        command_set_override: Vec::new(),
     });
     register_object(list, index, modules, ctx.frame);
+
+    // ThingFactory::newObject: each create module's onCreate, then
+    // initObject, which runs the upgrade modules.
+    for nugget in modules {
+        if let ModuleData::GrantUpgradeCreate(d) = &things.module_data[nugget.data].data {
+            let under_construction = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;
+            if d.exempt_status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 && under_construction == 0 {
+                grant_upgrade(list, index, &d.upgrade_name, ctx)?;
+            }
+        }
+    }
+    update_upgrade_modules(list, index, ctx)?;
     Ok(index)
 }
 

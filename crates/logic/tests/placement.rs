@@ -144,6 +144,7 @@ fn placement_follows_the_original() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        upgrades: &data.upgrades,
     };
     let placements =
         place_map_objects(&mut objects, &terrain, &mut list, &mut ctx, options).unwrap();
@@ -262,6 +263,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
+    let mut upgraded = 0;
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -320,6 +322,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     .global_data
                     .base_regen_health_percent_per_second,
                 force_idle_frames: data.ai_data.force_idle_frames_count,
+                upgrades: &data.upgrades,
             };
             let placements =
                 place_map_objects(&mut map.objects, &terrain, &mut list, &mut ctx, options)
@@ -339,6 +342,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
                 for module in &object.modules {
+                    upgraded += usize::from(module.upgrade.as_ref().is_some_and(|u| u.executed));
                     match &module.state {
                         ModuleState::Helper => {}
                         ModuleState::Unported => unported += 1,
@@ -376,7 +380,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         "{maps} maps: {} bridges, {} trees, {} props, {} objects (and {} neutral); \
          {created} made, {variations} as a build variation; {heap} sleepy updates, \
          {ported} behavior modules made, {scheduled} only scheduled, {unported} not ported; \
-         {locomotors} locomotors, {idle} AI machines idle, \
+         {locomotors} locomotors, {idle} AI machines idle, {upgraded} upgrades executed, \
          {turrets} turrets",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
@@ -385,8 +389,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_580, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (635_931, 86_389, 171_792, 297_293)
+        (635_931, 86_577, 171_904, 296_993)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_768, 11_720));
+    assert_eq!(upgraded, 398);
     Ok(())
 }

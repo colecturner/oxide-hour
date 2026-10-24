@@ -1,0 +1,408 @@
+// Based on EA's UpgradeModule.cpp and .h, Module.cpp, Upgrade.cpp and the
+// upgrade parts of Object.cpp and Player.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Upgrades: their masks, the upgrade mux of each upgrade module, and how
+//! completed upgrades reach an object's modules.
+use crate::module::{ModuleKind, ModuleState};
+use crate::object::{
+    NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_data::module::{ModuleData, UpgradeMuxData};
+use iron_dunes_data::upgrade::{UpgradeCenter, UpgradeTemplate, UPGRADE_TYPE_OBJECT};
+use std::io;
+
+/// `UpgradeMaskType`: a bit per upgrade template, `UPGRADE_MAX_COUNT`
+/// (128) of them.
+pub type UpgradeMask = u128;
+
+/// `UpgradeTemplate::getUpgradeMask`.
+pub fn template_mask(template: &UpgradeTemplate) -> UpgradeMask {
+    1 << template.mask_bit
+}
+
+/// `UpgradeStatusType`, without `UPGRADE_STATUS_INVALID`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeStatus {
+    InProduction,
+    Complete,
+}
+
+/// `Upgrade`: one of a player's upgrades.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerUpgrade {
+    /// An index into [`UpgradeCenter::templates`].
+    pub template: usize,
+    pub status: UpgradeStatus,
+}
+
+/// An upgrade module's `UpgradeMux` part.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UpgradeMux {
+    /// `m_upgradeExecuted`.
+    pub executed: bool,
+}
+
+/// `findUpgrade` for a name an upgrade module refers to: names that are
+/// no upgrade throw `INI_INVALID_DATA` (`None` and empty names dereference
+/// a null template instead).
+fn find_named<'a>(
+    upgrades: &'a UpgradeCenter,
+    name: &[u8],
+    name_keys: &mut NameKeyGenerator,
+) -> io::Result<&'a UpgradeTemplate> {
+    upgrades.find(name, name_keys).ok_or_else(|| {
+        let name = String::from_utf8_lossy(name);
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("an upgrade module references {name}, which is not an upgrade"),
+        )
+    })
+}
+
+/// `UpgradeMuxData::getUpgradeActivationMasks`: the activation and
+/// conflicting masks. The original computes them the first time it is
+/// asked and keeps them in the module data; the names are upgrades by
+/// then, so keying them again allocates nothing.
+pub(crate) fn activation_masks(
+    mux: &UpgradeMuxData,
+    upgrades: &UpgradeCenter,
+    name_keys: &mut NameKeyGenerator,
+) -> io::Result<(UpgradeMask, UpgradeMask)> {
+    let mut mask = |names: &[Vec<u8>]| {
+        names.iter().try_fold(0, |mask, name| {
+            Ok::<_, io::Error>(mask | template_mask(find_named(upgrades, name, name_keys)?))
+        })
+    };
+    Ok((
+        mask(&mux.activation_upgrade_names)?,
+        mask(&mux.conflicting_upgrade_names)?,
+    ))
+}
+
+impl UpgradeMux {
+    /// `wouldUpgrade`: not yet executed, with activation conditions that
+    /// the key meets (all of them if `RequiresAllTriggers`) and no
+    /// conflict. An empty key never upgrades.
+    pub(crate) fn would_upgrade(
+        &self,
+        data: &UpgradeMuxData,
+        key: UpgradeMask,
+        upgrades: &UpgradeCenter,
+        name_keys: &mut NameKeyGenerator,
+    ) -> io::Result<bool> {
+        let (activation, conflicting) = activation_masks(data, upgrades, name_keys)?;
+        if activation == 0 || key == 0 || self.executed || key & conflicting != 0 {
+            return Ok(false);
+        }
+        Ok(if data.requires_all_triggers {
+            key & activation == activation
+        } else {
+            key & activation != 0
+        })
+    }
+
+    /// `resetUpgrade`: an executed upgrade that the key triggers may run
+    /// again. Its effects are not undone.
+    pub(crate) fn reset_upgrade(
+        &mut self,
+        data: &UpgradeMuxData,
+        key: UpgradeMask,
+        upgrades: &UpgradeCenter,
+        name_keys: &mut NameKeyGenerator,
+    ) -> io::Result<bool> {
+        let (activation, _) = activation_masks(data, upgrades, name_keys)?;
+        if key & activation != 0 && self.executed {
+            self.executed = false;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+/// `muxDataProcessUpgradeRemoval`'s templates: the masks of the upgrades
+/// the module removes as it upgrades.
+pub(crate) fn removal_masks(
+    mux: &UpgradeMuxData,
+    upgrades: &UpgradeCenter,
+    name_keys: &mut NameKeyGenerator,
+) -> io::Result<Vec<UpgradeMask>> {
+    mux.removal_upgrade_names
+        .iter()
+        .map(|name| Ok(template_mask(find_named(upgrades, name, name_keys)?)))
+        .collect()
+}
+
+/// The data of an object's behavior module.
+fn module_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    module: usize,
+) -> Option<&'a ModuleData> {
+    let things = ctx.things;
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        return None;
+    };
+    let nugget = &things.templates[list.objects[object].template].behavior_modules[i];
+    Some(&things.module_data[nugget.data].data)
+}
+
+/// The player that controls an object: its team's owner.
+fn controlling_player(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> usize {
+    let team = &ctx.teams.teams[list.objects[object].team];
+    ctx.teams.prototypes[team.prototype].owner
+}
+
+/// `Object::updateUpgradeModules`: nothing while under construction or
+/// destroyed; otherwise every upgrade module not yet upgraded tries the
+/// player's and the object's completed upgrades, in module order.
+pub(crate) fn update_upgrade_modules(
+    list: &mut ObjectList,
+    object: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let status = list.objects[object].status;
+    if status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_DESTROYED) != 0 {
+        return Ok(());
+    }
+    let player = controlling_player(list, ctx, object);
+    let key =
+        ctx.players.players[player].upgrades_completed | list.objects[object].upgrades_completed;
+    for module in 0..list.objects[object].modules.len() {
+        let Some(mux) = &list.objects[object].modules[module].upgrade else {
+            continue;
+        };
+        let data = module_data(list, ctx, object, module).expect("a behavior module");
+        let mux_data = data.upgrade_mux().expect("upgrade mux data");
+        if !mux.executed && mux.would_upgrade(mux_data, key, ctx.upgrades, ctx.name_keys)? {
+            give_self_upgrade(list, object, module, ctx)?;
+        }
+    }
+    Ok(())
+}
+
+/// `UpgradeMux::giveSelfUpgrade` after the object is made: the upgrade
+/// FX (a client effect) is not modelled; the removals, then
+/// `upgradeImplementation`, and the upgrade is executed.
+fn give_self_upgrade(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let data = module_data(list, ctx, object, module).expect("a behavior module");
+    let mux_data = data.upgrade_mux().expect("upgrade mux data");
+    for mask in removal_masks(mux_data, ctx.upgrades, ctx.name_keys)? {
+        remove_upgrade(list, object, mask, ctx)?;
+    }
+    upgrade_implementation(list, object, module, data, ctx);
+    let made = &mut list.objects[object].modules[module];
+    made.upgrade.as_mut().expect("an upgrade module").executed = true;
+    Ok(())
+}
+
+/// `upgradeImplementation`, for the ported modules: those that wake next
+/// frame, cost modifiers, radars and command sets. The others' effects
+/// are not ported, though they count as executed.
+fn upgrade_implementation(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &ModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) {
+    let player = controlling_player(list, ctx, object);
+    match data {
+        ModuleData::CostModifierUpgrade(d) => {
+            ctx.players.players[player].add_kind_of_production_cost_change(d.kind_of, d.percentage);
+        }
+        // The first RadarUpdate module, if any, extends: done once the
+        // extend time (a float) has passed, the sum truncated.
+        ModuleData::RadarUpgrade(d) => {
+            ctx.players.players[player].add_radar(d.is_disable_proof);
+            ctx.name_keys.name_to_key(b"RadarUpdate");
+            let template = &ctx.things.templates[list.objects[object].template];
+            let radar = list.objects[object].modules.iter().position(|m| {
+                matches!(m.kind, ModuleKind::Behavior(i)
+                    if m.update.is_some() && template.behavior_modules[i].name == b"RadarUpdate")
+            });
+            if let Some(radar) = radar {
+                let time = match module_data(list, ctx, object, radar) {
+                    Some(ModuleData::RadarUpdate(r)) => r.radar_extend_time,
+                    _ => 0.0,
+                };
+                if let ModuleState::Radar {
+                    radar_active,
+                    extend_done_frame,
+                    ..
+                } = &mut list.objects[object].modules[radar].state
+                {
+                    *extend_done_frame = (ctx.frame as f32 + time) as u32;
+                    *radar_active = true;
+                }
+            }
+        }
+        // The alternate set when its trigger upgrade is complete for the
+        // player or the object.
+        ModuleData::CommandSetUpgrade(d) => {
+            let made = &list.objects[object];
+            let alt = ctx
+                .upgrades
+                .find(&d.trigger_alt, ctx.name_keys)
+                .map(template_mask)
+                .filter(|&mask| {
+                    (ctx.players.players[player].upgrades_completed | made.upgrades_completed)
+                        & mask
+                        != 0
+                });
+            list.objects[object].command_set_override = match alt {
+                Some(_) => d.new_command_set_alt.clone(),
+                None => d.new_command_set.clone(),
+            };
+        }
+        ModuleData::AutoHealBehavior(_)
+        | ModuleData::CountermeasuresBehavior(_)
+        | ModuleData::FireWeaponWhenDamagedBehavior(_) => {
+            let template = &ctx.things.templates[list.objects[object].template];
+            let phase =
+                list.objects[object].modules[module].update_phase(&template.behavior_modules);
+            if list.objects[object].modules[module].update.is_some() {
+                let at = UpdateRef { object, module };
+                list.sleepy_updates.set_wake_frame(
+                    &mut list.objects,
+                    at,
+                    ctx.frame,
+                    UPDATE_SLEEP_NONE,
+                    phase,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `Object::removeUpgrade`: the object loses the upgrade, and each of its
+/// upgrade modules the upgrade triggers may run again (its effects are not
+/// undone).
+fn remove_upgrade(
+    list: &mut ObjectList,
+    object: usize,
+    mask: UpgradeMask,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    list.objects[object].upgrades_completed &= !mask;
+    for module in 0..list.objects[object].modules.len() {
+        if list.objects[object].modules[module].upgrade.is_none() {
+            continue;
+        }
+        let data = module_data(list, ctx, object, module).expect("a behavior module");
+        let mux_data = data.upgrade_mux().expect("upgrade mux data");
+        let mux = list.objects[object].modules[module]
+            .upgrade
+            .as_mut()
+            .expect("an upgrade module");
+        mux.reset_upgrade(mux_data, mask, ctx.upgrades, ctx.name_keys)?;
+    }
+    Ok(())
+}
+
+/// `Object::giveUpgrade`.
+pub(crate) fn give_upgrade(
+    list: &mut ObjectList,
+    object: usize,
+    mask: UpgradeMask,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    list.objects[object].upgrades_completed |= mask;
+    update_upgrade_modules(list, object, ctx)
+}
+
+/// `Player::addUpgrade`: the upgrade joins the front of the player's list
+/// unless already there, with its new status; once complete
+/// (`onUpgradeCompleted`) every object of every team of the player's team
+/// prototypes runs its upgrade modules.
+pub(crate) fn add_player_upgrade(
+    list: &mut ObjectList,
+    player: usize,
+    template: usize,
+    status: UpgradeStatus,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let mask = template_mask(&ctx.upgrades.templates[template]);
+    let p = &mut ctx.players.players[player];
+    match p.upgrades.iter_mut().find(|u| u.template == template) {
+        Some(upgrade) => upgrade.status = status,
+        None => p.upgrades.insert(0, PlayerUpgrade { template, status }),
+    }
+    match status {
+        UpgradeStatus::InProduction => p.upgrades_in_progress |= mask,
+        UpgradeStatus::Complete => {
+            p.upgrades_in_progress &= !mask;
+            p.upgrades_completed |= mask;
+            for prototype in p.team_prototypes.clone() {
+                for team in ctx.teams.prototypes[prototype].instances.clone() {
+                    for member in ctx.teams.teams[team].members.clone() {
+                        update_upgrade_modules(list, member, ctx)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `GrantUpgradeCreate`'s grant: a player upgrade completes for the
+/// controlling player, an object upgrade is given to the object. A name
+/// that is no upgrade grants nothing.
+pub(crate) fn grant_upgrade(
+    list: &mut ObjectList,
+    object: usize,
+    name: &[u8],
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let key = ctx.name_keys.name_to_key(name);
+    let upgrades = ctx.upgrades;
+    let Some(template) = upgrades.templates.iter().rposition(|u| u.name_key == key) else {
+        return Ok(());
+    };
+    if upgrades.templates[template].upgrade_type == UPGRADE_TYPE_OBJECT {
+        give_upgrade(
+            list,
+            object,
+            template_mask(&upgrades.templates[template]),
+            ctx,
+        )
+    } else {
+        let player = controlling_player(list, ctx, object);
+        add_player_upgrade(list, player, template, UpgradeStatus::Complete, ctx)
+    }
+}
+
+/// `onBuildComplete` of an object's create modules, for map objects made
+/// as if built: each runs once. Only `GrantUpgradeCreate`'s is ported.
+pub fn on_build_complete(
+    list: &mut ObjectList,
+    object: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    for module in 0..list.objects[object].modules.len() {
+        let ModuleState::Create {
+            need_to_run_on_build_complete,
+        } = &mut list.objects[object].modules[module].state
+        else {
+            continue;
+        };
+        if !*need_to_run_on_build_complete {
+            continue;
+        }
+        *need_to_run_on_build_complete = false;
+        if let Some(ModuleData::GrantUpgradeCreate(d)) = module_data(list, ctx, object, module) {
+            grant_upgrade(list, object, &d.upgrade_name, ctx)?;
+        }
+    }
+    Ok(())
+}

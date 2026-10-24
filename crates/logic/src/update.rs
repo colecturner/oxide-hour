@@ -106,6 +106,61 @@ impl SleepyUpdates {
         self.rebalance_parent(objects, i);
     }
 
+    /// `setWakeFrame` (`friend_awakenUpdateModule`): as for a module not
+    /// yet listed, and a listed module's new priority then rebalances the
+    /// heap, up and then down. `phase` is the module's own.
+    pub fn set_wake_frame(
+        &mut self,
+        objects: &mut [Object],
+        at: UpdateRef,
+        now: u32,
+        delay: u32,
+        phase: Phase,
+    ) {
+        let update = schedule(objects, at);
+        let index = update.index_in_logic;
+        let when = now.wrapping_add(delay);
+        let next = update.next_call_frame();
+        if index < 0 {
+            update.set_wake_frame_unlisted(now, delay, phase);
+            return;
+        }
+        if when == next || (now > 0 && next == now && when == now.wrapping_add(1)) {
+            return;
+        }
+        update.set_next_call_frame(when, phase);
+        let i = self.rebalance_parent(objects, index as usize);
+        self.rebalance_child(objects, i);
+    }
+
+    /// `rebalanceChildSleepyUpdate`: moves a module down past its children
+    /// while the higher priority child (the first, on a tie) is of higher
+    /// priority.
+    fn rebalance_child(&mut self, objects: &mut [Object], mut i: usize) -> usize {
+        let len = self.heap.len();
+        let priority =
+            |objects: &mut [Object], at: UpdateRef| schedule(objects, at).next_call_frame_and_phase;
+        let mut child = 2 * i + 1;
+        while child < len {
+            if child + 1 < len
+                && priority(objects, self.heap[child]) > priority(objects, self.heap[child + 1])
+            {
+                child += 1;
+            }
+            let (a, b) = (self.heap[child], self.heap[i]);
+            if priority(objects, b) <= priority(objects, a) {
+                break;
+            }
+            self.heap[i] = a;
+            self.heap[child] = b;
+            schedule(objects, a).index_in_logic = i as i32;
+            schedule(objects, b).index_in_logic = child as i32;
+            i = child;
+            child = 2 * i + 1;
+        }
+        i
+    }
+
     /// `rebalanceParentSleepyUpdate`.
     fn rebalance_parent(&mut self, objects: &mut [Object], mut i: usize) -> usize {
         while i > 0 {
