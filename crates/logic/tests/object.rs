@@ -81,6 +81,21 @@ Object Idle
   Behavior = WanderAIUpdate ModuleTag_AI
   End
 End
+Object Paratrooper
+  Behavior = MobMemberSlavedUpdate ModuleTag_Mob
+  End
+  Behavior = ParachuteContain ModuleTag_Chute
+    PitchRateMax = 30
+    RollRateMax = 15
+  End
+  Behavior = EMPUpdate ModuleTag_EMP
+    Lifetime = 1000
+    StartFadeTime = 500
+    StartScale = 2
+    TargetScaleMin = 3
+    TargetScaleMax = 5
+  End
+End
 Object Healer
   Geometry = BOX
   GeometryMinorRadius = 12
@@ -578,4 +593,75 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
     let idle = ai(&list.objects[made[2]], 4);
     assert_eq!(idle.current_locomotor_set, None);
     assert_eq!(idle.turrets, [None, None]);
+}
+
+#[test]
+fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = data.things.find_index(b"Paratrooper").unwrap();
+    let chute = &data.things.templates[template].behavior_modules[1];
+    let (pitch_max, roll_max) = match &data.things.module_data[chute.data].data {
+        iron_dunes_data::module::ModuleData::ParachuteContain(d) => {
+            (d.pitch_rate_max, d.roll_rate_max)
+        }
+        _ => unreachable!(),
+    };
+    let mut list = ObjectList::default();
+    let mut random = Random::new(5);
+    let mut expected = random.clone();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 4,
+    };
+    let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
+    let wait = expected.inclusive_i32(0, 20);
+    let color = [0; 3].map(|_| expected.real_f32(0.2, 0.4));
+    let pitch = expected.real_f32(-pitch_max, pitch_max);
+    let roll = expected.real_f32(-roll_max, roll_max);
+    let scale = expected.real_f32(3.0, 5.0);
+    let pi = std::f32::consts::PI;
+    let angle = expected.real_f32(-pi, pi);
+    assert_eq!(random, expected);
+
+    let object = &list.objects[index];
+    let first = 4;
+    assert_eq!(
+        object.modules[first].state,
+        ModuleState::MobMemberSlaved {
+            frames_to_wait: wait,
+            personal_color: color
+        }
+    );
+    assert_eq!(
+        object.modules[first + 1].state,
+        ModuleState::ParachuteContain {
+            pitch_rate: pitch,
+            roll_rate: roll
+        }
+    );
+    // 30 frames of life and 15 to the fade, from frame 4.
+    assert_eq!(
+        object.modules[first + 2].state,
+        ModuleState::Emp {
+            current_scale: 2.0,
+            die_frame: 34,
+            tint_env_play_frame: 19,
+            tint_env_fade_frames: 15,
+            target_scale: scale
+        }
+    );
+    // PARACHUTING, and the EMP's orientation, already within -PI..PI.
+    assert_eq!(object.status, 1 << 8);
+    assert_eq!(object.orientation.to_bits(), angle.to_bits());
 }

@@ -1317,6 +1317,21 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      module wakes next frame in the initial phase (`SLEEPY_AI`).
      Choosing the current locomotor asks the pathfinder about the cell
      at the origin, where the object still is, and is not ported.
+   - `MobMemberSlavedUpdate`: waits `GameLogicRandomValue(0, 20)` frames,
+     then draws a personal color, red, green and blue each
+     `GameLogicRandomValueReal(0.2, 0.4)` (the drawable no longer uses
+     it).
+   - `ParachuteContain`: pitch and roll rates of
+     `GameLogicRandomValueReal(-max, max)` for `PitchRateMax` and
+     `RollRateMax`, and the object becomes `PARACHUTING`. Its
+     `OpenContain` part is not ported.
+   - `EMPUpdate`: its die and fade frames are the current frame plus
+     `Lifetime` and `StartFadeTime`, converted through a float
+     (`REAL_TO_UNSIGNEDINT`: truncated, then rounded), so sums beyond
+     2^24 lose precision; then a target scale of
+     `GameLogicRandomValueReal(TargetScaleMin, TargetScaleMax)`, and the
+     object's orientation becomes `GameLogicRandomValueReal(-PI, PI)`,
+     normalized.
 
    A delay below the lower bound makes an empty integer range, which
    returns the upper bound without drawing.
@@ -1338,19 +1353,21 @@ system, upgrade FX and removals of the self upgrade), so their state and
 wake frames are only what registration gives a module that sets none;
 the derived AI constructors, including the dozer, worker and supply
 truck state machines (a dozer's idle state sets the mine clearing
-weapon set flag); and `onObjectCreated` and `onCreate`. Three more draw
-logic random values as they are made, floats among them:
-`MobMemberSlavedUpdate`, `ParachuteContain` and `EMPUpdate`. So the logic stream,
-and with it the build variations picked after the first such module,
-does not yet match the original on stock maps. Template overrides, AI
+weapon set flag); and `onObjectCreated` and `onCreate`. Every
+constructor found to draw logic random values directly is now ported
+(a search of the constructor, `onCreate` and `onObjectCreated` bodies
+under `GameLogic/Object`, and of what the AI and turret constructors
+call). Calls reached indirectly from unported constructors and from
+`onCreate` and `onObjectCreated` have not been audited, so the logic
+stream is not yet known to match the original on stock maps. Template overrides, AI
 attitude, power, the radar, the partition manager, the drawable,
 upgrades, battle plans and the single player difficulty bonuses are not
 ported either.
 
 On the stock maps, the 91,580 objects made schedule 635,931 update
-modules: 43,344 behavior modules are made by ported constructors
+modules: 43,356 behavior modules are made by ported constructors
 (11,720 of them AI modules, with 11,420 locomotors and 3,768 turrets) and
-512,130 are not yet.
+512,118 are not yet.
 
 ## Evidence and limitations
 

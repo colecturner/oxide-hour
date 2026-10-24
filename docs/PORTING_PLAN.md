@@ -106,11 +106,13 @@ that draw integers (`AutoHealBehavior`, `HordeUpdate`,
 `StealthDetectorUpdate`, `EnemyNearUpdate`, `CheckpointUpdate`), and the
 sleepy update heap `registerObject` fills, and the `AIUpdateInterface`
 constructor with its turrets and locomotors (using the float random
-mapping, ported provisionally), on every stock map. Next, the remaining
-modules that draw as they are made (`MobMemberSlavedUpdate`,
-`ParachuteContain`, `EMPUpdate`); then the other constructors' wake
-frames, `onObjectCreated` and `onCreate`, and the `GameLogic` frame
-loop, so a new game can run idle frames and be compared.
+mapping, ported provisionally), and `MobMemberSlavedUpdate`,
+`ParachuteContain` and `EMPUpdate`: every constructor found to draw
+logic random values directly, on every stock map. Next, the other
+constructors' wake frames, an audit of `onObjectCreated` and `onCreate`
+(and of what unported constructors call) for random draws, and the
+`GameLogic` frame loop, so a new game can run idle frames and be
+compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

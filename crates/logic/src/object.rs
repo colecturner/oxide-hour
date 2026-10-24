@@ -6,7 +6,7 @@
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
 use crate::game_logic::is_kind_of;
-use crate::module::{BehaviorRefs, Helper, Module};
+use crate::module::{BehaviorRefs, Helper, Module, ObjectChanges};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::update::{SleepyUpdates, UpdateRef};
@@ -14,6 +14,7 @@ use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
+use iron_dunes_map::map_object::normalize_angle;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -225,9 +226,17 @@ pub fn new_object(
         geometry: &thing.geometry,
         now,
     };
+    let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {
         let data = &things.module_data[nugget.data].data;
-        made.push(Module::behavior(i, nugget, data, &refs, ctx.random)?);
+        made.push(Module::behavior(
+            i,
+            nugget,
+            data,
+            &refs,
+            ctx.random,
+            &mut changes,
+        )?);
         if i == 0 {
             ctx.name_keys.name_to_key(b"PhysicsBehavior");
         }
@@ -249,7 +258,7 @@ pub fn new_object(
         template,
         team,
         original_team_name,
-        status,
+        status: status | changes.status,
         layer: LAYER_GROUND,
         construction_percent: CONSTRUCTION_COMPLETE,
         geometry: thing.geometry,
@@ -265,7 +274,10 @@ pub fn new_object(
         is_receiving_difficulty_bonus: true,
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
-        orientation: 0.0,
+        orientation: match changes.orientation {
+            Some(angle) => normalize_angle(angle)?,
+            None => 0.0,
+        },
     });
     register_object(list, index, modules, ctx.frame);
     Ok(index)

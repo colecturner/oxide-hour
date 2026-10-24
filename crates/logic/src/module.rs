@@ -7,6 +7,7 @@
 //! ported.
 use crate::locomotor::LocomotorSet;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{
@@ -97,6 +98,41 @@ pub enum ModuleState {
     },
     /// `AIUpdateInterface` and the modules derived from it.
     Ai(Box<AiState>),
+    MobMemberSlaved {
+        frames_to_wait: i32,
+        /// Red, green and blue, each from 0.2 to 0.4.
+        personal_color: [f32; 3],
+    },
+    /// `ParachuteContain`'s own state; its `OpenContain` part is not
+    /// ported.
+    ParachuteContain {
+        pitch_rate: f32,
+        roll_rate: f32,
+    },
+    Emp {
+        current_scale: f32,
+        die_frame: u32,
+        tint_env_play_frame: u32,
+        tint_env_fade_frames: u32,
+        target_scale: f32,
+    },
+}
+
+/// What module constructors change on the object being made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ObjectChanges {
+    /// Status bits set, indexed by `OBJECT_STATUS_NAMES`.
+    pub status: u128,
+    /// The last orientation set, not yet normalized.
+    pub orientation: Option<f32>,
+}
+
+/// `OBJECT_STATUS_PARACHUTING`.
+const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
+
+/// `REAL_TO_UNSIGNEDINT`: through a float, truncated, then rounded.
+fn real_to_unsigned_int(value: f32) -> u32 {
+    fast_float2long_round(fast_float_trunc(value)) as u32
 }
 
 /// The parts of `AIUpdateInterface` its constructor sets that are ported.
@@ -273,6 +309,7 @@ impl Module {
         data: &ModuleData,
         refs: &BehaviorRefs<'_>,
         random: &mut Random,
+        changes: &mut ObjectChanges,
     ) -> io::Result<Self> {
         let now = refs.now;
         let mut update =
@@ -341,6 +378,47 @@ impl Module {
                 let state = AiState::new(ai, refs.locomotors, now, random)?;
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Ai(Box::new(state))
+            }
+            // MobMemberSlavedUpdate.cpp: a wait, then a personal color the
+            // drawable no longer uses.
+            ModuleData::MobMemberSlavedUpdate(_) => {
+                let frames_to_wait = random.inclusive_i32(0, 20);
+                let mut personal_color = [0.0; 3];
+                for channel in &mut personal_color {
+                    *channel = random.real_f32(0.2, 0.4);
+                }
+                ModuleState::MobMemberSlaved {
+                    frames_to_wait,
+                    personal_color,
+                }
+            }
+            // ParachuteContain.cpp: random pitch and roll rates, and the
+            // object is parachuting.
+            ModuleData::ParachuteContain(d) => {
+                let pitch_rate = random.real_f32(-d.pitch_rate_max, d.pitch_rate_max);
+                let roll_rate = random.real_f32(-d.roll_rate_max, d.roll_rate_max);
+                changes.status |= OBJECT_STATUS_PARACHUTING;
+                ModuleState::ParachuteContain {
+                    pitch_rate,
+                    roll_rate,
+                }
+            }
+            // EMPUpdate.cpp: frames from now through a float, a random
+            // target scale, then a random orientation for the object.
+            ModuleData::EMPUpdate(d) => {
+                let die_frame = real_to_unsigned_int(now.wrapping_add(d.life_frames) as f32);
+                let tint_env_play_frame =
+                    real_to_unsigned_int(now.wrapping_add(d.start_fade_frame) as f32);
+                let target_scale = random.real_f32(d.target_scale_min, d.target_scale_max);
+                let pi = std::f32::consts::PI;
+                changes.orientation = Some(random.real_f32(-pi, pi));
+                ModuleState::Emp {
+                    current_scale: d.start_scale,
+                    die_frame,
+                    tint_env_play_frame,
+                    tint_env_fade_frames: die_frame.wrapping_sub(tint_env_play_frame),
+                    target_scale,
+                }
             }
             _ => ModuleState::Unported,
         };

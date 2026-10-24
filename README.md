@@ -50,8 +50,8 @@ included. The eventual engine will load assets from a user's own installation.
   (`ThingFactory::newObject`): build variations picked with the logic
   random stream, object IDs, team membership, helper and behavior module
   order, starting veterancy, update scheduling with the sleepy update
-  heap, and the first module constructors (those that draw random
-  integers, and the AI module with its turrets and locomotors), for all
+  heap, and the module constructors that draw logic random values (the
+  AI module with its turrets and locomotors, and eight more), for all
   91,580 objects of the stock maps. Most modules' constructors are not
   ported yet.
 - INI block parsing with the original field tables, defaults, error rules
@@ -143,8 +143,9 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the last modules that draw logic random values as they
-are made, so a new game's random stream matches the original; then the
-`GameLogic` frame loop.
+Next milestone: the remaining constructors' wake frames and an audit of
+`onCreate` and `onObjectCreated` for random draws, so a new game's
+random stream and schedule match the original; then the `GameLogic`
+frame loop.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

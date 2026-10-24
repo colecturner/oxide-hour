@@ -372,7 +372,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
     assert_eq!((created, variations), (91_580, 139));
-    assert_eq!((heap, ported, unported), (635_931, 43_344, 512_130));
+    assert_eq!((heap, ported, unported), (635_931, 43_356, 512_118));
     assert_eq!((locomotors, turrets), (11_420, 3_768));
     Ok(())
 }

@@ -304,6 +304,46 @@
     "sha256": "c21d1f35e2344767e327405b6181804d1591a43470cd329d337c082fdcc841c5"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MobMemberSlavedUpdate.cpp",
+    "snapshot": "ea-MobMemberSlavedUpdate.cpp",
+    "sha256": "2be794f2b08f03993f898f96102549baf7428e71dcb6ab6bc21f46428e298876"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/ParachuteContain.cpp",
+    "snapshot": "ea-ParachuteContain.cpp",
+    "sha256": "cdb66c36c8110bf248bb8430b4e6bac053792fac04baa4babb1602bff5c95065"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp",
+    "snapshot": "ea-EMPUpdate.cpp",
+    "sha256": "e2748e5f99b5e9ae9751e51a231ceb5ac300f85605356fde3b5b6641506cb222"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/EMPUpdate.h",
+    "snapshot": "ea-EMPUpdate.h",
+    "sha256": "1b7ddb2f97fb58cc314d5c5524fa275524780ddbe7b2706abc6760661a7abdf9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/Thing.cpp",
+    "snapshot": "ea-Thing.cpp",
+    "sha256": "f2124b9d9011b7bc04f7f41471ff6fb3b0d6c61b2b22119918aeb13649ae59e9"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -606,5 +646,45 @@
     "path": "GeneralsMD/Code/GameEngine/Include/Common/StateMachine.h",
     "snapshot": "community-StateMachine.h",
     "sha256": "16cb3d5571abeb785a10dd56aff08506cfbc63ff4eea439d2c7359df366634f3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/MobMemberSlavedUpdate.cpp",
+    "snapshot": "community-MobMemberSlavedUpdate.cpp",
+    "sha256": "033c990c98f5a541bb851d5702c6ed53ca1bad7f712dac68077bb9224aecc743"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/ParachuteContain.cpp",
+    "snapshot": "community-ParachuteContain.cpp",
+    "sha256": "c2a9b3cb79c2a458039c3011602dfd63cdfe058e26f1c585c1f7873a379f0826"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/EMPUpdate.cpp",
+    "snapshot": "community-EMPUpdate.cpp",
+    "sha256": "232a1ae2e90f47314c40fa0ddbdf6f0f9170dce21efa3ec031ce708b3960cf23"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/EMPUpdate.h",
+    "snapshot": "community-EMPUpdate.h",
+    "sha256": "fd0b430cd509419c4c48b2660fa096a668e98d90a053da12d722cdc6d1762708"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/Thing.cpp",
+    "snapshot": "community-Thing.cpp",
+    "sha256": "09231f65848bc7a70a52f04ad57fde3f1245cef40f30c5381efe14962e31ce89"
   }
 ]
