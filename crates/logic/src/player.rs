@@ -5,12 +5,14 @@
 // See LICENSE.md.
 //! `Player` and `PlayerList` as `PlayerList::newGame` sets them up from the
 //! map's sides, with `TeamFactory::initFromSides` between. Only what a new
-//! game sets is kept; objects, energy, sciences, AI, scores and the user
-//! interface are not ported yet.
+//! game sets is kept, with each player's rank and sciences; objects,
+//! energy, AI, scores and the user interface are not ported yet.
 use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
 use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
+use iron_dunes_data::rank::RankStore;
+use iron_dunes_data::science::ScienceType;
 use iron_dunes_map::sides::{BuildListInfo, SidesList};
 use iron_dunes_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
@@ -64,6 +66,8 @@ pub struct NewGameContext<'a> {
     pub game_info_starting_cash: Option<u32>,
     /// `AIData`'s `ForceSkirmishAI`.
     pub force_skirmish_ai: bool,
+    /// `TheRankInfoStore`.
+    pub ranks: &'a RankStore,
     /// Whether `TheNetwork` exists.
     pub network: bool,
     /// `TerrainLogic`'s waypoints, for the teams' homes.
@@ -105,6 +109,13 @@ pub struct Player {
     pub can_build_base: bool,
     pub can_build_units: bool,
     pub list_in_score_screen: bool,
+    pub rank_level: i32,
+    pub skill_points: i32,
+    pub level_up: i32,
+    pub level_down: i32,
+    pub science_purchase_points: i32,
+    /// `m_sciences`, in the order they were gained.
+    pub sciences: Vec<ScienceType>,
 }
 
 impl Player {
@@ -138,6 +149,42 @@ impl Player {
             can_build_base: true,
             can_build_units: true,
             list_in_score_screen: true,
+            rank_level: 0,
+            skill_points: 0,
+            level_up: 0,
+            level_down: 0,
+            science_purchase_points: 0,
+            sciences: Vec::new(),
+        }
+    }
+
+    /// `hasScience`.
+    pub fn has_science(&self, science: ScienceType) -> bool {
+        self.sciences.contains(&science)
+    }
+
+    /// `resetRank`: rank 1, with the purchase points of the template and
+    /// rank 1, then `resetSciences`: the template's intrinsic sciences as
+    /// listed, then each science rank 1 grants that is not already known.
+    fn reset_rank(&mut self, template: Option<&PlayerTemplate>, ranks: &RankStore) {
+        let rank = |level: i32| {
+            usize::try_from(level - 1)
+                .ok()
+                .and_then(|i| ranks.ranks.get(i))
+        };
+        self.rank_level = 1;
+        self.skill_points = 0;
+        self.level_up = rank(2).map_or(i32::MAX, |r| r.skill_points_needed);
+        self.level_down = 0;
+        self.science_purchase_points = template.map_or(0, |t| t.intrinsic_science_purchase_points)
+            + rank(1).map_or(0, |r| r.science_purchase_points_granted);
+        self.sciences = template.map_or(Vec::new(), |t| t.intrinsic_sciences.clone());
+        for level in 1..=self.rank_level {
+            for &science in rank(level).map_or(&[][..], |r| &r.sciences_granted) {
+                if !self.has_science(science) {
+                    self.sciences.push(science);
+                }
+            }
         }
     }
 
@@ -196,6 +243,7 @@ impl Player {
                 self.relations.insert(self.index, Relationship::Allies);
             }
         }
+        self.reset_rank(template.map(|(_, pt)| pt), ctx.ranks);
     }
 
     /// `setPlayerType`: a computer player gets a skirmish AI when skirmish

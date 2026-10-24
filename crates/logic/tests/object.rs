@@ -218,6 +218,7 @@ fn new_game(observer: bool) -> Game {
         default_starting_cash: 0,
         game_info_starting_cash: None,
         force_skirmish_ai: false,
+        ranks: &data.ranks,
         network: false,
         waypoints: &[],
     };

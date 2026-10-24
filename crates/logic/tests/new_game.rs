@@ -18,9 +18,23 @@ use std::io;
 use std::path::Path;
 
 const TEMPLATES: &str = "\
+Science SCIENCE_America
+End
+Science SCIENCE_Paladin
+End
+Rank 1
+  SkillPointsNeeded = 0
+  SciencesGranted = SCIENCE_Paladin SCIENCE_America
+  SciencePurchasePointsGranted = 1
+End
+Rank 2
+  SkillPointsNeeded = 200
+End
 PlayerTemplate FactionAmerica
   Side = America
   PreferredColor = R:0 G:0 B:255
+  IntrinsicSciences = SCIENCE_America
+  IntrinsicSciencePurchasePoints = 2
 End
 PlayerTemplate FactionGLA
   Side = GLA
@@ -163,6 +177,7 @@ fn new_game_follows_the_original() {
         default_starting_cash: 10000,
         game_info_starting_cash: None,
         force_skirmish_ai: false,
+        ranks: &data.ranks,
         network: false,
         waypoints: &waypoints,
     };
@@ -173,6 +188,21 @@ fn new_game_follows_the_original() {
     let [neutral, human, computer, skirmish] = [0, 1, 2, 3].map(|i| &players.players[i]);
     assert_eq!(neutral.color, NEUTRAL_PLAYER_COLOR);
     assert_eq!(neutral.relations.len(), 1);
+    // Rank 1: the template's sciences, then those rank 1 grants that are
+    // new, and the purchase points of both.
+    let mut key = |name: &[u8]| keys.name_to_key(name);
+    let (america, paladin) = (key(b"SCIENCE_America"), key(b"SCIENCE_Paladin"));
+    assert_eq!(neutral.sciences, [paladin, america]);
+    assert_eq!(human.sciences, [america, paladin]);
+    assert_eq!(
+        (
+            human.rank_level,
+            human.science_purchase_points,
+            human.level_up
+        ),
+        (1, 3, 200)
+    );
+    assert_eq!(neutral.science_purchase_points, 1);
 
     assert_eq!(human.player_type, PlayerType::Human);
     assert_eq!(human.ai, None);
@@ -283,6 +313,7 @@ fn a_map_without_a_human_gives_the_first_player_control() {
         default_starting_cash: 0,
         game_info_starting_cash: Some(5000),
         force_skirmish_ai: true,
+        ranks: &data.ranks,
         network: false,
         waypoints: &[],
     };
@@ -415,6 +446,7 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
                 default_starting_cash: data.global_data.default_starting_cash,
                 game_info_starting_cash: None,
                 force_skirmish_ai: data.ai_data.force_skirmish_ai,
+                ranks: &data.ranks,
                 network: false,
                 waypoints: &logic.waypoints,
             };

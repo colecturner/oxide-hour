@@ -1126,8 +1126,9 @@ tags.
 `PlayerList::newGame`, `Player::init` and `initFromDict`,
 `Handicap::readFromDict` and `TeamFactory::initFromSides` with
 `TeamTemplateInfo` and `TeamPrototype` are ported from both trees
-(`reference/logic.json`); the parts a new game sets are kept, and objects,
-energy, sciences, AI, scores and the user interface are not.
+(`reference/logic.json`); the parts a new game sets are kept, with each
+player's rank and sciences, and objects, energy, AI, scores and the user
+interface are not.
 
 1. Order: `GameLogic::startNewGame` loads the terrain logic (waypoints
    snapped to the previous terrain), validates the sides, resets the team
@@ -1143,7 +1144,13 @@ energy, sciences, AI, scores and the user interface are not.
    `playerStartMoney` is then deposited as unsigned. Colors are or-ed with
    `0xff000000`; a night color defaults to the day color. A template's
    handicap is never parsed, so it starts at 1, then `HANDICAP_<type>_<thing>`
-   reals override it. `initFromDict` clears the relationships.
+   reals override it. `initFromDict` clears the relationships. `init`
+   ends with `resetRank`: rank 1, purchase points from the template's
+   `IntrinsicSciencePurchasePoints` and rank 1, and `resetSciences`,
+   which copies the template's `IntrinsicSciences` as listed (duplicates
+   kept) and then adds each science rank 1 grants that is not yet known.
+   The script engine's notifications of acquired sciences are not
+   ported.
 3. Player type: a side with `playerIsSkirmish` true looks for a skirmish
    side of its side; without skirmish sides (every game but multiplayer
    and skirmish, whose `prepareForMP_or_Skirmish` is not ported) it is made

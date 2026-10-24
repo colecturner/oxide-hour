@@ -114,6 +114,7 @@ fn placement_follows_the_original() {
         default_starting_cash: 0,
         game_info_starting_cash: None,
         force_skirmish_ai: false,
+        ranks: &data.ranks,
         network: false,
         waypoints: &[],
     };
@@ -293,6 +294,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 default_starting_cash: data.global_data.default_starting_cash,
                 game_info_starting_cash: None,
                 force_skirmish_ai: data.ai_data.force_skirmish_ai,
+                ranks: &data.ranks,
                 network: false,
                 waypoints: &logic.waypoints,
             };
