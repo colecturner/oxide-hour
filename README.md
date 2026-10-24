@@ -13,10 +13,13 @@ included. The eventual engine will load assets from a user's own installation.
 
 ## What works today
 
-- Pure Rust six-word random generator and retail integer range mapping.
+- Pure Rust six-word random generator, with retail integer range mapping
+  and provisional float mapping.
 - Independent logic, client, and audio streams.
-- 2,656 output/state transitions checked against C++ functions extracted from
-  **both** pinned upstream sources, including overflow and unusual bounds.
+- 2,656 integer and 2,080 float output/state transitions checked against
+  C++ functions extracted from **both** pinned upstream sources, including
+  overflow and unusual bounds; the float ones also under the x87 FPU mode
+  the game sets.
 - Read-only BIG archive reader (`BIGF`), tested against synthetic malformed
   archives and successfully listing all 36 archives of a Steam 1.04 install.
 - Read-only virtual file resolution following EA's original rules: archive
@@ -80,8 +83,9 @@ included. The eventual engine will load assets from a user's own installation.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
 No zlib decompression (one base-game map), rendering, game loop, object
-modules, AI, audio, networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
-are deliberately pending. The current tests establish subsystem agreement with
+modules, AI, audio, networking, saves, or replay playback exists yet. The RNG
+CRC is deliberately pending, and the float mapping is unconfirmed against the
+retail executable. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
 
 ## Run

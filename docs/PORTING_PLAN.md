@@ -22,7 +22,7 @@ This is an initial navigation guide, not an exhaustive audit.
 
 | Area | Source entry points | Porting concern |
 | --- | --- | --- |
-| Randomness | `GameEngine/Source/Common/RandomValue.cpp` | State and exact arithmetic; integer subset implemented |
+| Randomness | `GameEngine/Source/Common/RandomValue.cpp` | State and exact arithmetic; integer mapping, provisional float mapping |
 | Main engine | `GameEngine/Source/Common/GameEngine.cpp` | Subsystem initialization and lifecycle |
 | Archives | `GameEngine/Source/Common/System/ArchiveFile.cpp`, `ArchiveFileSystem.cpp` | BIG indexes, precedence, path handling; follow device-specific readers too |
 | Configuration | `GameEngine/Source/Common/INI/INI.cpp` | Original grammar, dispatch, defaults and override rules |
@@ -106,7 +106,7 @@ the modules that draw logic random values as they are made
 (`AutoHealBehavior`, `HordeUpdate`, `StealthDetectorUpdate`,
 `EnemyNearUpdate`, `CheckpointUpdate`, `MobMemberSlavedUpdate`,
 `ParachuteContain`, `EMPUpdate`, and the `Locomotor`s an AI makes),
-which needs the pending float random mapping; then the update
+with the float random mapping (ported provisionally); then the update
 scheduling `registerObject` does and the `GameLogic` frame loop, so a
 new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the

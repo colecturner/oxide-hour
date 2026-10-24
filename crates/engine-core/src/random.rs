@@ -63,6 +63,22 @@ impl Random {
         }
         (self.next_u32() % delta).wrapping_add(lo as u32) as i32
     }
+
+    /// Retail float mapping: `lo` plus the raw value scaled by 2^-32 (the
+    /// original's `1 / (2^32 - 1)`, rounded to a float) times the width.
+    /// A width of zero or less returns `hi` without consuming state (a NaN
+    /// width consumes it and gives NaN). The game runs the x87 FPU at 24-bit precision with round to
+    /// nearest (`setFPMode`), so every operation rounds to a float as
+    /// IEEE single precision does here; widths small enough to give
+    /// subnormal results are where the two could still differ.
+    pub fn real_f32(&mut self, lo: f32, hi: f32) -> f32 {
+        const MULT_FACTOR: f32 = 1.0 / 4_294_967_296.0;
+        let delta = hi - lo;
+        if delta <= 0.0 {
+            return hi;
+        }
+        (self.next_u32() as f32 * MULT_FACTOR) * delta + lo
+    }
 }
 
 /// Keep rendering and audio randomness independent of simulation randomness.

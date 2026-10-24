@@ -19,6 +19,31 @@ fn matches_both_upstream_cpp_oracles() {
 }
 
 #[test]
+fn float_mapping_matches_the_upstream_cpp_oracles() {
+    for (line, row) in include_str!("fixtures/rng_real.txt").lines().enumerate() {
+        let fields: Vec<u32> = row.split_whitespace().map(|x| x.parse().unwrap()).collect();
+        assert_eq!(fields.len(), 15);
+        let before = std::array::from_fn(|i| fields[2 + i]);
+        let after = std::array::from_fn(|i| fields[9 + i]);
+        let mut rng = Random::from_state(before);
+        let actual = rng.real_f32(f32::from_bits(fields[0]), f32::from_bits(fields[1]));
+        assert_eq!(actual.to_bits(), fields[8], "output at row {}", line + 1);
+        assert_eq!(rng.state(), after, "state at row {}", line + 1);
+    }
+}
+
+#[test]
+fn float_widths_of_zero_or_less_do_not_consume_but_nan_does() {
+    let mut rng = Random::new(0);
+    let before = rng.state();
+    assert_eq!(rng.real_f32(5.0, 5.0), 5.0);
+    assert_eq!(rng.real_f32(10.0, -10.0), -10.0);
+    assert_eq!(rng.state(), before);
+    assert!(rng.real_f32(0.0, f32::NAN).is_nan());
+    assert_ne!(rng.state(), before);
+}
+
+#[test]
 fn seeded_streams_match_oracle_initial_states() {
     let rows: Vec<_> = include_str!("fixtures/rng.txt").lines().collect();
     for (index, seed) in [0, 1, 42, 0x7fff_ffff, 0x8000_0000, u32::MAX]

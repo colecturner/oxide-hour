@@ -30,10 +30,23 @@ separately versioned ruleset. There is no community gameplay mode implemented ye
    signed arithmetic; that is an intentional model of Win32 behavior.
 4. Logic, client, and audio must use independent states. Never borrow simulation
    randomness for visual effects or sound variation.
-5. Float mapping remains unported. Source expression agreement is insufficient
-   to certify historical x87 rounding, intermediate precision, or instruction
-   selection. Test raw float bit patterns against the target executable before
-   promising replay determinism.
+5. Float mapping is ported provisionally. `GetGameLogicRandomValueReal`
+   returns `hi` without consuming state when `hi - lo <= 0` (a NaN width
+   consumes and gives NaN); otherwise `(raw * theMultFactor) * delta + lo`.
+   `theMultFactor` is `1 / (2^32 - 1)` in EA's tree and `1 / (float)UINT_MAX`
+   in the community's; both round to exactly 2^-32 as floats. The game
+   calls `setFPMode` (`GameLogic.cpp`, from the INI loader and the load
+   screens) to run the x87 FPU at 24-bit precision, round to nearest. In
+   that mode every multiply and add rounds its exact result once to 24
+   bits, as IEEE single precision does, so the port uses plain `f32`
+   arithmetic. The fixture generator compiles both trees' functions with
+   SSE and with x87 code under that control word, and all four agree on
+   2,080 transitions; under x87's default 64-bit precision 395 of them
+   differ, so the mode matters. Still unconfirmed: the retail compiler's
+   instruction selection, the FPU mode at every call site in a real game,
+   and widths small enough for subnormal results, where x87's wider
+   exponent range could differ. Test raw float bit patterns against the
+   target executable before promising replay determinism.
 
 ## Findings from both ArchiveFileSystem.cpp implementations
 
@@ -1264,9 +1277,11 @@ player difficulty bonuses are not ported either.
 
 ## Evidence and limitations
 
-The committed fixture contains 2,656 complete transitions from extracted C++
-functions: six seeded sequences, bounded integers, equal bounds, full-range and
-reversed bounds, and manually constructed carry/rollover states. Both upstream
+The committed fixtures contain 2,656 complete integer transitions from
+extracted C++ functions: six seeded sequences, bounded integers, equal bounds,
+full-range and reversed bounds, and manually constructed carry/rollover states;
+and 2,080 float transitions over the ranges the object modules use, empty and
+reversed widths, and raw values that round up to 2^32. Both upstream
 references agree with the community retail flag enabled. Rust tests compare
 results and all six state words. Tests also cover initialization and separation
 of presentation streams.
