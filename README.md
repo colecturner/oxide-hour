@@ -51,8 +51,9 @@ included. The eventual engine will load assets from a user's own installation.
   random stream, object IDs, team membership, helper and behavior module
   order, starting veterancy, update scheduling with the sleepy update
   heap, and the module constructors that draw logic random values (the
-  AI module with its turrets and locomotors, and ten more) and every
-  constructor's wake frame, for all 91,580 objects of the stock maps.
+  AI module with its turrets, locomotors and idle state, and ten more)
+  and every constructor's wake frame, for all 91,580 objects of the
+  stock maps.
   Most modules' own state is not ported yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against

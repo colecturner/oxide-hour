@@ -209,6 +209,20 @@ pub struct AiState {
     /// `m_curLocomotorSet`, an index into `LOCOMOTOR_SET_NAMES`; `None`
     /// is `LOCOMOTORSET_INVALID`, when the template names no normal set.
     pub current_locomotor_set: Option<usize>,
+    /// `m_stateMachine`, made by `onObjectCreated`.
+    pub machine: Option<AiMachine>,
+    /// `m_nextMoodCheckTime` and `m_randomlyOffsetMoodCheck`.
+    pub next_mood_check_time: u32,
+    pub randomly_offset_mood_check: bool,
+}
+
+/// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
+/// first state it defines, which every derived machine keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiMachine {
+    /// `AIIdleState`'s `m_initialSleepOffset` and `m_inited`.
+    pub idle_initial_sleep_offset: u16,
+    pub idle_inited: bool,
 }
 
 /// `TurretAI`, as its constructor leaves it: in its idle state.
@@ -222,8 +236,12 @@ pub struct Turret {
     pub next_idle_scan: u32,
 }
 
-/// `LOCOMOTORSET_NORMAL`.
+/// `LOCOMOTORSET_NORMAL` and `LOCOMOTORSET_TAXIING`.
 const LOCOMOTORSET_NORMAL: usize = 0;
+const LOCOMOTORSET_TAXIING: usize = 5;
+
+/// `IDLE_COUNTDOWN_DELAY`: two seconds.
+const IDLE_COUNTDOWN_DELAY: i32 = 60;
 
 impl Turret {
     /// `TurretAI::TurretAI`: its state machine starts idle, and entering
@@ -268,19 +286,79 @@ impl AiState {
                 turrets[slot] = Some(Turret::new(turret, now, random)?);
             }
         }
-        let mut locomotor_set = LocomotorSet::default();
-        let mut current_locomotor_set = None;
-        if data.named_locomotor_sets & (1 << LOCOMOTORSET_NORMAL) != 0 {
-            for &key in &data.locomotor_sets[LOCOMOTORSET_NORMAL] {
-                locomotor_set.add(key, locomotors, now, random);
-            }
-            current_locomotor_set = Some(LOCOMOTORSET_NORMAL);
-        }
-        Ok(Self {
+        let mut state = Self {
             turrets,
-            locomotor_set,
-            current_locomotor_set,
-        })
+            locomotor_set: LocomotorSet::default(),
+            current_locomotor_set: None,
+            machine: None,
+            next_mood_check_time: 0,
+            randomly_offset_mood_check: false,
+        };
+        state.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random);
+        Ok(state)
+    }
+
+    /// `chooseLocomotorSet` (the upgraded normal set is never chosen as an
+    /// object is made) and `chooseLocomotorSetExplicit`: a set the
+    /// template names replaces the current one, its locomotors made in
+    /// order.
+    fn choose_locomotor_set(
+        &mut self,
+        data: &AiUpdateModuleData,
+        set: usize,
+        locomotors: &LocomotorStore,
+        now: u32,
+        random: &mut Random,
+    ) -> bool {
+        if self.current_locomotor_set == Some(set) {
+            return true;
+        }
+        if data.named_locomotor_sets & (1 << set) == 0 {
+            return false;
+        }
+        self.locomotor_set = LocomotorSet::default();
+        for &key in &data.locomotor_sets[set] {
+            self.locomotor_set.add(key, locomotors, now, random);
+        }
+        self.current_locomotor_set = Some(set);
+        true
+    }
+
+    /// `resetNextMoodCheckTime`.
+    pub(crate) fn reset_next_mood_check_time(&mut self, now: u32, force_idle_frames: u32) {
+        self.next_mood_check_time = now.wrapping_add(force_idle_frames);
+        self.randomly_offset_mood_check = true;
+    }
+}
+
+impl Module {
+    /// `onObjectCreated` of a behavior module, for the ported ones: an AI
+    /// module makes its state machine and enters the idle state, which
+    /// draws its sleep offset; a jet then leaves the air locomotors for
+    /// its taxiing set (its `ALLOW_AIR_LOCO` flag is not modelled). Returns
+    /// whether the idle state was entered, which resets the mood check of
+    /// the object's AI module (the last one made).
+    pub(crate) fn on_object_created(
+        &mut self,
+        data: &ModuleData,
+        refs: &BehaviorRefs<'_>,
+        random: &mut Random,
+    ) -> bool {
+        let ModuleState::Ai(state) = &mut self.state else {
+            return false;
+        };
+        let ai = data.ai_update().expect("AI module data");
+        if state.machine.is_none() {
+            let offset = random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+            state.machine = Some(AiMachine {
+                idle_initial_sleep_offset: offset as u16,
+                idle_inited: true,
+            });
+        }
+        if let ModuleData::JetAiUpdate(_) = data {
+            state.choose_locomotor_set(ai, LOCOMOTORSET_TAXIING, refs.locomotors, refs.now, random);
+        }
+        true
     }
 }
 

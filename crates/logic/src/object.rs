@@ -6,7 +6,7 @@
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
 use crate::game_logic::is_kind_of;
-use crate::module::{BehaviorRefs, Helper, Module, ObjectChanges};
+use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::update::{SleepyUpdates, UpdateRef};
@@ -124,6 +124,8 @@ pub struct NewObjectContext<'a> {
     pub frame: u32,
     /// `GlobalData::m_baseRegenHealthPercentPerSecond`.
     pub base_regen_health_percent_per_second: f32,
+    /// `AIData`'s `ForceIdleMSEC`, in frames.
+    pub force_idle_frames: u32,
 }
 
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
@@ -142,9 +144,9 @@ fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
 /// The helpers and the ported behavior modules are made as the original
 /// makes them, drawing from the logic random stream in order, and
 /// `registerObject` schedules every update module. The name keys the
-/// original allocates on the way are allocated in the same order. Not
-/// ported yet: the other modules' constructors, `onObjectCreated` and
-/// `onCreate`, template overrides, AI attitude, power, the radar, the
+/// original allocates on the way are allocated in the same order, and
+/// the AI module's `onObjectCreated` enters its idle state. Not ported
+/// yet: the other modules' constructors and `onObjectCreated`, `onCreate`, template overrides, AI attitude, power, the radar, the
 /// partition manager, the drawable, upgrades, battle plans and single
 /// player difficulty bonuses.
 pub fn new_object(
@@ -255,6 +257,20 @@ pub fn new_object(
     } else {
         thing.experience_required[veterancy_level]
     };
+
+    // onObjectCreated, in module order, once every module is made.
+    let ai_module = made
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
+    for (i, nugget) in modules.iter().enumerate() {
+        let data = &things.module_data[nugget.data].data;
+        let at = helpers.len() + i;
+        if made[at].on_object_created(data, &refs, ctx.random) {
+            if let Some(ModuleState::Ai(ai)) = ai_module.map(|m| &mut made[m].state) {
+                ai.reset_next_mood_check_time(now, ctx.force_idle_frames);
+            }
+        }
+    }
 
     list.objects.push(Object {
         id,

@@ -1367,7 +1367,17 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
 
    A delay below the lower bound makes an empty integer range, which
    returns the upper bound without drawing.
-10. `registerObject`, at the end of the constructor, before `onCreate`:
+10. `onObjectCreated`, for each module in order once all are made and
+    the experience tracker is set, still in the constructor. An AI module
+    makes its state machine (each derived machine keeps the base's
+    first state, `AI_IDLE`, as its default) and enters the idle state,
+    which draws `GameLogicRandomValue(0, IDLE_COUNTDOWN_DELAY)` (60) as
+    its sleep offset and resets the mood check of the object's AI module,
+    the last one made, to now plus `ForceIdleMSEC`. A `JetAIUpdate` then
+    chooses its `SET_TAXIING` locomotors, if named, which clears the set
+    and draws for each locomotor again. On the stock maps every AI
+    module enters the idle state and no jet has a taxiing set.
+11. `registerObject`, at the end of the constructor, before `onCreate`:
     the object joins the front of the object list and the lookup table,
     and each update module, helpers first, is pushed onto the sleepy
     update heap. A module still at frame 0 (it set no wake frame) wakes
@@ -1375,7 +1385,7 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     module it is. `pushSleepyUpdate` appends and swaps up while the
     parent's priority is greater (strictly), so equal priorities keep
     the order they arrive in, as the original's heap does.
-11. The community tree matches these, except that it announces the new
+12. The community tree matches these, except that it announces the new
     object (making its drawable) at the end of the constructor rather
     than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
     particle system in its constructor (a client effect either way).
@@ -1386,8 +1396,8 @@ yet: the state of the constructors above that set only a wake frame,
 and of those that set none (and the particle system, upgrade FX and
 removals of the self upgrade); the derived AI constructors, including
 the dozer, worker and supply truck state machines (a dozer's idle state
-sets the mine clearing weapon set flag); and `onObjectCreated` and
-`onCreate`.
+sets the mine clearing weapon set flag); the other modules'
+`onObjectCreated`; and `onCreate`.
 
 The logic random draws were audited by following, from every
 constructor, `onCreate` and `onObjectCreated` under `GameLogic` and

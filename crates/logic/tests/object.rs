@@ -81,6 +81,12 @@ Object Idle
   Behavior = WanderAIUpdate ModuleTag_AI
   End
 End
+Object Jet
+  Behavior = JetAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Hover
+  Locomotor = SET_TAXIING Feet
+End
 Object Paratrooper
   Behavior = MobMemberSlavedUpdate ModuleTag_Mob
   End
@@ -249,6 +255,7 @@ fn new_object_follows_the_original() {
         enable_repulsors: true,
         frame: 7,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -368,6 +375,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -406,6 +414,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -438,6 +447,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -526,6 +536,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -579,6 +590,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -597,7 +609,16 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         let increasing = expected.inclusive_i32(0, 1) != 0;
         draws.push((angle, increment, increasing));
     }
+    // Then onObjectCreated enters the idle state, which draws its sleep
+    // offset; the statue and the wanderer draw only that.
+    let offsets = [0; 3].map(|_| expected.inclusive_i32(0, 60) as u16);
     assert_eq!(random, expected);
+    for (&object, &offset) in made.iter().zip(&offsets) {
+        let state = ai(&list.objects[object], 4);
+        let machine = state.machine.as_ref().unwrap();
+        assert_eq!(machine.idle_initial_sleep_offset, offset);
+        assert!(machine.idle_inited && state.randomly_offset_mood_check);
+    }
 
     // Four helpers, then the AI module.
     let soldier = &list.objects[made[0]];
@@ -670,6 +691,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         enable_repulsors: false,
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -736,6 +758,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         enable_repulsors: false,
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
     // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
@@ -797,4 +820,55 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
 
     let error = new_object(&mut list, &mut ctx, bad, None, 0).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = data.things.find_index(b"Jet").unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(3);
+    let mut expected = random.clone();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 3,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 10,
+    };
+    let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
+    // The normal (hover) locomotor, the idle offset, then the taxiing
+    // (feet) locomotor.
+    let pi = std::f32::consts::PI;
+    let locomotor = |expected: &mut Random| {
+        expected.real_f32(-pi / 6.0, pi / 6.0);
+        expected.real_f32(0.8, 1.2);
+        expected.inclusive_i32(0, 1);
+    };
+    locomotor(&mut expected);
+    let offset = expected.inclusive_i32(0, 60) as u16;
+    locomotor(&mut expected);
+    assert_eq!(random, expected);
+
+    let state = ai(&list.objects[index], 4);
+    assert_eq!(state.current_locomotor_set, Some(5));
+    assert_eq!(state.locomotor_set.locomotors.len(), 1);
+    // GROUND only: the hover surfaces were cleared with the normal set.
+    assert_eq!(state.locomotor_set.valid_surfaces, 0b1);
+    assert_eq!(state.locomotor_set.locomotors[0].donut_timer, 78);
+    assert_eq!(
+        state.machine.as_ref().unwrap().idle_initial_sleep_offset,
+        offset
+    );
+    assert_eq!(state.next_mood_check_time, 13);
 }

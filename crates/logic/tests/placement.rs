@@ -142,6 +142,7 @@ fn placement_follows_the_original() {
         enable_repulsors: false,
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
     };
     let placements =
         place_map_objects(&mut objects, &terrain, &mut list, &mut ctx, options).unwrap();
@@ -259,7 +260,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let mut counts = [0usize; 5];
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
-    let (mut locomotors, mut turrets) = (0, 0);
+    let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -316,6 +317,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 base_regen_health_percent_per_second: data
                     .global_data
                     .base_regen_health_percent_per_second,
+                force_idle_frames: data.ai_data.force_idle_frames_count,
             };
             let placements =
                 place_map_objects(&mut map.objects, &terrain, &mut list, &mut ctx, options)
@@ -343,6 +345,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                             ported += 1;
                             locomotors += ai.locomotor_set.locomotors.len();
                             turrets += ai.turrets.iter().flatten().count();
+                            idle += usize::from(ai.machine.is_some());
                         }
                         _ => ported += 1,
                     }
@@ -371,7 +374,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         "{maps} maps: {} bridges, {} trees, {} props, {} objects (and {} neutral); \
          {created} made, {variations} as a build variation; {heap} sleepy updates, \
          {ported} behavior modules made, {scheduled} only scheduled, {unported} not ported; \
-         {locomotors} locomotors, \
+         {locomotors} locomotors, {idle} AI machines idle, \
          {turrets} turrets",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
@@ -382,6 +385,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         (heap, ported, scheduled, unported),
         (635_931, 86_389, 171_792, 297_293)
     );
-    assert_eq!((locomotors, turrets), (11_420, 3_768));
+    assert_eq!((locomotors, turrets, idle), (11_420, 3_768, 11_720));
     Ok(())
 }

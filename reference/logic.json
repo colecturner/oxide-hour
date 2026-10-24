@@ -648,6 +648,30 @@
     "sha256": "3996b755023d409987128010ce0d1c6d9394ec74ff0ba2bc90224542cf2eacc6"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp",
+    "snapshot": "ea-AIStates.cpp",
+    "sha256": "9c72b06924a6c5437fe9f04461636cc7c672010bcfcdfa2786f4ab13cc7607e7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/AIStateMachine.h",
+    "snapshot": "ea-AIStateMachine.h",
+    "sha256": "60fc134d2fb19e4503c31ccba30a06e7972edf4d18f32fcfbc6da13a7c2a5ca2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp",
+    "snapshot": "ea-JetAIUpdate.cpp",
+    "sha256": "168b413c27bb8a3f8f06f0a5b709c08b2d54f01c9a2c51195a803e9202d18459"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -1294,5 +1318,29 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WeaponBonusUpdate.cpp",
     "snapshot": "community-WeaponBonusUpdate.cpp",
     "sha256": "3930ec73b81d6992609722441e91ed8f366cb8fc556164ea959b32b176634a0e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIStates.cpp",
+    "snapshot": "community-AIStates.cpp",
+    "sha256": "11d85807dabe5e015eb2c08f38bf150c264f5548225b81252ece51a8d10567f3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/AIStateMachine.h",
+    "snapshot": "community-AIStateMachine.h",
+    "sha256": "c7aae9834e6fdf86d24d8872c4f5021f41214018c18548d3480de87d9ef3df95"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/JetAIUpdate.cpp",
+    "snapshot": "community-JetAIUpdate.cpp",
+    "sha256": "602e4e732ddfb74514ab6834ddef61d10d73f67a182c2efe74f42f7f619f97f2"
   }
 ]
