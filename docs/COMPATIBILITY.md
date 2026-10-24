@@ -1184,8 +1184,13 @@ energy, sciences, AI, scores and the user interface are not.
    ground's, its angle normalized again. Fluff is forced to props unless
    the static LOD is high (or custom with volumetric shadows), and always
    in multiplayer recordings, as are trees; these are options here.
-   Making the objects, and the build variation `newObject` picks at
-   random, are not ported yet.
+   Bridges and logic objects are made as each is reached (so their name
+   keys interleave with `validateTeam`'s), take the angle and then the
+   position, and the team asked for is activated after its object is
+   made. The map properties objects read, their pathfinding layer (all
+   stay on the ground, including any on a bridge), `onBuildComplete`,
+   and registering bridges and wall pieces with the terrain and the
+   pathfinder are not ported yet.
 9. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
@@ -1196,7 +1201,66 @@ On a Steam 1.04 installation, a campaign-style new game on every stock map
 human) and 7,975 team prototypes, as many as the maps have sides and teams
 plus the observer's, with 2,586 teams; every player in use has a default
 team. With every startup INI file loaded and fluff left as objects, placement makes 229 bridges,
-92,594 trees, 73 props and 91,351 logic objects, every one with a team.
+92,594 trees, 73 props and 91,351 logic objects, every one with a team:
+9,323 of them on the neutral player's default team. 139 of the 91,580
+objects made are a build variation of the template the map names.
+
+## Findings on making objects
+
+Sources: `ThingFactory::newObject`, the `Object` constructor,
+`Object::initObject` and `setTeam` (`Object.cpp`),
+`Player::becomingTeamMember` and `getProductionVeterancyLevel`, and
+`GameLogic`'s object IDs and list, in both pinned trees (see
+`reference/logic.json` and `reference/game_data.json`).
+
+1. A template with build variations is replaced by one picked with
+   `GameLogicRandomValue(0, count - 1)`; a pick naming no template keeps
+   the template asked for.
+2. IDs start at 1 (`GameLogic::reset`) and are allocated before the
+   modules; the counter wraps as an unsigned int. `registerObject`
+   prepends each object to the object list, so the original walks its
+   objects newest first.
+3. `setTeam`: no team means the neutral player's default team, and so
+   does the team of an inactive (observer or dead) player. The object is
+   prepended to the team's members, and its original team name is the
+   team prototype's name. Joining a team of any player but the neutral
+   one looks for an `AutoDepositUpdate` (allocating that name key) in the
+   module array, which is allocated but not yet filled: the original
+   reads whatever the allocator left there. The port finds no module.
+4. Helper modules come before the template's behavior modules, in this
+   order: the special model condition helper on every object; the status
+   damage and subdual damage helpers unless a module is named
+   `InactiveBody` (case-sensitive); the repulsor helper when `AIData`
+   enables repulsors and the template is `CAN_BE_REPULSED`; the defection
+   helper unless it is `SHRUBBERY`; and the weapon status, firing tracker
+   and temporary weapon bonus helpers when any weapon set slot names a
+   weapon (`Weapon = PRIMARY None` names none). Each helper's tag is a
+   static name key made on first use, as is `PhysicsBehavior` after the
+   first behavior module.
+5. Vision range and shroud clearing range come from the template, a
+   shroud clearing range of -1 (the default) taking the vision range.
+   Construction is complete (-1), the layer is the ground, and the
+   occlusion delay counts from the current frame.
+6. The experience tracker starts at the level the controlling player
+   produces the template at (looked up by its name key, which allocates
+   it), with that level's required experience; regular otherwise.
+   `initObject` turns on difficulty bonuses, which only change single
+   player objects.
+7. The community tree matches these, except that it announces the new
+   object (making its drawable) at the end of the constructor rather
+   than in `initObject`.
+
+Not ported yet: the modules themselves, so neither their constructors
+nor `onObjectCreated`, `onCreate` or update scheduling. Several draw logic
+random values as they are made (the initial wake frames of
+`AutoHealBehavior`, `HordeUpdate` and `StealthDetectorUpdate`, the scan
+delays of `EnemyNearUpdate` and `CheckpointUpdate`, `MobMemberSlavedUpdate`,
+`ParachuteContain`, `EMPUpdate` and every `Locomotor`, the last four
+drawing floats), so the logic stream, and with it the build variations
+picked after the first such module, does not yet match the original on
+stock maps. Template overrides, AI attitude, power, the radar, the
+partition manager, the drawable, upgrades, battle plans and the single
+player difficulty bonuses are not ported either.
 
 ## Evidence and limitations
 

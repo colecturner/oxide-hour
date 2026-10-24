@@ -43,7 +43,11 @@ included. The eventual engine will load assets from a user's own installation.
   team factory's prototypes,
   singleton teams and default teams, set up on all 170 stock maps; then
   which map objects become bridges, trees, props and logic objects, with
-  their teams, positions and angles.
+  their teams, positions and angles; then the first part of making them
+  (`ThingFactory::newObject`): build variations picked with the logic
+  random stream, object IDs, team membership, helper and behavior module
+  order and starting veterancy, for all 91,580 objects of the stock
+  maps. The modules themselves are not made yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
   both upstream C++ tokenizers:
@@ -75,8 +79,8 @@ included. The eventual engine will load assets from a user's own installation.
     `ShellMenuScheme`, `WindowTransition` and `Credits`.
 - A small command-line diagnostic, reproducible fixtures, and a CI workflow.
 
-No zlib decompression (one base-game map), rendering, game loop, map loading, units, AI, audio,
-networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
+No zlib decompression (one base-game map), rendering, game loop, object
+modules, AI, audio, networking, saves, or replay playback exists yet. Floating-point random mapping and RNG CRC
 are deliberately pending. The current tests establish subsystem agreement with
 source compiled on this host, not compatibility with the retail executable.
 
@@ -132,6 +136,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: making those objects (`ThingFactory::newObject`).
+Next milestone: the object modules that draw logic random values as they
+are made, so a new game's random stream matches the original; then the
+`GameLogic` frame loop.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

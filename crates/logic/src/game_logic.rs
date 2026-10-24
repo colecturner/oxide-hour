@@ -5,13 +5,12 @@
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::dict::ascii;
-use crate::player::PlayerList;
-use crate::team::TeamFactory;
+use crate::object::{new_object, NewObjectContext, ObjectList};
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::multiplayer::MultiplayerSettings;
 use iron_dunes_data::player_template::PlayerTemplateStore;
-use iron_dunes_data::thing::{ThingFactory, ThingTemplate, KIND_OF_NAMES};
+use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES};
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::map_object::{
     normalize_angle, MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
@@ -116,8 +115,8 @@ const ROAD_OR_BRIDGE: i32 =
 
 /// What `startNewGame` does with a map object, in the order it does it.
 /// `object` indexes the map objects, `template` the thing factory, and
-/// `team` the team factory's teams (None where the original has a null
-/// team). Positions are on the ground of the new map.
+/// `created` the object list's objects. Positions are on the ground of
+/// the new map.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Placement {
     /// A bridge or a piece to walk on top of a wall, made first, on the
@@ -125,7 +124,7 @@ pub enum Placement {
     Bridge {
         object: usize,
         template: usize,
-        team: Option<usize>,
+        created: usize,
         position: [f32; 3],
         angle: f32,
     },
@@ -148,10 +147,10 @@ pub enum Placement {
     Object {
         object: usize,
         template: usize,
-        team: Option<usize>,
+        created: usize,
+        draws_in_mirror: bool,
         position: [f32; 3],
         angle: f32,
-        draws_in_mirror: bool,
     },
 }
 
@@ -167,7 +166,7 @@ pub struct PlacementOptions {
     pub force_fluff_to_prop: bool,
 }
 
-fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
+pub(crate) fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
     let bit = KIND_OF_NAMES.iter().position(|&n| n == name);
     bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
 }
@@ -189,20 +188,22 @@ fn handle_name_change(object: &mut MapObject) {
 
 /// `startNewGame`'s two passes over the map objects for a new game (not
 /// a saved one), after the terrain logic's `newMap`: bridge-like objects
-/// first, then the rest. Objects with road or bridge point flags, or
-/// without a template, are skipped. A map object's template is the one
-/// its name finds (case-sensitive); the original looks it up as the map
-/// loads, against the same templates. Making the objects, and the build
-/// variation `newObject` picks at random, are not ported yet.
+/// first, then the rest, made with [`new_object`] as each is reached.
+/// Objects with road or bridge point flags, or without a template, are
+/// skipped. A map object's template is the one its name finds
+/// (case-sensitive); the original looks it up as the map loads, against
+/// the same templates. Not ported yet: the map properties the objects
+/// read, their pathfinding layer (all stay on the ground, including any
+/// on a bridge), `onBuildComplete`, and registering bridges and wall
+/// pieces with the terrain and the pathfinder.
 pub fn place_map_objects(
     objects: &mut [MapObject],
-    things: &ThingFactory,
     terrain: &WorldHeightMap,
-    players: &PlayerList,
-    teams: &mut TeamFactory,
-    name_keys: &mut NameKeyGenerator,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     options: PlacementOptions,
 ) -> io::Result<Vec<Placement>> {
+    let things = ctx.things;
     let mut placements = Vec::new();
     let at = |object: &MapObject| -> io::Result<([f32; 3], f32)> {
         let [x, y, z] = object.location;
@@ -217,11 +218,16 @@ pub fn place_map_objects(
         if object.flags & ROAD_OR_BRIDGE != 0 || !is_bridge_like(&things.templates[template]) {
             continue;
         }
+        let team = ctx.players.players[0].default_team;
+        let created = new_object(list, ctx, template, team, 0)?;
         let (position, angle) = at(object)?;
+        let made = &mut list.objects[created];
+        made.orientation = angle;
+        made.position = position;
         placements.push(Placement::Bridge {
             object: index,
             template,
-            team: players.players[0].default_team,
+            created,
             position,
             angle,
         });
@@ -263,20 +269,30 @@ pub fn place_map_objects(
             });
             continue;
         }
-        let key = name_keys.name_to_key(b"originalOwner");
+        let key = ctx.name_keys.name_to_key(b"originalOwner");
         let owner = ascii(&object.properties, key).unwrap_or_default();
-        let team = players.validate_team(&owner, teams, name_keys);
+        let team = ctx.players.validate_team(&owner, ctx.teams, ctx.name_keys);
+        let created = new_object(list, ctx, template, team, 0)?;
+        let made = &mut list.objects[created];
+        // The drawable is mirrored by the map flag or the made object's
+        // kind, which a build variation can change.
+        let made_thing = &things.templates[made.template];
+        let draws_in_mirror = object.flags & FLAG_DRAWS_IN_MIRROR != 0
+            || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
+        made.orientation = angle;
+        made.position = position;
+        // The original activates the team it asked for, which is null
+        // (and crashes) where validateTeam finds none.
         if let Some(team) = team {
-            teams.teams[team].active = true;
+            ctx.teams.teams[team].active = true;
         }
         placements.push(Placement::Object {
             object: index,
             template,
-            team,
+            created,
+            draws_in_mirror,
             position,
             angle,
-            draws_in_mirror: object.flags & FLAG_DRAWS_IN_MIRROR != 0
-                || is_kind_of(thing, "CAN_CAST_REFLECTIONS"),
         });
     }
     Ok(placements)

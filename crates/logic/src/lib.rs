@@ -2,8 +2,9 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Game logic state: so far the players and teams a new game creates from
-//! a map's sides.
+//! a map's sides, and the objects it makes from the map's objects.
 pub mod dict;
 pub mod game_logic;
+pub mod object;
 pub mod player;
 pub mod team;

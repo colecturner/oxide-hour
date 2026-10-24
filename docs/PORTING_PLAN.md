@@ -45,15 +45,18 @@ a retail oracle.
 | Stage | Deliverable | Required evidence |
 | --- | --- | --- |
 | 0 — done | Provenance, compatibility policy, integer RNG, oracle harness | Both pinned C++ sources and Rust agree on committed fixtures |
-| 1 — started | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC (done); INI block parsing (started); zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
-| 2 | Map chunks, terrain data, W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
-| 3 | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics | Repeated command streams produce identical state; subsystems match reference traces |
+| 1 — nearly done | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC, INI block parsing of every CRC-tracked file and most client files (done); `ParticleSystem`, `CommandMap`, `ControlBarScheme`, `InGameUI`, `WebpageURL`; zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
+| 2 | Map chunks and terrain data (done, logic side); W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
+| 3 — started | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams and map object placement (done), object creation (started) | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 | Movement, pathfinding, combat, economy, construction, upgrades and powers | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video | Scenario matrix and visual/event comparisons cover the original game modes |
 | 6 | Saves, replays, LAN/network behavior and original mod formats | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
 | 7 | Packaging, performance and platform support | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
+The work is going headless first: Stage 3 comes before the rendering half
+of Stage 2, and client-only INI blocks are ported when the client needs
+them.
 Map editor and other authoring tools should be tracked as additional deliverables
 if full toolchain replacement becomes part of the intended scope.
 
@@ -95,8 +98,17 @@ game text (`Generals.csf`), the audio blocks (`MusicTrack`, `AudioEvent`,
 stock files, and `ControlBarResizer` reads nothing, as in the original.
 Still unported: `ParticleSystem` (its emission unions need modelling byte
 for byte), `CommandMap`, `ControlBarScheme`,
-`InGameUI` and `WebpageURL`.
-Next, making those objects (`ThingFactory::newObject`).
+`InGameUI` and `WebpageURL`; these wait for the client.
+`crates/logic` now makes the map's objects (`ThingFactory::newObject`):
+build variations, IDs, teams, helper and behavior module order and
+veterancy, on every stock map, but not the modules themselves. Next,
+the modules that draw logic random values as they are made
+(`AutoHealBehavior`, `HordeUpdate`, `StealthDetectorUpdate`,
+`EnemyNearUpdate`, `CheckpointUpdate`, `MobMemberSlavedUpdate`,
+`ParachuteContain`, `EMPUpdate`, and the `Locomotor`s an AI makes),
+which needs the pending float random mapping; then the update
+scheduling `registerObject` does and the `GameLogic` frame loop, so a
+new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

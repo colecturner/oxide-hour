@@ -1,4 +1,5 @@
 use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
@@ -7,6 +8,7 @@ use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
+use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
@@ -127,16 +129,19 @@ fn placement_follows_the_original() {
         force_fluff_to_prop: true,
     };
     let things = &data.things;
-    let placements = place_map_objects(
-        &mut objects,
+    let mut list = ObjectList::default();
+    let mut random = Random::new(0);
+    let mut ctx = NewObjectContext {
         things,
-        &terrain,
-        &players,
-        &mut teams,
-        &mut keys,
-        options,
-    )
-    .unwrap();
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+    };
+    let placements =
+        place_map_objects(&mut objects, &terrain, &mut list, &mut ctx, options).unwrap();
     let z = 1.0 + 16.0 * MAP_HEIGHT_SCALE;
     let angle = 7.0 - 2.0 * std::f32::consts::PI;
     let at = [20.0, 20.0, z];
@@ -149,24 +154,24 @@ fn placement_follows_the_original() {
             Placement::Bridge {
                 object: 1,
                 template: template(b"Bridge"),
-                team: neutral,
+                created: 0,
                 position: at,
                 angle
             },
             Placement::Bridge {
                 object: 10,
                 template: template(b"Wall"),
-                team: neutral,
+                created: 1,
                 position: at,
                 angle
             },
             Placement::Object {
                 object: 0,
                 template: template(b"Tank"),
-                team: player,
+                created: 2,
+                draws_in_mirror: false,
                 position: at,
-                angle,
-                draws_in_mirror: false
+                angle
             },
             Placement::Tree {
                 object: 4,
@@ -189,22 +194,33 @@ fn placement_follows_the_original() {
             Placement::Object {
                 object: 8,
                 template: template(b"Fence"),
-                team: neutral,
+                created: 3,
+                draws_in_mirror: false,
                 position: at,
-                angle,
-                draws_in_mirror: false
+                angle
             },
             Placement::Object {
                 object: 9,
                 template: template(b"AmericaTankCrusader"),
-                team: neutral,
+                created: 4,
+                draws_in_mirror: true,
                 position: at,
-                angle,
-                draws_in_mirror: true
+                angle
             },
         ]
     );
     assert_eq!(objects[9].name, b"AmericaTankCrusader");
+    // IDs from 1 in creation order, on the teams placement found, each
+    // team listing its newest member first.
+    let ids: Vec<_> = list.objects.iter().map(|o| o.id).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5]);
+    let on: Vec<_> = list.objects.iter().map(|o| Some(o.team)).collect();
+    assert_eq!(on, [neutral, neutral, player, neutral, neutral]);
+    assert_eq!(teams.teams[neutral.unwrap()].members, [4, 3, 1, 0]);
+    assert_eq!(teams.teams[player.unwrap()].members, [2]);
+    for object in &list.objects {
+        assert_eq!((object.position, object.orientation), (at, angle));
+    }
     // The neutral team was activated again by its objects.
     assert!(teams.teams[0].active);
 }
@@ -238,7 +254,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     paths.sort();
     paths.dedup();
     let mut counts = [0usize; 5];
-    let mut maps = 0;
+    let (mut maps, mut created, mut variations) = (0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -281,24 +297,45 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 use_trees: data.global_data.use_trees,
                 force_fluff_to_prop: false,
             };
-            let placements = place_map_objects(
-                &mut map.objects,
-                &data.things,
-                &terrain,
-                &players,
-                &mut teams,
-                &mut map.name_keys,
-                options,
-            )
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut list = ObjectList::default();
+            let mut random = Random::new(0);
+            let mut ctx = NewObjectContext {
+                things: &data.things,
+                players: &mut players,
+                teams: &mut teams,
+                name_keys: &mut map.name_keys,
+                random: &mut random,
+                enable_repulsors: data.ai_data.enable_repulsors,
+                frame: 0,
+            };
+            let placements =
+                place_map_objects(&mut map.objects, &terrain, &mut list, &mut ctx, options)
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            variations += list
+                .objects
+                .iter()
+                .zip(placements.iter().filter_map(|p| match p {
+                    Placement::Bridge { template, .. } | Placement::Object { template, .. } => {
+                        Some(*template)
+                    }
+                    _ => None,
+                }))
+                .filter(|(o, t)| o.template != *t)
+                .count();
+            created += list.objects.len();
             data.name_keys = std::mem::take(&mut map.name_keys);
             for placement in &placements {
                 let kind = match placement {
                     Placement::Bridge { .. } => 0,
                     Placement::Tree { .. } => 1,
                     Placement::Prop { .. } => 2,
-                    Placement::Object { team: Some(_), .. } => 3,
-                    Placement::Object { team: None, .. } => 4,
+                    Placement::Object { created, .. }
+                        if list.objects[*created].team
+                            == players.players[0].default_team.unwrap() =>
+                    {
+                        4
+                    }
+                    Placement::Object { .. } => 3,
                 };
                 counts[kind] += 1;
             }
@@ -306,10 +343,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         }
     }
     eprintln!(
-        "{maps} maps: {} bridges, {} trees, {} props, {} objects ({} without a team)",
+        "{maps} maps: {} bridges, {} trees, {} props, {} objects (and {} neutral); \
+         {created} made, {variations} as a build variation",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     assert_eq!(maps, 170);
-    assert_eq!(counts, [229, 92_594, 73, 91_351, 0]);
+    assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
+    assert_eq!((created, variations), (91_580, 139));
     Ok(())
 }

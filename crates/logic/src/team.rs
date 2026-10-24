@@ -151,7 +151,7 @@ pub struct TeamPrototype {
     pub instances: Vec<usize>,
 }
 
-/// `Team`, without members yet.
+/// `Team`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Team {
     pub id: TeamId,
@@ -160,6 +160,9 @@ pub struct Team {
     pub active: bool,
     /// Set when the template has an enemy sighted or all clear script.
     pub check_enemy_sighted: bool,
+    /// The team member list: indexes into the object list's objects, the
+    /// newest first.
+    pub members: Vec<usize>,
 }
 
 /// `TeamFactory`. Prototypes are kept in creation order; the original
@@ -300,6 +303,7 @@ impl TeamFactory {
             active: false,
             check_enemy_sighted: !template.script_on_all_clear.is_empty()
                 || !template.script_on_enemy_sighted.is_empty(),
+            members: Vec::new(),
         });
         prototype.instances.insert(0, index);
         index
