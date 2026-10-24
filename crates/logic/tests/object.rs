@@ -16,6 +16,9 @@ const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
   Side = America
   ProductionVeterancyLevel = Tank VETERAN
+  ProductionVeterancyLevel = Recruit VETERAN
+End
+Science SCIENCE_Lacking
 End
 Weapon Gun
 End
@@ -214,6 +217,28 @@ Object Refinery
     TriggerAlt = Upgrade_Radar
   End
 End
+Object Recruit
+  IsTrainable = Yes
+  ExperienceRequired = 0 50 100 200
+  Behavior = AutoHealBehavior ModuleTag_Heal
+    TriggeredBy = Upgrade_Veterancy_VETERAN
+  End
+  Behavior = VeterancyGainCreate ModuleTag_Heroic
+    StartingLevel = HEROIC
+    ScienceRequired = SCIENCE_Lacking
+  End
+  Behavior = VeterancyGainCreate ModuleTag_Elite
+    StartingLevel = ELITE
+  End
+  Behavior = VeterancyGainCreate ModuleTag_Regular
+    StartingLevel = REGULAR
+  End
+End
+Object Untrained
+  Behavior = VeterancyGainCreate ModuleTag_Elite
+    StartingLevel = ELITE
+  End
+End
 Object BadDeath
   Behavior = SlowDeathBehavior ModuleTag_Death
     ProbabilityModifier = 0
@@ -245,6 +270,7 @@ struct Game {
 /// `observer`), both America.
 fn new_game(observer: bool) -> Game {
     let mut data = GameData::default();
+    data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
         .unwrap();
     let mut keys = std::mem::take(&mut data.name_keys);
@@ -1026,4 +1052,63 @@ fn granted_upgrades_reach_the_upgrade_modules() {
     let bad = data.things.find_index(b"BadUpgrade").unwrap();
     let error = new_object(&mut list, &mut ctx, bad, None, 0).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn starting_veterancy_gives_the_veterancy_upgrades() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+    let (recruit, untrained) = (template(b"Recruit"), template(b"Untrained"));
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+    };
+    let mask = |level: &str, ctx: &mut NewObjectContext<'_>| {
+        let name = format!("Upgrade_Veterancy_{level}");
+        1u128
+            << ctx
+                .upgrades
+                .find(name.as_bytes(), ctx.name_keys)
+                .unwrap()
+                .mask_bit
+    };
+    let (veteran, elite) = (mask("VETERAN", &mut ctx), mask("ELITE", &mut ctx));
+
+    // Produced veteran, then raised to elite by the module without a
+    // science; the heroic one needs a science the player lacks, and the
+    // regular one never lowers the level. Each level keeps its upgrade.
+    let index = new_object(&mut list, &mut ctx, recruit, Some(player), 0).unwrap();
+    let object = &list.objects[index];
+    assert_eq!((object.veterancy_level, object.experience), (2, 100));
+    assert_eq!(object.upgrades_completed, veteran | elite);
+    assert_eq!(
+        (object.weapon_set_flags, object.weapon_bonus_condition),
+        (1 << 1, 1 << 10)
+    );
+    assert!(object
+        .modules
+        .iter()
+        .any(|m| m.upgrade.as_ref().is_some_and(|u| u.executed)));
+
+    // An untrainable object keeps its level.
+    let index = new_object(&mut list, &mut ctx, untrained, Some(player), 0).unwrap();
+    let object = &list.objects[index];
+    assert_eq!((object.veterancy_level, object.upgrades_completed), (0, 0));
 }

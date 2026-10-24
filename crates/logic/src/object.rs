@@ -10,11 +10,14 @@ use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
 use crate::update::{SleepyUpdates, UpdateRef};
-use crate::upgrade::{grant_upgrade, update_upgrade_modules, UpgradeMask};
+use crate::upgrade::{
+    give_upgrade, grant_upgrade, template_mask, update_upgrade_modules, UpgradeMask,
+};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_map::map_object::normalize_angle;
@@ -64,6 +67,10 @@ pub struct Object {
     /// and its experience points.
     pub veterancy_level: usize,
     pub experience: i32,
+    /// `m_curWeaponSetFlags`, bits indexed by `WEAPON_SET_NAMES`, and
+    /// `m_weaponBonusCondition`, by `WEAPON_BONUS_NAMES`.
+    pub weapon_set_flags: u32,
+    pub weapon_bonus_condition: u32,
     pub is_selectable: bool,
     pub is_receiving_difficulty_bonus: bool,
     /// `m_safeOcclusionFrame`.
@@ -260,31 +267,6 @@ pub fn new_object(
         }
     }
 
-    // The experience tracker starts at the level the player produces the
-    // template at, with that level's minimum experience.
-    let key = ctx.name_keys.name_to_key(&thing.name);
-    let levels = &ctx.players.players[owner].production_veterancy_levels;
-    let veterancy_level = levels.get(&key).copied().unwrap_or(0);
-    let experience = if veterancy_level == 0 {
-        0
-    } else {
-        thing.experience_required[veterancy_level]
-    };
-
-    // onObjectCreated, in module order, once every module is made.
-    let ai_module = made
-        .iter()
-        .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
-    for (i, nugget) in modules.iter().enumerate() {
-        let data = &things.module_data[nugget.data].data;
-        let at = helpers.len() + i;
-        if made[at].on_object_created(data, &refs, ctx.random) {
-            if let Some(ModuleState::Ai(ai)) = ai_module.map(|m| &mut made[m].state) {
-                ai.reset_next_mood_check_time(now, ctx.force_idle_frames);
-            }
-        }
-    }
-
     list.objects.push(Object {
         id,
         template,
@@ -298,8 +280,10 @@ pub fn new_object(
         shroud_clearing_range,
         shroud_range: 0.0,
         modules: made,
-        veterancy_level,
-        experience,
+        veterancy_level: 0,
+        experience: 0,
+        weapon_set_flags: 0,
+        weapon_bonus_condition: 0,
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
         // start of every game.
@@ -313,20 +297,120 @@ pub fn new_object(
         upgrades_completed: 0,
         command_set_override: Vec::new(),
     });
+
+    // The experience tracker starts at the level the player produces the
+    // template at.
+    let key = ctx.name_keys.name_to_key(&thing.name);
+    let levels = &ctx.players.players[owner].production_veterancy_levels;
+    let level = levels.get(&key).copied().unwrap_or(0);
+    set_veterancy_level(list, index, level, ctx)?;
+
+    // onObjectCreated, in module order, once every module is made.
+    let made = &mut list.objects[index].modules;
+    let ai_module = made
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
+    for (i, nugget) in modules.iter().enumerate() {
+        let data = &things.module_data[nugget.data].data;
+        let at = helpers.len() + i;
+        if made[at].on_object_created(data, &refs, ctx.random) {
+            if let Some(ModuleState::Ai(ai)) = ai_module.map(|m| &mut made[m].state) {
+                ai.reset_next_mood_check_time(now, ctx.force_idle_frames);
+            }
+        }
+    }
     register_object(list, index, modules, ctx.frame);
 
     // ThingFactory::newObject: each create module's onCreate, then
     // initObject, which runs the upgrade modules.
     for nugget in modules {
-        if let ModuleData::GrantUpgradeCreate(d) = &things.module_data[nugget.data].data {
-            let under_construction = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;
-            if d.exempt_status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 && under_construction == 0 {
-                grant_upgrade(list, index, &d.upgrade_name, ctx)?;
+        match &things.module_data[nugget.data].data {
+            ModuleData::GrantUpgradeCreate(d) => {
+                let building = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;
+                if d.exempt_status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 && building == 0 {
+                    grant_upgrade(list, index, &d.upgrade_name, ctx)?;
+                }
             }
+            // A trainable object of a player with the science (if any)
+            // starts at least at the level.
+            ModuleData::VeterancyGainCreate(d) => {
+                let player = &ctx.players.players[owner];
+                let science = d.science_required;
+                if (science == SCIENCE_INVALID || player.has_science(science)) && thing.is_trainable
+                {
+                    set_min_veterancy_level(list, index, d.starting_level, ctx)?;
+                }
+            }
+            _ => {}
         }
     }
     update_upgrade_modules(list, index, ctx)?;
     Ok(index)
+}
+
+/// `WeaponSetFlags` bits: `WEAPONSET_VETERAN`, `ELITE` and `HERO`.
+const WEAPONSET_VETERANCY: [u32; 3] = [1 << 0, 1 << 1, 1 << 2];
+/// `WeaponBonusConditionType` bits: `WEAPONBONUSCONDITION_VETERAN`,
+/// `ELITE` and `HERO`.
+const WEAPONBONUSCONDITION_VETERANCY: [u32; 3] = [1 << 9, 1 << 10, 1 << 11];
+
+/// `ExperienceTracker::setVeterancyLevel`: a new level brings its minimum
+/// experience.
+fn set_veterancy_level(
+    list: &mut ObjectList,
+    index: usize,
+    level: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let old = list.objects[index].veterancy_level;
+    if old != level {
+        change_veterancy_level(list, index, level, ctx)?;
+    }
+    Ok(())
+}
+
+/// `ExperienceTracker::setMinVeterancyLevel`: only ever raises the level.
+fn set_min_veterancy_level(
+    list: &mut ObjectList,
+    index: usize,
+    level: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let old = list.objects[index].veterancy_level;
+    if old < level {
+        change_veterancy_level(list, index, level, ctx)?;
+    }
+    Ok(())
+}
+
+/// The new level and experience, then `Object::onVeterancyLevelChanged`:
+/// the upgrade modules run, the new level's veterancy upgrade is given
+/// (the old one is kept), and the level's weapon set flag and bonus
+/// condition replace the others. The body's scaling and the weapons'
+/// response are not modelled; the promotion animation and sound are
+/// client effects.
+fn change_veterancy_level(
+    list: &mut ObjectList,
+    index: usize,
+    level: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[index].template];
+    let object = &mut list.objects[index];
+    object.veterancy_level = level;
+    object.experience = thing.experience_required[level];
+    update_upgrade_modules(list, index, ctx)?;
+    if let Some(upgrade) = ctx.upgrades.find_veterancy(level, ctx.name_keys) {
+        give_upgrade(list, index, template_mask(upgrade), ctx)?;
+    }
+    let object = &mut list.objects[index];
+    object.weapon_set_flags &= !WEAPONSET_VETERANCY.iter().sum::<u32>();
+    object.weapon_bonus_condition &= !WEAPONBONUSCONDITION_VETERANCY.iter().sum::<u32>();
+    if level > 0 {
+        object.weapon_set_flags |= WEAPONSET_VETERANCY[level - 1];
+        object.weapon_bonus_condition |= WEAPONBONUSCONDITION_VETERANCY[level - 1];
+    }
+    Ok(())
 }
 
 /// `registerObject`, at the end of the constructor: the object joins the

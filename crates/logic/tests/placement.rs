@@ -263,7 +263,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut maps, mut created, mut variations) = (0, 0, 0);
     let (mut heap, mut ported, mut scheduled, mut unported) = (0, 0, 0, 0);
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
-    let mut upgraded = 0;
+    let (mut upgraded, mut veterans) = (0, [0usize; 4]);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -341,6 +341,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             created += list.objects.len();
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
+                veterans[object.veterancy_level] += 1;
                 for module in &object.modules {
                     upgraded += usize::from(module.upgrade.as_ref().is_some_and(|u| u.executed));
                     match &module.state {
@@ -381,7 +382,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
          {created} made, {variations} as a build variation; {heap} sleepy updates, \
          {ported} behavior modules made, {scheduled} only scheduled, {unported} not ported; \
          {locomotors} locomotors, {idle} AI machines idle, {upgraded} upgrades executed, \
-         {turrets} turrets",
+         {turrets} turrets, veterancy levels {veterans:?}",
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     assert_eq!(maps, 170);
@@ -393,5 +394,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_768, 11_720));
     assert_eq!(upgraded, 398);
+    assert_eq!(veterans, [91_555, 25, 0, 0]);
     Ok(())
 }

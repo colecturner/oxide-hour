@@ -792,6 +792,22 @@
     "sha256": "b956108831cf31dbe101bfb853af10ea4d5dd3a3aaf2b363c949bc1cadc4567f"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ExperienceTracker.cpp",
+    "snapshot": "ea-ExperienceTracker.cpp",
+    "sha256": "f8af4a1edaba2c0a79e55c56d271c9b45f99675db3968871c3b85a7eb685227d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Create/VeterancyGainCreate.cpp",
+    "snapshot": "ea-VeterancyGainCreate.cpp",
+    "sha256": "862a583b850a0898c79e2c68f86bda9858a9cd305fe193c80c1f471745b360b5"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -1582,5 +1598,21 @@
     "path": "Core/GameEngine/Source/GameLogic/System/RankInfo.cpp",
     "snapshot": "community-RankInfo.cpp",
     "sha256": "f816a55d441942d80470cddbb81e0a7c031043344fcfa12cc3762760ded05929"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/ExperienceTracker.cpp",
+    "snapshot": "community-ExperienceTracker.cpp",
+    "sha256": "16062230eaee44d44630fc5c3070a778a4ae119e025c1bd24643be69fdaf8b84"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Create/VeterancyGainCreate.cpp",
+    "snapshot": "community-VeterancyGainCreate.cpp",
+    "sha256": "fd023e886dfaede1a5579e823b82b900e20c681df6e3ab3007d3b964f38ddb65"
   }
 ]

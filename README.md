@@ -53,7 +53,8 @@ included. The eventual engine will load assets from a user's own installation.
   heap, and the module constructors that draw logic random values (the
   AI module with its turrets, locomotors and idle state, and ten more)
   and every constructor's wake frame, then the upgrades granted as the
-  objects are made and built, for all 91,580 objects of the stock maps.
+  objects are made and built, and the veterancy they start with, for all
+  91,580 objects of the stock maps.
   Most modules' own state is not ported yet.
 - INI block parsing with the original field tables, defaults, error rules
   and name key allocation, with tokens and number scanning checked against
@@ -144,8 +145,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: starting veterancy and contain payloads (which make
-objects that draw from the logic stream), so a new game's random stream
-and schedule match the original; then the `GameLogic` frame loop.
+Next milestone: contain payloads (which make objects that draw from the
+logic stream) and the map objects' properties, so a new game's random
+stream and schedule match the original; then the `GameLogic` frame loop.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

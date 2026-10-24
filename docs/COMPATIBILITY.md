@@ -1228,7 +1228,8 @@ objects made are a build variation of the template the map names.
 ## Findings on making objects
 
 Sources: `ThingFactory::newObject`, the `Object` constructor,
-`Object::initObject` and `setTeam` (`Object.cpp`),
+`Object::initObject`, `onVeterancyLevelChanged` and `setTeam`
+(`Object.cpp`), `ExperienceTracker`, the create modules,
 `Player::becomingTeamMember` and `getProductionVeterancyLevel`, and
 `GameLogic`'s object IDs and list, in both pinned trees (see
 `reference/logic.json` and `reference/game_data.json`).
@@ -1427,10 +1428,25 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     map objects runs every create module's `onBuildComplete` after
     positioning the object (its map properties and layer are not
     ported), as if built; bridges do not.
-14. The community tree matches these, except that it announces the new
+14. Veterancy (`ExperienceTracker`, `VeterancyGainCreate`): the
+    constructor sets the level the player produces the template at
+    (`setVeterancyLevel`, before `onObjectCreated`), and
+    `VeterancyGainCreate::onCreate` raises it (`setMinVeterancyLevel`,
+    never lowering) when the controlling player has `ScienceRequired`
+    (or none is named) and the object is trainable. A new level brings
+    its minimum experience and runs `onVeterancyLevelChanged`: the
+    upgrade modules run, the level's `Upgrade_Veterancy_` upgrade is
+    given to the object (earlier levels' upgrades are kept), and the
+    level's weapon set flag and weapon bonus condition replace the other
+    levels'. The body's response and the promotion animation and sound
+    are not modelled (the sound is not logical).
+15. The community tree matches these, except that it announces the new
     object (making its drawable) at the end of the constructor rather
     than in `initObject`, and no longer makes `AutoHealBehavior`'s radius
-    particle system in its constructor (a client effect either way).
+    particle system in its constructor (a client effect either way). Its
+    veterancy changes skip dead objects only outside retail CRC builds,
+    and its tracker keeps the template's trainable flag, set as it is
+    made.
 
 Every behavior constructor that sets a wake frame is now ported, so the
 others leave theirs to registration as the original does. Not ported
@@ -1455,9 +1471,7 @@ object with its own draws. On the stock maps those are 42 Avenger tanks
 (`OverlordContain` with its laser turret) on campaign and test maps.
 Audio events draw from the logic stream only when logical, which only
 script actions make them, so the sounds of veterancy changes and sticky
-bombs do not. Veterancy gained as objects are made
-(`VeterancyGainCreate::onCreate`, a starting veterancy) is not ported,
-nor `GenerateMinefieldBehavior`'s mines, so the logic stream is not yet
+bombs do not. `GenerateMinefieldBehavior`'s mines are not ported, so the logic stream is not yet
 known to match the original on every stock map. Template overrides, AI
 attitude, power, the partition manager, the drawable, battle plans and
 the single player difficulty bonuses are not ported either.
@@ -1471,7 +1485,9 @@ and 296,993 by constructors not ported yet, which set no wake frame.
 them self upgrades in constructors (auto heals, and fire weapon when
 damaged), then 65 `CostModifierUpgrade`s of tech oil refineries, 129
 `RadarUpgrade`s of command centers and radar vans, and one each of
-`GenerateMinefieldBehavior` and `CommandSetUpgrade`.
+`GenerateMinefieldBehavior` and `CommandSetUpgrade`. 25 objects start
+as veterans, and their veterancy upgrades trigger no stock module; the
+veterancy a map object's properties give is not ported yet.
 
 ## Evidence and limitations
 
