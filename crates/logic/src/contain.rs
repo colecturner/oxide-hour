@@ -61,7 +61,7 @@ fn overlord(list: &mut ObjectList, object: usize, module: usize) -> &mut Overlor
 /// defector is never one as objects are made): the controlling player's
 /// relationship to the other's player, neutral when it has none. The
 /// teams' own overrides come only from scripts.
-fn relationship(
+pub(crate) fn relationship(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     from: usize,

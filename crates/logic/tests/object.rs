@@ -1050,7 +1050,11 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         (mine.virtual_mines_remaining, mine.scoot_frames_left),
         (1, 0)
     );
-    assert_eq!(object.modules[first + 10].state, ModuleState::Unported);
+    // Physics starts at rest with the data's mass and collide force.
+    let ModuleState::Physics(physics) = &object.modules[first + 10].state else {
+        panic!("a PhysicsBehavior");
+    };
+    assert_eq!((physics.mass, physics.flags), (1.0, 0x20));
     // CAN_STEALTH from the innate stealth, NO_ATTACK_FROM_AI from the mine.
     assert_eq!(object.status, 1 << 18 | 1 << 26);
 
@@ -1779,10 +1783,64 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
     let look = list.objects[made].sightings.look;
     assert_eq!((look.how_far, look.for_whom), (150.0, 0b10));
 
-    // A second tank in the cell is a possible collision, which is not
-    // ported.
+    // A second tank 10 away shares the cell but does not touch it.
     let other = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[other].position = [110.0, 100.0, 0.0];
+    partition::update(&mut list, &ctx).unwrap();
+    assert!(list.partition.dirty.is_empty());
+    // One touching it collides, and with no AI, physics would push it
+    // away, which is not ported.
+    let third = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
+    list.objects[third].position = [101.0, 100.0, 0.0];
     let error = partition::update(&mut list, &ctx).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(
+        error.to_string(),
+        "the force of a physics collision is not ported"
+    );
+}
+
+#[test]
+fn collide_tests_follow_the_original_geometry() {
+    use iron_dunes_data::thing::GeometryInfo;
+    use iron_dunes_logic::collide::{collide_test, CollideInfo, CollideLocAndNormal};
+    let info = |position: [f32; 3], geometry_type, major, minor, angle| CollideInfo {
+        position,
+        geom: GeometryInfo {
+            geometry_type,
+            is_small: false,
+            height: 10.0,
+            major_radius: major,
+            minor_radius: minor,
+        },
+        angle,
+    };
+    let mut cinfo = CollideLocAndNormal::default();
+    // Spheres touch at the sum of their radii; the location is on the
+    // first's surface toward the second.
+    let a = info([0.0, 0.0, 0.0], 0, 2.0, 2.0, 0.0);
+    let b = info([3.0, 0.0, 0.0], 0, 1.0, 1.0, 0.0);
+    assert!(collide_test(&a, &b, &mut cinfo));
+    assert_eq!(
+        (cinfo.loc, cinfo.normal),
+        ([2.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    );
+    let far = info([3.1, 0.0, 0.0], 0, 1.0, 1.0, 0.0);
+    assert!(!collide_test(&a, &far, &mut CollideLocAndNormal::default()));
+    // Boxes collide when a corner of one is in the other: a box turned
+    // a quarter turn reaches 4 along x, not 8.
+    let long = info([0.0, 0.0, 0.0], 2, 8.0, 1.0, 0.0);
+    let turned = info([12.0, 0.0, 0.0], 2, 8.0, 1.0, std::f32::consts::FRAC_PI_2);
+    assert!(!collide_test(
+        &long,
+        &turned,
+        &mut CollideLocAndNormal::default()
+    ));
+    let near = info([8.5, 0.0, 0.0], 2, 8.0, 1.0, std::f32::consts::FRAC_PI_2);
+    assert!(collide_test(&long, &near, &mut cinfo));
+    // Cylinders closer than the smallest radius collide outright, the
+    // location halfway up the lower's top.
+    let c = info([0.0, 0.0, 0.0], 1, 5.0, 5.0, 0.0);
+    let d = info([1.0, 0.0, 4.0], 1, 5.0, 5.0, 0.0);
+    assert!(collide_test(&c, &d, &mut cinfo));
+    assert_eq!(cinfo.loc[2], (4.0 + 0.0 + 10.0) * 0.5);
 }

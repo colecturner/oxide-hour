@@ -436,7 +436,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 178_867, 171_904, 205_013)
+        (636_589, 190_044, 171_904, 193_836)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -451,14 +451,28 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AIUpdateInterface", 10),
+            ("AIUpdateInterface", 84),
             ("AutoDepositUpdate", 5),
-            ("DozerAIUpdate", 1),
-            ("GarrisonContain", 24),
+            ("ChinookAIUpdate", 1),
+            ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
+            ("DeliverPayloadAIUpdate", 1),
+            ("DozerAIUpdate", 2),
+            ("FireWeaponCollide's onCollide is not ported", 4),
+            ("GarrisonContain", 25),
+            ("JetAIUpdate", 3),
+            ("MinefieldBehavior's onCollide is not ported", 1),
             ("OCLUpdate", 4),
+            ("PhysicsBehavior", 1),
             ("ProductionUpdate", 1),
+            ("RailroadBehavior's onCollide is not ported", 3),
             ("SupplyWarehouseDockUpdate", 11),
-            ("processing the partition's contacts is not ported", 113),
+            ("TransportAIUpdate", 2),
+            (
+                "moving idle units off each other, through the pathfinder, is not ported",
+                7
+            ),
+            ("the force of a physics collision is not ported", 9),
+            ("toppling an object is not ported", 1),
         ]
     );
     Ok(())

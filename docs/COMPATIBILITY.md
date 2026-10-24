@@ -1675,20 +1675,60 @@ same order.
    the original. Objects off the grid start with no cell and never look.
    A new game reveals the whole map to the replay observer before any
    object is made. Possible collisions, each pair once, are found for
-   every object that is not immobile; processing them is an error. The
-   objects' cached shroudedness and the display's shroud are not kept.
-5. Not ported: the partition's contacts, its queries,
-   `PlayerList::newMap` and the single player rank points at the end of
-   `startNewGame`, and every other part of the frame above.
+   every object that is not immobile. The objects' cached shroudedness
+   and the display's shroud are not kept.
+5. Collisions (`crates/logic/src/collide.rs`) are processed newest pair
+   first. The heights must overlap (a sphere reaching its radius below
+   its position, other shapes none), then the original's shape tests
+   decide: a sphere against another shape is tested from the sphere,
+   by the slice at the other's top or bottom when its center is outside
+   it; boxes by whether a corner of one lies inside the other, a circle
+   against a box as a square, and two non-spheres closer than their
+   smallest radius collide outright. Neither may have `NO_COLLISIONS`;
+   each then collides with the other (the second only if neither is
+   destroyed, the normal flipped), each collide module in turn while
+   the object still collides, and each that is not immobile is dirtied
+   for another collision check next update. Ported responses:
+   - `PhysicsBehavior` (its constructor's state is ported): none
+     between a container and what it holds, two parachuting objects,
+     or objects either ignores; none with an object without physics
+     unless it is immobile; crushing needs motion. An AI object leaves
+     the collision to its AI unless dead or parachuting into something
+     immobile, and the AI ignores it unless both objects move on the
+     ground. Which locomotor is current comes from the pathfinder's cell
+     at the origin while the object is made, so the answer is given
+     only where it cannot matter (no locomotors, all flying, or none
+     flying and one for the ground). Two idle units half a pathfinding
+     cell or more apart ignore each other; nearer, they are moved apart
+     through the pathfinder, which is an error, as are a projectile's
+     collisions and the force physics applies to an object without AI.
+   - Containers (`OpenContain`, and the garrisons, transports and others
+     derived from it) take in only an AI object trying to enter, which
+     none is as a game starts; a parachute minds only the ground.
+   - `SquishCollide`: a crusher with physics that does not take the
+     object as an ally squishes it only when touching its center and
+     moving toward it.
+   - `ToppleUpdate`: nothing below crusher level 2; toppling is an
+     error.
+   - The crates: `CrateCollide::isValidToExecute`, after which each
+     crate's own checks and effect are errors.
+6. Not ported: the partition's queries, `PlayerList::newMap` and the
+   single player rank points at the end of `startNewGame`, and every
+   other part of the frame above.
 
 On the stock maps, the first partition update, which ends
-`startNewGame`, finds possible collisions on 113 maps. Of the other 57,
-one runs frames 0 and 1 of its objects' updates; the others first need
-`GarrisonContain` (24 maps), `SupplyWarehouseDockUpdate` (11),
-`AIUpdateInterface` (10), `AutoDepositUpdate` (5), `OCLUpdate` (4), and
-`DozerAIUpdate` and `ProductionUpdate` (one each). 71 module types are
-due on frame 1 across the maps, most often physics (11,177), the AI
-(10,886), the weapon status helper (10,673) and garrisons (8,994).
+`startNewGame`, stops 29 maps at a collision: the force of physics on
+an object without AI (9), idle units on top of each other (7), car bomb
+and weapon collides (4 each), railroads (3), and a minefield and a
+toppling (one each). Of the others, one runs frames 0 and 1 of its
+objects' updates; the rest first need `AIUpdateInterface` (84 maps),
+`GarrisonContain` (25), `SupplyWarehouseDockUpdate` (11),
+`AutoDepositUpdate` (5), `OCLUpdate` (4), `JetAIUpdate` (3),
+`DozerAIUpdate` and `TransportAIUpdate` (2 each), and
+`ChinookAIUpdate`, `DeliverPayloadAIUpdate`, `PhysicsBehavior` and
+`ProductionUpdate` (one each). 71 module types are due on frame 1
+across the maps, most often physics (11,177), the AI (10,886), the
+weapon status helper (10,673) and garrisons (8,994).
 
 ## Evidence and limitations
 

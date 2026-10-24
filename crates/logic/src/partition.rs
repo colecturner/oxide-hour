@@ -8,10 +8,11 @@
 //! does on reaching a new cell: it looks (clearing the shroud for its
 //! allies), shrouds, and adds its threat and value for its player.
 //!
-//! An update that finds possible collisions stops with an error, as
-//! processing them is not ported. The objects' cached shroudedness, which
+//! Possible collisions are checked, and handed to the objects' collide
+//! modules (see [`crate::collide`]). The objects' cached shroudedness, which
 //! the cells' shroud changes invalidate, is not kept: nothing that reads it
 //! is ported. The display and radar's shroud are client state.
+use crate::collide::{collides_with, on_collide, CollideLocAndNormal, OBJECT_STATUS_NO_COLLISIONS};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{ModuleKind, ModuleState};
@@ -635,12 +636,7 @@ pub fn update(list: &mut ObjectList, ctx: &NewObjectContext<'_>) -> io::Result<(
             add_possible_collisions(list, object, &mut contacts);
         }
     }
-    if !contacts.contacts.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "processing the partition's contacts is not ported",
-        ));
-    }
+    process_contacts(list, ctx, &contacts)?;
     list.partition
         .process_pending_undo_shroud_reveals(ctx.frame, ctx.players.player_count);
     Ok(())
@@ -661,6 +657,42 @@ impl ContactList {
             self.contacts.push((a, b));
         }
     }
+}
+
+/// `PartitionContactList::processContactList`, newest first: a pair
+/// whose geometries collide, neither with `NO_COLLISIONS`, collides each
+/// way (the second only if neither is destroyed, with the normal
+/// flipped), and each object that is not immobile is dirtied again for a
+/// collision check next update.
+fn process_contacts(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    contacts: &ContactList,
+) -> io::Result<()> {
+    for &(a, b) in contacts.contacts.iter().rev() {
+        let mut cinfo = CollideLocAndNormal::default();
+        if !collides_with(list, ctx, a, b, &mut cinfo) {
+            continue;
+        }
+        if (list.objects[a].status | list.objects[b].status) & OBJECT_STATUS_NO_COLLISIONS != 0 {
+            continue;
+        }
+        on_collide(list, ctx, a, b, &cinfo)?;
+        cinfo.normal = cinfo.normal.map(|c| -c);
+        let destroyed =
+            |list: &ObjectList, i: usize| list.objects[i].status & OBJECT_STATUS_DESTROYED != 0;
+        if !destroyed(list, a) && !destroyed(list, b) {
+            on_collide(list, ctx, b, a, &cinfo)?;
+        }
+        for object in [a, b] {
+            let template = &ctx.things.templates[list.objects[object].template];
+            let registered = list.partition.data.get(object).is_some_and(Option::is_some);
+            if !destroyed(list, object) && registered && !is_kind_of(template, "IMMOBILE") {
+                list.partition.make_dirty(object, false);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `PartitionData::addPossibleCollisions`: every other object in each

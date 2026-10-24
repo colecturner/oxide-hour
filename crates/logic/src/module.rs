@@ -9,6 +9,7 @@ use crate::body::{ActiveBody, BodyGlobals};
 use crate::contain::OverlordContain;
 use crate::locomotor::LocomotorSet;
 use crate::minefield::{GenerateMinefield, Minefield};
+use crate::physics::Physics;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
@@ -144,6 +145,7 @@ pub enum ModuleState {
     Overlord(Box<OverlordContain>),
     GenerateMinefield(Box<GenerateMinefield>),
     Minefield(Box<Minefield>),
+    Physics(Box<Physics>),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -741,6 +743,8 @@ impl Module {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Minefield(Box::new(Minefield::new(d)))
             }
+            // PhysicsUpdate.cpp; RailroadBehavior derives from it.
+            ModuleData::PhysicsBehavior(d) => ModuleState::Physics(Box::new(Physics::new(d))),
             // GenerateMinefieldBehavior.cpp: no wake frame.
             ModuleData::GenerateMinefieldBehavior(_) => {
                 ModuleState::GenerateMinefield(Box::default())

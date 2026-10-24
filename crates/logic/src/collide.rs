@@ -1,0 +1,524 @@
+// Based on EA's PartitionManager.cpp, Geometry.cpp, Object.cpp and the
+// collide modules' headers; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Collisions between the objects the partition finds sharing cells: the
+//! original's tests of one geometry against another, which also give
+//! where they touch and the normal from the first to the second, and
+//! `Object::onCollide`, which hands the collision to each collide module.
+use crate::game_logic::is_kind_of;
+use crate::module::{ModuleKind, ModuleState};
+use crate::object::{NewObjectContext, ObjectList};
+use crate::player::PlayerType;
+use crate::terrain::ground_height;
+use crate::upgrade::controlling_player;
+use iron_dunes_data::module::{CrateCollideModuleData, ModuleData};
+use iron_dunes_data::science::SCIENCE_INVALID;
+use iron_dunes_data::thing::GeometryInfo;
+use std::io;
+
+/// `OBJECT_STATUS_NO_COLLISIONS`.
+pub(crate) const OBJECT_STATUS_NO_COLLISIONS: u128 = 1 << 5;
+
+const SPHERE: usize = 0;
+const CYLINDER: usize = 1;
+
+fn sqr(f: f32) -> f32 {
+    f * f
+}
+
+/// `CollideInfo`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollideInfo {
+    pub position: [f32; 3],
+    pub geom: GeometryInfo,
+    pub angle: f32,
+}
+
+/// `CollideLocAndNormal`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CollideLocAndNormal {
+    pub loc: [f32; 3],
+    pub normal: [f32; 3],
+}
+
+/// `GeometryInfo::getMaxHeightAbovePosition`.
+pub fn max_height_above_position(geom: &GeometryInfo) -> f32 {
+    if geom.geometry_type == SPHERE {
+        geom.major_radius
+    } else {
+        geom.height
+    }
+}
+
+/// `GeometryInfo::getMaxHeightBelowPosition`.
+pub fn max_height_below_position(geom: &GeometryInfo) -> f32 {
+    if geom.geometry_type == SPHERE {
+        geom.major_radius
+    } else {
+        0.0
+    }
+}
+
+/// `Coord3D::normalize`: unchanged when of no length.
+fn normalize(v: &mut [f32; 3]) {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len != 0.0 {
+        for c in v {
+            *c /= len;
+        }
+    }
+}
+
+/// `flipCoord3D`.
+fn flip(v: &mut [f32; 3]) {
+    for c in v {
+        *c = -*c;
+    }
+}
+
+/// `vecDiff_2D` of `b` from `a`.
+fn diff_2d(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], 0.0]
+}
+
+/// `rectToFourPoints`: the box's corners.
+fn rect_to_four_points(a: &CollideInfo) -> [[f32; 2]; 4] {
+    let (c, s) = (a.angle.cos(), a.angle.sin());
+    let exc = a.geom.major_radius * c;
+    let eyc = a.geom.minor_radius * c;
+    let exs = a.geom.major_radius * s;
+    let eys = a.geom.minor_radius * s;
+    let [x, y, _] = a.position;
+    [
+        [x - exc - eys, y + eyc - exs],
+        [x + exc - eys, y + eyc + exs],
+        [x - exc + eys, y - eyc - exs],
+        [x + exc + eys, y - eyc + exs],
+    ]
+}
+
+/// `testRotatedPointsAgainstRect`: the points inside the rect (a sphere's
+/// minor radius is its major) join the average.
+fn test_rotated_points_against_rect(
+    pts: &[[f32; 2]; 4],
+    a: &CollideInfo,
+    avg: &mut [f32; 2],
+    total: &mut i32,
+) {
+    let major = a.geom.major_radius;
+    let minor = if a.geom.geometry_type == SPHERE {
+        a.geom.major_radius
+    } else {
+        a.geom.minor_radius
+    };
+    let (c, s) = ((-a.angle).cos(), (-a.angle).sin());
+    for pt in pts {
+        let x = pt[0] - a.position[0];
+        let y = pt[1] - a.position[1];
+        let x_new = (x * c - y * s).abs();
+        let y_new = (x * s + y * c).abs();
+        if x_new <= major && y_new <= minor {
+            avg[0] += pt[0];
+            avg[1] += pt[1];
+            *total += 1;
+        }
+    }
+}
+
+type XyProc = fn(&CollideInfo, &CollideInfo, &mut CollideLocAndNormal) -> bool;
+
+/// `xy_collideTest_Rect_Rect`: whether a corner of either is inside the
+/// other; the location is the corners' average, the normal center to
+/// center.
+fn xy_rect_rect(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let mut avg = [0.0; 2];
+    let mut total = 0;
+    test_rotated_points_against_rect(&rect_to_four_points(a), b, &mut avg, &mut total);
+    test_rotated_points_against_rect(&rect_to_four_points(b), a, &mut avg, &mut total);
+    if total == 0 {
+        return false;
+    }
+    cinfo.loc = [
+        avg[0] / total as f32,
+        avg[1] / total as f32,
+        (a.position[2] + b.position[2]) * 0.5,
+    ];
+    cinfo.normal = diff_2d(&b.position, &a.position);
+    normalize(&mut cinfo.normal);
+    true
+}
+
+/// `xy_collideTest_Rect_Circle`: the circle as a square.
+fn xy_rect_circle(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let mut square = *b;
+    square.geom.minor_radius = square.geom.major_radius;
+    xy_rect_rect(a, &square, cinfo)
+}
+
+/// `xy_collideTest_Circle_Rect`.
+fn xy_circle_rect(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let result = xy_rect_circle(b, a, cinfo);
+    flip(&mut cinfo.normal);
+    result
+}
+
+/// `xy_collideTest_Circle_Circle`.
+fn xy_circle_circle(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let diff = diff_2d(&b.position, &a.position);
+    let dist_sqr = sqr(diff[0]) + sqr(diff[1]);
+    if dist_sqr > sqr(a.geom.major_radius + b.geom.major_radius) {
+        return false;
+    }
+    cinfo.normal = diff;
+    normalize(&mut cinfo.normal);
+    cinfo.loc = project(a.position, &cinfo.normal, a.geom.major_radius);
+    true
+}
+
+/// `projectCoord3D`.
+fn project(mut p: [f32; 3], dir: &[f32; 3], dist: f32) -> [f32; 3] {
+    for i in 0..3 {
+        p[i] += dir[i] * dist;
+    }
+    p
+}
+
+/// `z_collideTest_Sphere_Nonsphere`: side on when the sphere's center is
+/// within the other's height, else the slice of the sphere at its bottom
+/// or top.
+fn z_sphere_nonsphere(
+    xy: XyProc,
+    a: &CollideInfo,
+    b: &CollideInfo,
+    cinfo: &mut CollideLocAndNormal,
+) -> bool {
+    let az = a.position[2];
+    let b_bot = b.position[2];
+    let b_top = b.position[2] + max_height_above_position(&b.geom);
+    if az >= b_bot && az <= b_top {
+        if xy(a, b, cinfo) {
+            cinfo.loc[2] = az;
+            return true;
+        }
+        return false;
+    }
+    let slice_at = |z: f32| {
+        let mut amod = *a;
+        amod.position[2] = z;
+        amod.geom.major_radius = (sqr(a.geom.major_radius) - sqr(z - az)).sqrt();
+        amod
+    };
+    if az < b_bot && az + a.geom.major_radius >= b_bot {
+        return xy(&slice_at(b_bot), b, cinfo);
+    }
+    if az > b_top && az - a.geom.major_radius <= b_top {
+        return xy(&slice_at(b_top), b, cinfo);
+    }
+    false
+}
+
+/// `z_collideTest_Nonsphere_Nonsphere`: objects closer than the smallest
+/// radius collide without the 2D test.
+fn z_nonsphere_nonsphere(
+    xy: XyProc,
+    a: &CollideInfo,
+    b: &CollideInfo,
+    cinfo: &mut CollideLocAndNormal,
+) -> bool {
+    let d_sqr = sqr(a.position[0] - b.position[0]) + sqr(a.position[1] - b.position[1]);
+    let min_radius = a
+        .geom
+        .major_radius
+        .min(a.geom.minor_radius)
+        .min(b.geom.major_radius)
+        .min(b.geom.minor_radius);
+    let close_enough = sqr(min_radius) > d_sqr;
+    if !(close_enough || xy(a, b, cinfo)) {
+        return false;
+    }
+    cinfo.loc[2] = if b.position[2] > a.position[2] {
+        (b.position[2] + a.position[2] + max_height_above_position(&a.geom)) * 0.5
+    } else {
+        (a.position[2] + b.position[2] + max_height_above_position(&b.geom)) * 0.5
+    };
+    true
+}
+
+/// `collideTest_Sphere_Sphere`.
+fn sphere_sphere(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let diff = [
+        b.position[0] - a.position[0],
+        b.position[1] - a.position[1],
+        b.position[2] - a.position[2],
+    ];
+    let dist_sqr = sqr(diff[0]) + sqr(diff[1]) + sqr(diff[2]);
+    if dist_sqr > sqr(a.geom.major_radius + b.geom.major_radius) {
+        return false;
+    }
+    cinfo.normal = diff;
+    normalize(&mut cinfo.normal);
+    cinfo.loc = project(a.position, &cinfo.normal, a.geom.major_radius);
+    true
+}
+
+/// `theCollideTestProcs`, by the two geometries: a sphere against
+/// another shape is tested from the sphere, its normal flipped back.
+/// The location and normal are left as far as the test got when there is
+/// no collision.
+pub fn collide_test(a: &CollideInfo, b: &CollideInfo, cinfo: &mut CollideLocAndNormal) -> bool {
+    let flipped = |xy: XyProc, cinfo: &mut CollideLocAndNormal| {
+        let result = z_sphere_nonsphere(xy, b, a, cinfo);
+        flip(&mut cinfo.normal);
+        result
+    };
+    match (a.geom.geometry_type, b.geom.geometry_type) {
+        (SPHERE, SPHERE) => sphere_sphere(a, b, cinfo),
+        (SPHERE, CYLINDER) => z_sphere_nonsphere(xy_circle_circle, a, b, cinfo),
+        (SPHERE, _) => z_sphere_nonsphere(xy_circle_rect, a, b, cinfo),
+        (CYLINDER, SPHERE) => flipped(xy_circle_circle, cinfo),
+        (CYLINDER, CYLINDER) => z_nonsphere_nonsphere(xy_circle_circle, a, b, cinfo),
+        (CYLINDER, _) => z_nonsphere_nonsphere(xy_circle_rect, a, b, cinfo),
+        (_, SPHERE) => flipped(xy_circle_rect, cinfo),
+        (_, CYLINDER) => z_nonsphere_nonsphere(xy_rect_circle, a, b, cinfo),
+        _ => z_nonsphere_nonsphere(xy_rect_rect, a, b, cinfo),
+    }
+}
+
+/// `PartitionData::collidesWith`: neither is `NO_COLLIDE`, their heights
+/// overlap, and their geometries collide.
+pub(crate) fn collides_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    a: usize,
+    b: usize,
+    cinfo: &mut CollideLocAndNormal,
+) -> bool {
+    let info = |i: usize| {
+        let o = &list.objects[i];
+        CollideInfo {
+            position: o.position,
+            geom: o.geometry,
+            angle: o.orientation,
+        }
+    };
+    let kind = |i: usize| &ctx.things.templates[list.objects[i].template];
+    if is_kind_of(kind(a), "NO_COLLIDE") || is_kind_of(kind(b), "NO_COLLIDE") {
+        return false;
+    }
+    let (a, b) = (info(a), info(b));
+    let top = |i: &CollideInfo| i.position[2] + max_height_above_position(&i.geom);
+    let bot = |i: &CollideInfo| i.position[2] - max_height_below_position(&i.geom);
+    top(&a) >= bot(&b) && bot(&a) <= top(&b) && collide_test(&a, &b, cinfo)
+}
+
+/// `PartitionManager::geomCollidesWithGeom`: the heights overlap (from
+/// each position up), and the geometries collide.
+pub(crate) fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool {
+    let a_top = a.position[2] + max_height_above_position(&a.geom);
+    let b_top = b.position[2] + max_height_above_position(&b.geom);
+    a_top >= b.position[2]
+        && a.position[2] <= b_top
+        && collide_test(a, b, &mut CollideLocAndNormal::default())
+}
+
+/// `SquishCollide::onCollide`: a crusher with physics that does not take
+/// the object as an ally, touching its center (a radius of 1), squishes
+/// it if moving toward it. An AI's goal object, which spares hijackers
+/// and TNT hunters, is never set as a game starts.
+fn squish_collide(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<()> {
+    let them = &list.objects[other];
+    if ctx.things.templates[them.template].crusher_level == 0
+        || crate::contain::relationship(list, ctx, other, object)
+            == crate::player::Relationship::Allies
+    {
+        return Ok(());
+    }
+    let Some(physics) = crate::physics::physics(list, ctx, other) else {
+        return Ok(());
+    };
+    let me = &list.objects[object];
+    let mut geom = me.geometry;
+    geom.major_radius = 1.0;
+    geom.minor_radius = 1.0;
+    let crusher = CollideInfo {
+        position: them.position,
+        geom: them.geometry,
+        angle: them.orientation,
+    };
+    let victim = CollideInfo {
+        position: me.position,
+        geom,
+        angle: me.orientation,
+    };
+    if !geom_collides_with_geom(&crusher, &victim) {
+        return Ok(());
+    }
+    let to = [
+        me.position[0] - them.position[0],
+        me.position[1] - them.position[1],
+    ];
+    if to[0] * physics.vel[0] + to[1] * physics.vel[1] > 0.0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "squishing an object is not ported",
+        ));
+    }
+    Ok(())
+}
+
+/// The crate collide part of a crate module's data.
+fn crate_data(data: &ModuleData) -> Option<&CrateCollideModuleData> {
+    Some(match data {
+        ModuleData::CrateCollide(d) => d,
+        ModuleData::ConvertToCarBombCrateCollide(d) => &d.crate_collide,
+        ModuleData::VeterancyCrateCollide(d) => &d.crate_collide,
+        ModuleData::MoneyCrateCollide(d) => &d.crate_collide,
+        ModuleData::SabotageInternetCenterCrateCollide(d) => &d.crate_collide,
+        ModuleData::SabotageMilitaryFactoryCrateCollide(d) => &d.crate_collide,
+        ModuleData::SabotagePowerPlantCrateCollide(d) => &d.crate_collide,
+        ModuleData::SabotageSupplyCenterCrateCollide(d) => &d.crate_collide,
+        ModuleData::SabotageSupplyDropzoneCrateCollide(d) => &d.crate_collide,
+        ModuleData::SalvageCrateCollide(d) => &d.crate_collide,
+        ModuleData::UnitCrateCollide(d) => &d.crate_collide,
+        _ => return None,
+    })
+}
+
+/// `CrateCollide::isValidToExecute`: who may pick the crate up. The
+/// derived crates' further checks and what they do are not ported.
+fn crate_is_valid_to_execute(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &CrateCollideModuleData,
+) -> bool {
+    let them = &list.objects[other];
+    let template = &ctx.things.templates[them.template];
+    let player = controlling_player(list, ctx, other);
+    if player == 0 {
+        return false;
+    }
+    let building = d.is_building_pickup && is_kind_of(template, "STRUCTURE");
+    let has_ai = them
+        .modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::Ai(_)));
+    if !has_ai && !building {
+        return false;
+    }
+    if template.kind_of & d.kind_of != d.kind_of || template.kind_of & d.kind_of_not != 0 {
+        return false;
+    }
+    if them.effectively_dead {
+        return false;
+    }
+    let me = &list.objects[object];
+    let above = me.position[2] - ground_height(ctx.terrain, me.position[0], me.position[1]) > 0.0;
+    if above && !building {
+        return false;
+    }
+    if d.is_forbid_owner_player && controlling_player(list, ctx, object) == player {
+        return false;
+    }
+    let p = &ctx.players.players[player];
+    if d.is_human_only_pickup && p.player_type != PlayerType::Human {
+        return false;
+    }
+    if d.pickup_science != SCIENCE_INVALID && !p.has_science(d.pickup_science) {
+        return false;
+    }
+    !is_kind_of(template, "PARACHUTE")
+}
+
+/// Whether a behavior module of this name has a collide interface: the
+/// crate collides, every contain, physics (and railroads), toppling,
+/// minefields, prisons and POW trucks, and the weapon and squish
+/// collides.
+fn is_collide_module(name: &[u8]) -> bool {
+    name.ends_with(b"CrateCollide")
+        || name.ends_with(b"Contain")
+        || matches!(
+            name,
+            b"PhysicsBehavior"
+                | b"RailroadBehavior"
+                | b"ToppleUpdate"
+                | b"MinefieldBehavior"
+                | b"PrisonBehavior"
+                | b"PropagandaCenterBehavior"
+                | b"POWTruckBehavior"
+                | b"FireWeaponCollide"
+                | b"SquishCollide"
+        )
+}
+
+/// `Object::onCollide`: each collide module, in module order, while the
+/// object has not stopped colliding.
+pub(crate) fn on_collide(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    _cinfo: &CollideLocAndNormal,
+) -> io::Result<()> {
+    let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+    for module in 0..list.objects[object].modules.len() {
+        let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+            continue;
+        };
+        let name = nuggets[i].name.as_slice();
+        if !is_collide_module(name) {
+            continue;
+        }
+        if list.objects[object].status & OBJECT_STATUS_NO_COLLISIONS != 0 {
+            break;
+        }
+        // OpenContain::onCollide takes in only an AI object trying to
+        // enter, and no AI has an enter target as a game starts; a
+        // parachute minds only the ground.
+        let open_contain = name.ends_with(b"Contain")
+            || name == b"PrisonBehavior"
+            || name == b"PropagandaCenterBehavior";
+        if open_contain {
+            continue;
+        }
+        // ToppleUpdate::onCollide: a crusher above level 1 topples it.
+        if name == b"ToppleUpdate" {
+            if ctx.things.templates[list.objects[other].template].crusher_level > 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "toppling an object is not ported",
+                ));
+            }
+            continue;
+        }
+        if let Some(d) = crate_data(&ctx.things.module_data[nuggets[i].data].data) {
+            if !crate_is_valid_to_execute(list, ctx, object, other, d) {
+                continue;
+            }
+        }
+        if name == b"SquishCollide" {
+            squish_collide(list, ctx, object, other)?;
+            continue;
+        }
+        if name == b"PhysicsBehavior" {
+            crate::physics::on_collide(list, ctx, object, module, other)?;
+            continue;
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "{}'s onCollide is not ported",
+                String::from_utf8_lossy(name)
+            ),
+        ));
+    }
+    Ok(())
+}

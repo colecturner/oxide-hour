@@ -4,6 +4,7 @@
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod body;
+pub mod collide;
 pub mod contain;
 pub mod dict;
 pub mod frame;
@@ -13,6 +14,7 @@ pub mod minefield;
 pub mod module;
 pub mod object;
 pub mod partition;
+pub mod physics;
 pub mod player;
 pub mod properties;
 pub mod team;

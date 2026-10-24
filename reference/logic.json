@@ -992,6 +992,38 @@
     "sha256": "ad05492cee9480612ac8b44ccabc5564e31951322dc16207dd0e17ad40273415"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp",
+    "snapshot": "ea-SquishCollide.cpp",
+    "sha256": "b90646e19a7301025724d3e7c4a83da98c3b9a05e8ca74550d0a20601847ef60"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/CrateCollide.cpp",
+    "snapshot": "ea-CrateCollide.cpp",
+    "sha256": "f7541d30ecedb43209751dc39e0dde4a296a9ed843eefc9e330a6c19106785b2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CrateCollide.h",
+    "snapshot": "ea-CrateCollide.h",
+    "sha256": "1dcd4b6a318b272f55a2a77d39b2398ec100f30a7039b2e47b867805c5c19b2d"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPathfind.cpp",
+    "snapshot": "ea-AIPathfind.cpp",
+    "sha256": "ab020a188262eb4d1fed76834d05375c11192634eb59f0ad5dc0232b9f91286f"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -1982,5 +2014,37 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/GarrisonContain.h",
     "snapshot": "community-GarrisonContain.h",
     "sha256": "3cb75330a752af7a5aca1cecefec477869377edb40983532ad4f3ef4d94a4a28"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/SquishCollide.cpp",
+    "snapshot": "community-SquishCollide.cpp",
+    "sha256": "0ef0ff34d27dfd68d3a69502a79a5894bb1af9856387e6970d3071db4f6d448b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/CrateCollide.cpp",
+    "snapshot": "community-CrateCollide.cpp",
+    "sha256": "0ed1610dc16b650b48fdf7b38a3ca1936fc37668a5299b901947fe2c67c2ea05"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/CrateCollide.h",
+    "snapshot": "community-CrateCollide.h",
+    "sha256": "14249361e603daa178645c1dd5ab0b508c1897aa647d055d763efaa36b4e2802"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameLogic/AI/AIPathfind.cpp",
+    "snapshot": "community-AIPathfind.cpp",
+    "sha256": "2524584e5ba08dce18a6174a41c92a5394f75c7d9ac9731876ee54833285609e"
   }
 ]
