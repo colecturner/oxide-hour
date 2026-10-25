@@ -201,6 +201,29 @@ Object Smokestack
   Behavior = BoneFXDamage ModuleTag_BoneFXDamage
   End
 End
+Object Assault
+  Behavior = AssaultTransportAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object AssaultBay
+  Behavior = AssaultTransportAIUpdate ModuleTag_AI
+  End
+  Behavior = HealContain ModuleTag_Contain
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Flares
+  Behavior = CountermeasuresBehavior ModuleTag_Flares
+    TriggeredBy = Upgrade_Boost
+    VolleySize = 2
+    NumberOfVolleys = 3
+  End
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2941,4 +2964,37 @@ fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
         }
         assert_eq!(timers[frame as usize + 1], expected, "frame {frame}");
     }
+}
+
+#[test]
+fn an_assault_transport_with_a_container_takes_later_occupants_as_new_members() {
+    for (name, latched) in [(&b"Assault"[..], false), (b"AssaultBay", true)] {
+        run_frames(name, 5, |list, made, frame| {
+            let state = last_ai(&list.objects[made]);
+            assert_eq!(state.assault_transport, Some(latched && frame > 1));
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn countermeasures_sleep_until_their_upgrade_is_active() {
+    run_frames(b"Flares", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Countermeasures { .. }))
+            .unwrap();
+        // Loaded with its volleys; due on frame 1, then asleep for good
+        // without the upgrade.
+        assert_eq!(
+            o.modules[module].state,
+            ModuleState::Countermeasures { available: 6 }
+        );
+        let next = schedule(o, module).unwrap().0;
+        let expected = if frame > 1 { UPDATE_SLEEP_FOREVER } else { 1 };
+        assert_eq!(next, expected, "frame {frame}");
+    })
+    .unwrap();
 }

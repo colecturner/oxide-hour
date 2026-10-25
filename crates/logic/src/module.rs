@@ -127,6 +127,11 @@ pub enum ModuleState {
         die_frame: u32,
     },
     BoneFx(crate::bonefx::BoneFx),
+    /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
+    /// no reaction, volley or reload frame, nor flares out.
+    Countermeasures {
+        available: u32,
+    },
     /// `AutoFindHealingUpdate`'s `m_nextScanFrames`.
     AutoFindHealing {
         next_scan_frames: i32,
@@ -205,9 +210,8 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 10] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 9] = [
     b"BunkerBusterBehavior",
-    b"CountermeasuresBehavior",
     b"GrantStealthBehavior",
     b"ParkingPlaceBehavior",
     b"PilotFindVehicleUpdate",
@@ -294,6 +298,9 @@ pub struct AiState {
     /// as made, the only status ported; it has no pending command nor
     /// airfield for healing.
     pub chinook: Option<ChinookFlightStatus>,
+    /// `AssaultTransportAIUpdate`'s `m_newOccupantsAreNewMembers`, false
+    /// as reset; it has no members, designated target or attack orders.
+    pub assault_transport: Option<bool>,
 }
 
 /// `SupplyTruckStateMachine`'s current state, of those ported: busy, its
@@ -423,6 +430,7 @@ impl AiState {
             jet: None,
             supply_truck: None,
             chinook: None,
+            assault_transport: None,
         };
         state.choose_locomotor_set(
             data,
@@ -789,6 +797,9 @@ impl Module {
                 {
                     state.supply_truck = Some(SupplyTruckState::Busy);
                 }
+                if let ModuleData::AssaultTransportAiUpdate(_) = data {
+                    state.assault_transport = Some(false);
+                }
                 if let ModuleData::ChinookAiUpdate(_) = data {
                     state.chinook = Some(ChinookFlightStatus::Flying);
                 }
@@ -954,6 +965,14 @@ impl Module {
             // BoneFXUpdate.cpp: inactive, its timers unset, until its
             // first update.
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
+            // CountermeasuresBehavior.cpp: its volleys loaded, waking next
+            // frame.
+            ModuleData::CountermeasuresBehavior(d) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::Countermeasures {
+                    available: d.number_of_volleys.wrapping_mul(d.volley_size),
+                }
+            }
             // AutoFindHealingUpdate.cpp: scans on its first update.
             ModuleData::AutoFindHealingUpdate(_) => ModuleState::AutoFindHealing {
                 next_scan_frames: 0,

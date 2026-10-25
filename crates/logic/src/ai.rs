@@ -15,8 +15,8 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, ChinookFlightStatus, ModuleState, SupplyTruckState, Turret, IDLE_COUNTDOWN_DELAY,
-    LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret,
+    IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList};
 use crate::partition::closest_object;
@@ -47,6 +47,8 @@ const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
+/// `OBJECT_STATUS_IS_ATTACKING`.
+const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
 
 /// The disabled types under which an AI's turrets and mood targeting
 /// rest: hacked, EMP, paralyzed, unmanned and subdued.
@@ -808,6 +810,48 @@ pub(crate) fn update_chinook(
     let state = ai(list, object, module);
     debug_assert_eq!(state.chinook, Some(ChinookFlightStatus::Flying));
     update_supply_truck(list, ctx, object, module)
+}
+
+/// `AssaultTransportAIUpdate::update`: a dead one gives its members (it
+/// has none) final orders and sleeps forever. Otherwise its passengers
+/// would become members, which is not ported; with a container, later
+/// occupants are new members from now on. Attacking with only new
+/// members would idle it (an error: nothing attacks yet); with no
+/// designated target or attack orders, it then runs the AI update,
+/// every frame.
+pub(crate) fn update_assault_transport(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    if list.objects[object].effectively_dead {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    let has_contain = o.modules.iter().any(|m| match m.kind {
+        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        _ => false,
+    });
+    if has_contain {
+        if list.objects.iter().any(|p| p.contained_by == Some(object)) {
+            return Err(unsupported(
+                "an assault transport's passengers becoming members is not ported",
+            ));
+        }
+        *ai_mut(list, object, module)
+            .assault_transport
+            .as_mut()
+            .expect("an assault transport") = true;
+    }
+    if list.objects[object].status & OBJECT_STATUS_IS_ATTACKING != 0 {
+        return Err(unsupported(
+            "an assault transport attacking without members is not ported",
+        ));
+    }
+    update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `DozerPrimaryIdleState::update`, with the AI idle, the only state

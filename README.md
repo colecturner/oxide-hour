@@ -70,7 +70,8 @@ included. The eventual engine will load assets from a user's own installation.
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers',
   workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift of hovering and flying
-  units toward their preferred heights, bone effects' timers and collisions' push: 80
+  units toward their preferred heights, bone effects' timers, collisions' push, assault transports and
+  countermeasures: 80
   stock maps run
   their first frames,
   and the others report what each needs next.

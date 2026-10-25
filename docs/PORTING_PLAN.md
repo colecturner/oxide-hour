@@ -130,7 +130,8 @@ its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
-preferred height, the bone effects' timers and the push of collisions,
+preferred height, the bone effects' timers, the push of collisions, assault transports
+and countermeasures,
 with which 80 stock maps
 run their first frames.
 Next, moving idle units apart, physics for moving objects, transports,

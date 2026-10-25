@@ -1,11 +1,12 @@
-//! `AutoFindHealingUpdate`: a computer player's idle, hurt unit looks for
-//! a heal pad every so often.
+//! `AutoFindHealingUpdate`, a computer player's idle, hurt unit looking for
+//! a heal pad every so often, and `CountermeasuresBehavior`, an aircraft's
+//! flares against missiles.
 
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::PlayerType;
-use crate::update::UPDATE_SLEEP_NONE;
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::AutoFindHealingUpdateModuleData;
 use std::io;
@@ -63,6 +64,34 @@ pub(crate) fn update(
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a hurt unit's search for a heal pad is not ported",
+        ));
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `CountermeasuresBehavior::update`: the dead, and those whose upgrade
+/// is not active, sleep forever. Otherwise, with no flares out, no shot
+/// to react to and no volley due, a loaded one waits every frame;
+/// reloading an empty one is not ported (its reload frame is never set
+/// by the constructor).
+pub(crate) fn update_countermeasures(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    reload_frames: u32,
+) -> io::Result<u32> {
+    let o = &list.objects[object];
+    let m = &o.modules[module];
+    if o.effectively_dead || !m.upgrade.as_ref().is_some_and(|u| u.executed) {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let ModuleState::Countermeasures { available } = m.state else {
+        unreachable!("a CountermeasuresBehavior");
+    };
+    if available == 0 && reload_frames != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "reloading countermeasures is not ported",
         ));
     }
     Ok(UPDATE_SLEEP_NONE)

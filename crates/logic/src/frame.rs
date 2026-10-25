@@ -190,10 +190,16 @@ fn update_module(
         Some(ModuleData::SupplyTruckAiUpdate(_)) => {
             ai::update_supply_truck(list, ctx, at.object, at.module)
         }
+        Some(ModuleData::AssaultTransportAiUpdate(_)) => {
+            ai::update_assault_transport(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::CountermeasuresBehavior(d)) => {
+            heal::update_countermeasures(list, at.object, at.module, d.reload_frames)
+        }
         Some(ModuleData::AutoFindHealingUpdate(d)) => {
             heal::update(list, ctx, at.object, at.module, d)
         }

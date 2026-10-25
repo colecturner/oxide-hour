@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 191_936, 171_904, 191_944)
+        (636_589, 192_056, 171_784, 191_944)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -492,15 +492,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AssaultTransportAIUpdate", 5),
             ("AutoHealBehavior", 2),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
-            ("CountermeasuresBehavior", 4),
             ("DeliverPayloadAIUpdate", 2),
             ("DemoTrapUpdate", 3),
-            ("DeployStyleAIUpdate", 4),
+            ("DeployStyleAIUpdate", 7),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
@@ -518,7 +516,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailroadBehavior", 4),
             ("RiderChangeContain", 1),
             ("SpawnBehavior", 4),
-            ("TransportContain", 4),
+            ("TransportContain", 9),
             ("TunnelContain", 2),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
@@ -526,6 +524,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 2
             ),
             ("a turret's idle scan is not ported", 2),
+            ("killing an object resting on the ground is not ported", 1),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8
