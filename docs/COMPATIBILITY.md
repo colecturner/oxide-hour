@@ -2081,7 +2081,28 @@ same order.
    repulsor status, or a living enemy that is a structure or not inert
    and is able to attack (an error: weapons are not modelled); stealthed
    objects are rejected unless detected or disguised.
-8. Not ported: the partition's other queries, `PlayerList::newMap` and the
+8. The art's pristine bones (`crates/logic/src/art.rs`, with the W3D
+   reader in `crates/formats/src/w3d.rs`), which logic reads for spawn
+   points, exits and parking places, are ported for a model state with
+   no animation: `validateCachedBones` makes the state's model (the
+   asset manager loads `Art\W3D\<name>.w3d` on demand, the first
+   prototype of a name winning, and its HLod's hierarchy tree likewise;
+   a scaled copy only beyond its 0.01 epsilon, which scales the tree's
+   translations) and poses it with `HTreeClass::Base_Update` under a
+   root transform scaled by the drawable's scale. Each pivot's base is
+   its translation then its quaternion's rotation, chained on its
+   parent with `Matrix3D::Multiply`'s x87 order of operations, which at
+   the logic's 24-bit precision is single-precision arithmetic. Each
+   public bone name (`GlobalData`'s standard ones, then the state's),
+   lowered, is found as a pivot other than the root (the first of the
+   name), then `name01` onward until one is missing. All 9,000 stock
+   W3D files read (one stock animation's last chunk runs past its end,
+   where the asset manager stops), and every HLod's tree is among
+   them. Not ported yet: a state's animations (the first one's first
+   or last frame), a name found only as a sub-object (whose transform
+   depends on whether the hierarchy was evaluated before), and the
+   name keys each cached bone allocates.
+9. Not ported: the partition's other queries, `PlayerList::newMap` and the
    single player rank points at the end of `startNewGame`, and every
    other part of the frame above.
 

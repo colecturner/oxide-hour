@@ -4,6 +4,7 @@
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod ai;
+pub mod art;
 pub mod body;
 pub mod bonefx;
 pub mod collide;

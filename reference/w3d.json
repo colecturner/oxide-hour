@@ -32,6 +32,70 @@
     "sha256": "519da911a18957a7995b34a661f6288a70764eb7527c857186a4c78b0b4f44ba"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp",
+    "snapshot": "ea-W3DModelDraw.cpp",
+    "sha256": "6c0e6dc2c9800d8f23d78252a7f84fc7bb587713511944a6b7d0bd5d94d9fcba"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DAssetManager.cpp",
+    "snapshot": "ea-W3DAssetManager.cpp",
+    "sha256": "dae101f0df0693bc0896b87779b37d5c1d107f9d9057a353474d002709559381"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/assetmgr.cpp",
+    "snapshot": "ea-assetmgr.cpp",
+    "sha256": "745b01ca485e3982f5ebce535e379948ee2c2aa8bccbaa377f024aea13962570"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/animobj.cpp",
+    "snapshot": "ea-animobj.cpp",
+    "sha256": "46112e7f0e8dd8156d6289b51a511e32e96d2321649b585a5d66435eb6546143"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/rendobj.cpp",
+    "snapshot": "ea-rendobj.cpp",
+    "sha256": "b5cfa8f99ccb97ae38d4f39ab20e228e3de12b58840a0c483dfc54bbf7b36b22"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWMath/matrix3d.cpp",
+    "snapshot": "ea-matrix3d.cpp",
+    "sha256": "2651a4f55b11edfde991ae766107f786f01f3b704728b032c953adb70b1cd7d2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWMath/matrix3d.h",
+    "snapshot": "ea-matrix3d.h",
+    "sha256": "36a90e9641e56df3602450548e462bb45ed8673c7855b30c7c91b839104a99c5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWMath/quat.h",
+    "snapshot": "ea-quat.h",
+    "sha256": "19c9ba808156eac18649ce7aba9a01e97767e37e4076363b4162329d738f1a97"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -62,5 +126,69 @@
     "path": "Core/Libraries/Source/WWVegas/WWLib/chunkio.cpp",
     "snapshot": "community-chunkio.cpp",
     "sha256": "cf93ef7ccca3bcf032bdb2633f660a494278f5f7d0f2bc66f2839b556e5196db"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Drawable/Draw/W3DModelDraw.cpp",
+    "snapshot": "community-W3DModelDraw.cpp",
+    "sha256": "30306cfa469856a7a94a4c2d5cca4a67a8625b1f21deb1feea3867d3653e01c1"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/W3DAssetManager.cpp",
+    "snapshot": "community-W3DAssetManager.cpp",
+    "sha256": "a6961396fbf54100b19676889e3e24963d32d868aa794bb43587a2b6960c5994"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/assetmgr.cpp",
+    "snapshot": "community-assetmgr.cpp",
+    "sha256": "5c15fa137defe0f374545a639b1183b1a04bc14dfa50781cd5e08eae782b1a45"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/animobj.cpp",
+    "snapshot": "community-animobj.cpp",
+    "sha256": "dd66f18434fb6442ca7988d08cbc4fa0041682dfaf5bbeb2a5d2f179451d29dd"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WW3D2/rendobj.cpp",
+    "snapshot": "community-rendobj.cpp",
+    "sha256": "f31209532c4a4738b7b594395393e130b2a4aa34562c3fb7f0d8f9a6175e8bab"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWMath/matrix3d.cpp",
+    "snapshot": "community-matrix3d.cpp",
+    "sha256": "b0d9905ecad8124b5e2994fe201a8d7ddb50cf8c5f3adce01300ca374f2d7277"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWMath/matrix3d.h",
+    "snapshot": "community-matrix3d.h",
+    "sha256": "ad8f9f81efec6f8c2007c5a34196cd5ff67895102ef5f63d83b6cec444cbe05e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWMath/quat.h",
+    "snapshot": "community-quat.h",
+    "sha256": "2a616a6e4c09faa7ca36b2d7d5ccea3fd67484342c782354ea3906af4837259d"
   }
 ]

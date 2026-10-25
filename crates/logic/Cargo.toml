@@ -8,10 +8,8 @@ publish.workspace = true
 [dependencies]
 iron-dunes-core = { path = "../engine-core" }
 iron-dunes-data = { path = "../game-data" }
-iron-dunes-map = { path = "../map" }
-
-[dev-dependencies]
 iron-dunes-formats = { path = "../formats" }
+iron-dunes-map = { path = "../map" }
 
 [lints]
 workspace = true
