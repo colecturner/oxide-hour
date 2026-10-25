@@ -2654,5 +2654,29 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Contain/InternetHackContain.cpp",
     "snapshot": "community-InternetHackContain.cpp",
     "sha256": "bb8130eb3a537934942def6dc3297ac146c4978907f84e61da7eb0c00d26aa02"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIPlayer.cpp",
+    "snapshot": "ea-AIPlayer.cpp",
+    "sha256": "dfd3898996bbaac841e0ac0b7255895c963efa1538e7539f12f0b50a0c26c675"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/AIPlayer.h",
+    "snapshot": "ea-AIPlayer.h",
+    "sha256": "e5f650fad5b5cf4fa6365ee642c72b6ad457e0852c30c35251e9b55d9fec219e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/BuildAssistant.cpp",
+    "snapshot": "ea-BuildAssistant.cpp",
+    "sha256": "583b7efd2b1e0bb795b05462389fca3b2895d34387874d28c08491536b9ae836"
   }
 ]

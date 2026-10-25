@@ -202,7 +202,7 @@ fn rider_info<'d>(
 /// `ThingTemplate::isEquivalentTo`: the same template, one reskinned from
 /// the other or both from the same, or one a build variation of the
 /// other. (Overrides are already merged.)
-fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
+pub(crate) fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
     if a == b {
         return true;
     }

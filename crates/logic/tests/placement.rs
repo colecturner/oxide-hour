@@ -153,6 +153,7 @@ fn placement_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        commands: &data.commands,
         weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
@@ -265,6 +266,19 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         data.load_ini(&bytes, LoadType::Overwrite, None)
             .unwrap_or_else(|e| panic!("{}: {e:?}", String::from_utf8_lossy(&name)));
     }
+    // The control bar's command buttons and sets (`ControlBar::init`),
+    // which the logic asks what a producer can build.
+    for name in [
+        &b"Data\\INI\\Default\\CommandButton.ini"[..],
+        b"Data\\INI\\CommandButton.ini",
+        b"Data\\INI\\CommandSet.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if fs.copy(name, &mut bytes)?.is_some() {
+            data.load_ini(&bytes, LoadType::Overwrite, None)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", String::from_utf8_lossy(name)));
+        }
+    }
 
     // The asset manager's art, shared by every map.
     let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
@@ -375,6 +389,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     .base_regen_health_percent_per_second,
                 force_idle_frames: data.ai_data.force_idle_frames_count,
                 upgrades: &data.upgrades,
+                commands: &data.commands,
                 weapons: &data.weapons,
                 player_templates: &data.player_templates,
                 body: BodyGlobals::new(&data.global_data),
@@ -556,13 +571,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a locomotor's lift toward its height over the highest layer is not ported",
                 1
             ),
-            ("a spawner leaving through its contain is not ported", 8),
+            (
+                "a spawn that an AI player's work order may be for is not ported",
+                8
+            ),
+            ("a spawner leaving through its contain is not ported", 11),
             ("a spawner's aggregate health is not ported", 1),
             (
                 "a unit following its production exit's path is not ported",
                 3
             ),
-            ("an AI player's produced unit is not ported", 11),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1

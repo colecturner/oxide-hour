@@ -1905,10 +1905,16 @@ same order.
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
-   spawner's team, its producer the spawner; an AI player's unit that
-   one of its teams lists (or one like it), a supply truck or a dozer
-   is an error, as the AI players' work orders are not kept, and the
-   score is not kept. Its first slaved update is enslaved:
+   spawner's team, its producer the spawner. For an AI player
+   (`AIPlayer::onUnitProduced`), a work order is for a unit from its
+   factory, which `findFactory` picks only with a production update
+   and a command set with a button to build something like the unit
+   (`BuildAssistant::isPossibleToMakeUnit`, the control bar's buttons
+   and sets loaded as `ControlBar::init` loads them); such a spawn is an
+   error, as the AI players' work orders are not kept. Otherwise no
+   order is found, and only the AI player's state, not kept, changes
+   (the team delay, and for a dozer, under a flag the original leaves
+   unset, the building timers). The score is not kept. Its first slaved update is enslaved:
    `SlavedUpdate` takes the slaver, a guard point offset by its guard
    range in a logic random whole number of radians 0 to 6, and makes it
    unselectable (a stealthed slaver's grant is an error); a mob
@@ -2392,8 +2398,9 @@ cells; on 2 more the units find paths apart and walk them),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
-objects' updates; the rest first need an AI player's produced unit
-(11), a spawner leaving through its contain (8), `RailroadBehavior` (7),
+objects' updates; the rest first need a spawner leaving through its
+contain (11), a spawn an AI player's work order may be for (8),
+`RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
 `FireWeaponUpdate` and a unit following its production exit's path (3
 each), `ParticleUplinkCannonUpdate` and a unit on a water grid map whose

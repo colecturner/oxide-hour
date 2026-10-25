@@ -8,8 +8,7 @@
 //! a slave's side.
 
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
-use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
+use crate::contain::{is_equivalent_to, relationship};
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList,
@@ -22,6 +21,7 @@ use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::module::{
     ModuleData, SlavedUpdateModuleData, SpawnBehaviorModuleData,
     SpawnPointProductionExitUpdateModuleData, SupplyCenterProductionExitUpdateModuleData,
@@ -155,10 +155,10 @@ pub(crate) fn update(
 /// door free, the next template in its list is made on the spawner's
 /// team, its producer the spawner, enslaved to it and put out the door.
 /// Only the spawn-point exit (a Stinger site's) and the supply center's
-/// are ported; reclaiming
-/// orphans and leaving by budding are not. `Player::onUnitCreated`'s
-/// score is not kept (nor read by the logic), and an AI player's work
-/// orders, supply trucks and dozers are not ported.
+/// are ported; reclaiming orphans and leaving by budding are not.
+/// `Player::onUnitCreated`'s score is not kept (nor read by the logic),
+/// and a spawn an AI player's work order may be for
+/// ([`may_fill_work_order`]) is not ported.
 fn create_spawn(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -187,26 +187,10 @@ fn create_spawn(
     let team = list.objects[object].team;
     let made = new_object(list, ctx, template, Some(team), 0)?;
     let player = &ctx.players.players[controlling_player(list, ctx, made)];
-    if player.ai.is_some() {
-        // AIPlayer::onUnitProduced: a unit matches a work order only if
-        // one of the player's teams lists it (or one like it) or it is a
-        // supply truck, and a dozer starts the AI building; otherwise it
-        // resets the team delay, of the AI players' state that is not
-        // kept.
-        let unit = &ctx.things.templates[template];
-        let listed = player.team_prototypes.iter().any(|&p| {
-            ctx.teams.prototypes[p].template.units_info.iter().any(|u| {
-                ctx.things.find_index(&u.unit_thing_name).is_some_and(|t| {
-                    t == template
-                        || unit.reskinned_from.is_some()
-                        || ctx.things.templates[t].reskinned_from.is_some()
-                        || u.unit_thing_name.eq_ignore_ascii_case(name)
-                })
-            })
-        });
-        if listed || is_kind_of(unit, "HARVESTER") || is_kind_of(unit, "DOZER") {
-            return Err(unsupported("an AI player's produced unit is not ported"));
-        }
+    if player.ai.is_some() && may_fill_work_order(list, ctx, object, template) {
+        return Err(unsupported(
+            "a spawn that an AI player's work order may be for is not ported",
+        ));
     }
     let s = spawn(list, object, module);
     s.template_index += 1;
@@ -242,6 +226,49 @@ fn create_spawn(
 enum Exit {
     SpawnPoint(usize),
     SupplyCenter(usize),
+}
+
+/// Whether an AI player's work order may be for a spawn
+/// (`AIPlayer::onUnitProduced`). An order is for a unit from its
+/// factory, which `findFactory` picks only with a production update and
+/// a command set with a button to build something like the unit
+/// (`BuildAssistant::isPossibleToMakeUnit`, before its prerequisites).
+/// Otherwise no order is found, and only the AI player's state, which is
+/// not kept, changes: its team delay restarts, and a dozer (under a flag
+/// the original leaves unset) may restart its building timers.
+fn may_fill_work_order(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    spawner: usize,
+    unit: usize,
+) -> bool {
+    let produces = (0..list.objects[spawner].modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, spawner, m),
+            Some(ModuleData::ProductionUpdate(_))
+        )
+    });
+    if !produces {
+        return false;
+    }
+    let o = &list.objects[spawner];
+    let name = if o.command_set_override.is_empty() {
+        &ctx.things.templates[o.template].command_set
+    } else {
+        &o.command_set_override
+    };
+    let Some(set) = ctx.commands.find_set(name) else {
+        return false;
+    };
+    ctx.commands.sets[set].buttons.iter().flatten().any(|&b| {
+        let button = &ctx.commands.buttons[b];
+        matches!(
+            GUI_COMMAND_NAMES[button.command],
+            "UNIT_BUILD" | "DOZER_CONSTRUCT"
+        ) && button
+            .thing_template
+            .is_some_and(|t| is_equivalent_to(ctx, t, unit))
+    })
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update

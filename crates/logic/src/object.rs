@@ -207,6 +207,8 @@ pub struct NewObjectContext<'a> {
     pub force_idle_frames: u32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
+    /// The control bar's command buttons and sets.
+    pub commands: &'a iron_dunes_data::command::CommandButtons,
     /// `TheWeaponStore`.
     pub weapons: &'a WeaponStore,
     pub player_templates: &'a PlayerTemplateStore,
