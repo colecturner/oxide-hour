@@ -373,6 +373,9 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::CleanupHazardUpdate(d)) => {
+            heal::update_cleanup_hazard(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::PointDefenseLaserUpdate(d)) => {
             heal::update_point_defense_laser(list, ctx, at.object, at.module, d)
         }

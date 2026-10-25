@@ -159,6 +159,11 @@ pub enum ModuleState {
         next_scan_frames: i32,
         next_shot_available_in_frames: i32,
     },
+    /// `CleanupHazardUpdate`, with no hazard tracked nor area to clean.
+    CleanupHazard {
+        next_scan_frames: i32,
+        next_shot_available_in_frames: i32,
+    },
     /// `RadarUpdate`.
     Radar {
         radar_active: bool,
@@ -965,6 +970,12 @@ impl Module {
                     next_shot_available_in_frames: 0,
                 }
             }
+            // CleanupHazardUpdate.cpp: its weapon is looked up in
+            // onObjectCreated.
+            ModuleData::CleanupHazardUpdate(_) => ModuleState::CleanupHazard {
+                next_scan_frames: 0,
+                next_shot_available_in_frames: 0,
+            },
             // RadarUpdate.cpp.
             ModuleData::RadarUpdate(_) => ModuleState::Radar {
                 radar_active: false,

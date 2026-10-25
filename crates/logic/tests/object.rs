@@ -386,6 +386,13 @@ Object Laser
     ScanRange = 200
   End
 End
+Object Ambulance
+  Behavior = CleanupHazardUpdate ModuleTag_Cleanup
+    WeaponSlot = SECONDARY
+    ScanRate = 100
+    ScanRange = 200
+  End
+End
 Object Buoy
   Behavior = FloatUpdate ModuleTag_Float
     Enabled = Yes
@@ -3693,6 +3700,34 @@ fn a_point_defense_laser_scans_every_so_often() {
         assert_eq!(
             state,
             ModuleState::PointDefenseLaser {
+                next_scan_frames: scan,
+                next_shot_available_in_frames: 0,
+            },
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_hazard_cleaner_is_a_veteran_and_scans_every_so_often() {
+    // Scanning on its first update, then counting 3 frames down.
+    run_frames(b"Ambulance", 9, |list, made, frame| {
+        let o = &list.objects[made];
+        assert_eq!(o.weapon_set_flags, 1, "frame {frame}");
+        let state = o
+            .modules
+            .iter()
+            .find(|m| matches!(m.state, ModuleState::CleanupHazard { .. }))
+            .map(|m| m.state.clone())
+            .unwrap();
+        let scan = match frame {
+            0 | 1 => 0,
+            f => 3 - (f as i32 - 2) % 4,
+        };
+        assert_eq!(
+            state,
+            ModuleState::CleanupHazard {
                 next_scan_frames: scan,
                 next_shot_available_in_frames: 0,
             },

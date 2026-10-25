@@ -441,6 +441,13 @@ pub fn new_object(
             crate::demo_trap::on_object_created(list, ctx, index, at, d);
             continue;
         }
+        // CleanupHazardUpdate::onObjectCreated: the veteran weapon set
+        // flag, then its weapon slot's template, which the object's
+        // weapons, not yet modelled, would hold.
+        if let ModuleData::CleanupHazardUpdate(_) = data {
+            list.objects[index].weapon_set_flags |= crate::demo_trap::WEAPONSET_VETERAN;
+            continue;
+        }
         // TunnelContain::onObjectCreated: the tunnel joins its
         // controlling player's tunnel system, if it has one.
         if let ModuleData::TunnelContain(_) = data {

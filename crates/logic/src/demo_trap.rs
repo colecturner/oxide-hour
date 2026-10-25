@@ -16,7 +16,7 @@ use std::io;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// `WEAPONSET_VETERAN`.
-const WEAPONSET_VETERAN: u32 = 1 << 0;
+pub(crate) const WEAPONSET_VETERAN: u32 = 1 << 0;
 
 /// A `DemoTrapUpdate`'s state, with the object's current weapon slot and
 /// the weapon set it is in (the object's weapons are not modelled).

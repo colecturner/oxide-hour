@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 195_353, 171_561, 188_870)
+        (636_589, 195_424, 171_561, 188_799)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -492,7 +492,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("CleanupHazardUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponUpdate", 2),
@@ -516,7 +515,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 20),
+            ("making a spawner's slaves is not ported", 21),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

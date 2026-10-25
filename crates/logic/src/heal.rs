@@ -1,7 +1,8 @@
 //! `AutoFindHealingUpdate`, a computer player's idle, hurt unit looking for
 //! a heal pad every so often, `AutoHealBehavior`, healing itself or
 //! others, `CountermeasuresBehavior`, an aircraft's flares against
-//! missiles, and `PointDefenseLaserUpdate`, a laser shooting them down.
+//! missiles, `PointDefenseLaserUpdate`, a laser shooting them down, and
+//! `CleanupHazardUpdate`, a unit cleaning up toxins and radiation.
 
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -12,7 +13,8 @@ use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{
-    AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, PointDefenseLaserUpdateModuleData,
+    AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, CleanupHazardUpdateModuleData,
+    PointDefenseLaserUpdateModuleData,
 };
 use std::io;
 
@@ -243,6 +245,55 @@ pub(crate) fn update_point_defense_laser(
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "a point defense laser's target is not ported",
+            ));
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `CleanupHazardUpdate::update`, with no area to clean (only a command
+/// gives one): while its scan count runs down it would attack its
+/// tracked hazard (it tracks none, so its shot timer only runs down);
+/// then it scans again for the closest hazard in its scan range. Its
+/// map status filter and the attack are not ported: any hazard whose
+/// centre is about in range is an error. It updates every frame.
+pub(crate) fn update_cleanup_hazard(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &CleanupHazardUpdateModuleData,
+) -> io::Result<u32> {
+    let ModuleState::CleanupHazard {
+        next_scan_frames,
+        next_shot_available_in_frames,
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a CleanupHazardUpdate");
+    };
+    if *next_scan_frames > 0 {
+        *next_scan_frames -= 1;
+        if *next_shot_available_in_frames > 0 {
+            *next_shot_available_in_frames -= 1;
+        }
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    *next_scan_frames = data.scan_frames as i32;
+    let [x, y, _] = list.objects[object].position;
+    // A little more than the range, for the cells' rounding.
+    let range = data.scan_range + 1.0;
+    for other in 0..list.objects.len() {
+        if !list.partition.data.get(other).is_some_and(Option::is_some) {
+            continue;
+        }
+        let them = &list.objects[other];
+        let [ox, oy, _] = them.position;
+        if (ox - x) * (ox - x) + (oy - y) * (oy - y) <= range * range
+            && is_kind_of(&ctx.things.templates[them.template], "CLEANUP_HAZARD")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "cleaning up a hazard is not ported",
             ));
         }
     }
