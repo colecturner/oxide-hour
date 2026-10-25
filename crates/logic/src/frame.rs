@@ -17,6 +17,7 @@ use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTI
 use crate::ocl;
 use crate::partition;
 use crate::physics;
+use crate::spawn;
 use crate::stealth;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
@@ -200,6 +201,7 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::SpawnBehavior(d)) => spawn::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::CountermeasuresBehavior(d)) => {
             heal::update_countermeasures(list, at.object, at.module, d.reload_frames)

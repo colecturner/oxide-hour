@@ -226,6 +226,13 @@ Object Tomahawk
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Nest
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 3
+    SpawnReplaceDelay = 1000
+    SpawnTemplateName = Scout
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3053,6 +3060,38 @@ fn an_idle_deploying_unit_stays_ready_to_move() {
             frame.max(1),
             "frame {frame}"
         );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_neutral_spawner_sets_its_slaves_times_and_waits() {
+    use iron_dunes_logic::spawn::NONE_SPAWNED_YET;
+    // Made on the neutral player's team, which does not spawn.
+    let neutral = |players: &mut PlayerList| {
+        players.players[1].default_team = players.players[0].default_team;
+    };
+    run_frames_with(b"Nest", 20, neutral, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Spawn(_)))
+            .unwrap();
+        let ModuleState::Spawn(spawn) = &o.modules[module].state else {
+            unreachable!()
+        };
+        assert_eq!(spawn.spawn_count, NONE_SPAWNED_YET);
+        if frame < 2 {
+            assert!(spawn.replacement_times.is_empty());
+            assert_eq!(spawn.frames_to_wait, 0);
+        } else {
+            // Without an initial burst, each slave's index. The check
+            // runs on frame 1, then every half second.
+            assert_eq!(spawn.replacement_times, [0, 1, 2]);
+            let since = (frame - 2) as i32 % 15;
+            assert_eq!(spawn.frames_to_wait, 15 - since, "frame {frame}");
+        }
     })
     .unwrap();
 }

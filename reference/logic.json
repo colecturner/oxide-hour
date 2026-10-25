@@ -1216,6 +1216,30 @@
     "sha256": "30039196accac7c3e1bdb919b6d6616d45a4a6d618edf63768e1e32d2c168dd0"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SpawnBehavior.cpp",
+    "snapshot": "ea-SpawnBehavior.cpp",
+    "sha256": "f14fa3d05e54f7b05372051a6749b028f25d2b810414acbc9d3072d61138c280"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpawnBehavior.h",
+    "snapshot": "ea-SpawnBehavior.h",
+    "sha256": "55b9bb6732a7fb5ad652bd5d853467e6a5c0702b8b234b4a3487fa4d25b0bb08"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp",
+    "snapshot": "ea-DeployStyleAIUpdate.cpp",
+    "sha256": "9c251b0804c84b53e31e076fa51b8611f04bb6d1a2906be4d89fc47568212c1d"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2430,5 +2454,29 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Damage/BoneFXDamage.cpp",
     "snapshot": "community-BoneFXDamage.cpp",
     "sha256": "fe644c4481258cf622b548a0a6a8af2494fadf6bad118ffb293d0aa2fd8f7cbe"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/SpawnBehavior.cpp",
+    "snapshot": "community-SpawnBehavior.cpp",
+    "sha256": "a80ef22d4dd2dda85c019f4a28f58b53f74c512a1c7388f1f695866ef2915a7f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/SpawnBehavior.h",
+    "snapshot": "community-SpawnBehavior.h",
+    "sha256": "cbdba033ccd811b82b05adbccdcb307b1795fb19ca9b9ec4fe6925766cdf72e0"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DeployStyleAIUpdate.cpp",
+    "snapshot": "community-DeployStyleAIUpdate.cpp",
+    "sha256": "81364406ab88e797c090e6ab21d9f58b333560d1242458c72b17055788dbeffc"
   }
 ]

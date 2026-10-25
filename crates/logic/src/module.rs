@@ -127,6 +127,7 @@ pub enum ModuleState {
         die_frame: u32,
     },
     BoneFx(crate::bonefx::BoneFx),
+    Spawn(Box<crate::spawn::Spawn>),
     /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
     /// no reaction, volley or reload frame, nor flares out.
     Countermeasures {
@@ -968,6 +969,11 @@ impl Module {
             // BoneFXUpdate.cpp: inactive, its timers unset, until its
             // first update.
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
+            // SpawnBehavior.cpp: active, its slaves' times set on its
+            // first update.
+            ModuleData::SpawnBehavior(d) => {
+                ModuleState::Spawn(Box::new(crate::spawn::Spawn::new(d)))
+            }
             // CountermeasuresBehavior.cpp: its volleys loaded, waking next
             // frame.
             ModuleData::CountermeasuresBehavior(d) => {
