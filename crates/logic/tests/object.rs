@@ -348,6 +348,18 @@ Object Dish
     RadarExtendTime = 100
   End
 End
+Object Scan
+  ShroudClearingRange = 100
+  Behavior = DynamicShroudClearingRangeUpdate ModuleTag_Scan
+    GrowDelay = 0
+    GrowTime = 300
+    ShrinkDelay = 600
+    ShrinkTime = 300
+    FinalVision = 20
+  End
+  Behavior = AssistedTargetingUpdate ModuleTag_Assist
+  End
+End
 Object Buoy
   Behavior = FloatUpdate ModuleTag_Float
     Enabled = Yes
@@ -3552,6 +3564,47 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
             "frame {frame}"
         );
     }
+}
+
+#[test]
+fn a_dynamic_shroud_clearing_range_grows_holds_and_shrinks() {
+    // 9 frames growing to 100 (after none's delay), held until the
+    // shrink, 9 frames shrinking to 20, then set once more and asleep,
+    // the range set every frame (at the origin, without relooking).
+    use iron_dunes_logic::shroud_range::ShroudRangeState;
+    run_frames(b"Scan", 40, |list, made, frame| {
+        let o = &list.objects[made];
+        let updates = frame.saturating_sub(1) as f32;
+        let want = if updates <= 9.0 {
+            100.0 * updates / 9.0
+        } else if updates <= 18.0 {
+            100.0
+        } else if updates <= 27.0 {
+            100.0 - 80.0 * (updates - 18.0) / 9.0
+        } else {
+            20.0
+        };
+        let range = if updates == 0.0 { 100.0 } else { want };
+        assert!(
+            (o.shroud_clearing_range - range).abs() < 1e-3,
+            "frame {frame}: {} not {range}",
+            o.shroud_clearing_range
+        );
+        let s = o
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::ShroudRange(s) => Some(s),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            s.state == ShroudRangeState::Sleeping,
+            updates >= 28.0,
+            "frame {frame}"
+        );
+    })
+    .unwrap();
 }
 
 #[test]

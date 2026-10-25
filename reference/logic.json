@@ -1272,6 +1272,30 @@
     "sha256": "95d51be7bf25110768c5f7cc5585d962565faa15a9d03dcb5cf74c1e27a8e861"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicShroudClearingRangeUpdate.cpp",
+    "snapshot": "ea-DynamicShroudClearingRangeUpdate.cpp",
+    "sha256": "42cad95490a5cc6677955c81060b1bc0f950788c5d3055bb37d5beb6e4d46581"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DynamicShroudClearingRangeUpdate.h",
+    "snapshot": "ea-DynamicShroudClearingRangeUpdate.h",
+    "sha256": "bd8987b0f78de3cb96b9d669a2a5facb6d10c2142fe6fe79712455638dae32a0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp",
+    "snapshot": "ea-AssistedTargetingUpdate.cpp",
+    "sha256": "4112397b5106083c97d511b56b64861842e554b6103c4b7c6b1b27f76736388f"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2542,5 +2566,29 @@
     "path": "GeneralsMD/Code/GameEngine/Include/Common/SparseMatchFinder.h",
     "snapshot": "community-SparseMatchFinder.h",
     "sha256": "763becf5122586c07e0ddf0cdea46d3fc9947d82ac8712e5e4ecd3526418d21e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DynamicShroudClearingRangeUpdate.cpp",
+    "snapshot": "community-DynamicShroudClearingRangeUpdate.cpp",
+    "sha256": "7644350c826c5ecfd6fe3e65e3b12cd5e3bf62f8a819759c2d574abb8525da1e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/DynamicShroudClearingRangeUpdate.h",
+    "snapshot": "community-DynamicShroudClearingRangeUpdate.h",
+    "sha256": "ccef8079045513f726d65cc21ebae3fb4c7de1f2e6979ba4757c6924b9466ed6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp",
+    "snapshot": "community-AssistedTargetingUpdate.cpp",
+    "sha256": "c3007ca85066e96861b3ab9136b5c4978fd2595a8f86aea495411fee31fb67d9"
   }
 ]

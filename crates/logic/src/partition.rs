@@ -791,13 +791,18 @@ fn update_cells_touched(list: &mut ObjectList, ctx: &NewObjectContext<'_>, objec
     let data = pm.data[object].as_mut().expect("a registered object");
     if current != data.last_cell {
         data.last_cell = current;
-        on_partition_cell_change(list, ctx, object);
+        handle_partition_cell_maintenance(list, ctx, object);
     }
 }
 
-/// `Object::onPartitionCellChange`: the object's look and shroud, then
-/// its value and threat, are taken back and made again where it is.
-fn on_partition_cell_change(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+/// `Object::onPartitionCellChange` and `handlePartitionCellMaintenance`:
+/// the object's look and shroud, then its value and threat, are taken
+/// back and made again where it is.
+pub(crate) fn handle_partition_cell_maintenance(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
     let count = ctx.players.player_count;
     let frame = ctx.frame;
     let sightings = &mut list.objects[object].sightings;

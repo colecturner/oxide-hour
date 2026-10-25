@@ -336,6 +336,12 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::DynamicShroudClearingRangeUpdate(d)) => Ok(crate::shroud_range::update(
+            list, ctx, at.object, at.module, d,
+        )),
+        // AssistedTargetingUpdate.cpp: it looks up its laser templates,
+        // then sleeps forever.
+        Some(ModuleData::AssistedTargetingUpdate(_)) => Ok(UPDATE_SLEEP_FOREVER),
         Some(ModuleData::DemoTrapUpdate(d)) => {
             crate::demo_trap::update(list, ctx, at.object, at.module, d)
         }

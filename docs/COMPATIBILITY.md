@@ -1883,7 +1883,17 @@ same order.
    is in, every frame; away from water the original reads an unset
    height, an error; its bobbing is the drawable's. `RadarUpdate`, every frame: an extension (begun by
    a radar upgrade) completes once its done frame has passed; its
-   conditions are the drawable's. `DemoTrapUpdate`'s `onObjectCreated` sets the
+   conditions are the drawable's. `DynamicShroudClearingRangeUpdate`,
+   every frame: from its object's native range as it is made, a count
+   down of the shrink delay plus time steps it through growing (from
+   nothing, the native range over the grow time), holding, shrinking to
+   its final vision over the shrink time, and done (or done once its
+   failsafe frame passes); every change interval (the grow interval
+   while growing), starting on its first update, the range is set on the
+   object, which relooks and remaps its value and threat unless it is at
+   the origin; after the final setting it sleeps while still updating.
+   Its grid decals are the client's. `AssistedTargetingUpdate` looks up
+   its laser templates and sleeps forever. `DemoTrapUpdate`'s `onObjectCreated` sets the
    veteran weapon set flag, which picks the template's weapon set by
    the sparse match finder's rule (the most of the flags' bits, then the
    fewest others, the first of equals) and resets the current weapon to
@@ -2051,14 +2061,13 @@ On the stock maps, collisions, at the first partition update (which ends
 other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 92 run frames 0 and 1 of their
-objects' updates; the rest first need making a spawner's slaves (18),
+objects' updates; the rest first need making a spawner's slaves (19),
 `RailroadBehavior` and redeploying a container's occupants (5 each),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`HackInternetAIUpdate`, `ParkingPlaceBehavior`, a spawner's check that
-its slaves are stealthed, a transport's initial payload and a unit on a
-water grid map whose locomotor is unknown (2 each), and
-`AssistedTargetingUpdate`, `CleanupHazardUpdate`,
-`DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
+`ParkingPlaceBehavior` (3), `HackInternetAIUpdate`, a spawner's check
+that its slaves are stealthed, a transport's initial payload and a unit
+on a water grid map whose locomotor is unknown (2 each), and
+`CleanupHazardUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
 `InternetHackContain`, `ParticleUplinkCannonUpdate`, a hurt unit's
 search for a heal pad, a spawner's aggregate health, firing a damaged
 object's continuous weapon, killing an object resting on the ground and

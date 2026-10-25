@@ -129,6 +129,7 @@ pub enum ModuleState {
     BoneFx(crate::bonefx::BoneFx),
     Spawn(Box<crate::spawn::Spawn>),
     DemoTrap(crate::demo_trap::DemoTrap),
+    ShroudRange(Box<crate::shroud_range::ShroudRange>),
     /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
     /// no reaction, volley or reload frame, nor flares out.
     Countermeasures {
@@ -993,6 +994,16 @@ impl Module {
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
             // SpawnBehavior.cpp: active, its slaves' times set on its
             // first update.
+            // DynamicShroudClearingRangeUpdate.cpp.
+            ModuleData::DynamicShroudClearingRangeUpdate(d) => {
+                let mut native = refs.thing.shroud_clearing_range;
+                if native == -1.0 {
+                    native = refs.thing.vision_range;
+                }
+                ModuleState::ShroudRange(Box::new(crate::shroud_range::ShroudRange::new(
+                    d, now, native,
+                )))
+            }
             // DemoTrapUpdate.cpp: its mode is set in onObjectCreated.
             ModuleData::DemoTrapUpdate(_) => ModuleState::DemoTrap(Default::default()),
             ModuleData::SpawnBehavior(d) => {

@@ -24,6 +24,7 @@ pub mod pathfind;
 pub mod physics;
 pub mod player;
 pub mod properties;
+pub mod shroud_range;
 pub mod spawn;
 pub mod stealth;
 pub mod team;
