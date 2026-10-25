@@ -257,6 +257,14 @@ Object Jeep
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Cargo
+  KindOf = AIRCRAFT
+  Behavior = DeliverPayloadAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3235,4 +3243,15 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
     assert_eq!(list.objects[b].status, before.status);
     assert_eq!(list.objects[b].team, before.team);
     assert_eq!(list.objects[a].status & 1 << 1, 0, "not destroyed");
+}
+
+#[test]
+fn an_idle_delivery_aircraft_dives_only_at_the_origin() {
+    // Made at the origin, where its target is until a delivery: it dives
+    // on its first update.
+    let result = run_frames(b"Cargo", 2, |_, _, _| {});
+    assert_eq!(
+        result,
+        Err((1, "a delivering aircraft's dive is not ported".to_owned()))
+    );
 }

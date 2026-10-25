@@ -198,6 +198,9 @@ fn update_module(
         Some(ModuleData::AssaultTransportAiUpdate(_)) => {
             ai::update_assault_transport(list, ctx, at.object, at.module)
         }
+        Some(ModuleData::DeliverPayloadAiUpdate(_)) => {
+            ai::update_deliver_payload(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::DeployStyleAiUpdate(_)) => {
             ai::update_deploy_style(list, ctx, at.object, at.module)
         }
