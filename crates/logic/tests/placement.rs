@@ -560,7 +560,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a spawner's aggregate health is not ported", 1),
             ("a spawner's production exit is not ported", 10),
             ("an AI player's produced unit is not ported", 3),
-            ("an idle unit's move to a position is not ported", 2),
+            ("finding a unit's path is not ported", 2),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1

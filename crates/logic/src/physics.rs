@@ -7,15 +7,18 @@
 //! as an object at rest takes them. An AI object leaves collisions to its
 //! AI, which ignores them unless both objects move on the ground; what it
 //! does then, and the force a collision applies, are not ported.
+use crate::ai::moving::ai_move_to_position;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
+use crate::module::CommandSource;
 use crate::module::{AiState, ModuleKind, ModuleState};
 use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     OBJECT_STATUS_DESTROYED,
 };
-use crate::pathfind::destination::adjust_to_possible_destination;
+use crate::pathfind::ai_module;
+use crate::pathfind::destination::{adjust_to_possible_destination, can_crush_or_squish};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
@@ -25,6 +28,10 @@ use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
+/// `Locomotor`'s `MOVING_BACKWARDS` flag.
+const MOVING_BACKWARDS: u32 = 1 << 7;
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: u32 = 30;
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `DISABLED_UNMANNED` and `DISABLED_HELD`.
@@ -163,6 +170,14 @@ fn ai(list: &ObjectList, object: usize) -> Option<&AiState> {
         })
 }
 
+/// The AI module's state, mutably.
+fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai,
+        _ => unreachable!("an AI module"),
+    }
+}
+
 /// `AIUpdateInterface::isDoingGroundMovement`: not for an air-only set,
 /// no current locomotor or one that flies, or a held object. Where the
 /// pathfinder's cells, which pick the current locomotor, are unknown,
@@ -211,15 +226,207 @@ pub(crate) fn is_doing_ground_movement(
     Ok(!held)
 }
 
+/// `Thing::getUnitDirectionVector2D`.
+fn unit_direction_2d(o: &Object) -> [f32; 2] {
+    [o.orientation.cos(), o.orientation.sin()]
+}
+
+/// `PartitionManager::getRelativeAngle2D`: the angle from the object's
+/// facing to a point, positive to its left.
+fn relative_angle_2d(o: &Object, pos: [f32; 3]) -> f32 {
+    let mut v = [pos[0] - o.position[0], pos[1] - o.position[1]];
+    let dist = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    if dist == 0.0 {
+        return 0.0;
+    }
+    let dir = unit_direction_2d(o);
+    let inv = 1.0 / dist;
+    v = [v[0] * inv, v[1] * inv];
+    let c = (dir[0] * v[0] + dir[1] * v[1]).clamp(-1.0, 1.0);
+    let value = c.acos();
+    if dir[0] * v[1] - dir[1] * v[0] < 0.0 {
+        -value
+    } else {
+        value
+    }
+}
+
+/// `AIUpdateInterface::hasHigherPathPriority`: dozers first, then
+/// vehicles over infantry; otherwise the one ahead along their combined
+/// direction (facing apart, or exactly level, the lower ID).
+fn has_higher_path_priority(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    let (o, them) = (&list.objects[object], &list.objects[other]);
+    let kind = |x: &Object, name| is_kind_of(&ctx.things.templates[x.template], name);
+    if kind(o, "DOZER") != kind(them, "DOZER") {
+        return kind(o, "DOZER");
+    }
+    if kind(o, "VEHICLE") && kind(them, "INFANTRY") {
+        return true;
+    }
+    if kind(o, "INFANTRY") && kind(them, "VEHICLE") {
+        return false;
+    }
+    let (ours, theirs) = (unit_direction_2d(o), unit_direction_2d(them));
+    if ours[0] * theirs[0] + ours[1] * theirs[1] <= 0.0 {
+        return o.id < them.id;
+    }
+    let combined = [ours[0] + theirs[0], ours[1] + theirs[1]];
+    let to_other = [
+        them.position[0] - o.position[0],
+        them.position[1] - o.position[1],
+    ];
+    let dot = combined[0] * to_other[0] + combined[1] * to_other[1];
+    if dot > 0.0 {
+        return false;
+    }
+    if dot < 0.0 {
+        return true;
+    }
+    o.id < them.id
+}
+
+/// `AIUpdateInterface::calculateMaxBlockedSpeed`: the speed at which the
+/// unit would not run into the other, from how fast the other moves away
+/// (none for one running into it), over how fast the unit closes; the
+/// current cap if the other has no physics, or the unit is not closing.
+/// No unit is in a formation yet.
+fn calculate_max_blocked_speed(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> f32 {
+    let (o, t) = (&list.objects[object], &list.objects[other]);
+    let cap = ai(list, object).expect("an AI").cur_max_blocked_speed;
+    let (ours, theirs) = (unit_direction_2d(o), unit_direction_2d(t));
+    let mut to_other = [t.position[0] - o.position[0], t.position[1] - o.position[1]];
+    // Coord2D::normalize leaves a zero vector alone.
+    let len = (to_other[0] * to_other[0] + to_other[1] * to_other[1]).sqrt();
+    if len != 0.0 {
+        to_other = [to_other[0] / len, to_other[1] / len];
+    }
+    let dot = to_other[0] * theirs[0] + to_other[1] * theirs[1];
+    if dot < 0.0 {
+        return 0.0;
+    }
+    let Some(p) = physics(list, ctx, other) else {
+        return cap;
+    };
+    let away = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]).sqrt() * dot;
+    let closing = to_other[0] * ours[0] + to_other[1] * ours[1];
+    if closing <= 0.0 {
+        return cap;
+    }
+    (away / closing).min(cap)
+}
+
+/// `AIUpdateInterface::blockedBy`: whether a moving unit is blocked by
+/// another. Not near its goal (within a cell of the machine's goal
+/// position, with a goal cell); not by what it can crush, by one not
+/// moving on the ground, or while backing up. Infantry crossing other
+/// infantry pass through. Two on the same spot leave it to their path
+/// priority; long blocked, those not facing the same way pass. Then the
+/// angle decides: one behind it does not block, nor one off to the side
+/// (beyond 45 degrees, or 33.75 when still) unless it moves toward the
+/// unit facing the same way and they are closing, when path priority
+/// decides. Nothing is dead yet.
+fn blocked_by(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    let (me, them) = (
+        ai(list, object).expect("an AI"),
+        ai(list, other).expect("an AI"),
+    );
+    let o = &list.objects[object];
+    let goal = me.machine.as_ref().expect("a machine").goal_position;
+    let pos = o.position;
+    let cell = me.pathfind_goal_cell;
+    if cell[0] > 0
+        && cell[1] > 0
+        && (goal[0] - pos[0]).abs() < PATHFIND_CELL_SIZE_F
+        && (goal[1] - pos[1]).abs() < PATHFIND_CELL_SIZE_F
+    {
+        return Ok(false);
+    }
+    if can_crush_or_squish(list, ctx, object, other) {
+        return Ok(false);
+    }
+    if !is_doing_ground_movement(list, ctx, other, them)? {
+        return Ok(false);
+    }
+    let backwards = me
+        .current_locomotor
+        .is_some_and(|i| me.locomotor_set.locomotors[i].flags & MOVING_BACKWARDS != 0);
+    if backwards {
+        return Ok(false);
+    }
+    // Locomotor goals are set only with a path, which none has yet.
+    let other_moving = false;
+    let t = &list.objects[other];
+    let other_pos = t.position;
+    let (mut dx, mut dy) = (pos[0] - other_pos[0], pos[1] - other_pos[1]);
+    let cur_d_sqr = dx * dx + dy * dy;
+    let (ours, theirs) = (unit_direction_2d(o), unit_direction_2d(t));
+    let dot = ours[0] * theirs[0] + ours[1] * theirs[1];
+    let kind = |x: &Object, name| is_kind_of(&ctx.things.templates[x.template], name);
+    if kind(o, "INFANTRY") && kind(t, "INFANTRY") && dot <= 0.25 {
+        return Ok(false);
+    }
+    if cur_d_sqr < PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.0001 {
+        return Ok(has_higher_path_priority(list, ctx, object, other));
+    }
+    if me.blocked_frames > LOGICFRAMES_PER_SECOND && dot <= 0.0 {
+        return Ok(false);
+    }
+    let collision_angle = relative_angle_2d(o, other_pos);
+    let other_angle = relative_angle_2d(t, pos);
+    let mut angle_limit = FRAC_PI_4;
+    if !(-FRAC_PI_2..=FRAC_PI_2).contains(&collision_angle) {
+        return Ok(false);
+    }
+    if !other_moving {
+        angle_limit *= 0.75;
+    }
+    if collision_angle > angle_limit || collision_angle < -angle_limit {
+        if dot <= 0.0 {
+            return Ok(false);
+        }
+        if other_moving && (other_angle > angle_limit || other_angle < -angle_limit) {
+            dx += ours[0] - theirs[0];
+            dy += ours[1] - theirs[1];
+            if cur_d_sqr <= dx * dx + dy * dy || has_higher_path_priority(list, ctx, object, other)
+            {
+                return Ok(false);
+            }
+        } else {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `AIUpdateInterface::processCollision`: whether physics should push
 /// the object. Units that cannot path through others start collision
 /// checks at once; one whose fellow has no AI, or either of which is
-/// not moving on the ground, ignores the collision, as do two idle units
-/// half a pathfinding cell or more apart. Closer, unless using an
-/// ability, each finds the nearest place it can stand
-/// (`adjustToPossibleDestination`), to move there, which is not ported.
+/// not moving on the ground, ignores the collision. A moving unit that
+/// is blocked marks it and, unless its fellow too moves and waits for a
+/// path, caps its speed; a vehicle would tell infantry to move out of
+/// its way, which is not ported, and one waiting for its path counts a
+/// single blocked frame (turning along a path is not ported). Two
+/// units at rest half a pathfinding cell or more apart ignore each
+/// other; closer, unless using an ability, each that is idle moves to
+/// the nearest place it can stand (`adjustToPossibleDestination`).
 fn process_collision(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     other: usize,
@@ -227,29 +434,77 @@ fn process_collision(
     let (Some(me), Some(them)) = (ai(list, object), ai(list, other)) else {
         return Ok(false);
     };
+    // As a game starts no unit ignores collisions for a while, or paths
+    // through others.
+    if me.machine.is_none() || them.machine.is_none() {
+        return Err(unsupported("an AI without its state machine"));
+    }
+    let (self_moving, other_moving) = (me.is_moving(), them.is_moving());
     if !is_doing_ground_movement(list, ctx, object, me)?
         || !is_doing_ground_movement(list, ctx, other, them)?
     {
         return Ok(false);
     }
-    // Both are idle as a game starts, so neither is moving or dead; two
-    // on top of each other are moved apart, through the pathfinder.
-    if me.machine.is_none() || them.machine.is_none() {
-        return Err(unsupported("an AI without its state machine"));
-    }
-    let (a, b) = (list.objects[object].position, list.objects[other].position);
-    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
-    if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
+    if self_moving {
+        if !blocked_by(list, ctx, object, other)? {
+            return Ok(false);
+        }
+        // No unit panics as a game starts.
+        let module = ai_module(list, object).expect("an AI module");
+        ai_mut(list, object, module).is_blocked = true;
+        let waiting = ai(list, other).is_some_and(|them| them.waiting_for_path);
+        if other_moving && waiting {
+            return Ok(false);
+        }
+        let max_speed = calculate_max_blocked_speed(list, ctx, object, other);
+        let state = ai_mut(list, object, module);
+        if max_speed < state.cur_max_blocked_speed {
+            state.cur_max_blocked_speed = max_speed;
+        }
+        // isMovingAwayFrom: no unit moves out of the way yet.
+        let kind =
+            |x: usize, name| is_kind_of(&ctx.things.templates[list.objects[x].template], name);
+        if kind(other, "INFANTRY") && !kind(object, "INFANTRY") {
+            if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+                return Ok(false);
+            }
+            return Err(unsupported(
+                "infantry moving out of a vehicle's way is not ported",
+            ));
+        }
+        let state = ai_mut(list, object, module);
+        // needToRotate: a unit waiting for its path will need to turn,
+        // and its blocked frames do not accumulate.
+        if !state.waiting_for_path {
+            return Err(unsupported(
+                "a blocked unit turning along its path is not ported",
+            ));
+        }
+        state.blocked_frames = 1;
         return Ok(false);
     }
+    // No unit is dead as a game starts.
+    let (a, b) = (list.objects[object].position, list.objects[other].position);
+    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+    if other_moving || dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
+        return Ok(false);
+    }
+    // No unit is busy as a game starts.
     if list.objects[object].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
         return Ok(false);
     }
-    let mut safe = a;
-    adjust_to_possible_destination(list, ctx, object, &mut safe)?;
-    Err(unsupported(
-        "an idle unit's move to a position is not ported",
-    ))
+    for (unit, mut safe) in [(object, a), (other, b)] {
+        let module = ai_module(list, unit).expect("an AI module");
+        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        if !state.is_idle() {
+            continue;
+        }
+        adjust_to_possible_destination(list, ctx, unit, &mut safe)?;
+        ai_move_to_position(list, ctx, unit, module, safe, CommandSource::Ai)?;
+    }
+    Ok(false)
 }
 
 /// `PhysicsBehavior::onCollide` with another object: none between a

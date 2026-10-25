@@ -22,7 +22,7 @@ use std::io;
 /// player's unit; otherwise it waits its scan frames between scans. A
 /// scan needs an AI and is over unless the body (an inactive one has no
 /// health) is at most the never heal fraction of its maximum; then the
-/// unit, idle (the only AI state ported), looks for the closest heal pad
+/// unit, if idle, looks for the closest heal pad
 /// in its scan range. Finding one and being told to get healed is not
 /// ported, so any heal pad on the map is an error: without one, the
 /// search finds nothing whatever order the partition visits objects in.
@@ -46,13 +46,14 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_NONE);
     }
     *next_scan_frames = data.scan_frames as i32;
-    let has_ai = o
-        .modules
-        .iter()
-        .any(|m| matches!(m.state, ModuleState::Ai(_)));
-    if !has_ai {
+    let ai = o.modules.iter().rev().find_map(|m| match &m.state {
+        ModuleState::Ai(ai) => Some(ai),
+        _ => None,
+    });
+    let Some(ai) = ai else {
         return Ok(UPDATE_SLEEP_NONE);
-    }
+    };
+    let idle = ai.is_idle();
     let (health, max_health) = o
         .body
         .and_then(|b| match &o.modules[b].state {
@@ -60,7 +61,7 @@ pub(crate) fn update(
             _ => None,
         })
         .unwrap_or((0.0, 0.0));
-    if health > max_health * data.never_heal {
+    if health > max_health * data.never_heal || !idle {
         return Ok(UPDATE_SLEEP_NONE);
     }
     let heal_pad = list

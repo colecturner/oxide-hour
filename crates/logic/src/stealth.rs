@@ -177,8 +177,8 @@ fn reveal_slaves(
 
 /// `markAsDetected`'s order to idle enemies: every object with an AI of
 /// each player that is the revealed object's enemy, within its vision
-/// range of it, `wakeUpAndAttemptToTarget`s. Every AI is idle yet, so
-/// each checks its mood now, randomly offset.
+/// range of it, `wakeUpAndAttemptToTarget`s: an idle one checks its mood
+/// now, randomly offset.
 fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, victim: usize) {
     let owner = controlling_player(list, ctx, victim);
     let at = list.objects[victim].position;
@@ -203,6 +203,9 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
         let ModuleState::Ai(ai) = &mut list.objects[i].modules[ai].state else {
             unreachable!("an AI module");
         };
+        if !ai.is_idle() {
+            continue;
+        }
         ai.next_mood_check_time = now;
         ai.randomly_offset_mood_check = true;
     }

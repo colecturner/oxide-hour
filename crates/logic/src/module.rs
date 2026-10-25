@@ -284,6 +284,9 @@ fn real_to_unsigned_int(value: f32) -> u32 {
     fast_float2long_round(fast_float_trunc(value)) as u32
 }
 
+/// `FAST_AS_POSSIBLE`.
+pub const FAST_AS_POSSIBLE: f32 = 999_999.0;
+
 /// The parts of `AIUpdateInterface` its constructor sets that are ported.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiState {
@@ -321,6 +324,25 @@ pub struct AiState {
     pub blocked_frames: u32,
     /// `m_curMaxBlockedSpeed`.
     pub cur_max_blocked_speed: f32,
+    /// `m_isBlockedAndStuck`.
+    pub is_blocked_and_stuck: bool,
+    /// `m_isMoving` and `m_movementComplete`, which the move states set.
+    pub is_moving: bool,
+    pub movement_complete: bool,
+    /// The path request: `m_waitingForPath`, `m_requestedDestination`
+    /// and `m_isFinalGoal`, with `m_pathTimestamp`, when the last path
+    /// was made, and `m_queueForPathFrame`, when to queue again (0 for
+    /// never).
+    pub waiting_for_path: bool,
+    pub requested_destination: [f32; 3],
+    pub is_final_goal: bool,
+    pub path_timestamp: u32,
+    pub queue_for_path_frame: u32,
+    /// `m_desiredSpeed` and `m_pathExtraDistance`.
+    pub desired_speed: f32,
+    pub path_extra_distance: f32,
+    /// `m_lastCommandSource`.
+    pub last_command_source: CommandSource,
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
@@ -364,7 +386,8 @@ pub struct Jet {
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
-/// first state it defines, which every derived machine keeps.
+/// first state it defines, which every derived machine keeps, until a
+/// move puts it in `AI_MOVE_TO`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiMachine {
     /// `AIIdleState`'s `m_initialSleepOffset` and `m_inited`.
@@ -372,6 +395,37 @@ pub struct AiMachine {
     pub idle_inited: bool,
     /// `StateMachine::m_sleepTill`, 0 when awake.
     pub sleep_till: u32,
+    /// The current state.
+    pub state: AiStateId,
+    /// `StateMachine::m_goalPosition`.
+    pub goal_position: [f32; 3],
+}
+
+/// The AI states ported.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AiStateId {
+    Idle,
+    MoveTo(MoveToState),
+}
+
+/// `AIMoveToState`, an `AIInternalMoveToState`: where it goes, whether
+/// it may adjust that, whether it waits for its path, its one more
+/// repath, and when it last asked for a path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveToState {
+    pub goal_position: [f32; 3],
+    pub adjusts_destination: bool,
+    pub waiting_for_path: bool,
+    pub try_one_more_repath: bool,
+    pub path_timestamp: u32,
+}
+
+/// `CommandSourceType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandSource {
+    Player,
+    Script,
+    Ai,
 }
 
 /// `TurretAI`, as its constructor leaves it: in its idle state.
@@ -480,6 +534,17 @@ impl AiState {
             is_blocked: false,
             blocked_frames: 0,
             cur_max_blocked_speed: 0.0,
+            is_blocked_and_stuck: false,
+            is_moving: false,
+            movement_complete: false,
+            waiting_for_path: false,
+            requested_destination: [0.0; 3],
+            is_final_goal: false,
+            path_timestamp: 0,
+            queue_for_path_frame: 0,
+            desired_speed: FAST_AS_POSSIBLE,
+            path_extra_distance: 0.0,
+            last_command_source: CommandSource::Ai,
             dozer: None,
             jet: None,
             supply_truck: None,
@@ -495,6 +560,20 @@ impl AiState {
             refs.origin_surfaces,
         );
         Ok(state)
+    }
+
+    /// `AIUpdateInterface::isIdle`: in the idle state (a machine not made
+    /// yet counts too).
+    pub fn is_idle(&self) -> bool {
+        self.machine
+            .as_ref()
+            .is_none_or(|m| m.state == AiStateId::Idle)
+    }
+
+    /// `AIUpdateInterface::isMoving`: not idle, and with a locomotor goal
+    /// (none is set before a path is found) or moving.
+    pub fn is_moving(&self) -> bool {
+        !self.is_idle() && self.is_moving
     }
 
     /// `chooseLocomotorSet` (the normal set is the upgraded one once the
@@ -599,6 +678,8 @@ impl Module {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
                 sleep_till: 0,
+                state: AiStateId::Idle,
+                goal_position: [0.0; 3],
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {

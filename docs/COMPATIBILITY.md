@@ -2058,11 +2058,23 @@ same order.
      ground (item 6 picks the current locomotor; where the cells are
      unknown, the answer is given only where it cannot matter: no
      locomotors, all flying, or none flying and one for the ground).
-     Two idle units half a pathfinding
-     cell or more apart ignore each other; nearer, the first, unless
-     using an ability, looks for the nearest place it can stand
-     (`adjustToPossibleDestination`, item 6), and moving there is an
-     error, as are a projectile's collisions. Otherwise the collision applies a force: between the
+     Two units at rest half a pathfinding
+     cell or more apart ignore each other; nearer, unless the first is
+     using an ability, each that is idle looks for the nearest place it
+     can stand (`adjustToPossibleDestination`, item 6) and moves there
+     (item 7). A moving unit is blocked (`blockedBy`) unless near the
+     machine's goal (within a cell, with a goal cell), able to crush
+     the other, facing the other's way while both are infantry
+     (crossing infantry pass), backing up, or off the collision's angle
+     (behind it, or beyond 45 degrees, 33.75 against one standing
+     still, unless both close in, when path priority decides); two on
+     one spot leave it to path priority (dozers, then vehicles over
+     infantry, then the one ahead, then the lower ID). A blocked unit
+     marks it; unless its fellow moves and waits for a path, it caps its
+     speed (`calculateMaxBlockedSpeed`) and, waiting for its own path,
+     counts one blocked frame. A vehicle telling infantry out of its
+     way, and turning along a path, are errors, as are a projectile's
+     collisions. Otherwise the collision applies a force: between the
      geometries' centers (half the height up, but a sphere's), with
      bounding spheres in 3D for an object above the terrain or bounding
      circles in 2D, overlapping objects push each other apart by the
@@ -2170,7 +2182,38 @@ same order.
    The search is an error where the zones or cells are unknown. Not ported:
    the bridge and wall layers (every object stays on the ground layer),
    removing footprints, and paths.
-7. The partition's closest object query (`getClosestObjects`, with
+7. Moves (`crates/logic/src/ai/moving.rs`): `aiMoveToPosition` from
+   the AI, through `aiDoCommand` (the dead, and a computer player's
+   sleeping units, ignore it) and `privateMoveToPosition` (an immobile
+   or disabled object stays), clears an idle unit's machine (its goal
+   position zeroed), sets the goal as given, clears its blocked state,
+   keeps the command's source and enters `AI_MOVE_TO`; each change of
+   state wakes the AI module next frame if it sleeps longer. Entering
+   (`AIMoveToState`, `AIInternalMoveToState::onEnter`): the current
+   locomotor restarts its donut timer (an ultra-accurate one keeps the
+   destination as given), the AI starts moving, the destination moves
+   to the nearest cell the unit can claim and reach
+   (`adjustDestination`: the destination's cell, then the square
+   spiral of up to 400 cells; not cliffs, nor, for a human player's
+   unit, outside the logical extent; reachable through the zones,
+   `clientSafeQuickDoesPathExist`, from the unit or else from the
+   destination) or, failing that, snaps to the nearest goal
+   (`snapClosestGoalPosition`), and is claimed; then the path is
+   requested and queued (`queueForPath`, once per object, 511 at
+   most), the extra distance is 0 and the speed as fast as possible.
+   The logical extent is set (the terrain's first boundary in whole
+   cells, less one) only when the pathfinder's update finds paths, so
+   before the first, a human player's unit can end a move only in the
+   first cell, which the spiral reaches from destinations near the
+   corner. The state's update notes the frame while it waits. Only the
+   base and transport AI modules move; a busy unit's temporary move, a
+   player's command, a flying unit's quick path, a repath within three
+   frames, an alert or aggressive computer unit's attack move, an
+   immobile unit's failure and finding, following or missing a path
+   are errors. Healing searches and `wakeUpAndAttemptToTarget` skip
+   units that are not idle. The moving model condition is the
+   drawable's and is not kept.
+8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
    circles across the ground (`FROM_BOUNDINGSPHERE_2D`). `init` files
    every cell offset across the grid, row by row, under the least
@@ -2187,7 +2230,7 @@ same order.
    repulsor status, or a living enemy that is a structure or not inert
    and is able to attack (an error: weapons are not modelled); stealthed
    objects are rejected unless detected or disguised.
-8. The art's pristine bones (`crates/logic/src/art.rs`, with the W3D
+9. The art's pristine bones (`crates/logic/src/art.rs`, with the W3D
    reader in `crates/formats/src/w3d.rs`), which logic reads for spawn
    points, exits, fire points and parking places, are ported:
    `validateCachedBones` makes the state's model (the
@@ -2237,14 +2280,15 @@ same order.
    as a sub-object (whose transform
    depends on whether the hierarchy was evaluated before), and the
    name keys each cached bone allocates.
-9. Not ported: the partition's other queries, `PlayerList::newMap` and the
-   single player rank points at the end of `startNewGame`, and every
-   other part of the frame above.
+10. Not ported: the partition's other queries, `PlayerList::newMap` and the
+    single player rank points at the end of `startNewGame`, and every
+    other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
 `startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
 other (9: on 6 the zones of bridges or walls are unknown, on one the
-cells, and on 2 the units would move apart), `FireWeaponCollide` (6),
+cells, and on 2 the units move apart and wait for paths, which the
+pathfinder does not find yet), `FireWeaponCollide` (6),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their

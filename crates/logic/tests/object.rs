@@ -2715,10 +2715,15 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
     assert_eq!(zones.hierarchical[1..5], [1; 4]);
     assert_eq!((zone(7, 6), zone(13, 14)), (0, 0));
     assert_eq!(zones.next_frame_to_calculate, 2);
+    // Before then the pathfinder's update takes the logical extent (the
+    // 20 by 20 boundary's cells, less the last) and finds no paths, none
+    // being queued.
     let mut later = list.clone();
-    pathfind::process_pathfind_queue(&mut later, 1);
+    pathfind::process_pathfind_queue(&mut later, &ctx, 1).unwrap();
+    assert_eq!(later.pathfinder.logical_extent, [[0, 0], [19, 19]]);
+    later.pathfinder.logical_extent = [[0, 0]; 2];
     assert_eq!(later.pathfinder, list.pathfinder);
-    pathfind::process_pathfind_queue(&mut later, 2);
+    pathfind::process_pathfind_queue(&mut later, &ctx, 2).unwrap();
     let pathfinder = &later.pathfinder;
     let (zones, zone) = (&pathfinder.zones, |x, y| {
         pathfinder.cell(x, y).unwrap().zone
@@ -2939,6 +2944,99 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
     // Cells off the map cannot be claimed.
     assert!(!destination::check_destination(&list, &ctx, second, [-1, 5], 0, true).unwrap());
     assert!(destination::check_destination(&list, &ctx, second, [0, 5], 0, true).unwrap());
+}
+
+#[test]
+fn a_move_enters_the_move_state_and_waits_for_its_path() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let made = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[made].position = [101.3, 57.8, 0.0];
+    let module = pathfind::ai_module(&list, made).unwrap();
+    let ai = |list: &ObjectList| match &list.objects[made].modules[module].state {
+        ModuleState::Ai(ai) => ai.as_ref().clone(),
+        _ => unreachable!(),
+    };
+
+    // Told by the AI to move, the idle unit enters the move-to state. A
+    // human player's unit may not end a move outside the logical extent,
+    // which is only the first cell before the pathfinder's first update:
+    // the spiral around the destination reaches it, so the destination
+    // moves there, and the unit claims it. The path is queued.
+    ai_move_to_position(
+        &mut list,
+        &ctx,
+        made,
+        module,
+        [73.0, 42.0, 0.0],
+        CommandSource::Ai,
+    )
+    .unwrap();
+    let state = ai(&list);
+    let machine = state.machine.clone().unwrap();
+    assert_eq!(machine.goal_position, [73.0, 42.0, 0.0]);
+    let AiStateId::MoveTo(move_to) = machine.state else {
+        panic!("not moving");
+    };
+    assert_eq!(move_to.goal_position, [5.0, 5.0, 0.0]);
+    assert!(move_to.waiting_for_path && move_to.adjusts_destination);
+    assert!(state.is_moving() && state.waiting_for_path && state.is_final_goal);
+    assert_eq!(state.requested_destination, [5.0, 5.0, 0.0]);
+    assert_eq!(state.pathfind_goal_cell, [0, 0]);
+    assert_eq!(list.pathfinder.queue, [list.objects[made].id]);
+
+    // Its update waits for the path, noting the frame; the pathfinder's
+    // update would then find it.
+    let err = update_objects(&mut list, &mut ctx).unwrap_err();
+    assert_eq!(err.to_string(), "finding a unit's path is not ported");
+    let AiStateId::MoveTo(move_to) = ai(&list).machine.unwrap().state else {
+        panic!("not moving");
+    };
+    assert_eq!(move_to.path_timestamp, 0);
+    assert_eq!(list.pathfinder.logical_extent, [[0, 0], [19, 19]]);
 }
 
 #[test]

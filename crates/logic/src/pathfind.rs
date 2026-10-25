@@ -112,7 +112,16 @@ pub struct Pathfinder {
     pub infos_in_use: usize,
     /// `m_zoneManager`.
     pub zones: ZoneManager,
+    /// `m_logicalExtent`'s low and high cells, which each update of the
+    /// queue that finds paths sets from the terrain's extent; zero until
+    /// then.
+    pub logical_extent: [[i32; 2]; 2],
+    /// `m_queuedPathfindRequests`, from head to tail.
+    pub queue: Vec<ObjectId>,
 }
+
+/// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
+const PATHFIND_QUEUE_LEN: usize = 512;
 
 /// What an object's footprint needs.
 struct Footprint {
@@ -637,15 +646,52 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     list.pathfinder.map_ready = true;
 }
 
-/// `Pathfinder::processPathfindQueue`, as far as the zones go: once
-/// their frame has come, they are calculated again, and no paths are
-/// found that frame. The queue of path requests is not ported.
-pub fn process_pathfind_queue(list: &mut ObjectList, frame: u32) {
+/// `Pathfinder::processPathfindQueue`: once the zones' frame has come,
+/// they are calculated again, and no paths are found that frame.
+/// Otherwise the logical extent is taken from the terrain's (its active
+/// boundary, the first, in whole cells, less one at the top), and the
+/// queued requests would be served, which is not ported.
+pub fn process_pathfind_queue(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    frame: u32,
+) -> io::Result<()> {
     let pathfinder = &mut list.pathfinder;
-    if !pathfinder.map_ready || !pathfinder.zones.need_to_calculate_zones(frame) {
-        return;
+    if !pathfinder.map_ready {
+        return Ok(());
     }
-    pathfinder.calculate_zones();
+    if pathfinder.zones.need_to_calculate_zones(frame) {
+        pathfinder.calculate_zones();
+        return Ok(());
+    }
+    let hi = ctx
+        .terrain
+        .and_then(|t| t.height_map.boundaries.first())
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        });
+    pathfinder.logical_extent = [
+        [0, 0],
+        hi.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1),
+    ];
+    if !pathfinder.queue.is_empty() {
+        return Err(unsupported("finding a unit's path is not ported"));
+    }
+    Ok(())
+}
+
+/// `Pathfinder::queueForPath`: an object not already queued joins the
+/// queue's tail, if there is room.
+pub(crate) fn queue_for_path(list: &mut ObjectList, id: ObjectId) -> bool {
+    let queue = &mut list.pathfinder.queue;
+    if queue.contains(&id) {
+        return true;
+    }
+    if queue.len() + 1 >= PATHFIND_QUEUE_LEN {
+        return false;
+    }
+    queue.push(id);
+    true
 }
 
 /// `addObjectToPathfindMap` (`classifyObjectFootprint`, inserting): a
@@ -703,7 +749,7 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
 }
 
 /// The object's AI module (`getAIUpdateInterface`), the last one made.
-pub(crate) fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
+pub fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
     list.objects[object]
         .modules
         .iter()

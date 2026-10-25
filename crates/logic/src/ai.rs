@@ -6,8 +6,10 @@
 //! `AIUpdateInterface::update` for an idle unit: its state machine in the
 //! idle state, then its locomotor holding it where it is. What an idle
 //! unit does on finding something to do (fleeing a repulsor, attacking
-//! a mood target), a turret's idle scan, dying and moving are not
-//! ported.
+//! a mood target), a turret's idle scan and dying are not ported; a
+//! move only as far as waiting for its path ([`moving`]).
+pub mod moving;
+
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
@@ -15,8 +17,9 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState,
-    IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, AiStateId, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret,
+    TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
+    WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::closest_object;
@@ -60,9 +63,6 @@ const AI_SLEEP: i32 = -2;
 
 /// `AAS_Idle`.
 const AAS_IDLE: u32 = 0x01;
-
-/// `FAST_AS_POSSIBLE`.
-const FAST_AS_POSSIBLE: f32 = 999_999.0;
 
 /// `EXTRA_FRIC`, an ultra-accurate locomotor's extra friction.
 const EXTRA_FRIC: f32 = 0.5;
@@ -422,10 +422,10 @@ fn check_for_idle_mood_target(
     next_mood_target(list, ctx, object, module)
 }
 
-/// `StateMachine::updateStateMachine` in the idle state: asleep, it
-/// sleeps on (the idle state has no transitions to check); awake, the
-/// state updates and may sleep. Returns the frames to sleep, `None` to
-/// run next frame.
+/// `StateMachine::updateStateMachine`: asleep, it sleeps on (the idle
+/// and move-to states have no transitions to check); awake, the state
+/// updates, and the idle state may sleep. Returns the frames to sleep,
+/// `None` to run next frame.
 fn update_state_machine(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -440,6 +440,10 @@ fn update_state_machine(
         return Ok(Some(machine.sleep_till - now));
     }
     machine.sleep_till = 0;
+    if let AiStateId::MoveTo(_) = machine.state {
+        moving::update_move_to(list, ctx, object, module)?;
+        return Ok(None);
+    }
     let frames = idle_update(list, ctx, object, module)?;
     let machine = ai_mut(list, object, module)
         .machine

@@ -559,7 +559,7 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 /// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_sleepy_modules(list, ctx)?;
-    pathfind::process_pathfind_queue(list, ctx.frame);
+    pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     ctx.frame += 1;
