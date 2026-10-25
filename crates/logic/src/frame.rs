@@ -207,6 +207,9 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::DemoTrapUpdate(d)) => {
+            crate::demo_trap::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::SpawnBehavior(d)) => spawn::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::CountermeasuresBehavior(d)) => {

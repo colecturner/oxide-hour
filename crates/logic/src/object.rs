@@ -206,6 +206,25 @@ pub struct NewObjectContext<'a> {
     pub terrain: Option<&'a Terrain<'a>>,
 }
 
+/// `ThingTemplate::findWeaponTemplateSet`, the sparse match finder's best
+/// set for the flags: the most of their bits, then the fewest other bits
+/// (the first of equals). Returns its index.
+pub(crate) fn find_weapon_template_set(template: &ThingTemplate, flags: u32) -> Option<usize> {
+    let flags = u128::from(flags);
+    let mut result = None;
+    let (mut best_match, mut best_extraneous) = (0, 999);
+    for (i, set) in template.weapon_sets.iter().enumerate() {
+        let matched = (flags & set.conditions).count_ones();
+        let extraneous = (!flags & set.conditions).count_ones();
+        if matched > best_match || (matched >= best_match && extraneous < best_extraneous) {
+            result = Some(i);
+            best_match = matched;
+            best_extraneous = extraneous;
+        }
+    }
+    result
+}
+
 fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
     let sets = &template.weapon_sets;
     sets.iter()
@@ -416,6 +435,10 @@ pub fn new_object(
         let at = helpers.len() + i;
         if let ModuleData::OverlordContain(d) = data {
             create_payload(list, index, at, d, ctx)?;
+            continue;
+        }
+        if let ModuleData::DemoTrapUpdate(d) = data {
+            crate::demo_trap::on_object_created(list, ctx, index, at, d);
             continue;
         }
         // TunnelContain::onObjectCreated: the tunnel joins its

@@ -70,7 +70,7 @@ included. The eventual engine will load assets from a user's own installation.
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers',
   workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift of hovering and flying
-  units toward their preferred heights, bone effects' timers, collisions' push, idle deploying units and delivery aircraft, healers with no one to heal, spawners' timers, empty tunnels and transports, assault transports and countermeasures: 83
+  units toward their preferred heights, bone effects' timers, collisions' push, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, spawners' timers, empty tunnels and transports, assault transports and countermeasures: 83
   stock maps run
   their first frames,
   and the others report what each needs next.

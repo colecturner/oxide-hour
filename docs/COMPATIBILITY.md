@@ -1853,7 +1853,20 @@ same order.
    spawner being reconstructed turns off), it makes each slave whose
    time has passed, which is an error: the slaves leave at the art's
    spawn points or are told to move to a rally point. A mob's aggregate
-   health is an error. `TunnelContain`'s `onObjectCreated` adds the
+   health is an error. `DemoTrapUpdate`'s `onObjectCreated` sets the
+   veteran weapon set flag, which picks the template's weapon set by
+   the sparse match finder's rule (the most of the flags' bits, then the
+   fewest others, the first of equals) and resets the current weapon to
+   primary, then locks its default mode's slot as current if that set
+   has a weapon there (the object's weapons are not otherwise
+   modelled). Its update, every frame: being built or sold it waits;
+   dead, or in its detonation slot, it detonates (an error); in manual
+   mode it counts down its scans; in proximity mode it scans every scan
+   rate everything within its range across the ground, itself included,
+   but the ignored kinds and the dead: a non-enemy ends the scan unless
+   it detonates with friends near, and an enemy on the ground detonates
+   it (an error). A weapon set changed since it was made is an error.
+   `TunnelContain`'s `onObjectCreated` adds the
    tunnel to its controlling player's tunnel system, which only players
    made from the map's sides have (not the neutral player or the
    observer); its update, an empty `OpenContain`'s, heals no one in the
@@ -2008,24 +2021,24 @@ On the stock maps, collisions, at the first partition update (which ends
 other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 83 run frames 0 and 1 of their
-objects' updates; the rest first need making a spawner's slaves (13),
+objects' updates; the rest first need making a spawner's slaves (15),
 `RailroadBehavior` and redeploying a container's occupants (5 each),
-`DemoTrapUpdate`, `FlightDeckBehavior` and `RailedTransportAIUpdate` (4
+`FlightDeckBehavior`, `RadarUpdate` and `RailedTransportAIUpdate` (4
 each), `FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3 each),
-`BridgeBehavior`, `HackInternetAIUpdate`, `RadarUpdate`,
-`RiderChangeContain`, `StealthDetectorUpdate`, a spawner's check that
-its slaves are stealthed and a unit on a water grid map whose locomotor
-is unknown (2 each), and `CleanupHazardUpdate`,
-`DynamicShroudClearingRangeUpdate`, `EnemyNearUpdate`,
-`FireOCLAfterWeaponCooldownUpdate`, `InternetHackContain`,
-`ParkingPlaceBehavior`, `ParticleUplinkCannonUpdate`, a hurt unit's
-search for a heal pad, a spawner's aggregate health, killing an object
-resting on the ground and regenerating a damaged base structure (one
-each). On the way, hovering and flying units lift toward their preferred
-heights, workers idle as dozers, supply trucks and Chinooks turn idle,
-stealthy units stealth, hurt computer units look for heal pads, bone
-effects start their timers, objects without AI that overlap are pushed
-apart, idle deploying units stay packed, delivery aircraft wait, healers with no one to heal sleep,
+`BridgeBehavior`, `HackInternetAIUpdate`, `RiderChangeContain`,
+`StealthDetectorUpdate`, a spawner's check that its slaves are stealthed
+and a unit on a water grid map whose locomotor is unknown (2 each), and
+`CleanupHazardUpdate`, `DynamicShroudClearingRangeUpdate`,
+`EnemyNearUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
+`InternetHackContain`, `ParkingPlaceBehavior`,
+`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
+spawner's aggregate health, killing an object resting on the ground and
+regenerating a damaged base structure (one each). On the way, hovering
+and flying units lift toward their preferred heights, workers idle as
+dozers, supply trucks and Chinooks turn idle, stealthy units stealth,
+hurt computer units look for heal pads, bone effects start their timers,
+objects without AI that overlap are pushed apart, idle deploying units
+stay packed, delivery aircraft wait, healers with no one to heal sleep, demo traps scan,
 spawners set their slaves' times, and empty tunnels, transports, assault
 transports and countermeasures wait. No repulsor is in range of any unit
 as the maps start. The pathfinder classifies the cells of 167 maps

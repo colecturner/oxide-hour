@@ -128,6 +128,7 @@ pub enum ModuleState {
     },
     BoneFx(crate::bonefx::BoneFx),
     Spawn(Box<crate::spawn::Spawn>),
+    DemoTrap(crate::demo_trap::DemoTrap),
     /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
     /// no reaction, volley or reload frame, nor flares out.
     Countermeasures {
@@ -990,6 +991,8 @@ impl Module {
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
             // SpawnBehavior.cpp: active, its slaves' times set on its
             // first update.
+            // DemoTrapUpdate.cpp: its mode is set in onObjectCreated.
+            ModuleData::DemoTrapUpdate(_) => ModuleState::DemoTrap(Default::default()),
             ModuleData::SpawnBehavior(d) => {
                 ModuleState::Spawn(Box::new(crate::spawn::Spawn::new(d)))
             }

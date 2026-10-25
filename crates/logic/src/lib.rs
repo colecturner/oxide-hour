@@ -8,6 +8,7 @@ pub mod body;
 pub mod bonefx;
 pub mod collide;
 pub mod contain;
+pub mod demo_trap;
 pub mod deposit;
 pub mod dict;
 pub mod frame;

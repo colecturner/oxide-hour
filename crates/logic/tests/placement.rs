@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 193_668, 171_784, 190_332)
+        (636_589, 194_509, 171_784, 189_491)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -494,7 +494,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         [
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
-            ("DemoTrapUpdate", 4),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("EnemyNearUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
@@ -508,7 +507,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParkingPlaceBehavior", 1),
             ("ParticleUplinkCannonUpdate", 1),
-            ("RadarUpdate", 2),
+            ("RadarUpdate", 4),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
@@ -521,7 +520,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 2
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 13),
+            ("making a spawner's slaves is not ported", 15),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

@@ -303,6 +303,46 @@ Object HurtMedkit
     HealingDelay = 1000
   End
 End
+Object DemoTrap
+  WeaponSet
+    Weapon = PRIMARY Gun
+  End
+  WeaponSet
+    Conditions = VETERAN
+    Weapon = PRIMARY Gun
+    Weapon = SECONDARY Gun
+    Weapon = TERTIARY Gun
+  End
+  Behavior = DemoTrapUpdate ModuleTag_Trap
+    DefaultProximityMode = Yes
+    DetonationWeaponSlot = PRIMARY
+    ProximityModeWeaponSlot = SECONDARY
+    ManualModeWeaponSlot = TERTIARY
+    TriggerDetonationRange = 40.0
+    ScanRate = 100
+    AutoDetonationWithFriendsInvolved = Yes
+  End
+End
+Object ManualTrap
+  WeaponSet
+    Weapon = PRIMARY Gun
+  End
+  WeaponSet
+    Conditions = VETERAN
+    Weapon = PRIMARY Gun
+    Weapon = SECONDARY Gun
+    Weapon = TERTIARY Gun
+  End
+  Behavior = DemoTrapUpdate ModuleTag_Trap
+    DefaultProximityMode = No
+    DetonationWeaponSlot = PRIMARY
+    ProximityModeWeaponSlot = SECONDARY
+    ManualModeWeaponSlot = TERTIARY
+    TriggerDetonationRange = 40.0
+    ScanRate = 100
+    AutoDetonationWithFriendsInvolved = Yes
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -1929,7 +1969,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
     let captured_hut = new_object(&mut list, &mut ctx, hut, player, 0).unwrap();
     let held_trap = new_object(&mut list, &mut ctx, trap, player, 0).unwrap();
     let watching = new_object(&mut list, &mut ctx, field, player, 0).unwrap();
-    // Held, the trap does not update, so its unported update is not reached.
+    // Held, the trap does not update, so its detonation is not reached.
     list.objects[held_trap].disabled_mask = 1 << 3;
     list.objects[held_trap].disabled_till_frame[3] = UPDATE_SLEEP_FOREVER;
 
@@ -1952,11 +1992,12 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
     assert_eq!(last(held_trap), Some((2, 2)));
     assert_eq!(last(watching), Some((2, 2)));
 
-    // Once the trap is no longer disabled, its update is reached.
+    // Once the trap is no longer disabled, its update is reached: with
+    // every slot primary, it is in its detonation slot.
     list.objects[held_trap].disabled_mask = 0;
     let error = update_objects(&mut list, &mut ctx).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-    assert_eq!(error.to_string(), "DemoTrapUpdate's update is not ported");
+    assert_eq!(error.to_string(), "detonating a demo trap is not ported");
 }
 
 #[test]
@@ -3358,4 +3399,45 @@ fn healing_a_hurt_self_healer_is_not_ported() {
         result.map_err(|(_, e)| e),
         Err("healing an object is not ported".to_owned())
     );
+}
+
+#[test]
+fn a_demo_trap_scans_in_proximity_mode_and_waits_in_manual_mode() {
+    use iron_dunes_logic::demo_trap::DemoTrap;
+    for (name, slot) in [(b"DemoTrap".as_slice(), 1), (b"ManualTrap".as_slice(), 2)] {
+        run_frames(name, 8, |list, made, frame| {
+            let o = &list.objects[made];
+            let ModuleState::DemoTrap(trap) = o
+                .modules
+                .iter()
+                .map(|m| &m.state)
+                .find(|s| matches!(s, ModuleState::DemoTrap(_)))
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            // The veteran set, with the mode's slot locked as current.
+            assert_eq!(o.weapon_set_flags & 1, 1);
+            assert_eq!((trap.current_slot, trap.weapon_set), (slot, Some(1)));
+            // In proximity mode it scans on frame 1 (finding only itself,
+            // a friend) and then every 3 frames; in manual mode the
+            // countdown never restarts.
+            let expected = match (slot, frame) {
+                (1, 2..) => 3 - (frame as i32 - 2) % 4,
+                _ => 0,
+            };
+            assert_eq!(
+                *trap,
+                DemoTrap {
+                    next_scan_frames: expected,
+                    detonated: false,
+                    current_slot: slot,
+                    weapon_set: Some(1),
+                },
+                "{} frame {frame}",
+                String::from_utf8_lossy(name)
+            );
+        })
+        .unwrap();
+    }
 }

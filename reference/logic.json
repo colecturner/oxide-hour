@@ -1256,6 +1256,22 @@
     "sha256": "361f463ec04a41d2634c89dff09ab37a618580332389f08513fa5978c8314c6d"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DemoTrapUpdate.cpp",
+    "snapshot": "ea-DemoTrapUpdate.cpp",
+    "sha256": "d8b0290efa390fe9d00d02c9da10d0f2b74b83390fa78badc4d7e8de1b35da5e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/SparseMatchFinder.h",
+    "snapshot": "ea-SparseMatchFinder.h",
+    "sha256": "95d51be7bf25110768c5f7cc5585d962565faa15a9d03dcb5cf74c1e27a8e861"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2510,5 +2526,21 @@
     "path": "GeneralsMD/Code/GameEngine/Source/Common/RTS/TunnelTracker.cpp",
     "snapshot": "community-TunnelTracker.cpp",
     "sha256": "658a2517b54f7d93f202fe3f64b30a01b7a290a10526db73b75b66165196cf8f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/DemoTrapUpdate.cpp",
+    "snapshot": "community-DemoTrapUpdate.cpp",
+    "sha256": "5e4a77322f7348fa280bc4380eb7245fe3de7fb8a25b909b390f5b48b8379a3c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/Common/SparseMatchFinder.h",
+    "snapshot": "community-SparseMatchFinder.h",
+    "sha256": "763becf5122586c07e0ddf0cdea46d3fc9947d82ac8712e5e4ecd3526418d21e"
   }
 ]
