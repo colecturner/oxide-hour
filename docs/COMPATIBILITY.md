@@ -1899,7 +1899,13 @@ same order.
    (one a column, if it has them); their places, the art's bones, are
    not ported, as nothing reads them until an aircraft parks. Nothing
    parks, lands or takes off yet, so none are purged, and no one is
-   healed. `DemoTrapUpdate`'s `onObjectCreated` sets the
+   healed. `PointDefenseLaserUpdate`, every frame until dead: while its
+   scan count runs down it would fire at its tracked target (it tracks
+   none, so only its shot timer runs down), then it scans again for the
+   closest enemy of its primary, else secondary, target kinds in its
+   scan range. The scan's later filters and the firing are not ported:
+   an enemy of those kinds whose centre is about in range is an error.
+   `DemoTrapUpdate`'s `onObjectCreated` sets the
    veteran weapon set flag, which picks the template's weapon set by
    the sparse match finder's rule (the most of the flags' bits, then the
    fewest others, the first of equals) and resets the current weapon to
@@ -2070,9 +2076,9 @@ other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 objects' updates; the rest first need making a spawner's slaves (20),
 `RailroadBehavior` and redeploying a container's occupants (5 each),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`HackInternetAIUpdate`, `PointDefenseLaserUpdate`, a spawner's check
-that its slaves are stealthed, a transport's initial payload and a unit
-on a water grid map whose locomotor is unknown (2 each), and
+`FireWeaponUpdate`, `HackInternetAIUpdate`, a spawner's check that its
+slaves are stealthed, a transport's initial payload and a unit on a
+water grid map whose locomotor is unknown (2 each), and
 `CleanupHazardUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
 `InternetHackContain`, `ParticleUplinkCannonUpdate`, a hurt unit's
 search for a heal pad, a spawner's aggregate health, firing a damaged

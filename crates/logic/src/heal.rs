@@ -1,7 +1,7 @@
 //! `AutoFindHealingUpdate`, a computer player's idle, hurt unit looking for
 //! a heal pad every so often, `AutoHealBehavior`, healing itself or
-//! others, and `CountermeasuresBehavior`, an aircraft's flares against
-//! missiles.
+//! others, `CountermeasuresBehavior`, an aircraft's flares against
+//! missiles, and `PointDefenseLaserUpdate`, a laser shooting them down.
 
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -11,7 +11,9 @@ use crate::player::PlayerType;
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData};
+use iron_dunes_data::module::{
+    AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, PointDefenseLaserUpdateModuleData,
+};
 use std::io;
 
 /// `AutoFindHealingUpdate::update`, every frame: nothing for a human
@@ -187,4 +189,62 @@ pub(crate) fn update_auto_heal(
             data.healing_delay
         },
     )
+}
+
+/// `PointDefenseLaserUpdate::update`: a dead laser sleeps forever. While
+/// its scan count runs down it fires at its tracked target when ready
+/// (it tracks none, so its shot timer only runs down); then it scans
+/// again, for the closest enemy of its primary, else secondary, target
+/// kinds in its scan range. That scan's other filters (an airborne
+/// target for an anti-air laser, seen through stealth) and the firing
+/// are not ported: any enemy of those kinds whose centre is about in
+/// range is an error. It updates every frame.
+pub(crate) fn update_point_defense_laser(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &PointDefenseLaserUpdateModuleData,
+) -> io::Result<u32> {
+    if list.objects[object].effectively_dead {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let ModuleState::PointDefenseLaser {
+        next_scan_frames,
+        next_shot_available_in_frames,
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a PointDefenseLaserUpdate");
+    };
+    if *next_scan_frames > 0 {
+        *next_scan_frames -= 1;
+        if *next_shot_available_in_frames > 0 {
+            *next_shot_available_in_frames -= 1;
+        }
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    *next_scan_frames = data.scan_frames as i32;
+    let kinds = data.primary_target_kind_of | data.secondary_target_kind_of;
+    let [x, y, _] = list.objects[object].position;
+    // A little more than the range, for the cells' rounding.
+    let range = data.scan_range + 1.0;
+    for other in 0..list.objects.len() {
+        if !list.partition.data.get(other).is_some_and(Option::is_some) {
+            continue;
+        }
+        let them = &list.objects[other];
+        let [ox, oy, _] = them.position;
+        if (ox - x) * (ox - x) + (oy - y) * (oy - y) > range * range
+            || ctx.things.templates[them.template].kind_of & kinds == 0
+        {
+            continue;
+        }
+        if relationship(list, ctx, object, other) == Relationship::Enemies {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a point defense laser's target is not ported",
+            ));
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }

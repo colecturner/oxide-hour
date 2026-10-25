@@ -154,6 +154,11 @@ pub enum ModuleState {
         spaces: u32,
         runways: u32,
     },
+    /// `PointDefenseLaserUpdate`, with no target tracked.
+    PointDefenseLaser {
+        next_scan_frames: i32,
+        next_shot_available_in_frames: i32,
+    },
     /// `RadarUpdate`.
     Radar {
         radar_active: bool,
@@ -223,11 +228,10 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 8] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 7] = [
     b"BunkerBusterBehavior",
     b"GrantStealthBehavior",
     b"PilotFindVehicleUpdate",
-    b"PointDefenseLaserUpdate",
     b"PropagandaTowerBehavior",
     b"SmartBombTargetHomingUpdate",
     b"TechBuildingBehavior",
@@ -951,6 +955,14 @@ impl Module {
                     got_info: false,
                     spaces: 0,
                     runways: 0,
+                }
+            }
+            // PointDefenseLaserUpdate.cpp: waking next frame.
+            ModuleData::PointDefenseLaserUpdate(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::PointDefenseLaser {
+                    next_scan_frames: 0,
+                    next_shot_available_in_frames: 0,
                 }
             }
             // RadarUpdate.cpp.

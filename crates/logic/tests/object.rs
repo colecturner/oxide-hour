@@ -368,6 +368,14 @@ Object Airfield
     HealAmountPerSecond = 10
   End
 End
+Object Laser
+  Behavior = PointDefenseLaserUpdate ModuleTag_Laser
+    PrimaryTargetTypes = SMALL_MISSILE
+    SecondaryTargetTypes = BALLISTIC_MISSILE
+    ScanRate = 100
+    ScanRange = 200
+  End
+End
 Object Buoy
   Behavior = FloatUpdate ModuleTag_Float
     Enabled = Yes
@@ -3632,6 +3640,33 @@ fn an_airfield_builds_its_empty_spaces_on_its_first_update() {
                 got_info: built,
                 spaces: if built { 6 } else { 0 },
                 runways: if built { 3 } else { 0 },
+            },
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_point_defense_laser_scans_every_so_often() {
+    // Scanning on its first update, then counting 3 frames down.
+    run_frames(b"Laser", 9, |list, made, frame| {
+        let o = &list.objects[made];
+        let state = o
+            .modules
+            .iter()
+            .find(|m| matches!(m.state, ModuleState::PointDefenseLaser { .. }))
+            .map(|m| m.state.clone())
+            .unwrap();
+        let scan = match frame {
+            0 | 1 => 0,
+            f => 3 - (f as i32 - 2) % 4,
+        };
+        assert_eq!(
+            state,
+            ModuleState::PointDefenseLaser {
+                next_scan_frames: scan,
+                next_shot_available_in_frames: 0,
             },
             "frame {frame}"
         );
