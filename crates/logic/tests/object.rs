@@ -265,6 +265,22 @@ Object Cargo
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Scanner
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1800
+      MinIdleScanAngle = 20
+      MaxIdleScanAngle = 20
+      MinIdleScanInterval = 0
+      MaxIdleScanInterval = 0
+      RecenterTime = 100
+    End
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3254,4 +3270,39 @@ fn an_idle_delivery_aircraft_dives_only_at_the_origin() {
         result,
         Err((1, "a delivering aircraft's dive is not ported".to_owned()))
     );
+}
+
+#[test]
+fn an_idle_turret_scans_holds_and_recenters() {
+    use iron_dunes_logic::module::TurretState;
+    run_frames(b"Scanner", 9, |list, made, frame| {
+        let turret = list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => ai.turrets[0].clone(),
+                _ => None,
+            })
+            .unwrap();
+        // 20 degrees either way, within half a 60 degree turn a frame.
+        assert!((turret.desired_angle.abs() - 20f32.to_radians()).abs() < 1e-6 || frame < 2);
+        let state = turret.state;
+        // Its first update (frame 1) scans at once; the next turns all the
+        // way and holds for its 3 frames; then it recenters, back idle on
+        // frame 6 to scan again on frame 7.
+        let (expected, angle) = match frame {
+            0 | 1 => (TurretState::Idle, 0.0),
+            2 => (TurretState::IdleScan, 0.0),
+            3..=5 => (TurretState::Hold, turret.desired_angle),
+            6 => (TurretState::Recenter, turret.desired_angle),
+            7 => (TurretState::Idle, 0.0),
+            8 => (TurretState::IdleScan, 0.0),
+            _ => (TurretState::Hold, turret.desired_angle),
+        };
+        assert_eq!((state, turret.angle), (expected, angle), "frame {frame}");
+        if state == TurretState::Hold {
+            assert_eq!(turret.hold_until, if frame < 9 { 5 } else { 11 });
+        }
+    })
+    .unwrap();
 }

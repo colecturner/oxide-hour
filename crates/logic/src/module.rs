@@ -356,6 +356,22 @@ pub struct Turret {
     pub sleep_until: u32,
     /// The turret state machine's `m_sleepTill`.
     pub machine_sleep_till: u32,
+    /// The turret state machine's current state.
+    pub state: TurretState,
+    /// The idle scan state's `m_desiredAngle`, from the natural angle.
+    pub desired_angle: f32,
+    /// The hold state's `m_timestamp`: when to recenter.
+    pub hold_until: u32,
+}
+
+/// The turret states an idle turret goes through: idle, scanning to an
+/// angle, holding it, and recentering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurretState {
+    Idle,
+    IdleScan,
+    Hold,
+    Recenter,
 }
 
 /// `LOCOMOTORSET_NORMAL`, `LOCOMOTORSET_NORMAL_UPGRADED` and
@@ -390,6 +406,9 @@ impl Turret {
             next_idle_scan: now.wrapping_add(delay),
             sleep_until: 0,
             machine_sleep_till: 0,
+            state: TurretState::Idle,
+            desired_angle: 0.0,
+            hold_until: 0,
         })
     }
 }

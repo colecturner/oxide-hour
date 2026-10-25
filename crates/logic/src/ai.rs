@@ -15,10 +15,10 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret,
+    AiState, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState,
     IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
-use crate::object::{set_position, NewObjectContext, ObjectList};
+use crate::object::{set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::closest_object;
 use crate::pathfind::{goal_position, update_goal};
 use crate::physics::{
@@ -34,6 +34,7 @@ use iron_dunes_data::locomotor::{
 use iron_dunes_data::module::{
     DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData, WorkerAiUpdateModuleData,
 };
+use iron_dunes_map::map_object::normalize_angle;
 use std::io;
 
 /// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
@@ -129,15 +130,16 @@ fn turret(list: &mut ObjectList, object: usize, module: usize, slot: usize) -> &
         .expect("a turret")
 }
 
-/// `TurretAI::updateTurretAI` in the idle state: asleep, it sleeps on;
-/// a disabled turret sleeps forever. Its state machine, asleep, sleeps
-/// on; awake, the idle state looks for a mood target, then sleeps until
-/// the AI's next mood check or the turret's next idle scan, whichever is
-/// sooner (or runs next frame if that has passed). Reaching the idle
-/// scan is not ported, nor are the turret's sounds, a client effect.
+/// `TurretAI::updateTurretAI` in the idle states: asleep, it sleeps on.
+/// Enabled, or recentering, its state machine runs: asleep, it sleeps
+/// on (these states have no transitions to check); awake, the state
+/// updates, and on success or failure moves to the next state, entering
+/// it in the same frame. A sleeping state sleeps the turret as long;
+/// otherwise it runs next frame. A disabled turret sleeps forever. The
+/// turret's sounds are client effects.
 fn update_turret(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     slot: usize,
@@ -148,28 +150,263 @@ fn update_turret(
         return Ok(t.sleep_until - now);
     }
     let mut sleep = UPDATE_SLEEP_FOREVER;
-    if t.enabled {
-        if t.machine_sleep_till != 0 && now < t.machine_sleep_till {
-            sleep = t.machine_sleep_till - now;
+    if t.enabled || t.state == TurretState::Recenter {
+        let status = if t.machine_sleep_till != 0 && now < t.machine_sleep_till {
+            TurretStatus::Sleep(t.machine_sleep_till - now)
         } else {
             t.machine_sleep_till = 0;
-            if now >= t.next_idle_scan {
-                return Err(unsupported("a turret's idle scan is not ported"));
-            }
-            check_for_idle_mood_target(list, ctx, object, module)?;
-            let next_mood = ai(list, object, module).next_mood_check_time;
-            let t = turret(list, object, module, slot);
-            let wake = next_mood.min(t.next_idle_scan);
-            if wake > now {
-                sleep = wake - now;
-                t.machine_sleep_till = wake;
-            } else {
-                sleep = UPDATE_SLEEP_NONE;
-            }
-        }
+            let status = turret_state_update(list, ctx, object, module, slot)?;
+            turret_transitions(list, ctx, object, module, slot, status)?
+        };
+        sleep = match status {
+            TurretStatus::Sleep(frames) => frames,
+            _ => UPDATE_SLEEP_NONE,
+        };
     }
     turret(list, object, module, slot).sleep_until = now.wrapping_add(sleep);
     Ok(sleep)
+}
+
+/// A turret state's `StateReturnType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurretStatus {
+    Continue,
+    Sleep(u32),
+    Success,
+    Failure,
+}
+
+/// `frameToSleepTime`: sleep until the sooner frame, or continue if it
+/// has come.
+fn frame_to_sleep_time(now: u32, a: u32, b: u32) -> TurretStatus {
+    let frame = a.min(b);
+    if frame > now {
+        TurretStatus::Sleep(frame - now)
+    } else {
+        TurretStatus::Continue
+    }
+}
+
+fn turret_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> &'a iron_dunes_data::module::TurretAiData {
+    module_data(list, ctx, object, module)
+        .and_then(ModuleData::ai_update)
+        .and_then(|d| d.turrets[slot].as_ref())
+        .expect("a turret's data")
+}
+
+/// The current turret state's `update`.
+fn turret_state_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> io::Result<TurretStatus> {
+    let now = ctx.frame;
+    let data = turret_data(list, ctx, object, module, slot);
+    let building = list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
+    let t = turret(list, object, module, slot);
+    Ok(match t.state {
+        // TurretAIIdleState: scans once its time comes, otherwise looks
+        // for a mood target.
+        TurretState::Idle => {
+            if now >= t.next_idle_scan {
+                return Ok(TurretStatus::Failure);
+            }
+            check_for_idle_mood_target(list, ctx, object, module)?;
+            let next_mood = ai(list, object, module).next_mood_check_time;
+            frame_to_sleep_time(
+                now,
+                next_mood,
+                turret(list, object, module, slot).next_idle_scan,
+            )
+        }
+        // TurretAIIdleScanState and TurretAIRecenterTurretState: turn
+        // at half speed to the scan angle, or back to the natural angle,
+        // and the natural pitch; not while under construction.
+        TurretState::IdleScan | TurretState::Recenter => {
+            if building {
+                return Ok(TurretStatus::Continue);
+            }
+            let mut angle = data.natural_turret_angle;
+            if t.state == TurretState::IdleScan {
+                angle += t.desired_angle;
+            }
+            let angle_aligned = turn_towards_angle(list, object, module, slot, data, angle)?;
+            let pitch_aligned = turn_towards_pitch(list, object, module, slot, data)?;
+            if angle_aligned && pitch_aligned {
+                TurretStatus::Success
+            } else {
+                TurretStatus::Continue
+            }
+        }
+        // TurretAIHoldTurretState: holds until its time, looking for a
+        // mood target.
+        TurretState::Hold => {
+            if now >= t.hold_until {
+                return Ok(TurretStatus::Success);
+            }
+            check_for_idle_mood_target(list, ctx, object, module)?;
+            let next_mood = ai(list, object, module).next_mood_check_time;
+            frame_to_sleep_time(
+                now,
+                next_mood,
+                turret(list, object, module, slot).hold_until,
+            )
+        }
+    })
+}
+
+/// `State::friend_checkForTransitions` and `StateMachine::internalSetState`:
+/// on success or failure the next state is entered (waking the machine),
+/// and its `onEnter` result is checked in turn; a sleeping result puts
+/// the machine to sleep.
+fn turret_transitions(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+    mut status: TurretStatus,
+) -> io::Result<TurretStatus> {
+    let now = ctx.frame;
+    loop {
+        let t = turret(list, object, module, slot);
+        let next = match (t.state, status) {
+            (_, TurretStatus::Continue) => return Ok(status),
+            (_, TurretStatus::Sleep(frames)) => {
+                t.machine_sleep_till = now.wrapping_add(frames);
+                return Ok(status);
+            }
+            (TurretState::Idle, TurretStatus::Success) => TurretState::Idle,
+            (TurretState::Idle, TurretStatus::Failure) => TurretState::IdleScan,
+            (TurretState::IdleScan, _) => TurretState::Hold,
+            (TurretState::Hold, _) => TurretState::Recenter,
+            (TurretState::Recenter, _) => TurretState::Idle,
+        };
+        t.machine_sleep_till = 0;
+        t.state = next;
+        status = turret_enter(list, ctx, object, module, slot)?;
+    }
+}
+
+/// The current turret state's `onEnter`.
+fn turret_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> io::Result<TurretStatus> {
+    let now = ctx.frame;
+    let data = turret_data(list, ctx, object, module, slot);
+    let state = turret(list, object, module, slot).state;
+    Ok(match state {
+        // The mood check is reset (the AI exists now; no turret is
+        // synced), then the next idle scan drawn.
+        TurretState::Idle => {
+            ai_mut(list, object, module).reset_next_mood_check_time(now, ctx.force_idle_frames);
+            let (min, max) = (data.min_idle_scan_interval, data.max_idle_scan_interval);
+            let delay = ctx.random.inclusive_i32(min as i32, max as i32) as u32;
+            let t = turret(list, object, module, slot);
+            t.next_idle_scan = now.wrapping_add(delay);
+            let next_idle_scan = t.next_idle_scan;
+            let next_mood = ai(list, object, module).next_mood_check_time;
+            frame_to_sleep_time(now, next_mood, next_idle_scan)
+        }
+        // An angle between the scan angles, either way; none to scan to
+        // is done at once.
+        TurretState::IdleScan => {
+            let (min, max) = (data.min_idle_scan_angle, data.max_idle_scan_angle);
+            if min == 0.0 && max == 0.0 {
+                return Ok(TurretStatus::Success);
+            }
+            let mut desired = min + ctx.random.real_f32(0.0, max - min);
+            if ctx.random.inclusive_i32(0, 1) == 0 {
+                desired = -desired;
+            }
+            turret(list, object, module, slot).desired_angle = desired;
+            TurretStatus::Continue
+        }
+        TurretState::Hold => {
+            let t = turret(list, object, module, slot);
+            t.hold_until = now.wrapping_add(data.recenter_time);
+            let hold_until = t.hold_until;
+            let next_mood = ai(list, object, module).next_mood_check_time;
+            frame_to_sleep_time(now, next_mood, hold_until)
+        }
+        TurretState::Recenter => TurretStatus::Continue,
+    })
+}
+
+/// `TurretAI::friend_turnTowardsAngle` at half speed, aligned only on the
+/// angle itself: within a turn of it the turret snaps there, otherwise
+/// it turns toward it. Its rotating condition is the drawable's. A
+/// turned turret makes its object's container redeploy its occupants,
+/// which is an error with any.
+fn turn_towards_angle(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    slot: usize,
+    data: &iron_dunes_data::module::TurretAiData,
+    desired: f32,
+) -> io::Result<bool> {
+    let desired = normalize_angle(desired)?;
+    let t = turret(list, object, module, slot);
+    let original = t.angle;
+    let rate = data.turn_rate * 0.5;
+    let diff = normalize_angle(desired - original)?;
+    let mut actual = original;
+    if diff.abs() < rate {
+        actual = desired;
+    } else if diff > 0.0 {
+        actual += rate;
+    } else {
+        actual -= rate;
+    }
+    t.angle = normalize_angle(actual)?;
+    let angle = t.angle;
+    if angle != original && list.objects.iter().any(|o| o.contained_by == Some(object)) {
+        return Err(unsupported(
+            "redeploying a container's occupants is not ported",
+        ));
+    }
+    Ok((angle - desired).abs() <= 0.0)
+}
+
+/// `TurretAI::friend_turnTowardsPitch` to the natural pitch at half
+/// speed, for a turret that pitches.
+fn turn_towards_pitch(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    slot: usize,
+    data: &iron_dunes_data::module::TurretAiData,
+) -> io::Result<bool> {
+    if !data.allows_pitch {
+        return Ok(true);
+    }
+    let desired = normalize_angle(data.natural_turret_pitch)?;
+    let t = turret(list, object, module, slot);
+    let rate = data.pitch_rate * 0.5;
+    let diff = normalize_angle(desired - t.pitch)?;
+    let mut actual = t.pitch;
+    if diff.abs() < rate {
+        actual = desired;
+    } else if diff > 0.0 {
+        actual += rate;
+    } else {
+        actual -= rate;
+    }
+    t.pitch = normalize_angle(actual)?;
+    Ok(t.pitch == desired)
 }
 
 /// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target,
