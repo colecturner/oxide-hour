@@ -550,15 +550,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("ParticleUplinkCannonUpdate", 2),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
-            ("RailroadBehavior", 6),
+            ("RailroadBehavior", 7),
             ("a blocked unit turning along its path is not ported", 1),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a locomotor's lift toward its height over the highest layer is not ported",
-                1
-            ),
-            (
-                "a locomotor's move toward a point on its path is not ported",
                 1
             ),
             ("a spawner leaving through its contain is not ported", 8),

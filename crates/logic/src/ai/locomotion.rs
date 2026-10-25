@@ -1,0 +1,550 @@
+// Based on EA's Locomotor.cpp, AIPathfind.cpp and PhysicsUpdate.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! A locomotor moving its object toward a point
+//! (`Locomotor::locoUpdate_moveTowardsPosition`): it turns the object
+//! and pushes it with motive forces, which physics then integrates. Only
+//! legs are ported.
+use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template, unsupported};
+use crate::game_logic::is_kind_of;
+use crate::locomotor::{
+    surface, Locomotor, IS_BRAKING, MAINTAIN_POS_IS_VALID, NO_SLOW_DOWN_AS_APPROACHING_DEST,
+    OFFSET_INCREASING, ULTRA_ACCURATE,
+};
+use crate::module::ModuleState;
+use crate::object::{set_orientation, set_position, NewObjectContext, ObjectList};
+use crate::partition::real_to_int_floor;
+use crate::pathfind::{valid_surfaces_for_cell_type, PATHFIND_CELL_SIZE_F};
+use crate::physics::{physics_module, unit_direction_2d, Physics, IS_STUNNED};
+use crate::terrain::ground_height;
+use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+use iron_dunes_map::map_object::normalize_angle;
+use std::io;
+
+/// `Locomotor::LocoFlag`'s `ALLOW_INVALID_POSITION`.
+const ALLOW_INVALID_POSITION: u32 = 1 << 1;
+
+/// `OBJECT_STATUS_BRAKING` and `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
+const OBJECT_STATUS_BRAKING: u128 = 1 << 15;
+const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
+
+/// `PI` (`BaseType.h`).
+const PI: f32 = std::f32::consts::PI;
+
+/// `PhysicsTurningType`.
+pub const TURN_NONE: i8 = 0;
+const TURN_NEGATIVE: i8 = -1;
+const TURN_POSITIVE: i8 = 1;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// The body's damage state (`BODY_PRISTINE` without a body).
+fn damage_state(list: &ObjectList, object: usize) -> u8 {
+    let o = &list.objects[object];
+    o.body
+        .and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body.damage_state),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// `IS_CONDITION_BETTER` against `m_movementPenaltyDamageState`.
+fn is_condition_better(ctx: &NewObjectContext<'_>, damage: u8) -> bool {
+    damage < ctx.minefield.movement_penalty_damage_state
+}
+
+/// `Locomotor::getMaxSpeedForCondition`.
+fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+    let t = template(ctx, locomotor);
+    let speed = if is_condition_better(ctx, damage) {
+        t.max_speed
+    } else {
+        t.max_speed_damaged
+    };
+    speed.min(locomotor.max_speed)
+}
+
+/// `Locomotor::getMaxTurnRate`: twice as fast ultra-accurate.
+fn max_turn_rate(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+    let t = template(ctx, locomotor);
+    let mut turn = if is_condition_better(ctx, damage) {
+        t.max_turn_rate
+    } else {
+        t.max_turn_rate_damaged
+    };
+    if turn > locomotor.max_turn_rate {
+        turn = locomotor.max_turn_rate;
+    }
+    if locomotor.flags & ULTRA_ACCURATE != 0 {
+        turn *= 2.0;
+    }
+    turn
+}
+
+/// `Locomotor::getMaxAcceleration`.
+fn max_acceleration(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+    let t = template(ctx, locomotor);
+    let accel = if is_condition_better(ctx, damage) {
+        t.acceleration
+    } else {
+        t.acceleration_damaged
+    };
+    accel.min(locomotor.max_accel)
+}
+
+/// `Locomotor::getBraking`.
+fn braking(ctx: &NewObjectContext<'_>, locomotor: &Locomotor) -> f32 {
+    template(ctx, locomotor).braking.min(locomotor.max_braking)
+}
+
+/// `calcSlowDownDist`: the distance to brake from one speed to another,
+/// with a 5% fudge.
+fn calc_slow_down_dist(cur_speed: f32, desired_speed: f32, max_braking: f32) -> f32 {
+    let delta = cur_speed - desired_speed;
+    if delta <= 0.0 {
+        return 0.0;
+    }
+    let dist = (delta * delta / max_braking.abs()) * 0.5;
+    dist * 1.05
+}
+
+/// `atan2` on floats, through the double precision library function.
+fn atan2(y: f32, x: f32) -> f32 {
+    f64::from(y).atan2(f64::from(x)) as f32
+}
+
+/// The object's physics, which a locomotor needs.
+fn physics(list: &ObjectList, object: usize, p: usize) -> &Physics {
+    match &list.objects[object].modules[p].state {
+        ModuleState::Physics(physics) => physics,
+        _ => unreachable!("a physics module"),
+    }
+}
+
+fn physics_mut(list: &mut ObjectList, object: usize, p: usize) -> &mut Physics {
+    match &mut list.objects[object].modules[p].state {
+        ModuleState::Physics(physics) => physics,
+        _ => unreachable!("a physics module"),
+    }
+}
+
+/// `PhysicsBehavior::getVelocityMagnitude`, caching it.
+fn velocity_magnitude(physics: &mut Physics) -> f32 {
+    if physics.vel_mag == crate::physics::INVALID_VEL_MAG {
+        let [x, y, z] = physics.vel;
+        physics.vel_mag = (x * x + y * y + z * z).sqrt();
+    }
+    physics.vel_mag
+}
+
+/// `PhysicsBehavior::getForwardSpeed2D`: the velocity scaled, axis by
+/// axis, by the facing, negative when it points backward.
+fn forward_speed_2d(list: &ObjectList, object: usize, physics: &Physics) -> f32 {
+    let dir = unit_direction_2d(&list.objects[object]);
+    let vx = physics.vel[0] * dir[0];
+    let vy = physics.vel[1] * dir[1];
+    let speed = (vx * vx + vy * vy).sqrt();
+    if vx + vy >= 0.0 {
+        speed
+    } else {
+        -speed
+    }
+}
+
+/// `PhysicsBehavior::scrubVelocity2D`: the speed across the ground cut
+/// to the desired one, or stopped below a thousandth.
+fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {
+    if desired < 0.001 {
+        physics.vel[0] = 0.0;
+        physics.vel[1] = 0.0;
+    } else {
+        let cur = (physics.vel[0] * physics.vel[0] + physics.vel[1] * physics.vel[1]).sqrt();
+        if desired > cur {
+            return;
+        }
+        let scale = desired / cur;
+        physics.vel[0] *= scale;
+        physics.vel[1] *= scale;
+    }
+    physics.vel_mag = crate::physics::INVALID_VEL_MAG;
+}
+
+/// `Pathfinder::validMovementTerrain` on the ground layer: a cell on the
+/// map that is an obstacle or impassable, or whose type the locomotor's
+/// own surfaces cross.
+fn valid_movement_terrain(list: &ObjectList, surfaces: u32, pos: [f32; 3]) -> bool {
+    let x = real_to_int_floor(pos[0] / PATHFIND_CELL_SIZE_F);
+    let y = real_to_int_floor(pos[1] / PATHFIND_CELL_SIZE_F);
+    let Some(cell) = list.pathfinder.cell(x, y) else {
+        return false;
+    };
+    use crate::pathfind::CellType;
+    if matches!(cell.kind, CellType::Obstacle | CellType::Impassable) {
+        return true;
+    }
+    surfaces & valid_surfaces_for_cell_type(cell.kind) != 0
+}
+
+/// `Locomotor::fixInvalidPosition`: a unit (not a dozer) standing where
+/// it cannot is pushed away from the invalid cells around it, unless it
+/// is already leaving; its speed toward them is first taken away.
+fn fix_invalid_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    p: usize,
+) -> bool {
+    if is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "DOZER",
+    ) {
+        return false;
+    }
+    let (mut dx, mut dy) = (0, 0);
+    for j in -1i32..2 {
+        for i in -1i32..2 {
+            let mut pos = list.objects[object].position;
+            pos[0] += i as f32 * PATHFIND_CELL_SIZE_F;
+            pos[1] += j as f32 * PATHFIND_CELL_SIZE_F;
+            if !valid_movement_terrain(list, surfaces, pos) {
+                dx -= i.signum();
+                dy -= j.signum();
+            }
+        }
+    }
+    if dx == 0 && dy == 0 {
+        return false;
+    }
+    let mass = physics(list, object, p).mass;
+    let correction = [dx as f32 * mass / 5.0, dy as f32 * mass / 5.0, 0.0];
+    let len = (correction[0] * correction[0] + correction[1] * correction[1]).sqrt();
+    let mut normalized = correction;
+    if len != 0.0 {
+        normalized = [correction[0] / len, correction[1] / len, 0.0];
+    }
+    let vel = physics(list, object, p).vel;
+    let mut dot = vel[0] * normalized[0] + vel[1] * normalized[1];
+    if dot > 0.25 {
+        return false;
+    }
+    if dot < 0.0 {
+        dot = (-dot).sqrt();
+        normalized[0] *= dot * mass;
+        normalized[1] *= dot * mass;
+        apply_motive_force(list, ctx, object, p, normalized);
+    }
+    apply_motive_force(list, ctx, object, p, correction);
+    true
+}
+
+/// `Locomotor::rotateObjAroundLocoPivot` without a pivot offset (or
+/// braking): the object turns toward the goal by at most the turn rate.
+/// A pivot offset turns it around a point ahead of it, which is not
+/// ported.
+fn rotate_obj_around_loco_pivot(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    locomotor: &Locomotor,
+    goal: [f32; 3],
+    max_turn_rate: f32,
+) -> io::Result<i8> {
+    let mut offset = template(ctx, locomotor).turn_pivot_offset;
+    if locomotor.flags & IS_BRAKING != 0 {
+        offset = 0.0;
+    }
+    if offset != 0.0 {
+        return Err(unsupported(
+            "turning an object around its locomotor's pivot is not ported",
+        ));
+    }
+    let o = &list.objects[object];
+    let angle = o.orientation;
+    let desired = atan2(goal[1] - o.position[1], goal[0] - o.position[0]);
+    let mut amount = normalize_angle(desired - angle)?;
+    let turn = if amount > max_turn_rate {
+        amount = max_turn_rate;
+        TURN_POSITIVE
+    } else if amount < -max_turn_rate {
+        amount = -max_turn_rate;
+        TURN_NEGATIVE
+    } else {
+        TURN_NONE
+    };
+    set_orientation(list, ctx, object, normalize_angle(angle + amount)?)?;
+    Ok(turn)
+}
+
+/// `Locomotor::locoUpdate_moveTowardsAngle` with no least speed: the
+/// object turns toward a point far off at the angle, and physics notes
+/// the turn; then the height behavior. A locomotor with a least speed
+/// moves toward that point instead, which is not ported.
+fn move_towards_angle(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal_angle: f32,
+) -> io::Result<()> {
+    let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
+    locomotor.flags &= !MAINTAIN_POS_IS_VALID;
+    let locomotor = locomotor.clone();
+    if physics(list, object, p).flags & IS_STUNNED != 0 {
+        return Ok(());
+    }
+    if template(ctx, &locomotor).min_speed > 0.0 {
+        return Err(unsupported(
+            "a locomotor's least speed toward an angle is not ported",
+        ));
+    }
+    let pos = list.objects[object].position;
+    let desired = [
+        pos[0] + goal_angle.cos() * 1000.0,
+        pos[1] + goal_angle.sin() * 1000.0,
+        pos[2],
+    ];
+    let turn_rate = max_turn_rate(ctx, &locomotor, damage_state(list, object));
+    let rotating = rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, desired, turn_rate)?;
+    physics_mut(list, object, p).turning = rotating;
+    let pos = list.objects[object].position;
+    handle_behavior_z(list, ctx, object, module, current, p, pos)?;
+    Ok(())
+}
+
+/// `Locomotor::locoUpdate_moveTowardsPosition`: the locomotor stops
+/// holding its position and goes no faster than its top speed; far
+/// enough from the goal to stop from top speed, it stops braking. A
+/// stunned object does nothing, and a ground unit off the terrain it
+/// can cross is pushed back toward it. A goal farther in a straight
+/// line than along the path counts from there (twice as far brakes).
+/// Every unit takes a null motive force, which marks it as driven; one
+/// still blocked (no slower than it wants to go, and not flying) slows
+/// and only turns toward the goal (unless it wanders), then minds its
+/// height. Otherwise, on the ground or allowed motive force in the air,
+/// the locomotor moves it, then minds its height, and the object's
+/// braking status follows the locomotor's; an object that was braking
+/// slides straight toward the goal at its forward speed (at least a
+/// third of a cell a second), not past it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn move_towards_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    goal: [f32; 3],
+    mut on_path_dist_to_goal: f32,
+    mut desired_speed: f32,
+    blocked: &mut bool,
+) -> io::Result<()> {
+    let damage = damage_state(list, object);
+    let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
+    locomotor.flags &= !MAINTAIN_POS_IS_VALID;
+    let max = max_speed(ctx, locomotor, damage);
+    if desired_speed > max {
+        desired_speed = max;
+    }
+    let brake = braking(ctx, locomotor);
+    let dist_to_stop_at_max_speed = (max / brake) * max / 2.0;
+    if on_path_dist_to_goal > PATHFIND_CELL_SIZE_F
+        && on_path_dist_to_goal > dist_to_stop_at_max_speed
+    {
+        locomotor.flags &= !IS_BRAKING;
+        locomotor.braking_factor = 1.0;
+    }
+    let Some(p) = physics_module(list, ctx, object) else {
+        return Ok(());
+    };
+    if physics(list, object, p).flags & IS_STUNNED != 0 {
+        return Ok(());
+    }
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let loco = template(ctx, &locomotor);
+    let air = surface("AIR");
+    let pos = list.objects[object].position;
+    if loco.surfaces & air == 0
+        && !valid_movement_terrain(list, loco.surfaces, pos)
+        && locomotor.flags & ALLOW_INVALID_POSITION == 0
+        && fix_invalid_position(list, ctx, object, loco.surfaces, p)
+    {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+    let dist = (dx * dx + dy * dy).sqrt();
+    if dist > on_path_dist_to_goal {
+        if !is_kind_of(thing, "PROJECTILE") && dist > 2.0 * on_path_dist_to_goal {
+            ai_mut(list, object, module).locomotor_set.locomotors[current].flags |= IS_BRAKING;
+        }
+        on_path_dist_to_goal = dist;
+    }
+    if list.objects[object].status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0 {
+        return Err(unsupported(
+            "a unit's height over a carrier's deck is not ported",
+        ));
+    }
+    let height_above_surface = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    let treat_as_airborne = height_above_surface > -(3.0 * 3.0) * ctx.minefield.gravity;
+    apply_motive_force(list, ctx, object, p, [0.0; 3]);
+    if *blocked {
+        if desired_speed > velocity_magnitude(physics_mut(list, object, p)) {
+            *blocked = false;
+        }
+        if treat_as_airborne && loco.surfaces & air != 0 {
+            *blocked = false;
+        }
+    }
+    if *blocked {
+        scrub_velocity_2d(physics_mut(list, object, p), desired_speed);
+        let turn_rate = max_turn_rate(ctx, &locomotor, damage);
+        if loco.wander_width_factor == 0.0 {
+            *blocked =
+                rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?
+                    != TURN_NONE;
+        }
+        handle_behavior_z(list, ctx, object, module, current, p, goal)?;
+        return Ok(());
+    }
+    let appearance = APPEARANCE_NAMES[loco.appearance];
+    if appearance == "WINGS" {
+        ai_mut(list, object, module).locomotor_set.locomotors[current].flags &= !IS_BRAKING;
+    }
+    let was_braking = list.objects[object].status & OBJECT_STATUS_BRAKING != 0;
+    physics_mut(list, object, p).turning = TURN_NONE;
+    if loco.allow_motive_force_while_airborne || !treat_as_airborne {
+        match appearance {
+            "TWO_LEGS" => move_towards_position_legs(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
+            name => {
+                return Err(unsupported(&format!(
+                    "moving a {name} locomotor toward a position is not ported"
+                )))
+            }
+        }
+    }
+    handle_behavior_z(list, ctx, object, module, current, p, goal)?;
+    let braking_now =
+        ai(list, object, module).locomotor_set.locomotors[current].flags & IS_BRAKING != 0;
+    let o = &mut list.objects[object];
+    if braking_now {
+        o.status |= OBJECT_STATUS_BRAKING;
+    } else {
+        o.status &= !OBJECT_STATUS_BRAKING;
+    }
+    if was_braking {
+        if is_kind_of(thing, "PROJECTILE") {
+            return Err(unsupported("a braking missile's slide is not ported"));
+        }
+        let mut pos = list.objects[object].position;
+        if dist > 0.001 {
+            let mut vel = forward_speed_2d(list, object, physics(list, object, p)).abs();
+            let min_vel = PATHFIND_CELL_SIZE_F / LOGICFRAMES_PER_SECOND;
+            if vel < min_vel {
+                vel = min_vel;
+            }
+            if vel > dist {
+                vel = dist;
+            }
+            let inv = 1.0 / dist;
+            pos[0] += dx * inv * vel;
+            pos[1] += dy * inv * vel;
+        }
+        set_position(list, ctx, object, pos)?;
+    }
+    Ok(())
+}
+
+/// `Locomotor::moveTowardsPositionLegs`: infantry (not downhill-only
+/// units below their goal) turn toward the goal, wandering from side to
+/// side if they wander, and keep a speed that drops the more they have to
+/// turn (none past 45 degrees), down to the least speed once within
+/// braking distance of the goal, accelerating or braking along their
+/// new facing with no more force than they need.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_legs(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    mut desired_speed: f32,
+) -> io::Result<()> {
+    let locomotor = &ai(list, object, module).locomotor_set.locomotors[current];
+    let loco = template(ctx, locomotor);
+    let pos = list.objects[object].position;
+    if loco.downhill_only && pos[2] < goal[2] {
+        return Ok(());
+    }
+    let damage = damage_state(list, object);
+    let max_accel = max_acceleration(ctx, locomotor, damage);
+    let max = max_speed(ctx, locomotor, damage);
+    if desired_speed > max {
+        desired_speed = max;
+    }
+    let brake = braking(ctx, locomotor);
+    let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
+    let angle = list.objects[object].orientation;
+    let mut desired_angle = atan2(goal[1] - pos[1], goal[0] - pos[0]);
+    if loco.wander_width_factor != 0.0 {
+        let angle_limit = PI / 8.0 * loco.wander_width_factor;
+        let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
+        if locomotor.flags & OFFSET_INCREASING != 0 {
+            locomotor.angle_offset += locomotor.offset_increment * actual_speed;
+            if locomotor.angle_offset > angle_limit {
+                locomotor.flags &= !OFFSET_INCREASING;
+            }
+        } else {
+            locomotor.angle_offset -= locomotor.offset_increment * actual_speed;
+            if locomotor.angle_offset < -angle_limit {
+                locomotor.flags |= OFFSET_INCREASING;
+            }
+        }
+        desired_angle = normalize_angle(desired_angle + locomotor.angle_offset)?;
+    }
+    let rel_angle = normalize_angle(desired_angle - angle)?;
+    move_towards_angle(list, ctx, object, module, current, p, desired_angle)?;
+    let quarter_pi = PI / 4.0;
+    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    if angle_coeff > 1.0 {
+        angle_coeff = 1.0;
+    }
+    let mut goal_speed = (1.0 - angle_coeff) * desired_speed;
+    let flags = ai(list, object, module).locomotor_set.locomotors[current].flags;
+    let slow_down_dist = calc_slow_down_dist(actual_speed, loco.min_speed, brake);
+    if on_path_dist_to_goal < slow_down_dist && flags & NO_SLOW_DOWN_AS_APPROACHING_DEST == 0 {
+        goal_speed = loco.min_speed;
+    }
+    let speed_delta = goal_speed - actual_speed;
+    if speed_delta != 0.0 {
+        let mass = physics(list, object, p).mass;
+        let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
+        let mut accel_force = mass * acceleration;
+        let max_force_needed = mass * speed_delta;
+        if accel_force.abs() > max_force_needed.abs() {
+            accel_force = max_force_needed;
+        }
+        let dir = unit_direction_2d(&list.objects[object]);
+        let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}

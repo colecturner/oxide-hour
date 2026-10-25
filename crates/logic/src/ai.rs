@@ -8,6 +8,7 @@
 //! unit does on finding something to do (fleeing a repulsor, attacking
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
+pub mod locomotion;
 pub mod moving;
 
 use crate::contain::relationship;
@@ -42,7 +43,7 @@ use std::io;
 
 /// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
-const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
+pub(crate) const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -70,25 +71,28 @@ const EXTRA_FRIC: f32 = 0.5;
 /// `MOTIVE_FRAMES`: a third of a second.
 const MOTIVE_FRAMES: u32 = 10;
 
-fn unsupported(message: &str) -> io::Error {
+pub(crate) fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
 }
 
-fn ai(list: &ObjectList, object: usize, module: usize) -> &AiState {
+pub(crate) fn ai(list: &ObjectList, object: usize, module: usize) -> &AiState {
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
         _ => unreachable!("an AI module"),
     }
 }
 
-fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
+pub(crate) fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
     match &mut list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
         _ => unreachable!("an AI module"),
     }
 }
 
-fn template<'a>(ctx: &NewObjectContext<'a>, locomotor: &Locomotor) -> &'a LocomotorTemplate {
+pub(crate) fn template<'a>(
+    ctx: &NewObjectContext<'a>,
+    locomotor: &Locomotor,
+) -> &'a LocomotorTemplate {
     ctx.locomotors
         .templates
         .get(&locomotor.template)
@@ -797,7 +801,42 @@ fn maintain_current_position(
             )))
         }
     };
-    // handleBehaviorZ, toward the maintained position.
+    if handle_behavior_z(
+        list,
+        ctx,
+        object,
+        module,
+        current,
+        p,
+        locomotor.maintain_pos,
+    )? {
+        requires_constant_calling = true;
+    }
+    Ok(requires_constant_calling)
+}
+
+/// `Locomotor::handleBehaviorZ`: whether the locomotor needs calling
+/// every frame for its height, and, toward a preferred height over the
+/// surface or absolute (or the goal's, precisely), a lift as a motive
+/// force. Heights over the highest layer, and the other behaviors, are
+/// not ported.
+pub(crate) fn handle_behavior_z(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+) -> io::Result<bool> {
+    let pos = list.objects[object].position;
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let loco = template(ctx, &locomotor);
+    let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
+        unreachable!("a physics module");
+    };
+    let (vel_z, mass) = (physics.vel[2], physics.mass);
+    let mut requires_constant_calling = false;
     let precise = locomotor.flags & PRECISE_Z_POS != 0;
     match BEHAVIOR_Z_NAMES[loco.behavior_z] {
         "NO_Z_MOTIVE_FORCE" => {}
@@ -811,7 +850,7 @@ fn maintain_current_position(
                 };
                 let mut preferred = locomotor.preferred_height + surface;
                 if precise {
-                    preferred = locomotor.maintain_pos[2];
+                    preferred = goal[2];
                 }
                 let delta = (preferred - pos[2]) * locomotor.preferred_height_damping;
                 let preferred = pos[2] + delta;
@@ -822,10 +861,9 @@ fn maintain_current_position(
                         _ => None,
                     })
                     .unwrap_or(0);
-                let lift =
-                    calc_lift_to_use(ctx, &locomotor, damage, physics.vel[2], pos[2], preferred);
+                let lift = calc_lift_to_use(ctx, &locomotor, damage, vel_z, pos[2], preferred);
                 if lift != 0.0 {
-                    let force = lift * physics.mass;
+                    let force = lift * mass;
                     apply_motive_force(list, ctx, object, p, [0.0, 0.0, force]);
                 }
             }
@@ -916,7 +954,7 @@ fn calc_lift_to_use(
 /// motive force has expired for it), as an acceleration over the mass,
 /// and wakes the physics module next frame unless it is awake; then the
 /// object is motive for `MOTIVE_FRAMES`, a third of a second.
-fn apply_motive_force(
+pub(crate) fn apply_motive_force(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

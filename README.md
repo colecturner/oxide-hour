@@ -66,7 +66,7 @@ included. The eventual engine will load assets from a user's own installation.
   structures placed, which pick each AI's first locomotor; and the AI
   update of an idle unit, which claims its goal cells and steps onto
   them on frame 1 (or moves off another unit, the pathfinder's A*
-  search finding its path), with its turrets' idle state, and physics' update
+  search finding its path and legs walking it), with its turrets' idle state, and physics' update
   of objects at rest or falling, and the empty garrisons, docks, money
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers',

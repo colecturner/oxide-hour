@@ -86,6 +86,8 @@ pub struct Physics {
     pub previous_overlap: ObjectId,
     pub last_collidee: ObjectId,
     pub ignore_collisions_with: ObjectId,
+    /// `m_turning`, a `PhysicsTurningType`.
+    pub turning: i8,
 }
 
 impl Physics {
@@ -116,6 +118,7 @@ impl Physics {
             previous_overlap: INVALID_ID,
             last_collidee: INVALID_ID,
             ignore_collisions_with: INVALID_ID,
+            turning: 0,
         }
     }
 
@@ -227,7 +230,7 @@ pub(crate) fn is_doing_ground_movement(
 }
 
 /// `Thing::getUnitDirectionVector2D`.
-fn unit_direction_2d(o: &Object) -> [f32; 2] {
+pub(crate) fn unit_direction_2d(o: &Object) -> [f32; 2] {
     [o.orientation.cos(), o.orientation.sin()]
 }
 
@@ -729,7 +732,7 @@ pub(crate) fn apply_force(
 }
 
 /// `INVALID_VEL_MAG`.
-const INVALID_VEL_MAG: f32 = -1.0;
+pub(crate) const INVALID_VEL_MAG: f32 = -1.0;
 /// `DEFAULT_LATERAL_FRICTION`.
 const DEFAULT_LATERAL_FRICTION: f32 = 0.15;
 /// `OBJECT_STATUS_BRAKING`.

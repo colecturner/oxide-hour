@@ -3081,13 +3081,12 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
     // The move state takes the path, and measures how far the unit has
     // left along it: from its feet, the path's end is in a clear line,
     // so the unit heads straight there. The locomotor then heads for the
-    // same point, which comes back from the path's cache.
+    // same point, which comes back from the path's cache, and moves
+    // toward it; without physics, the unit stays where it is.
     ctx.frame = 1;
-    let err = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "a locomotor's move toward a point on its path is not ported"
-    );
+    let err = update_objects(&mut list, &mut ctx);
+    assert!(err.is_ok(), "{err:?}");
+    assert_eq!(list.objects[made].position, [101.3, 57.8, 0.0]);
     let state = ai(&list);
     let AiStateId::MoveTo(move_to) = state.machine.clone().unwrap().state else {
         panic!("not moving");

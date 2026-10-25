@@ -8,7 +8,7 @@
 //! destination, claims it and asks the pathfinder for a path, which the
 //! pathfinder's queue finds (`doPathfind`), and its update takes the
 //! path. Following a path is not ported.
-use super::{ai, ai_mut, unsupported, AI_SLEEP};
+use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
@@ -29,6 +29,7 @@ use crate::pathfind::{
 };
 use crate::physics::is_doing_ground_movement;
 use crate::player::{PlayerType, Relationship};
+use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
@@ -393,8 +394,11 @@ pub(crate) fn update_move_to(
 /// desired speed within the locomotor's top speed for the body's damage;
 /// a blocked unit slows to its blocked speed and then by 5% a frame, and
 /// one no longer blocked picks up by 5% a frame from at least a fifth of
-/// its speed. The locomotor's move toward that point is not ported, nor
-/// is following a path through the air.
+/// its speed, never above that limit. The locomotor moves toward the
+/// point ([`super::locomotion::move_towards_position`]); a unit no longer
+/// blocked counts one blocked frame at most, and the object is an
+/// airborne target above the locomotor's targeting height. Following a
+/// path through the air is not ported.
 pub(crate) fn locomotor_on_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -445,6 +449,7 @@ pub(crate) fn locomotor_on_path(
             state.bump_speed_limit = speed;
         }
         state.bump_speed_limit *= 0.95;
+        speed = state.bump_speed_limit;
     } else {
         blocked = false;
         if state.bump_speed_limit < FAST_AS_POSSIBLE {
@@ -453,11 +458,37 @@ pub(crate) fn locomotor_on_path(
             }
             state.bump_speed_limit *= 1.05;
         }
+        if speed > state.bump_speed_limit {
+            speed = state.bump_speed_limit;
+        }
     }
-    let _ = (info, blocked);
-    Err(unsupported(
-        "a locomotor's move toward a point on its path is not ported",
-    ))
+    let on_path_dist = info.dist_along_path + state.path_extra_distance;
+    let airborne_targeting_height = template.airborne_targeting_height;
+    super::locomotion::move_towards_position(
+        list,
+        ctx,
+        object,
+        module,
+        current,
+        info.pos_on_path,
+        on_path_dist,
+        speed,
+        &mut blocked,
+    )?;
+    let state = ai_mut(list, object, module);
+    if !blocked && state.blocked_frames > 1 {
+        state.blocked_frames = 1;
+    }
+    state.cur_max_blocked_speed = FAST_AS_POSSIBLE;
+    let [x, y, z] = list.objects[object].position;
+    let height = z - ground_height(ctx.terrain, x, y);
+    let o = &mut list.objects[object];
+    if height > airborne_targeting_height as f32 {
+        o.status |= OBJECT_STATUS_AIRBORNE_TARGET;
+    } else {
+        o.status &= !OBJECT_STATUS_AIRBORNE_TARGET;
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `isSamePosition`: the goal moved by no more than a tenth of the

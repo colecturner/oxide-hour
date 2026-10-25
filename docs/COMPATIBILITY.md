@@ -2262,7 +2262,25 @@ same order.
    times while the unit stays within a tenth on each axis. The speed is
    the desired one within the locomotor's top speed for the body's
    damage, a blocked unit slowing to its blocked speed and then by 5% a
-   frame. Only the base and
+   frame (one no longer blocked picking up by 5% a frame, from at least
+   a fifth of that speed). The locomotor's move toward the point
+   (`locoUpdate_moveTowardsPosition`) stops holding the position, stops
+   braking far enough out to stop from top speed, pushes a ground unit
+   standing on terrain it cannot cross back toward valid cells
+   (`fixInvalidPosition`, not a dozer, not one already leaving), counts
+   from the straight distance when that is longer (braking past twice
+   the path's), and marks the unit as driven with a null motive force.
+   A unit still blocked slows to its speed and only turns toward the
+   point; otherwise legs turn toward it (wandering from side to side if
+   they wander) at the turn rate, twice as fast ultra-accurate, and
+   push along the new facing toward a speed that drops the more they
+   turn, none past 45 degrees, down to the least speed within braking
+   distance (`calcSlowDownDist`'s 5% fudge), with no more force than
+   needed; a unit that was braking slides straight at its forward speed
+   (`getForwardSpeed2D`, with its axis-by-axis quirk), at least a third
+   of a cell a second, not past the point. Then the height behavior
+   runs, and the unit is an airborne target above the locomotor's
+   targeting height. Only the base and
    transport AI modules move; a busy unit's temporary move, a player's
    command, a flying unit's quick path (or one off the map, or part of
    the way in a clear line), a repath within three frames, an alert or
@@ -2273,8 +2291,9 @@ same order.
    a moving unit's path again (with none, blocked and stuck or for two
    seconds, or ten frames after a path when the goal has moved more than
    a tenth of the way), arriving, measuring in 3D, through the air or
-   for a hovercraft, and the locomotor's move toward its point are
-   errors. Healing searches and
+   for a hovercraft, a locomotor other than legs moving toward its
+   point, a least speed toward an angle, turning around a pivot offset,
+   a deck's height and a braking missile's slide are errors. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
    model condition is the drawable's and is not kept.
 8. The partition's closest object query (`getClosestObjects`, with
