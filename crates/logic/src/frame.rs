@@ -207,6 +207,38 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        // EnemyNearUpdate.cpp: every scan delay it looks for the closest
+        // enemy it can see within its vision range; whether one is near
+        // sets the drawable's condition. Every frame.
+        Some(ModuleData::EnemyNearUpdate(d)) => {
+            let ModuleState::EnemyNear {
+                enemy_scan_delay, ..
+            } = list.objects[at.object].modules[at.module].state
+            else {
+                unreachable!("an EnemyNearUpdate");
+            };
+            let delay = if enemy_scan_delay == 0 {
+                let range = list.objects[at.object].vision_range;
+                let enemy = ai::find_closest_enemy(list, ctx, at.object, range)?;
+                let ModuleState::EnemyNear { enemy_near, .. } =
+                    &mut list.objects[at.object].modules[at.module].state
+                else {
+                    unreachable!("an EnemyNearUpdate");
+                };
+                *enemy_near = enemy.is_some();
+                d.enemy_scan_delay_time
+            } else {
+                enemy_scan_delay - 1
+            };
+            let ModuleState::EnemyNear {
+                enemy_scan_delay, ..
+            } = &mut list.objects[at.object].modules[at.module].state
+            else {
+                unreachable!("an EnemyNearUpdate");
+            };
+            *enemy_scan_delay = delay;
+            Ok(UPDATE_SLEEP_NONE)
+        }
         // SpectreGunshipDeploymentUpdate.cpp: sold, being built or dead,
         // it sleeps forever; otherwise it waits for its special power,
         // every frame.

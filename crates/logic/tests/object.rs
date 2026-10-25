@@ -381,6 +381,12 @@ Object Spectre
   Behavior = SpectreGunshipDeploymentUpdate ModuleTag_Deploy
   End
 End
+Object Lookout
+  VisionRange = 100
+  Behavior = EnemyNearUpdate ModuleTag_Near
+    ScanDelayTime = 100
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3581,4 +3587,69 @@ fn a_spectre_deployment_waits_every_frame() {
         );
     })
     .unwrap();
+}
+
+#[test]
+fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let lookout = data.things.find_index(b"Lookout").unwrap();
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let made = new_object(&mut list, &mut ctx, lookout, player, 0).unwrap();
+    list.objects[made].position = [100.0, 100.0, 0.0];
+    let state = |list: &ObjectList| match list.objects[made].modules.last().unwrap().state {
+        ModuleState::EnemyNear {
+            enemy_near,
+            enemy_scan_delay,
+        } => (enemy_near, enemy_scan_delay),
+        _ => unreachable!(),
+    };
+    // A random delay of up to 3 frames first; from frame 1 it counts down
+    // and scans (finding no enemy alone) at 0, waiting 3 frames again.
+    let mut previous = state(&list).1;
+    assert!(previous <= 3);
+    update_objects(&mut list, &mut ctx).unwrap();
+    for frame in 1..12 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let (near, delay) = state(&list);
+        assert!(!near);
+        let expected = if previous == 0 { 3 } else { previous - 1 };
+        assert_eq!(delay, expected, "frame {frame}");
+        previous = delay;
+    }
 }

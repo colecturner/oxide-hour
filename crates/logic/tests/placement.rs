@@ -488,7 +488,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 89);
+    assert_eq!(updated, 90);
     assert_eq!(
         blocked,
         [
@@ -496,7 +496,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("DynamicShroudClearingRangeUpdate", 1),
-            ("EnemyNearUpdate", 2),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FlightDeckBehavior", 4),
@@ -522,7 +521,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 16),
+            ("making a spawner's slaves is not ported", 17),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

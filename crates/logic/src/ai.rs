@@ -1126,6 +1126,33 @@ pub(crate) fn update_deliver_payload(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `AI::findClosestEnemy` with no attack priorities, as far as it is
+/// ported: the partition's closest object within the range (bounding
+/// spheres across the ground) passing the first filter, a living enemy
+/// that is attackable (the off-map status is not kept, so it is not
+/// compared). The later filters (buildings, sight, attackability, fog,
+/// stealth) only reject more, so finding none is the original's answer;
+/// finding one is an error.
+pub(crate) fn find_closest_enemy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    range: f32,
+) -> io::Result<Option<usize>> {
+    let found = closest_object(list, object, range, |other| {
+        let o = &list.objects[other];
+        Ok(!o.effectively_dead
+            && relationship(list, ctx, object, other) == Relationship::Enemies
+            && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE"))
+    })?;
+    if found.is_some() {
+        return Err(unsupported(
+            "the closest enemy search's later filters are not ported",
+        ));
+    }
+    Ok(None)
+}
+
 /// `DozerPrimaryIdleState::update`, with the AI idle, the only state
 /// ported, and no task pending: listed as an idle worker once, and bored
 /// after the bored time, which is an error.
