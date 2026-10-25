@@ -1897,9 +1897,11 @@ same order.
    unless it is off, under construction, sold or neutral (a one-shot
    spawner being reconstructed turns off), it makes each slave whose
    time has passed, dropping its time if it was made. A slave is made
-   only through a spawn-point exit (`SpawnPointProductionExitUpdate`,
-   the first exit among the behaviors; any other exit, an orphan
-   reclaimed or leaving by budding is an error) with a point free: the
+   only through the first exit among the behaviors: a supply center's
+   (`SupplyCenterProductionExitUpdate`, its one door always free), or a
+   spawn-point exit (`SpawnPointProductionExitUpdate`; any other exit,
+   an orphan reclaimed or leaving by budding is an error) with a point
+   free: the
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
@@ -1912,7 +1914,11 @@ same order.
    unselectable (a stealthed slaver's grant is an error); a mob
    member's is an error. It takes the first free point, on the ground
    there, facing the bone's way on the spawner's layer (a bridge is an
-   error), joins the pathfinder's map and is held. A mob's aggregate
+   error), joins the pathfinder's map and is held. Out of a supply
+   center it stands at the create point through the spawner's transform
+   (`Transform_Vector`), on the ground, facing the spawner's way, and
+   joins the pathfinder's map; its AI following the path out to the
+   natural rally point is an error. A mob's aggregate
    health is an error. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
@@ -2379,20 +2385,18 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
-other (9: on 6 the zones of bridges or walls are unknown, on one the
-cells, and on 2 the units find paths apart, then on one the
-locomotor would move toward its point on the path and, on the other, a
-moving unit blocked by another would turn along its path),
+`startNewGame`) or on frame 1, stop 21 maps: idle units on top of each
+other (7: on 6 the zones of bridges or walls are unknown, on one the
+cells; on 2 more the units find paths apart and walk them),
 `FireWeaponCollide` (6),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
-objects' updates; the rest first need a spawner's production exit (10),
-a spawner leaving through its contain (8), `RailroadBehavior` (6),
+objects' updates; the rest first need an AI player's produced unit
+(11), a spawner leaving through its contain (8), `RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` and an AI player's produced unit (3 each),
-`ParticleUplinkCannonUpdate` and a unit on a water grid map whose
+`FireWeaponUpdate` and a unit following its production exit's path (3
+each), `ParticleUplinkCannonUpdate` and a unit on a water grid map whose
 locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
 `HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
 toward its height over the highest layer, a spawner's aggregate health,

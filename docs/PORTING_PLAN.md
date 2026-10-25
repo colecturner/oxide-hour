@@ -136,8 +136,8 @@ run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
 bridge and wall layers' zones the search for a place needs), the
-other spawners' exits (a supply
-stash's, a tunnel's), the art's animated bones (the first animation
+a supply center's spawn following its exit path, an AI player's
+produced units, a tunnel's exit, the art's animated bones (the first animation
 frame, which initial transport riders and parking places need),
 physics for moving objects, the mood target
 search, physics for objects moving across the ground,

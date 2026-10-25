@@ -558,8 +558,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             ("a spawner leaving through its contain is not ported", 8),
             ("a spawner's aggregate health is not ported", 1),
-            ("a spawner's production exit is not ported", 11),
-            ("an AI player's produced unit is not ported", 3),
+            (
+                "a unit following its production exit's path is not ported",
+                3
+            ),
+            ("an AI player's produced unit is not ported", 11),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1

@@ -55,6 +55,13 @@ impl Matrix3D {
         Self(out)
     }
 
+    /// `Matrix3D::Transform_Vector`: a point through the rotation, summed
+    /// left to right, then the translation.
+    pub fn transform_vector(&self, v: [f32; 3]) -> [f32; 3] {
+        let m = &self.0;
+        [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + m[i][3])
+    }
+
     /// `Build_Matrix3D` of a quaternion, x, y, z, w; no translation.
     pub fn from_quaternion(q: [f32; 4]) -> Self {
         Self([

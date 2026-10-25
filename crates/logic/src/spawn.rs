@@ -15,7 +15,7 @@ use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::pathfind::add_object_to_pathfind_map;
+use crate::pathfind::{add_object_to_pathfind_map, ai_module};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
@@ -24,7 +24,7 @@ use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{
     ModuleData, SlavedUpdateModuleData, SpawnBehaviorModuleData,
-    SpawnPointProductionExitUpdateModuleData,
+    SpawnPointProductionExitUpdateModuleData, SupplyCenterProductionExitUpdateModuleData,
 };
 use std::f32::consts::PI;
 use std::io;
@@ -154,7 +154,8 @@ pub(crate) fn update(
 /// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a
 /// door free, the next template in its list is made on the spawner's
 /// team, its producer the spawner, enslaved to it and put out the door.
-/// Only the spawn-point exit (a Stinger site's) is ported; reclaiming
+/// Only the spawn-point exit (a Stinger site's) and the supply center's
+/// are ported; reclaiming
 /// orphans and leaving by budding are not. `Player::onUnitCreated`'s
 /// score is not kept (nor read by the logic), and an AI player's work
 /// orders, supply trucks and dozers are not ported.
@@ -166,8 +167,10 @@ fn create_spawn(
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<bool> {
     let exit = object_exit(list, ctx, object)?;
-    if !reserve_door(list, ctx, object, exit)? {
-        return Ok(false);
+    if let Exit::SpawnPoint(exit) = exit {
+        if !reserve_door(list, ctx, object, exit)? {
+            return Ok(false);
+        }
     }
     if data.can_reclaim_orphans && !data.is_one_shot {
         return Err(unsupported("reclaiming a spawner's orphans is not ported"));
@@ -218,7 +221,10 @@ fn create_spawn(
     if data.exit_by_budding {
         return Err(unsupported("a slave leaving by budding is not ported"));
     }
-    exit_via_door(list, ctx, object, exit, made)?;
+    match exit {
+        Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made)?,
+        Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made)?,
+    }
     let s = spawn(list, object, module);
     if data.is_one_shot {
         s.one_shot_countdown -= 1;
@@ -231,19 +237,30 @@ fn create_spawn(
     Ok(true)
 }
 
+/// An object's exit: the module that puts its new objects out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    SpawnPoint(usize),
+    SupplyCenter(usize),
+}
+
 /// `Object::getObjectExitInterface`: the first behavior with an update
-/// exit, else the contain's. Only a spawn-point exit is ported; the
-/// module index is returned.
-fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<usize> {
+/// exit, else the contain's. Only the spawn-point and supply center
+/// exits are ported.
+fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     for module in 0..list.objects[object].modules.len() {
         match module_data(list, ctx, object, module) {
-            Some(ModuleData::SpawnPointProductionExitUpdate(_)) => return Ok(module),
+            Some(ModuleData::SpawnPointProductionExitUpdate(_)) => {
+                return Ok(Exit::SpawnPoint(module))
+            }
+            Some(ModuleData::SupplyCenterProductionExitUpdate(_)) => {
+                return Ok(Exit::SupplyCenter(module))
+            }
             Some(
                 ModuleData::DefaultProductionExitUpdate(_)
                 | ModuleData::FlightDeckBehavior(_)
                 | ModuleData::ParkingPlaceBehavior(_)
-                | ModuleData::QueueProductionExitUpdate(_)
-                | ModuleData::SupplyCenterProductionExitUpdate(_),
+                | ModuleData::QueueProductionExitUpdate(_),
             ) => return Err(unsupported("a spawner's production exit is not ported")),
             _ => {}
         }
@@ -251,6 +268,45 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
     Err(unsupported(
         "a spawner leaving through its contain is not ported",
     ))
+}
+
+/// `SupplyCenterProductionExitUpdate::exitObjectViaDoor` (its one door
+/// is always free): the new object stands at the create point, through
+/// the spawner's transform and on the ground, facing the spawner's way,
+/// and is added to the pathfinder's map. Its AI would follow the path
+/// out to the natural rally point (no rally point is set as a game
+/// starts), which is not ported.
+fn exit_supply_center(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    let Some(ModuleData::SupplyCenterProductionExitUpdate(d)) =
+        module_data(list, ctx, object, module)
+    else {
+        unreachable!("a SupplyCenterProductionExitUpdate module");
+    };
+    let d: &SupplyCenterProductionExitUpdateModuleData = d;
+    let create = [
+        d.unit_create_point.x,
+        d.unit_create_point.y,
+        d.unit_create_point.z,
+    ];
+    let angle = list.objects[object].orientation;
+    let transform = object_transform(list, ctx, object)?;
+    let [x, y, _] = transform.transform_vector(create);
+    let pos = [x, y, ground_height(ctx.terrain, x, y)];
+    set_position(list, ctx, made, pos)?;
+    set_orientation(list, ctx, made, angle)?;
+    add_object_to_pathfind_map(list, ctx, made);
+    if ai_module(list, made).is_some() {
+        return Err(unsupported(
+            "a unit following its production exit's path is not ported",
+        ));
+    }
+    Ok(())
 }
 
 /// `SpawnPointProductionExitUpdate`'s state: the art's spawn points in
