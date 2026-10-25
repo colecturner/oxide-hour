@@ -2071,10 +2071,14 @@ same order.
      one spot leave it to path priority (dozers, then vehicles over
      infantry, then the one ahead, then the lower ID). A blocked unit
      marks it; unless its fellow moves and waits for a path, it caps its
-     speed (`calculateMaxBlockedSpeed`) and, waiting for its own path,
-     counts one blocked frame. A vehicle telling infantry out of its
-     way, and turning along a path, are errors, as are a projectile's
-     collisions. Otherwise the collision applies a force: between the
+     speed (`calculateMaxBlockedSpeed`) and counts at least one blocked
+     frame. One that needs to turn (`needToRotate`: waiting for its own
+     path, or, not wandering, more than six degrees off the point on its
+     path it heads for) counts just one; one facing the right way is
+     stuck against a fellow at rest, and waits on a moving one it does
+     not block. A vehicle telling infantry out of its way, and a
+     deadlocked unit without path priority moving out of the other's
+     way, are errors, as are a projectile's collisions. Otherwise the collision applies a force: between the
      geometries' centers (half the height up, but a sphere's), with
      bounding spheres in 3D for an object above the terrain or bounding
      circles in 2D, overlapping objects push each other apart by the

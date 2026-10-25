@@ -7,7 +7,7 @@
 //! as an object at rest takes them. An AI object leaves collisions to its
 //! AI, which ignores them unless both objects move on the ground; what it
 //! does then, and the force a collision applies, are not ported.
-use crate::ai::moving::ai_move_to_position;
+use crate::ai::moving::{ai_move_to_position, point_on_path};
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
@@ -417,14 +417,45 @@ fn blocked_by(
     Ok(true)
 }
 
+/// `AIUpdateInterface::needToRotate`: a unit waiting for its path will
+/// need to turn, and a wanderer never does; otherwise one more than six
+/// degrees off the point on its path that it heads for does.
+fn need_to_rotate(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let state = ai_mut(list, object, module);
+    if state.waiting_for_path {
+        return Ok(true);
+    }
+    let wanders = state.current_locomotor.is_some_and(|current| {
+        let key = &state.locomotor_set.locomotors[current].template;
+        ctx.locomotors.templates[key].wander_width_factor > 0.0
+    });
+    if wanders {
+        return Ok(false);
+    }
+    let mut delta_angle = 0.0;
+    if state.path.is_some() {
+        let info = point_on_path(list, ctx, object, module)?;
+        delta_angle = relative_angle_2d(&list.objects[object], info.pos_on_path);
+    }
+    Ok(delta_angle.abs() > std::f32::consts::PI / 30.0)
+}
+
 /// `AIUpdateInterface::processCollision`: whether physics should push
 /// the object. Units that cannot path through others start collision
 /// checks at once; one whose fellow has no AI, or either of which is
 /// not moving on the ground, ignores the collision. A moving unit that
 /// is blocked marks it and, unless its fellow too moves and waits for a
 /// path, caps its speed; a vehicle would tell infantry to move out of
-/// its way, which is not ported, and one waiting for its path counts a
-/// single blocked frame (turning along a path is not ported). Two
+/// its way, which is not ported. A unit that needs to turn
+/// ([`need_to_rotate`]) counts a single blocked frame; one facing the
+/// right way is stuck against a fellow at rest, waits on a moving one
+/// it does not block, and when deadlocked the one without path priority
+/// would move out of the other's way, which is not ported. Two
 /// units at rest half a pathfinding cell or more apart ignore each
 /// other; closer, unless using an ability, each that is idle moves to
 /// the nearest place it can stand (`adjustToPossibleDestination`).
@@ -476,14 +507,29 @@ fn process_collision(
             ));
         }
         let state = ai_mut(list, object, module);
-        // needToRotate: a unit waiting for its path will need to turn,
-        // and its blocked frames do not accumulate.
-        if !state.waiting_for_path {
+        if state.blocked_frames == 0 {
+            state.blocked_frames = 1;
+        }
+        if need_to_rotate(list, ctx, object, module)? {
+            // Turning, its blocked frames do not accumulate.
+            ai_mut(list, object, module).blocked_frames = 1;
+            return Ok(false);
+        }
+        // Facing the right way, it may be stuck.
+        if !other_moving {
+            ai_mut(list, object, module).is_blocked_and_stuck = true;
+            return Ok(false);
+        }
+        let other_module = ai_module(list, other).expect("an AI module");
+        if blocked_by(list, ctx, other, object)?
+            && !need_to_rotate(list, ctx, other, other_module)?
+            && !has_higher_path_priority(list, ctx, object, other)
+        {
             return Err(unsupported(
-                "a blocked unit turning along its path is not ported",
+                "a deadlocked unit moving out of the other's way is not ported",
             ));
         }
-        state.blocked_frames = 1;
+        // Otherwise it waits.
         return Ok(false);
     }
     // No unit is dead as a game starts.
