@@ -23,6 +23,19 @@ pub struct PathNode {
     pub next_optimized_dist: f32,
 }
 
+/// `ClosestPointOnPathInfo`: where along a path a unit heads, how far
+/// it has left to go, and on which layer.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PointOnPath {
+    pub dist_along_path: f32,
+    pub pos_on_path: [f32; 3],
+    pub layer: u8,
+}
+
+/// `MAX_CPOP`: how many times in a row the cached closest point is
+/// given back.
+pub const MAX_CPOP: i32 = 20;
+
 /// `Path`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Path {
@@ -32,6 +45,14 @@ pub struct Path {
     pub tail: Option<usize>,
     pub is_optimized: bool,
     pub blocked_by_ally: bool,
+    /// The last closest point computed (`m_cpopIn`, `m_cpopOut`,
+    /// `m_cpopValid`) and how many more times it may be given back
+    /// (`m_cpopCountdown`, `MAX_CPOP` as made; it matters only once the
+    /// cache is valid, which sets it again).
+    pub cpop_in: [f32; 3],
+    pub cpop_out: PointOnPath,
+    pub cpop_valid: bool,
+    pub cpop_countdown: i32,
 }
 
 impl Path {

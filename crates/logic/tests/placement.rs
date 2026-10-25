@@ -557,6 +557,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a locomotor's lift toward its height over the highest layer is not ported",
                 1
             ),
+            (
+                "a locomotor's move toward a point on its path is not ported",
+                1
+            ),
             ("a spawner leaving through its contain is not ported", 8),
             ("a spawner's aggregate health is not ported", 1),
             ("a spawner's production exit is not ported", 10),
@@ -565,7 +569,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
-            ("following a path is not ported", 1),
             ("healing a transport's riders is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),

@@ -2248,15 +2248,33 @@ same order.
    An ultra-accurate locomotor ends the path exactly at the destination;
    the locomotor's goal becomes the path, the unit claims the path's end
    and stops waiting, and its state's update takes the path, keeping the
-   goal it is for and giving up its one more repath. Only the base and
+   goal it is for and giving up its one more repath. Following it, the
+   state measures the distance left (`getLocomotorDistanceToGoal`: on
+   the ground, along the path past its closest point, or straight to
+   its end when that is longer or the path's distance is under a cell)
+   and the locomotor heads for the point `computePointOnPath` gives: the
+   closest point on the optimized path, segment by segment, then the
+   end of its segment if in a passable line (or the next segment's
+   middle, past half way or within a unit of the end, if passable too
+   and the end can be optimized past), else half way along what is left
+   if far off the path and passable, else farther along the segment the
+   closer the unit is to it. The point is cached and comes back up to 20
+   times while the unit stays within a tenth on each axis. The speed is
+   the desired one within the locomotor's top speed for the body's
+   damage, a blocked unit slowing to its blocked speed and then by 5% a
+   frame. Only the base and
    transport AI modules move; a busy unit's temporary move, a player's
    command, a flying unit's quick path (or one off the map, or part of
    the way in a clear line), a repath within three frames, an alert or
    aggressive computer unit's attack move, an immobile unit's failure,
    clipping a path to the map, a hierarchical path across a bridge,
    patching a stuck unit's path, the closest path when none is found,
-   moving allies out of a path's way, a move that found no path and
-   following a path are errors. Healing searches and
+   moving allies out of a path's way, a move that found no path, finding
+   a moving unit's path again (with none, blocked and stuck or for two
+   seconds, or ten frames after a path when the goal has moved more than
+   a tenth of the way), arriving, measuring in 3D, through the air or
+   for a hovercraft, and the locomotor's move toward its point are
+   errors. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
    model condition is the drawable's and is not kept.
 8. The partition's closest object query (`getClosestObjects`, with
@@ -2333,9 +2351,10 @@ same order.
 On the stock maps, collisions, at the first partition update (which ends
 `startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
 other (9: on 6 the zones of bridges or walls are unknown, on one the
-cells, and on 2 the units find paths apart, then one would follow its
-path and, on the other, a moving unit blocked by another would turn
-along its path), `FireWeaponCollide` (6),
+cells, and on 2 the units find paths apart, then on one the
+locomotor would move toward its point on the path and, on the other, a
+moving unit blocked by another would turn along its path),
+`FireWeaponCollide` (6),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their

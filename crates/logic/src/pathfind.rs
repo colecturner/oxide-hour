@@ -13,6 +13,7 @@
 //! cells around their goals, as idle units do once their AI first
 //! updates, and stand on the cells around their positions.
 pub mod destination;
+pub mod follow;
 pub mod path;
 pub mod search;
 pub mod zone;

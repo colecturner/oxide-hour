@@ -17,9 +17,9 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, AiStateId, ChinookFlightStatus, ModuleKind, ModuleState, SupplyTruckState, Turret,
-    TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
-    WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, AiStateId, ChinookFlightStatus, LocomotorGoalType, ModuleKind, ModuleState,
+    SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::closest_object;
@@ -641,12 +641,14 @@ fn choose_good_locomotor(
     Ok(())
 }
 
-/// `AIUpdateInterface::doLocomotor` with no locomotor goal and no final
-/// position to reach, as for an idle unit: an immobile object sleeps; the
-/// current locomotor is chosen again where the object is, sets physics'
-/// options and holds the object's position; then the object is an
-/// airborne target if above the locomotor's targeting height. It sleeps
-/// forever once nothing needs calling every frame.
+/// `AIUpdateInterface::doLocomotor`: an immobile object sleeps; the
+/// current locomotor is chosen again where the object is and sets
+/// physics' options. A goal on a path is followed
+/// ([`moving::locomotor_on_path`]); with no goal and no final position
+/// to reach, as for an idle unit, the locomotor holds the object's
+/// position; then the object is an airborne target if above the
+/// locomotor's targeting height. It sleeps forever once nothing needs
+/// calling every frame.
 fn do_locomotor(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -690,6 +692,13 @@ fn do_locomotor(
                 physics.flags &= !flag;
             }
         }
+    }
+    let blocked = ai(list, object, module).blocked_frames > 0;
+    match ai(list, object, module).locomotor_goal {
+        LocomotorGoalType::PositionOnPath => {
+            return moving::locomotor_on_path(list, ctx, object, module, current, blocked);
+        }
+        LocomotorGoalType::None => {}
     }
     let requires_constant_calling = maintain_current_position(list, ctx, object, module, current)?;
     let [x, y, z] = list.objects[object].position;

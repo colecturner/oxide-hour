@@ -3078,17 +3078,31 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
     assert_eq!(list.pathfinder.cumulative_cells_allocated, 22);
     assert_eq!(list.pathfinder.infos_in_use, 1);
 
-    // The move state takes the path and would follow it.
+    // The move state takes the path, and measures how far the unit has
+    // left along it: from its feet, the path's end is in a clear line,
+    // so the unit heads straight there. The locomotor then heads for the
+    // same point, which comes back from the path's cache.
     ctx.frame = 1;
     let err = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(err.to_string(), "following a path is not ported");
-    let AiStateId::MoveTo(move_to) = ai(&list).machine.unwrap().state else {
+    assert_eq!(
+        err.to_string(),
+        "a locomotor's move toward a point on its path is not ported"
+    );
+    let state = ai(&list);
+    let AiStateId::MoveTo(move_to) = state.machine.clone().unwrap().state else {
         panic!("not moving");
     };
     assert!(!move_to.waiting_for_path && !move_to.try_one_more_repath);
     assert_eq!(move_to.path_timestamp, 1);
     assert_eq!(move_to.path_goal_position, [5.0, 5.0, 0.0]);
-    assert_eq!(ai(&list).pathfind_goal_cell, [0, 0]);
+    assert_eq!(state.pathfind_goal_cell, [0, 0]);
+    let path = state.path.unwrap();
+    let (dx, dy) = (5.0f32 - 101.3, 5.0f32 - 57.8);
+    assert!(path.cpop_valid);
+    assert_eq!(path.cpop_in, [101.3, 57.8, 0.0]);
+    assert_eq!(path.cpop_out.pos_on_path, [5.0, 5.0, 0.0]);
+    assert_eq!(path.cpop_out.dist_along_path, (dx * dx + dy * dy).sqrt());
+    assert_eq!(path.cpop_countdown, 19);
 }
 
 #[test]

@@ -349,6 +349,9 @@ pub struct AiState {
     pub path: Option<Path>,
     pub retry_path: bool,
     pub locomotor_goal: LocomotorGoalType,
+    /// `m_bumpSpeedLimit`: the speed a unit blocked on its path slows
+    /// to, and picks up from.
+    pub bump_speed_limit: f32,
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
@@ -422,6 +425,8 @@ pub struct MoveToState {
     pub goal_position: [f32; 3],
     /// `m_pathGoalPosition`, the goal its path was found for.
     pub path_goal_position: [f32; 3],
+    /// `m_blockedRepathTimestamp`: when it last found itself blocked.
+    pub blocked_repath_timestamp: u32,
     pub adjusts_destination: bool,
     pub waiting_for_path: bool,
     pub try_one_more_repath: bool,
@@ -563,6 +568,7 @@ impl AiState {
             path: None,
             retry_path: false,
             locomotor_goal: LocomotorGoalType::None,
+            bump_speed_limit: FAST_AS_POSSIBLE,
             dozer: None,
             jet: None,
             supply_truck: None,

@@ -11,23 +11,27 @@
 use super::{ai, ai_mut, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
-use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, ULTRA_ACCURATE};
+use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{
-    AiStateId, CommandSource, LocomotorGoalType, ModuleKind, MoveToState, FAST_AS_POSSIBLE,
+    AiStateId, CommandSource, LocomotorGoalType, ModuleKind, ModuleState, MoveToState,
+    FAST_AS_POSSIBLE,
 };
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 use crate::pathfind::destination::{
     adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
 };
-use crate::pathfind::path::Path;
+use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
+use crate::pathfind::path::{Path, PointOnPath};
 use crate::pathfind::search::{find_path, is_line_passable};
 use crate::pathfind::{
-    ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal, update_goal,
+    ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal,
+    update_goal, PATHFIND_CELL_SIZE_F,
 };
 use crate::physics::is_doing_ground_movement;
 use crate::player::{PlayerType, Relationship};
-use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
+use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
+use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use std::io;
 
 /// `OBJECT_STATUS_IMMOBILE`, `OBJECT_STATUS_PARACHUTING` and
@@ -35,6 +39,12 @@ use std::io;
 const OBJECT_STATUS_IMMOBILE: u128 = 1 << 42;
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
 const OBJECT_STATUS_RIDER8: u128 = 1 << 37;
+
+/// `MIN_REPATH_TIME`: frames before a moved goal is pathed to again.
+const MIN_REPATH_TIME: u32 = 10;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: u32 = 30;
 
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
@@ -176,6 +186,7 @@ fn enter_move_to(
     let mut state = MoveToState {
         goal_position: goal,
         path_goal_position: [0.0; 3],
+        blocked_repath_timestamp: 0,
         adjusts_destination: true,
         waiting_for_path: ai(list, object, module).waiting_for_path,
         try_one_more_repath: true,
@@ -254,16 +265,22 @@ fn request_path(
     Ok(())
 }
 
-/// `AIMoveToState::update` while waiting for its path: a computer
-/// player's alert or aggressive unit would turn the move into an attack
-/// move, and a missile chase its goal, which are not ported. Then
-/// `AIInternalMoveToState::update`: waiting, the state notes the frame
-/// and continues while the AI waits. A wait that ended without a path
-/// fails, which is not ported; with one, the state stops waiting, keeps
-/// the goal the path is for, claims the path's end (or, not adjusting
-/// its destination, gives up its claim), and gives up its one more
-/// repath unless the path is only the closest. Following the path is
-/// not ported.
+/// `AIMoveToState::update`: a computer player's alert or aggressive
+/// unit would turn the move into an attack move, and a missile chase its
+/// goal, which are not ported. Then `AIInternalMoveToState::update`:
+/// waiting, the state notes the frame and continues while the AI waits.
+/// A wait that ended without a path fails, which is not ported; with
+/// one, the state stops waiting, keeps the goal the path is for, claims
+/// the path's end (or, not adjusting its destination, gives up its
+/// claim), and gives up its one more repath unless the path is only the
+/// closest. Then the locomotor heads along the path. A unit with no
+/// path, blocked and stuck, or blocked for two seconds, or whose goal
+/// has moved (by more than a tenth of its distance from the unit, ten
+/// frames after its last path), would find a new path, which is not
+/// ported. A unit within its locomotor's close-enough distance of the
+/// path's end (and, on the ground, within four cells of it) has arrived,
+/// which is not ported either; others continue. The moving, climbing
+/// and rappelling model conditions are the drawable's and are not kept.
 pub(crate) fn update_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -319,7 +336,207 @@ pub(crate) fn update_move_to(
             state.try_one_more_repath = false;
         }
     }
-    Err(unsupported("following a path is not ported"))
+    let now = ctx.frame;
+    let state = ai(list, object, module);
+    let has_path = state.path.is_some();
+    let mut force_recompute = !has_path;
+    if state.is_blocked_and_stuck || state.blocked_frames > 2 * LOGICFRAMES_PER_SECOND {
+        force_recompute = true;
+        let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
+            unreachable!("the move-to state");
+        };
+        state.blocked_repath_timestamp = now;
+    }
+    if has_path {
+        ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionOnPath;
+    }
+    let pos = list.objects[object].position;
+    let AiStateId::MoveTo(state) = &machine(list, object, module).state else {
+        unreachable!("the move-to state");
+    };
+    if (force_recompute || now.wrapping_sub(state.path_timestamp) > MIN_REPATH_TIME)
+        && (force_recompute
+            || !is_same_position(pos, state.path_goal_position, state.goal_position))
+    {
+        return Err(unsupported(
+            "finding a moving unit's path again is not ported",
+        ));
+    }
+    let adjusts = state.adjusts_destination;
+    let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
+    let state = ai(list, object, module);
+    let Some(current) = state.current_locomotor else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    if dist < state.locomotor_set.locomotors[current].close_enough_dist {
+        if is_doing_ground_movement(list, ctx, object, state)? {
+            let path = state.path.as_ref().expect("a path");
+            let goal = path.nodes[path.last().expect("a node")].position;
+            let delta = [pos[0] - goal[0], pos[1] - goal[1]];
+            if (delta[0] * delta[0] + delta[1] * delta[1]).sqrt() > 4.0 * PATHFIND_CELL_SIZE_F {
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+        }
+        // Arriving, a state that adjusts its destination would drop the
+        // locomotor's goal.
+        let _ = adjusts;
+        return Err(unsupported(
+            "a move reaching the end of its path is not ported",
+        ));
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIUpdateInterface::doLocomotor` with a goal on the path: a unit
+/// with no path yet sleeps while it waits for one. On the ground, the
+/// locomotor heads for the point `computePointOnPath` gives, at the
+/// desired speed within the locomotor's top speed for the body's damage;
+/// a blocked unit slows to its blocked speed and then by 5% a frame, and
+/// one no longer blocked picks up by 5% a frame from at least a fifth of
+/// its speed. The locomotor's move toward that point is not ported, nor
+/// is following a path through the air.
+pub(crate) fn locomotor_on_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    mut blocked: bool,
+) -> io::Result<u32> {
+    let state = ai(list, object, module);
+    if state.path.is_none() {
+        if state.waiting_for_path {
+            return Ok(UPDATE_SLEEP_FOREVER);
+        }
+        return Err(unsupported("a locomotor's goal on a path it does not have"));
+    }
+    if !is_doing_ground_movement(list, ctx, object, state)? {
+        return Err(unsupported(
+            "following a path through the air is not ported",
+        ));
+    }
+    let info = point_on_path(list, ctx, object, module)?;
+    let damage = list.objects[object]
+        .body
+        .and_then(|b| match &list.objects[object].modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body.damage_state),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let state = ai_mut(list, object, module);
+    let locomotor = &state.locomotor_set.locomotors[current];
+    let template = &ctx.locomotors.templates[&locomotor.template];
+    // getMaxSpeedForCondition (IS_CONDITION_BETTER).
+    let mut max_speed = if damage < ctx.minefield.movement_penalty_damage_state {
+        template.max_speed
+    } else {
+        template.max_speed_damaged
+    };
+    if max_speed > locomotor.max_speed {
+        max_speed = locomotor.max_speed;
+    }
+    let mut speed = state.desired_speed;
+    if speed == FAST_AS_POSSIBLE || speed > max_speed {
+        speed = max_speed;
+    }
+    if blocked && speed > state.cur_max_blocked_speed {
+        speed = state.cur_max_blocked_speed;
+        if state.bump_speed_limit > speed {
+            state.bump_speed_limit = speed;
+        }
+        state.bump_speed_limit *= 0.95;
+    } else {
+        blocked = false;
+        if state.bump_speed_limit < FAST_AS_POSSIBLE {
+            if state.bump_speed_limit < speed * 0.2 {
+                state.bump_speed_limit = speed * 0.2;
+            }
+            state.bump_speed_limit *= 1.05;
+        }
+    }
+    let _ = (info, blocked);
+    Err(unsupported(
+        "a locomotor's move toward a point on its path is not ported",
+    ))
+}
+
+/// `isSamePosition`: the goal moved by no more than a tenth of the
+/// distance from the unit to it, in 2D.
+fn is_same_position(ours: [f32; 3], prev: [f32; 3], cur: [f32; 3]) -> bool {
+    let diff = [cur[0] - prev[0], cur[1] - prev[1]];
+    let to_target = [cur[0] - ours[0], cur[1] - ours[1]];
+    let tolerance_sqr =
+        (to_target[0] * to_target[0] + to_target[1] * to_target[1]) * (1.0 / (10.0 * 10.0));
+    diff[0] * diff[0] + diff[1] * diff[1] <= tolerance_sqr
+}
+
+/// `AIUpdateInterface::getLocomotorDistanceToGoal`: none without a goal
+/// on a path or a locomotor; on the ground, the distance along the path
+/// past its closest point, or the straight distance to the path's end
+/// when that is longer or the path's distance is under a cell. A
+/// locomotor measuring in 3D, a missile, an aircraft, a hovercraft and
+/// a unit with extra distance to go measure otherwise, which is not
+/// ported.
+fn locomotor_distance_to_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<f32> {
+    let state = ai(list, object, module);
+    if state.locomotor_goal != LocomotorGoalType::PositionOnPath || state.path.is_none() {
+        return Ok(0.0);
+    }
+    let Some(current) = state.current_locomotor else {
+        return Ok(0.0);
+    };
+    let locomotor = &state.locomotor_set.locomotors[current];
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if locomotor.flags & IS_CLOSE_ENOUGH_DIST_3D != 0 || is_kind_of(thing, "PROJECTILE") {
+        return Err(unsupported(
+            "a unit's distance in 3D to its path's end is not ported",
+        ));
+    }
+    let hover = ctx
+        .locomotors
+        .templates
+        .get(&locomotor.template)
+        .is_some_and(|t| APPEARANCE_NAMES[t.appearance] == "HOVER");
+    if !is_doing_ground_movement(list, ctx, object, state)?
+        || state.path_extra_distance > PATHFIND_CLOSE_ENOUGH
+        || hover
+    {
+        return Err(unsupported(
+            "an aircraft's distance to its path's end is not ported",
+        ));
+    }
+    let info = point_on_path(list, ctx, object, module)?;
+    let path = ai(list, object, module).path.as_ref().expect("a path");
+    let goal = path.nodes[path.last().expect("a node")].position;
+    let pos = list.objects[object].position;
+    let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+    let dist_sqr = dx * dx + dy * dy;
+    let dist = info.dist_along_path;
+    Ok(if dist < PATHFIND_CELL_SIZE_F || dist * dist < dist_sqr {
+        dist_sqr.sqrt()
+    } else {
+        dist
+    })
+}
+
+/// `Path::computePointOnPath` for the unit's path from where it stands.
+pub(crate) fn point_on_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<PointOnPath> {
+    let mut path = ai_mut(list, object, module).path.take().expect("a path");
+    let surfaces = ai(list, object, module).locomotor_set.valid_surfaces;
+    let pos = list.objects[object].position;
+    let info = compute_point_on_path(list, ctx, object, surfaces, &mut path, pos);
+    ai_mut(list, object, module).path = Some(path);
+    info
 }
 
 /// `AIUpdateInterface::doPathfind`, as the pathfinder's queue reaches
