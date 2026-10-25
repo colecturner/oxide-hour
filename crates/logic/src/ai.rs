@@ -15,8 +15,8 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, ModuleState, Turret, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
-    WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, ChinookFlightStatus, ModuleState, SupplyTruckState, Turret, IDLE_COUNTDOWN_DELAY,
+    LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList};
 use crate::partition::closest_object;
@@ -771,6 +771,43 @@ pub(crate) fn update_worker(
     }
     dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `SupplyTruckAIUpdate::update`: the supply truck machine, then the AI
+/// update, sleeping the least of the two, which is never longer than
+/// the next frame. With the AI idle (the only state ported), the busy
+/// machine turns idle, whose entry (telling only a worker) and
+/// transitions (forced busy or wanting, docking, or neither idle nor
+/// docking) leave it there.
+pub(crate) fn update_supply_truck(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let state = ai_mut(list, object, module);
+    let machine = state.supply_truck.as_mut().expect("a supply truck machine");
+    *machine = SupplyTruckState::Idle;
+    update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `ChinookAIUpdate::update` for a Chinook flying with no airfield for
+/// healing (setting none again changes nothing), no pending command and
+/// nothing waiting to enter or exit its container (only AI states ask),
+/// so it neither lands nor takes off, and no victim for its passengers
+/// on every tenth frame; its rotor wash (a client effect, drawing from
+/// the client random stream) is only near the ground. Then the supply
+/// truck update.
+pub(crate) fn update_chinook(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let state = ai(list, object, module);
+    debug_assert_eq!(state.chinook, Some(ChinookFlightStatus::Flying));
+    update_supply_truck(list, ctx, object, module)
 }
 
 /// `DozerPrimaryIdleState::update`, with the AI idle, the only state

@@ -280,6 +280,27 @@ pub struct AiState {
     pub dozer: Option<DozerIdle>,
     /// A jet's own state.
     pub jet: Option<Jet>,
+    /// The supply truck machine of a supply truck, Chinook or worker.
+    pub supply_truck: Option<SupplyTruckState>,
+    /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
+    /// as made, the only status ported; it has no pending command nor
+    /// airfield for healing.
+    pub chinook: Option<ChinookFlightStatus>,
+}
+
+/// `SupplyTruckStateMachine`'s current state, of those ported: busy, its
+/// default, then idle once the AI is. Nothing forces it busy or into
+/// wanting supplies, and it carries no boxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupplyTruckState {
+    Busy,
+    Idle,
+}
+
+/// `ChinookFlightStatus`, of those ported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChinookFlightStatus {
+    Flying,
 }
 
 /// `JetAIUpdate`'s state, so far as ported.
@@ -392,6 +413,8 @@ impl AiState {
             cur_max_blocked_speed: 0.0,
             dozer: None,
             jet: None,
+            supply_truck: None,
+            chinook: None,
         };
         state.choose_locomotor_set(
             data,
@@ -731,7 +754,10 @@ impl Module {
             // AIUpdate.cpp: the base constructor, which wakes next frame
             // in the initial phase. The derived modules' constructors
             // (FlightDeckBehavior's waking next frame too, already so) and
-            // the supply truck's state machine are not ported. A dozer's
+            // the supply truck's state machine are not ported, beyond
+            // its default busy state, whose transitions find no AI on the
+            // object yet (a supply truck's, a Chinook's, flying as it
+            // starts, and a worker's). A dozer's
             // makes its primary machine, entering the idle state: idle
             // from now, it may go clear mines (a weapon set flag; the
             // weapons it picks are not modelled). A worker's makes the
@@ -748,6 +774,15 @@ impl Module {
                         producer_location: [0.0; 3],
                         return_to_base_frame: 0,
                     });
+                }
+                if let ModuleData::SupplyTruckAiUpdate(_)
+                | ModuleData::ChinookAiUpdate(_)
+                | ModuleData::WorkerAiUpdate(_) = data
+                {
+                    state.supply_truck = Some(SupplyTruckState::Busy);
+                }
+                if let ModuleData::ChinookAiUpdate(_) = data {
+                    state.chinook = Some(ChinookFlightStatus::Flying);
                 }
                 if let ModuleData::DozerAiUpdate(_) | ModuleData::WorkerAiUpdate(_) = data {
                     state.dozer = Some(DozerIdle {

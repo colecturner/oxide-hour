@@ -184,6 +184,10 @@ fn update_module(
         Some(ModuleData::WorkerAiUpdate(d)) => {
             ai::update_worker(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::SupplyTruckAiUpdate(_)) => {
+            ai::update_supply_truck(list, ctx, at.object, at.module)
+        }
+        Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         // ProductionUpdate.cpp: its doors and construction complete state
         // change only as it produces, so with an empty queue (nothing

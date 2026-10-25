@@ -151,6 +151,20 @@ Object Worker
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Truck
+  Behavior = SupplyTruckAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Chinook
+  Behavior = ChinookAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2689,4 +2703,40 @@ fn a_worker_acts_as_a_dozer_and_gets_bored() {
             "a bored dozer's search for something to repair is not ported".to_owned()
         )
     );
+}
+
+#[test]
+fn supply_trucks_and_chinooks_turn_idle_from_busy() {
+    use iron_dunes_logic::module::{ChinookFlightStatus, SupplyTruckState};
+    for (name, chinook) in [
+        (&b"Truck"[..], None),
+        (b"Chinook", Some(ChinookFlightStatus::Flying)),
+    ] {
+        run_frames(name, 20, |list, made, frame| {
+            let state = last_ai(&list.objects[made]);
+            // Busy as made, with no AI for its transitions; idle from its
+            // first update, on frame 1, with the AI.
+            let expected = if frame > 1 {
+                SupplyTruckState::Idle
+            } else {
+                SupplyTruckState::Busy
+            };
+            assert_eq!(state.supply_truck, Some(expected));
+            assert_eq!(state.chinook, chinook);
+            let module = list.objects[made]
+                .modules
+                .iter()
+                .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+                .unwrap();
+            let next = schedule(&list.objects[made], module).unwrap().0;
+            assert_eq!(next, frame.max(1));
+        })
+        .unwrap();
+    }
+    // A worker's supply truck machine stays busy while it acts as a dozer.
+    run_frames(b"Worker", 3, |list, made, _| {
+        let state = last_ai(&list.objects[made]);
+        assert_eq!(state.supply_truck, Some(SupplyTruckState::Busy));
+    })
+    .unwrap();
 }
