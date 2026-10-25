@@ -233,6 +233,11 @@ Object Nest
     SpawnTemplateName = Scout
   End
 End
+Object Tunnel
+  Behavior = TunnelContain ModuleTag_Contain
+    TimeForFullHeal = 5000
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3092,6 +3097,66 @@ fn a_neutral_spawner_sets_its_slaves_times_and_waits() {
             let since = (frame - 2) as i32 % 15;
             assert_eq!(spawn.frames_to_wait, 15 - since, "frame {frame}");
         }
+    })
+    .unwrap();
+}
+
+#[test]
+fn tunnels_join_their_players_tunnel_system() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let template = data.things.find_index(b"Tunnel").unwrap();
+    let neutral = players.players[0].default_team;
+    let player = players.players[1].default_team;
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let ids: Vec<u32> = (0..2)
+        .map(|_| {
+            let made = new_object(&mut list, &mut ctx, template, player, 0).unwrap();
+            list.objects[made].id
+        })
+        .collect();
+    new_object(&mut list, &mut ctx, template, neutral, 0).unwrap();
+    // The neutral player, made by init alone, has no tunnel system.
+    assert_eq!(players.players[1].tunnel_system, Some(ids));
+    assert_eq!(players.players[0].tunnel_system, None);
+}
+
+#[test]
+fn an_empty_tunnel_updates_every_frame() {
+    run_frames(b"Tunnel", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.kind, ModuleKind::Behavior(_)) && m.update.is_some())
+            .unwrap();
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
     })
     .unwrap();
 }

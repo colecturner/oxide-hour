@@ -170,11 +170,14 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
-        // GarrisonContain.cpp and HealContain.cpp, with OpenContain's
-        // update: an empty container has no door closing and no one
-        // waiting to enter or exit; its model condition changes redeploy
-        // only occupants, and the station points they would take are
-        // read from the art (a drawable's bones). It updates every frame.
+        // GarrisonContain.cpp, HealContain.cpp and TunnelContain.cpp,
+        // with OpenContain's update: an empty container has no door
+        // closing and no one waiting to enter or exit; its model
+        // condition changes redeploy only occupants, and the station
+        // points they would take are read from the art (a drawable's
+        // bones). A tunnel's system heals no one either, and no tunnel
+        // has been damaged to remember its attacker by. It updates
+        // every frame.
         // DockUpdate.cpp (SupplyCenterDockUpdate adds only a debug
         // check): a dock with no active docker, and not crippled, lets in
         // the first docker to reach its approach position. Docking and
@@ -219,7 +222,11 @@ fn update_module(
         Some(ModuleData::TransportContain(d)) => {
             contain::update_transport(list, at.object, at.module, d)
         }
-        Some(ModuleData::GarrisonContain(_) | ModuleData::HealContain(_)) => {
+        Some(
+            ModuleData::GarrisonContain(_)
+            | ModuleData::HealContain(_)
+            | ModuleData::TunnelContain(_),
+        ) => {
             if list
                 .objects
                 .iter()

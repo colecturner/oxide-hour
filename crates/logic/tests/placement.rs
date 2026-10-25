@@ -515,7 +515,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
             ("RiderChangeContain", 1),
-            ("TunnelContain", 5),
+            ("StealthDetectorUpdate", 1),
             ("a hurt unit's search for a heal pad is not ported", 1),
             ("a spawner's aggregate health is not ported", 1),
             (
@@ -524,7 +524,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             ("a turret's idle scan is not ported", 4),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 6),
+            ("making a spawner's slaves is not ported", 10),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

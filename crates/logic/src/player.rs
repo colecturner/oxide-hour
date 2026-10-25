@@ -127,6 +127,10 @@ pub struct Player {
     pub kind_of_production_cost_changes: Vec<KindOfProductionCostChange>,
     pub radar_count: i32,
     pub disable_proof_radar_count: i32,
+    /// `m_tunnelSystem`, which only `initFromDict` makes: its
+    /// `TunnelTracker`'s `m_tunnelIDs`, in the order registered (its
+    /// count is their number). Nothing is in its contain list yet.
+    pub tunnel_system: Option<Vec<u32>>,
 }
 
 /// `KindOfPercentProductionChange`: a cost change for objects of any of
@@ -182,6 +186,7 @@ impl Player {
             kind_of_production_cost_changes: Vec::new(),
             radar_count: 0,
             disable_proof_radar_count: 0,
+            tunnel_system: None,
         }
     }
 
@@ -260,6 +265,7 @@ impl Player {
         self.kind_of_production_cost_changes.clear();
         self.radar_count = 0;
         self.disable_proof_radar_count = 0;
+        self.tunnel_system = None;
         self.is_preorder = false;
         self.is_player_dead = false;
         self.build_list.clear();
@@ -484,6 +490,7 @@ impl PlayerList {
         let template = found.map(|index| (index, store.templates[index].clone()));
         let player = &mut self.players[p];
         player.init(template.as_ref().map(|(i, t)| (*i, t)), ctx);
+        player.tunnel_system = Some(Vec::new());
 
         player.display_name = unicode(dict, key(ctx, "playerDisplayName")).unwrap_or_default();
         let name = ascii(dict, key(ctx, "playerName")).unwrap_or_default();

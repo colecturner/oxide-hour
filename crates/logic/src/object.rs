@@ -17,7 +17,8 @@ use crate::team::TeamFactory;
 use crate::terrain::Terrain;
 use crate::update::{SleepyUpdates, UpdateRef};
 use crate::upgrade::{
-    give_upgrade, grant_upgrade, template_mask, update_upgrade_modules, UpgradeMask,
+    controlling_player, give_upgrade, grant_upgrade, template_mask, update_upgrade_modules,
+    UpgradeMask,
 };
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
@@ -415,6 +416,16 @@ pub fn new_object(
         let at = helpers.len() + i;
         if let ModuleData::OverlordContain(d) = data {
             create_payload(list, index, at, d, ctx)?;
+            continue;
+        }
+        // TunnelContain::onObjectCreated: the tunnel joins its
+        // controlling player's tunnel system, if it has one.
+        if let ModuleData::TunnelContain(_) = data {
+            let player = controlling_player(list, ctx, index);
+            let id = list.objects[index].id;
+            if let Some(tunnels) = &mut ctx.players.players[player].tunnel_system {
+                tunnels.push(id);
+            }
             continue;
         }
         if let ModuleData::GarrisonContain(d) = data {
