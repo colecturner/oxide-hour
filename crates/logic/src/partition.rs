@@ -672,6 +672,21 @@ pub(crate) fn register_object(list: &mut ObjectList, object: usize) {
     pm.make_dirty(object, true);
 }
 
+/// `PartitionManager::unRegisterObject` without a ghost object (only a
+/// structure has one, and none is contained yet): the object leaves the
+/// cells it touched, the dirty list and the module list, and its data
+/// is deleted.
+pub(crate) fn unregister_object(list: &mut ObjectList, object: usize) {
+    let pm = &mut list.partition;
+    if !pm.data.get(object).is_some_and(Option::is_some) {
+        return;
+    }
+    pm.remove_all_touched_cells(object);
+    pm.dirty.retain(|&o| o != object);
+    pm.modules.retain(|&o| o != object);
+    pm.data[object] = None;
+}
+
 /// `PartitionManager::update`: each dirty object, from the front of the
 /// list, has its cells updated if need be and, if it is not immobile,
 /// its possible collisions found; then the contacts are processed and

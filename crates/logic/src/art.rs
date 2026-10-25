@@ -485,8 +485,9 @@ pub(crate) fn apply_object_time_and_weather(
 /// The drawable's model condition as far as the logic keeps it: its time
 /// and weather, its weapon set's conditions
 /// (`TheWeaponSetTypeToModelConditionTypeMap`: the veterancy, upgrade and
-/// rider sets) and its body's damage (`reactToBodyDamageStateChange`).
-/// An object under construction or sold, whose construction conditions
+/// rider sets), its body's damage (`reactToBodyDamageStateChange`) and
+/// a transport's `LOADED` (`TransportContain::onContaining` at its first
+/// rider; none leaves yet). An object under construction or sold, whose construction conditions
 /// are not modelled, is an error; the conditions other modules set
 /// (firing, moving, garrisoned and the like) are not kept.
 pub(crate) fn model_condition(
@@ -522,6 +523,13 @@ pub(crate) fn model_condition(
         Some(2) => c |= condition_bit("REALLYDAMAGED"),
         Some(3) => c |= condition_bit("RUBBLE"),
         _ => {}
+    }
+    let loaded = o.modules.iter().any(|m| match &m.state {
+        ModuleState::Overlord(t) | ModuleState::Transport(t) => !t.contained.is_empty(),
+        _ => false,
+    });
+    if loaded {
+        c |= condition_bit("LOADED");
     }
     Ok(c)
 }

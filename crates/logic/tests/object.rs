@@ -28,6 +28,14 @@ Science SCIENCE_Lacking
 End
 Weapon Gun
 End
+Weapon Rifle
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+End
+Weapon Knife
+  AttackRange = 5.0
+  PrimaryDamage = 50.0
+End
 Object Rock
   KindOf = SHRUBBERY
   Body = InactiveBody ModuleTag_Body
@@ -804,6 +812,25 @@ Object Avenger
     PayloadTemplateName = Turret
   End
 End
+Object Crawler
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 3
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = Rifleman 3
+    ArmedRidersUpgradeMyWeaponSet = Yes
+  End
+End
+Object Rifleman
+  KindOf = INFANTRY
+  TransportSlotCount = 2
+  WeaponSet
+    Weapon = PRIMARY Knife
+    Weapon = SECONDARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object Carrier
   Behavior = OverlordContain ModuleTag_Contain
     Slots = 1
@@ -916,6 +943,7 @@ fn new_object_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1042,6 +1070,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1087,6 +1116,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1126,6 +1156,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1225,6 +1256,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1285,6 +1317,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1392,6 +1425,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1465,6 +1499,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1565,6 +1600,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1623,6 +1659,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1720,6 +1757,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1787,6 +1825,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1913,6 +1952,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1970,6 +2010,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -1998,6 +2039,91 @@ fn an_overlords_turret_rides_its_fire_point() {
 }
 
 #[test]
+fn a_transport_makes_its_payload_inside_at_its_first_update() {
+    use iron_dunes_logic::contain::TransportContain;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::object::set_position;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let crawler = data.things.find_index(b"Crawler").unwrap();
+    let rifleman = data.things.find_index(b"Rifleman").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        upgrades: &data.upgrades,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    let transport = new_object(&mut list, &mut ctx, crawler, Some(player), 0).unwrap();
+    set_position(&mut list, &ctx, transport, [100.0, 50.0, 0.0]).unwrap();
+    // Its first update is on frame 1.
+    for _ in 0..2 {
+        assert_eq!(list.objects.len(), 1);
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // Three are made; with two slots each, only the first fits.
+    let made: Vec<_> = list.objects.iter().map(|o| o.template).collect();
+    assert_eq!(made, [crawler, rifleman, rifleman, rifleman]);
+    let module = list.objects[transport]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Transport(_)))
+        .unwrap();
+    let ModuleState::Transport(contain) = &list.objects[transport].modules[module].state else {
+        unreachable!()
+    };
+    assert_eq!(
+        **contain,
+        TransportContain {
+            contained: vec![1],
+            stealth_units_contained: 0,
+            // The update forgets who entered.
+            player_entered_mask: 0,
+            load_sounds_enabled: true,
+            extra_slots_in_use: 1,
+            redirection_activated: false,
+            payload_created: true,
+            // LOADED and WEAPONSET_PLAYER_UPGRADE, at the update's check.
+            condition_state: 1 << 70 | 1 << 17,
+        }
+    );
+    // Its rifle (not its knife) arms the transport.
+    assert_eq!(list.objects[transport].weapon_set_flags, 1 << 3);
+    // Enclosed: out of the partition, masked and unselectable, held, and
+    // at the transport (it has no art).
+    let rider = &list.objects[1];
+    assert_eq!(rider.contained_by, Some(transport));
+    assert_eq!(rider.position, [100.0, 50.0, 0.0]);
+    assert_eq!(rider.status & (1 << 22 | 1 << 4), 1 << 22 | 1 << 4);
+    assert_eq!(rider.disabled_mask, 1 << 3);
+    assert!(list.partition.data[1].is_none());
+    assert!(!list.partition.modules.contains(&1));
+    for other in [2, 3] {
+        assert_eq!(list.objects[other].contained_by, None);
+        assert!(list.partition.data[other].is_some());
+    }
+}
+
+#[test]
 fn an_overlord_makes_its_payload_inside_its_constructor() {
     use iron_dunes_logic::contain::TransportContain;
     let Game {
@@ -2022,6 +2148,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2059,6 +2186,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             extra_slots_in_use: 0,
             redirection_activated: true,
             payload_created: true,
+            condition_state: 0,
         }
     );
     let turret = &list.objects[1];
@@ -2116,6 +2244,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2207,6 +2336,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2302,6 +2432,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2448,6 +2579,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2540,6 +2672,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2627,6 +2760,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2705,6 +2839,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 40,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2767,6 +2902,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         base_regen_health_percent_per_second: 0.02,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2867,6 +3003,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -2949,6 +3086,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             base_regen_health_percent_per_second: 0.0,
             force_idle_frames: 0,
             upgrades: &data.upgrades,
+            weapons: &data.weapons,
             player_templates: &data.player_templates,
             body: BodyGlobals::new(&data.global_data),
             minefield: MinefieldGlobals::new(&data.global_data),
@@ -3036,6 +3174,7 @@ fn run_frames_with_art(
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -3657,6 +3796,7 @@ fn tunnels_join_their_players_tunnel_system() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -3731,6 +3871,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -3894,6 +4035,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -4159,6 +4301,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         upgrades: &data.upgrades,
+        weapons: &data.weapons,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),

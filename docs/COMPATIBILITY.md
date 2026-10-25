@@ -1510,15 +1510,24 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     rider's player's view of the container's: none is neutral), of the
     same controlling player, transportable, and fitting its free slots;
     one it cannot take stays where it was made. Taking it (`addToContain`,
-    with the load sounds off): the rider joins the list (the first rider
-    of an overlord is not enclosed, so it stays in the world), the
-    entering player's bit is kept, the riders are redeployed (below), the
-    rider is disabled as held (its
-    first disabledness, so `onDisabledEdge` runs) and takes its extra
-    slots; a portable structure turns on the redirection to its own
-    container and, with `ExperienceSinkForRider`, gives the container its
-    experience; then the rider is unselectable, not masked, and contained
-    since this frame. Redeploying (`redeployOccupants`, also whenever the
+    with the load sounds off): the rider joins the list, the entering
+    player's bit is kept, an enclosed rider (all a transport's, all but
+    an overlord's first) leaves the world (`addOrRemoveObjFromWorld`:
+    the partition, where only a structure would keep a ghost, and the
+    pathfinder's goal cells; an enclosed structure, wall walker, fence or
+    container with riders is an error), the riders are redeployed
+    (below), the rider is disabled as held (its first disabledness, so
+    `onDisabledEdge` runs) and takes its extra slots; with
+    `ArmedRidersUpgradeMyWeaponSet` the container takes the
+    `PLAYER_UPGRADE` weapon set while an infantry rider has a weapon in
+    its set that reaches past contact (its range less a quarter cell at
+    least a cell) and does damage (`isDamageWeapon`); a portable
+    structure turns on an overlord's redirection to its own container
+    and, with `ExperienceSinkForRider`, gives the container its
+    experience; then the rider is unselectable, masked if enclosed, and
+    contained since this frame, and its look, shroud, value and threat
+    are made again (a contained rider does not look). The drawable is
+    `LOADED` while it holds riders. Redeploying (`redeployOccupants`, also whenever the
     container moves or turns more than a hundredth, so as a map object is
     placed) looks up the art's fire points again (`FIREPOINT01` onward,
     at most 32, through the container's transform) and puts each rider,
@@ -1527,8 +1536,9 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     orientation is its z rotation); without fire points, at the
     container's position. Riders in a turret are an error. Not ported:
     the booby trap check (no object has one yet), stealth granted by a
-    stealthed container (none is yet), the armed riders' weapon set, and
-    the partition. `GarrisonContain`, `HelixContain` and `MobNexusContain`
+    stealthed container (none is yet) and the combat bike's weapon timer.
+    A `TransportContain` makes its payload at its first update (below).
+    `GarrisonContain`, `HelixContain` and `MobNexusContain`
     payloads are not ported; no stock map has one.
 19. Minefields (`GenerateMinefieldBehavior::placeMines`, its upgrade
     implementation): once, with the mine template (the upgraded one once
@@ -1847,12 +1857,16 @@ same order.
    across the ground, sleeping its delay, or forever after a single
    burst. Healing is not ported, so any object to heal is an error (the
    off-map status is not kept, which can only add errors).
-   `TransportContain` makes its initial payload on its first update
-   (no stock map places one with a payload; putting the riders at the
-   art's fire points, which also places their value and threat, is not
-   ported), then with no riders to heal or redeploy, no door closing
-   and no one waiting to enter or exit only forgets who entered, every
-   frame (riders are an error). `RiderChangeContain` (a combat bike)
+   `TransportContain` (and `OverlordContain`, whose payload is already
+   made) makes its initial payload on its first update
+   (`createPayload`): the template, that many times, on the controlling
+   player's default team, each taken in as an overlord's is (above) if
+   it fits. Healing riders is not ported (an error with riders and a
+   regeneration rate; its loop also reads the list's end as a rider,
+   taken to be none). Then it forgets who entered and, when the
+   drawable's condition (as the logic keeps it) differs from the last
+   check, redeploys its riders; no door closes and no one waits to enter
+   or exit. Every frame. `RiderChangeContain` (a combat bike)
    would kill a bike being scuttled once its time passes, which only a
    rider leaving starts (not ported), then updates as a transport; the
    stock bikes' initial riders are an error. `InternetHackContain`
@@ -2137,7 +2151,8 @@ same order.
    The condition kept is the drawable's `NIGHT` and `SNOW` (the map's
    time of day and weather, when models follow them, then the map
    object's `objectTime` and `objectWeather`, looked up after its
-   upgrades), its weapon set's conditions and its body's damage; an
+   upgrades), its weapon set's conditions, its body's damage and a
+   transport's `LOADED`; an
    object under construction or sold is an error, and the conditions
    other modules set are not kept. All 9,000 stock
    W3D files read (one stock animation's last chunk runs past its end,
@@ -2151,40 +2166,41 @@ same order.
    other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 22 maps: idle units on top of each
-other (9), `FireWeaponCollide` (5), `RailroadBehavior` (3),
+`startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
+other (9), `FireWeaponCollide` (6), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 94 run frames 0 and 1 of their
 objects' updates; the rest first need a spawner's production exit (9), a
 spawner leaving through its contain (8), `RailroadBehavior` (6),
-`FlightDeckBehavior`, `RailedTransportAIUpdate` and a transport's
-initial payload (4 each), an AI player's produced unit (3),
+`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each), a bike's or
+hacker's initial payload and an AI player's produced unit (3 each),
 `FireWeaponUpdate`, `ParticleUplinkCannonUpdate` and a unit on a water
 grid map whose locomotor is unknown (2 each), and `BattlePlanUpdate`,
-`HelixContain`, `HordeUpdate`, `OverlordContain`, a hurt unit's search
-for a heal pad, a locomotor's lift toward its height over the highest
-layer, a spawner's aggregate health, firing a damaged object's
-continuous weapon, killing an object resting on the ground and
-regenerating a damaged base structure (one each). On the way, hovering
-and flying units lift toward their preferred heights, workers idle as
-dozers, supply trucks and Chinooks turn idle, stealthy units stealth,
-hurt computer units look for heal pads, bone effects start their timers,
-objects without AI that overlap are pushed apart, idle deploying units
-stay packed, delivery aircraft wait, healers with no one to heal sleep,
-demo traps scan, radars extend, floating objects ride the water, damaged
-objects' continuous weapons and Spectre deployments wait, lookouts find
-no enemy near, stealth detectors find no one, bridges stand, spawners
-set their slaves' times, Stinger sites put their soldiers on their spawn
-points, and empty tunnels, transports, assault transports and
-countermeasures wait. No repulsor is in range of any unit as the maps
-start. The pathfinder classifies the cells of 167 maps (11,877,227
-clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle, 18,300
-impassable and 1,877 rubble); the busiest uses 28,442 of the 30,000 cell
-infos. Of the 11,762 AI modules, 10,302 start with a current locomotor
-and 966 with none; the 494 on the three water grid maps are unknown. 71
-module types are due on frame 1 across the maps, most often physics
-(11,177), the AI (10,886), the weapon status helper (10,673) and
-garrisons (8,994).
+`HelixContain`, `HordeUpdate`, a hurt unit's search for a heal pad, a
+locomotor's lift toward its height over the highest layer, a model
+state's animated pristine bones, a spawner's aggregate
+health, firing a damaged object's continuous weapon, killing an object
+resting on the ground and regenerating a damaged base structure (one
+each). On the way, hovering and flying units lift toward their preferred
+heights, workers idle as dozers, supply trucks and Chinooks turn idle,
+stealthy units stealth, hurt computer units look for heal pads, bone
+effects start their timers, objects without AI that overlap are pushed
+apart, idle deploying units stay packed, delivery aircraft wait, healers
+with no one to heal sleep, demo traps scan, radars extend, floating
+objects ride the water, damaged objects' continuous weapons and Spectre
+deployments wait, lookouts find no enemy near, stealth detectors find no
+one, bridges stand, spawners set their slaves' times, Stinger sites put
+their soldiers on their spawn points, troop crawlers and listening
+outposts take in their riders, and empty tunnels, transports,
+assault transports and countermeasures wait. No repulsor is in range of
+any unit as the maps start. The pathfinder classifies the cells of 167
+maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
+obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
+of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a
+current locomotor and 966 with none; the 494 on the three water grid
+maps are unknown. 71 module types are due on frame 1 across the maps,
+most often physics (11,177), the AI (10,886), the weapon status helper
+(10,673) and garrisons (8,994).
 
 ## Evidence and limitations
 

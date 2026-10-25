@@ -28,6 +28,7 @@ use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use iron_dunes_data::upgrade::UpgradeCenter;
+use iron_dunes_data::weapon::WeaponStore;
 use iron_dunes_map::map_object::normalize_angle;
 use std::collections::BTreeMap;
 use std::io;
@@ -203,6 +204,8 @@ pub struct NewObjectContext<'a> {
     pub force_idle_frames: u32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
+    /// `TheWeaponStore`.
+    pub weapons: &'a WeaponStore,
     pub player_templates: &'a PlayerTemplateStore,
     pub body: BodyGlobals,
     pub minefield: MinefieldGlobals,

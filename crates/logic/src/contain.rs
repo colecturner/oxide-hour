@@ -3,18 +3,26 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Containers, so far `OverlordContain`'s initial payload: the objects its
-//! `onObjectCreated` makes and puts inside, while the container itself is
-//! still being made.
+//! Containers, so far their initial payloads: the objects an
+//! `OverlordContain`'s `onObjectCreated` makes and puts inside, while the
+//! container itself is still being made, and those a `TransportContain`
+//! makes at its first update.
+use crate::art::model_condition;
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
+use crate::object::find_weapon_template_set;
 use crate::object::{new_object, set_position, set_transform_matrix, NewObjectContext, ObjectList};
+use crate::partition::{handle_partition_cell_maintenance, unregister_object};
+use crate::pathfind::{remove_goal, PATHFIND_CELL_SIZE_F};
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::{ModuleData, OverlordContainModuleData, TransportContainModuleData};
+use iron_dunes_data::thing::WEAPON_SET_NAMES;
+use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
@@ -36,6 +44,8 @@ pub struct TransportContain {
     pub extra_slots_in_use: i32,
     pub redirection_activated: bool,
     pub payload_created: bool,
+    /// `m_conditionState`: the drawable's condition at the last check.
+    pub condition_state: u128,
 }
 
 impl Default for TransportContain {
@@ -48,6 +58,7 @@ impl Default for TransportContain {
             extra_slots_in_use: 0,
             redirection_activated: false,
             payload_created: false,
+            condition_state: 0,
         }
     }
 }
@@ -98,8 +109,16 @@ pub(crate) fn create_payload(
         };
         let team = list.objects[container].team;
         let payload = new_object(list, ctx, template, Some(team), 0)?;
-        if is_valid_container_for(list, container, module, payload, data, ctx) {
-            add_to_contain(list, container, module, payload, data, ctx)?;
+        if is_valid_container_for(list, container, module, payload, &data.transport, ctx) {
+            add_to_contain(
+                list,
+                container,
+                module,
+                payload,
+                &data.transport,
+                Some(data),
+                ctx,
+            )?;
         }
     }
     let contain = overlord(list, container, module);
@@ -108,8 +127,8 @@ pub(crate) fn create_payload(
     Ok(())
 }
 
-/// `isValidContainerFor` with the capacity checked, while the container
-/// is not redirecting (it holds nothing yet): `TransportContain`'s, then
+/// `isValidContainerFor` with the capacity checked, while an overlord is
+/// not redirecting (it holds nothing yet): `TransportContain`'s, then
 /// `OpenContain`'s. The rider must be of an allowed kind and none
 /// forbidden, of a relationship the container lets in, of the same
 /// controlling player, transportable, and fit in the free slots. (A
@@ -120,10 +139,10 @@ fn is_valid_container_for(
     container: usize,
     module: usize,
     rider: usize,
-    data: &OverlordContainModuleData,
+    data: &TransportContainModuleData,
     ctx: &NewObjectContext<'_>,
 ) -> bool {
-    let open = &data.transport.open;
+    let open = &data.open;
     let thing = &ctx.things.templates[list.objects[rider].template];
     if thing.kind_of & open.allow_inside_kind_of == 0
         || thing.kind_of & open.forbid_inside_kind_of != 0
@@ -145,26 +164,79 @@ fn is_valid_container_for(
     if slots == 0 {
         return false;
     }
-    let ModuleState::Overlord(contain) = &list.objects[container].modules[module].state else {
+    let (ModuleState::Overlord(contain) | ModuleState::Transport(contain)) =
+        &list.objects[container].modules[module].state
+    else {
         return false;
     };
-    contain.extra_slots_in_use + contain.contained.len() as i32 + slots
-        <= data.transport.slot_capacity
+    contain.extra_slots_in_use + contain.contained.len() as i32 + slots <= data.slot_capacity
 }
 
-/// `OpenContain::addToContain`, while the container is not redirecting:
-/// the rider joins the list (it is the first, so the container does not
-/// enclose it and it stays in the world), the riders are redeployed,
-/// then `onContaining` and the rider's `onContainedBy`. Not ported: a
-/// booby trap (none as objects are made), the drawable's condition, and
-/// the armed riders' weapon set and the combat bike's weapon timer,
-/// which need weapons. The load sounds are off.
+/// `isEnclosingContainerFor`: an overlord's first rider rides on top,
+/// a transport encloses all.
+fn is_enclosing_container_for(
+    list: &ObjectList,
+    container: usize,
+    module: usize,
+    rider: usize,
+) -> bool {
+    match &list.objects[container].modules[module].state {
+        ModuleState::Overlord(contain) => contain.contained.first() != Some(&rider),
+        _ => true,
+    }
+}
+
+/// `OpenContain::addOrRemoveObjFromWorld`, removing: the rider leaves the
+/// partition (a structure would keep a ghost, which is not ported) and
+/// the pathfinder's map (`removeUnitFromPathfindMap`: a unit's goal; a
+/// fence, a wall walker and its own riders are not ported). A new rider
+/// is in no group.
+fn remove_obj_from_world(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    rider: usize,
+) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[rider].template];
+    if is_kind_of(thing, "STRUCTURE")
+        || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
+        || thing.fence_width > 0.0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "enclosing a structure, wall walker or fence is not ported",
+        ));
+    }
+    if list.objects.iter().any(|o| o.contained_by == Some(rider)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "enclosing a container's riders is not ported",
+        ));
+    }
+    unregister_object(list, rider);
+    if !is_kind_of(thing, "MINE")
+        && !is_kind_of(thing, "PROJECTILE")
+        && !is_kind_of(thing, "BRIDGE_TOWER")
+        && !is_kind_of(thing, "BLAST_CRATER")
+    {
+        remove_goal(list, ctx, rider)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::addToContain`, while an overlord is not redirecting:
+/// the rider joins the list, leaves the world if the container encloses
+/// it, the riders are redeployed, then `onContaining` and the rider's
+/// `onContainedBy`. Not ported: a booby trap (none as objects are made),
+/// and the armed riders' weapon set and the combat bike's weapon timer,
+/// which need weapons. The drawable's `LOADED` follows the list; the
+/// load sounds are off.
 fn add_to_contain(
     list: &mut ObjectList,
     container: usize,
     module: usize,
     rider: usize,
-    data: &OverlordContainModuleData,
+    data: &TransportContainModuleData,
+    overlord_data: Option<&OverlordContainModuleData>,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     if list.objects[rider].contained_by.is_some() {
@@ -178,34 +250,103 @@ fn add_to_contain(
         contain.stealth_units_contained += 1;
     }
     contain.player_entered_mask = 1 << player;
+    let enclosing = is_enclosing_container_for(list, container, module, rider);
+    if enclosing {
+        remove_obj_from_world(list, ctx, rider)?;
+    }
     redeploy_occupants(list, ctx, container)?;
 
-    // TransportContain::onContaining: riders are held, and take their
-    // extra slots.
+    // TransportContain::onContaining: riders are held, take their extra
+    // slots, and may arm the container.
     set_disabled(list, rider, DISABLED_HELD, ctx);
-    let contain = overlord(list, container, module);
-    contain.extra_slots_in_use += i32::from(thing.transport_slot_count) - 1;
+    overlord(list, container, module).extra_slots_in_use +=
+        i32::from(thing.transport_slot_count) - 1;
+    if data.armed_riders_upgrade_weapon_set {
+        let_riders_upgrade_weapon_set(list, ctx, container, module);
+    }
     // OverlordContain::onContaining: a portable structure turns on the
     // redirection, and gives the container its experience. Stealth would
     // be granted to it by a stealthed container, which none is yet.
-    if is_kind_of(thing, "PORTABLE_STRUCTURE") {
-        contain.redirection_activated = true;
-        if data.experience_sink_for_rider {
-            list.objects[rider].experience_sink = list.objects[container].id;
+    if let Some(overlord_data) = overlord_data {
+        if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+            overlord(list, container, module).redirection_activated = true;
+            if overlord_data.experience_sink_for_rider {
+                list.objects[rider].experience_sink = list.objects[container].id;
+            }
+            debug_assert_eq!(list.objects[container].status & OBJECT_STATUS_STEALTHED, 0);
         }
-        debug_assert_eq!(list.objects[container].status & OBJECT_STATUS_STEALTHED, 0);
     }
 
-    // Object::onContainedBy: unselectable, and masked only if enclosed,
-    // which the first rider of an overlord is not. The partition's
-    // update is not ported.
+    // Object::onContainedBy: unselectable, and masked if enclosed; then
+    // its look and value are made again (no longer looking).
     let frame = ctx.frame;
     let object = &mut list.objects[rider];
     object.status |= OBJECT_STATUS_UNSELECTABLE;
-    object.status &= !OBJECT_STATUS_MASKED;
+    if enclosing {
+        object.status |= OBJECT_STATUS_MASKED;
+    } else {
+        object.status &= !OBJECT_STATUS_MASKED;
+    }
     object.contained_by = Some(container);
     object.contained_by_frame = frame;
+    handle_partition_cell_maintenance(list, ctx, rider);
     Ok(())
+}
+
+/// `TransportContain::letRidersUpgradeWeaponSet`: the container takes
+/// the `PLAYER_UPGRADE` weapon set while an infantry rider has a weapon
+/// that reaches past contact and does damage. (Its loop reads the list's
+/// end as a rider, taken to be none.)
+fn let_riders_upgrade_weapon_set(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) {
+    let riders = overlord(list, container, module).contained.clone();
+    let viable = riders.iter().any(|&rider| {
+        let thing = &ctx.things.templates[list.objects[rider].template];
+        if !is_kind_of(thing, "INFANTRY") {
+            return false;
+        }
+        let Some(set) = find_weapon_template_set(thing, list.objects[rider].weapon_set_flags)
+        else {
+            return false;
+        };
+        thing.weapon_sets[set]
+            .weapons
+            .iter()
+            .flatten()
+            .filter_map(|&key| ctx.weapons.get(key))
+            .any(|w| !is_contact_weapon(w) && is_damage_weapon(w))
+    });
+    let bit = 1
+        << WEAPON_SET_NAMES
+            .iter()
+            .position(|&n| n == "PLAYER_UPGRADE")
+            .expect("a weapon set");
+    let o = &mut list.objects[container];
+    if viable {
+        o.weapon_set_flags |= bit;
+    } else {
+        o.weapon_set_flags &= !bit;
+    }
+}
+
+/// `WeaponTemplate::isContactWeapon` (`RATIONALIZE_ATTACK_RANGE`): its
+/// range, less a quarter cell, is under a cell.
+fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
+    weapon.attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
+}
+
+/// `Weapon::isDamageWeapon`: deploying and disarming count, hacking does
+/// not, and others by their damage.
+fn is_damage_weapon(weapon: &WeaponTemplate) -> bool {
+    match DAMAGE_TYPE_NAMES[weapon.damage_type] {
+        "DEPLOY" | "DISARM" => true,
+        "HACK" => false,
+        _ => weapon.primary_damage > 0.0 || weapon.secondary_damage > 0.0,
+    }
 }
 
 /// `MAX_FIRE_POINTS`.
@@ -276,35 +417,81 @@ pub(crate) fn redeploy_occupants(
     Ok(())
 }
 
-/// `TransportContain::update`. The first update makes the initial
-/// payload, which is not ported: each rider is put at the art's next
-/// fire point (the drawable's bones), which also places its value and
-/// threat. Then the riders are healed (an empty transport has none), and
-/// `OpenContain::update` forgets who entered, redeploys the riders if the
-/// drawable's condition changed (none to redeploy), and has no door
-/// closing nor anyone waiting to enter or exit. It updates every frame.
+/// `TransportContain::createPayload`: the payload's template is made
+/// that many times on the controlling player's default team, each put
+/// inside if the transport can take it, with the load sounds off.
+fn create_transport_payload(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    data: &TransportContainModuleData,
+) -> io::Result<()> {
+    let payload = &data.initial_payload;
+    let Some(template) = ctx.things.find_index(&payload.template_name) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a transport's initial payload names no template",
+        ));
+    };
+    let player = controlling_player(list, ctx, container);
+    let Some(team) = ctx.players.players[player].default_team else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a transport's player has no default team",
+        ));
+    };
+    overlord(list, container, module).load_sounds_enabled = false;
+    for _ in 0..payload.count {
+        let rider = new_object(list, ctx, template, Some(team), 0)?;
+        if is_valid_container_for(list, container, module, rider, data, ctx) {
+            add_to_contain(list, container, module, rider, data, None, ctx)?;
+        }
+    }
+    overlord(list, container, module).load_sounds_enabled = true;
+    Ok(())
+}
+
+/// `TransportContain::update`, for a transport, an overlord (whose
+/// payload is already made) and the containers built on a transport.
+/// The first update makes the initial payload, which only a plain
+/// transport does here (a bike's or a hacker's riders differ as they
+/// enter). Riders below their health would be healed (their list's end
+/// is read as a rider, taken to be none), which is not ported. Then
+/// `OpenContain::update` forgets who entered and redeploys the riders if
+/// the drawable's condition changed (`monitorConditionChanges`); no door
+/// closes and none wait to enter or exit. It updates every frame.
 pub(crate) fn update_transport(
     list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &TransportContainModuleData,
+    plain: bool,
 ) -> io::Result<u32> {
-    let contain = overlord(list, object, module);
-    if !contain.payload_created {
+    if !overlord(list, object, module).payload_created {
         if data.initial_payload.count > 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a transport's initial payload is not ported",
-            ));
+            if !plain {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a bike's or hacker's initial payload is not ported",
+                ));
+            }
+            create_transport_payload(list, ctx, object, module, data)?;
         }
-        contain.payload_created = true;
+        overlord(list, object, module).payload_created = true;
     }
-    if !contain.contained.is_empty() {
+    if data.health_regen != 0.0 && !overlord(list, object, module).contained.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "a transport's riders are not ported",
+            "healing a transport's riders is not ported",
         ));
     }
-    contain.player_entered_mask = 0;
+    overlord(list, object, module).player_entered_mask = 0;
+    let condition = model_condition(list, ctx, object)?;
+    if condition != overlord(list, object, module).condition_state {
+        redeploy_occupants(list, ctx, object)?;
+        overlord(list, object, module).condition_state = condition;
+    }
     Ok(UPDATE_SLEEP_NONE)
 }

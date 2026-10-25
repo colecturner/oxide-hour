@@ -431,19 +431,23 @@ fn update_module(
             Ok(deposit::update(list, ctx, at.object, at.module, d))
         }
         Some(ModuleData::TransportContain(d)) => {
-            contain::update_transport(list, at.object, at.module, d)
+            contain::update_transport(list, ctx, at.object, at.module, d, true)
+        }
+        // OverlordContain.cpp: TransportContain's update.
+        Some(ModuleData::OverlordContain(d)) => {
+            contain::update_transport(list, ctx, at.object, at.module, &d.transport, true)
         }
         // RiderChangeContain.cpp: a bike being scuttled is killed once its
         // scuttle time passes, which needs a rider to have left it (not
         // ported), so its scuttle frame is unset; then TransportContain's
         // update.
         Some(ModuleData::RiderChangeContain(d)) => {
-            contain::update_transport(list, at.object, at.module, &d.transport)
+            contain::update_transport(list, ctx, at.object, at.module, &d.transport, false)
         }
         // InternetHackContain.cpp: TransportContain's update; only a rider
         // entering (which sets it hacking) differs.
         Some(ModuleData::InternetHackContain(d)) => {
-            contain::update_transport(list, at.object, at.module, &d.transport)
+            contain::update_transport(list, ctx, at.object, at.module, &d.transport, false)
         }
         Some(
             ModuleData::GarrisonContain(_)
