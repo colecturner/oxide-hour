@@ -238,7 +238,7 @@ fn turret_state_update(
             if t.state == TurretState::IdleScan {
                 angle += t.desired_angle;
             }
-            let angle_aligned = turn_towards_angle(list, object, module, slot, data, angle)?;
+            let angle_aligned = turn_towards_angle(list, ctx, object, module, slot, data, angle)?;
             let pitch_aligned = turn_towards_pitch(list, object, module, slot, data)?;
             if angle_aligned && pitch_aligned {
                 TurretStatus::Success
@@ -348,10 +348,11 @@ fn turret_enter(
 /// `TurretAI::friend_turnTowardsAngle` at half speed, aligned only on the
 /// angle itself: within a turn of it the turret snaps there, otherwise
 /// it turns toward it. Its rotating condition is the drawable's. A
-/// turned turret makes its object's container redeploy its occupants,
-/// which is an error with any.
+/// turned turret makes its object's container redeploy its occupants
+/// (`reactToTurretChange`).
 fn turn_towards_angle(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
     slot: usize,
@@ -373,10 +374,8 @@ fn turn_towards_angle(
     }
     t.angle = normalize_angle(actual)?;
     let angle = t.angle;
-    if angle != original && list.objects.iter().any(|o| o.contained_by == Some(object)) {
-        return Err(unsupported(
-            "redeploying a container's occupants is not ported",
-        ));
+    if angle != original {
+        crate::contain::redeploy_occupants(list, ctx, object)?;
     }
     Ok((angle - desired).abs() <= 0.0)
 }

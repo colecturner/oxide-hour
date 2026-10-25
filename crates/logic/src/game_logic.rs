@@ -292,6 +292,10 @@ pub fn place_map_objects(
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
         made.orientation = angle;
         made.position = position;
+        // setOrientation and setPosition move a payload's riders with it.
+        if position.iter().any(|p| p.abs() > 0.01) || angle.abs() > 0.01 {
+            crate::contain::redeploy_occupants(list, ctx, created)?;
+        }
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
         // Made as if built.
         on_build_complete(list, created, ctx)?;

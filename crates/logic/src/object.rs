@@ -111,10 +111,10 @@ pub struct Object {
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
     pub orientation: f32,
-    /// The rotation column of the transform's x axis (`Row[0][0]` and
-    /// `Row[1][0]`) once the transform is set whole; `None` while it is
-    /// `setOrientation`'s, the cosine and sine of `orientation`.
-    pub rotation: Option<[f32; 2]>,
+    /// The transform's rotation (its rows' first three columns) once it
+    /// is set whole; `None` while it is `setOrientation`'s, built from
+    /// `orientation`.
+    pub rotation: Option<[[f32; 3]; 3]>,
     /// `m_objectUpgradesCompleted`.
     pub upgrades_completed: UpgradeMask,
     /// `m_commandSetStringOverride`.
@@ -606,7 +606,7 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
 /// `Thing::setPosition`: an object that sticks to the terrain's slope is
 /// put on the ground (its tilt is not modelled). Trigger areas and the
 /// off-map status are not kept.
-pub(crate) fn set_position(
+pub fn set_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     index: usize,
@@ -622,13 +622,62 @@ pub(crate) fn set_position(
         object.position[2] = crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]);
     }
     let angle = object.orientation;
-    react_to_transform_change(list, index, old, angle)
+    react_to_transform_change(list, ctx, index, old, angle)
+}
+
+/// `Thing::setOrientation`: the transform is made upright at the angle
+/// (an object that sticks to the terrain's slope, aligned on it, is not
+/// ported), keeping its position, and the angle is normalized.
+pub fn set_orientation(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    angle: f32,
+) -> io::Result<()> {
+    let object = &mut list.objects[index];
+    if is_kind_of(
+        &ctx.things.templates[object.template],
+        "STICK_TO_TERRAIN_SLOPE",
+    ) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "turning an object aligned on the terrain is not ported",
+        ));
+    }
+    let (old, old_angle) = (object.position, object.orientation);
+    // The rotation is built from the angle as given.
+    object.orientation = normalize_angle(angle)?;
+    object.rotation =
+        (object.orientation != angle).then(|| crate::art::orientation_rotation(angle));
+    react_to_transform_change(list, ctx, index, old, old_angle)
+}
+
+/// `Thing::setTransformMatrix`: the transform's position and rotation,
+/// and the orientation `Get_Z_Rotation` takes from it.
+pub(crate) fn set_transform_matrix(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    m: &crate::art::Matrix3D,
+) -> io::Result<()> {
+    let object = &mut list.objects[index];
+    let (old, old_angle) = (object.position, object.orientation);
+    let r = &m.0;
+    object.rotation = Some([
+        [r[0][0], r[0][1], r[0][2]],
+        [r[1][0], r[1][1], r[1][2]],
+        [r[2][0], r[2][1], r[2][2]],
+    ]);
+    object.position = m.translation();
+    object.orientation = m.z_rotation();
+    react_to_transform_change(list, ctx, index, old, old_angle)
 }
 
 /// `Thing::setTransformMatrix`, for a transform whose rotation stays
 /// what it was: the position and the orientation the transform gives.
 pub(crate) fn set_transform(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     index: usize,
     pos: [f32; 3],
     angle: f32,
@@ -637,14 +686,15 @@ pub(crate) fn set_transform(
     let (old, old_angle) = (object.position, object.orientation);
     object.position = pos;
     object.orientation = angle;
-    react_to_transform_change(list, index, old, old_angle)
+    react_to_transform_change(list, ctx, index, old, old_angle)
 }
 
 /// `Object::reactToTransformChange`: moving or turning more than a
 /// hundredth dirties the partition cells, and a container redeploys its
-/// occupants, which is not ported.
+/// occupants.
 fn react_to_transform_change(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     index: usize,
     old: [f32; 3],
     old_angle: f32,
@@ -656,12 +706,7 @@ fn react_to_transform_change(
         if list.partition.data.get(index).is_some_and(Option::is_some) {
             list.partition.make_dirty(index, true);
         }
-        if list.objects.iter().any(|o| o.contained_by == Some(index)) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "redeploying a container's occupants is not ported",
-            ));
-        }
+        crate::contain::redeploy_occupants(list, ctx, index)?;
     }
     Ok(())
 }

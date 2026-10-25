@@ -6,14 +6,15 @@
 //! Containers, so far `OverlordContain`'s initial payload: the objects its
 //! `onObjectCreated` makes and puts inside, while the container itself is
 //! still being made.
+use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{new_object, NewObjectContext, ObjectList};
+use crate::object::{new_object, set_position, set_transform_matrix, NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::update::UPDATE_SLEEP_NONE;
-use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{OverlordContainModuleData, TransportContainModuleData};
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::module::{ModuleData, OverlordContainModuleData, TransportContainModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
@@ -98,7 +99,7 @@ pub(crate) fn create_payload(
         let team = list.objects[container].team;
         let payload = new_object(list, ctx, template, Some(team), 0)?;
         if is_valid_container_for(list, container, module, payload, data, ctx) {
-            add_to_contain(list, container, module, payload, data, ctx);
+            add_to_contain(list, container, module, payload, data, ctx)?;
         }
     }
     let contain = overlord(list, container, module);
@@ -153,11 +154,11 @@ fn is_valid_container_for(
 
 /// `OpenContain::addToContain`, while the container is not redirecting:
 /// the rider joins the list (it is the first, so the container does not
-/// enclose it and it stays in the world), then `onContaining` and the
-/// rider's `onContainedBy`. Not ported: a booby trap (none as objects are
-/// made), placing riders at the art's fire points, the drawable's
-/// condition, and the armed riders' weapon set and the combat bike's
-/// weapon timer, which need weapons. The load sounds are off.
+/// enclose it and it stays in the world), the riders are redeployed,
+/// then `onContaining` and the rider's `onContainedBy`. Not ported: a
+/// booby trap (none as objects are made), the drawable's condition, and
+/// the armed riders' weapon set and the combat bike's weapon timer,
+/// which need weapons. The load sounds are off.
 fn add_to_contain(
     list: &mut ObjectList,
     container: usize,
@@ -165,9 +166,9 @@ fn add_to_contain(
     rider: usize,
     data: &OverlordContainModuleData,
     ctx: &mut NewObjectContext<'_>,
-) {
+) -> io::Result<()> {
     if list.objects[rider].contained_by.is_some() {
-        return;
+        return Ok(());
     }
     let thing = &ctx.things.templates[list.objects[rider].template];
     let player = controlling_player(list, ctx, rider);
@@ -177,6 +178,7 @@ fn add_to_contain(
         contain.stealth_units_contained += 1;
     }
     contain.player_entered_mask = 1 << player;
+    redeploy_occupants(list, ctx, container)?;
 
     // TransportContain::onContaining: riders are held, and take their
     // extra slots.
@@ -203,6 +205,75 @@ fn add_to_contain(
     object.status &= !OBJECT_STATUS_MASKED;
     object.contained_by = Some(container);
     object.contained_by_frame = frame;
+    Ok(())
+}
+
+/// `MAX_FIRE_POINTS`.
+const MAX_FIRE_POINTS: usize = 32;
+
+/// `OpenContain::containReactToTransformChange` and `redeployOccupants`:
+/// the fire points are looked up again (`getMultiLogicalBonePosition`,
+/// the art's `FIREPOINT01` onward through the transform), then each
+/// rider, the last in first, goes to the next one in turn
+/// (`putObjAtNextFirePoint`): set to its position if the container
+/// encloses it, otherwise to its whole transform. Without fire points a
+/// rider goes to the container's position. Riders in the turret are not
+/// ported.
+pub(crate) fn redeploy_occupants(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let Some((module, data)) = (0..list.objects[container].modules.len()).find_map(|m| {
+        match module_data(list, ctx, container, m) {
+            Some(ModuleData::OverlordContain(d)) => Some((m, &d.transport.open)),
+            Some(ModuleData::TransportContain(d)) => Some((m, &d.open)),
+            Some(ModuleData::RiderChangeContain(d)) => Some((m, &d.transport.open)),
+            Some(ModuleData::InternetHackContain(d)) => Some((m, &d.transport.open)),
+            _ => None,
+        }
+    }) else {
+        return Ok(());
+    };
+    let riders = overlord(list, container, module).contained.clone();
+    if riders.is_empty() {
+        return Ok(());
+    }
+    if data.passengers_in_turret {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "riders in a turret are not ported",
+        ));
+    }
+    let bones = pristine_bone_transforms(list, ctx, container, b"FIREPOINT", 1, MAX_FIRE_POINTS)?;
+    if bones.is_empty() {
+        let pos = list.objects[container].position;
+        for &rider in riders.iter().rev() {
+            set_position(list, ctx, rider, pos)?;
+        }
+        return Ok(());
+    }
+    let transform = object_transform(list, ctx, container)?;
+    let fire_points: Vec<Matrix3D> = bones
+        .iter()
+        .map(|bone| Matrix3D::multiply(&transform, bone))
+        .collect();
+    let mut next = 0;
+    for &rider in riders.iter().rev() {
+        let m = fire_points[next];
+        // OverlordContain::isEnclosingContainerFor: all but its first.
+        let enclosing = rider != riders[0];
+        if enclosing {
+            set_position(list, ctx, rider, m.translation())?;
+        } else {
+            set_transform_matrix(list, ctx, rider, &m)?;
+        }
+        next += 1;
+        if next >= fire_points.len() {
+            next = 0;
+        }
+    }
+    Ok(())
 }
 
 /// `TransportContain::update`. The first update makes the initial

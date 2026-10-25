@@ -516,7 +516,7 @@ pub(crate) fn update(
     let (status, layer, pos) = (o.status, o.layer, o.position);
     let rotation = o
         .rotation
-        .unwrap_or([o.orientation.cos(), o.orientation.sin()]);
+        .unwrap_or_else(|| crate::art::orientation_rotation(o.orientation));
     let stick_to_slope = is_kind_of(thing, "STICK_TO_TERRAIN_SLOPE");
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
@@ -634,10 +634,10 @@ pub(crate) fn update(
         && p.previous_overlap == INVALID_ID;
     if !held {
         // setTransformMatrix with the rotation it had.
-        let [c, s] = rotation;
+        let (c, s) = (rotation[0][0], rotation[1][0]);
         list.objects[object].rotation = Some(rotation);
         let angle = (f64::from(s).atan2(f64::from(c))) as f32;
-        set_transform(list, object, new_pos, angle)?;
+        set_transform(list, ctx, object, new_pos, angle)?;
     }
     let o = &list.objects[object];
     if !airborne_at_end && o.disabled_mask & DISABLED_FREEFALL != 0 {

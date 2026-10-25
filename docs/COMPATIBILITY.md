@@ -1512,12 +1512,20 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     one it cannot take stays where it was made. Taking it (`addToContain`,
     with the load sounds off): the rider joins the list (the first rider
     of an overlord is not enclosed, so it stays in the world), the
-    entering player's bit is kept, the rider is disabled as held (its
+    entering player's bit is kept, the riders are redeployed (below), the
+    rider is disabled as held (its
     first disabledness, so `onDisabledEdge` runs) and takes its extra
     slots; a portable structure turns on the redirection to its own
     container and, with `ExperienceSinkForRider`, gives the container its
     experience; then the rider is unselectable, not masked, and contained
-    since this frame. Not ported: placing riders at the art's fire points,
+    since this frame. Redeploying (`redeployOccupants`, also whenever the
+    container moves or turns more than a hundredth, so as a map object is
+    placed) looks up the art's fire points again (`FIREPOINT01` onward,
+    at most 32, through the container's transform) and puts each rider,
+    the last in first, at the next in turn: an enclosed rider at its
+    position, an overlord's first rider at its whole transform (whose
+    orientation is its z rotation); without fire points, at the
+    container's position. Riders in a turret are an error. Not ported:
     the booby trap check (no object has one yet), stealth granted by a
     stealthed container (none is yet), the armed riders' weapon set, and
     the partition. `GarrisonContain`, `HelixContain` and `MobNexusContain`
@@ -1696,7 +1704,7 @@ same order.
    until exactly there; it holds for its recenter time, looking for the
    mood target, recenters, and enters idle again, resetting the AI's
    mood check and drawing its next scan. A turret that turns makes its
-   object's container redeploy its occupants, an error with any; its
+   object's container redeploy its occupants; its
    rotating condition and sounds are the client's. The
    locomotor (an immobile object sleeps forever) is chosen again for the
    cell under the unit, keeping the current one when none fits, and a
@@ -2147,26 +2155,27 @@ On the stock maps, collisions, at the first partition update (which ends
 other (9), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 94 run frames 0 and 1 of their
-objects' updates; the rest first need a spawner's production exit (8), a
-spawner leaving through its contain (7), redeploying a container's
-occupants (6), `RailroadBehavior` (5), `FlightDeckBehavior` and
-`RailedTransportAIUpdate` (4 each), a transport's initial payload and an
-AI player's produced unit (3 each), `FireWeaponUpdate`,
-`ParticleUplinkCannonUpdate` and a unit on a water grid map whose
-locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
-`HordeUpdate`, a hurt unit's search for a heal pad, a spawner's
-aggregate health, firing a damaged object's continuous weapon, killing
-an object resting on the ground and regenerating a damaged base
-structure (one each). On the way, hovering and flying units lift toward
-their preferred heights, workers idle as dozers, supply trucks and
-Chinooks turn idle, stealthy units stealth, hurt computer units look for
-heal pads, bone effects start their timers, objects without AI that
-overlap are pushed apart, idle deploying units stay packed, delivery
-aircraft wait, healers with no one to heal sleep, demo traps scan,
-radars extend, floating objects ride the water, damaged objects'
-continuous weapons and Spectre deployments wait, lookouts find no enemy
-near, stealth detectors find no one, bridges stand, spawners set their
-slaves' times, Stinger sites put their soldiers on their spawn points, and empty tunnels, transports, assault transports and
+objects' updates; the rest first need a spawner's production exit (9), a
+spawner leaving through its contain (8), `RailroadBehavior` (6),
+`FlightDeckBehavior`, `RailedTransportAIUpdate` and a transport's
+initial payload (4 each), an AI player's produced unit (3),
+`FireWeaponUpdate`, `ParticleUplinkCannonUpdate` and a unit on a water
+grid map whose locomotor is unknown (2 each), and `BattlePlanUpdate`,
+`HelixContain`, `HordeUpdate`, `OverlordContain`, a hurt unit's search
+for a heal pad, a locomotor's lift toward its height over the highest
+layer, a spawner's aggregate health, firing a damaged object's
+continuous weapon, killing an object resting on the ground and
+regenerating a damaged base structure (one each). On the way, hovering
+and flying units lift toward their preferred heights, workers idle as
+dozers, supply trucks and Chinooks turn idle, stealthy units stealth,
+hurt computer units look for heal pads, bone effects start their timers,
+objects without AI that overlap are pushed apart, idle deploying units
+stay packed, delivery aircraft wait, healers with no one to heal sleep,
+demo traps scan, radars extend, floating objects ride the water, damaged
+objects' continuous weapons and Spectre deployments wait, lookouts find
+no enemy near, stealth detectors find no one, bridges stand, spawners
+set their slaves' times, Stinger sites put their soldiers on their spawn
+points, and empty tunnels, transports, assault transports and
 countermeasures wait. No repulsor is in range of any unit as the maps
 start. The pathfinder classifies the cells of 167 maps (11,877,227
 clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle, 18,300

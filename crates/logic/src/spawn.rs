@@ -12,7 +12,7 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
-    new_object, set_position, set_transform, NewObjectContext, ObjectId, ObjectList,
+    new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::add_object_to_pathfind_map;
@@ -354,8 +354,7 @@ fn exit_via_door(
     exit.occupiers[spot] = id;
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     set_position(list, ctx, made, pos)?;
-    let pos = list.objects[made].position;
-    set_transform(list, made, pos, angle)?;
+    set_orientation(list, ctx, made, angle)?;
     list.objects[made].layer = layer;
     add_object_to_pathfind_map(list, ctx, made);
     set_disabled(list, made, DISABLED_HELD, ctx);

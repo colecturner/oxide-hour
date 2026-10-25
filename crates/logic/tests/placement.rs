@@ -440,6 +440,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             match frames {
                 Ok(()) => updated += 1,
                 Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    // IRON_DUNES_BLOCKERS=1 names each map's blocker.
+                    if std::env::var_os("IRON_DUNES_BLOCKERS").is_some() {
+                        eprintln!("blocked {name}: {e}");
+                    }
                     *blocked.entry(e.to_string()).or_insert(0usize) += 1;
                 }
                 Err(e) => panic!("{name}: {e}"),
@@ -525,15 +529,20 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("HordeUpdate", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
+            ("OverlordContain", 1),
             ("ParticleUplinkCannonUpdate", 2),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
-            ("RailroadBehavior", 5),
+            ("RailroadBehavior", 6),
             ("a hurt unit's search for a heal pad is not ported", 1),
-            ("a spawner leaving through its contain is not ported", 7),
+            (
+                "a locomotor's lift toward its height over the highest layer is not ported",
+                1
+            ),
+            ("a spawner leaving through its contain is not ported", 8),
             ("a spawner's aggregate health is not ported", 1),
-            ("a spawner's production exit is not ported", 8),
-            ("a transport's initial payload is not ported", 3),
+            ("a spawner's production exit is not ported", 9),
+            ("a transport's initial payload is not ported", 4),
             ("an AI player's produced unit is not ported", 3),
             (
                 "firing a damaged object's continuous weapon is not ported",
@@ -544,7 +553,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "moving idle units off each other, through the pathfinder, is not ported",
                 9
             ),
-            ("redeploying a container's occupants is not ported", 6),
             ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",

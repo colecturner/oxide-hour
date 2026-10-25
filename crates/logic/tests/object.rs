@@ -791,6 +791,19 @@ Object Turret
   Behavior = AIUpdateInterface ModuleTag_AI
   End
 End
+Object Avenger
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = TANK
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PayloadTemplateName = Turret
+  End
+End
 Object Carrier
   Behavior = OverlordContain ModuleTag_Contain
     Slots = 1
@@ -1919,6 +1932,69 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
     assert_eq!(ai.current_locomotor_set, Some(1));
     assert_eq!(ai.locomotor_set.locomotors.len(), 2);
     assert_eq!(object.weapon_set_flags, 1 << 1 | 1 << 3);
+}
+
+#[test]
+fn an_overlords_turret_rides_its_fire_point() {
+    use iron_dunes_logic::object::{set_orientation, set_position};
+    use std::f32::consts::FRAC_PI_2;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let avenger = data.things.find_index(b"Avenger").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    // The fire point is 7 behind and 8 up, turned a quarter.
+    let h = 0.5f32.sqrt();
+    let art = art_of(
+        "tank",
+        w3d_model(
+            "TANK",
+            &[("FIREPOINT01", [-7.0, 0.0, 8.0], [0.0, 0.0, h, h])],
+        ),
+    );
+    art.borrow_mut().standard_public_bones = vec![b"FirePoint".to_vec()];
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: Some(&art),
+    };
+    let tank = new_object(&mut list, &mut ctx, avenger, Some(player), 0).unwrap();
+    let turret = list
+        .objects
+        .iter()
+        .position(|o| o.contained_by == Some(tank))
+        .unwrap();
+    let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    // Made at the origin: the fire point's own transform, as the tank's
+    // first rider is not enclosed.
+    let o = &list.objects[turret];
+    assert!(close(o.position, [-7.0, 0.0, 8.0]), "{:?}", o.position);
+    assert!((o.orientation - FRAC_PI_2).abs() < 1e-5);
+    assert!(o.rotation.is_some());
+    // Turned and moved, the tank takes its turret along.
+    set_orientation(&mut list, &ctx, tank, FRAC_PI_2).unwrap();
+    set_position(&mut list, &ctx, tank, [100.0, 50.0, 0.0]).unwrap();
+    let o = &list.objects[turret];
+    assert!(close(o.position, [100.0, 43.0, 8.0]), "{:?}", o.position);
+    assert!((o.orientation - std::f32::consts::PI).abs() < 1e-5);
 }
 
 #[test]
@@ -3417,9 +3493,9 @@ fn a_neutral_spawner_sets_its_slaves_times_and_waits() {
     .unwrap();
 }
 
-/// A W3D file of one model, `SITE`, whose tree has two spawn points: a
-/// quarter turn 10 to the east, and 5 to the north.
-fn site_w3d() -> Vec<u8> {
+/// A W3D file of one model and its tree, named `name`: a root, then
+/// each bone on it with its translation and quaternion.
+fn w3d_model(model: &str, bones: &[(&str, [f32; 3], [f32; 4])]) -> Vec<u8> {
     fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
         let mut out = id.to_le_bytes().to_vec();
         out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
@@ -3440,14 +3516,17 @@ fn site_w3d() -> Vec<u8> {
         out.extend(floats(&q));
         out
     };
-    let h = 0.5f32.sqrt();
-    let pivots = [
-        pivot("ROOTTRANSFORM", u32::MAX, [0.0; 3], [0.0, 0.0, 0.0, 1.0]),
-        pivot("SPAWNPOINT01", 0, [10.0, 0.0, 2.0], [0.0, 0.0, h, h]),
-        pivot("SPAWNPOINT02", 0, [0.0, 5.0, 2.0], [0.0, 0.0, 0.0, 1.0]),
-    ];
+    let mut pivots = vec![pivot(
+        "ROOTTRANSFORM",
+        u32::MAX,
+        [0.0; 3],
+        [0.0, 0.0, 0.0, 1.0],
+    )];
+    for &(n, t, q) in bones {
+        pivots.push(pivot(n, 0, t, q));
+    }
     let mut header = (4u32 << 16).to_le_bytes().to_vec();
-    header.extend(name("SITE", 16));
+    header.extend(name(model, 16));
     header.extend((pivots.len() as u32).to_le_bytes());
     header.extend(floats(&[0.0; 3]));
     let mut tree = chunk(0x101, false, &header);
@@ -3455,21 +3534,39 @@ fn site_w3d() -> Vec<u8> {
     let mut file = chunk(0x100, true, &tree);
     let mut header = (1u32 << 16).to_le_bytes().to_vec();
     header.extend(0u32.to_le_bytes());
-    header.extend(name("SITE", 16));
-    header.extend(name("SITE", 16));
+    header.extend(name(model, 16));
+    header.extend(name(model, 16));
     file.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
     file
+}
+
+/// Art of one model, `Art\W3D\<model>.w3d`.
+fn art_of(model: &str, w3d: Vec<u8>) -> std::cell::RefCell<ArtLibrary> {
+    let file = format!("Art\\W3D\\{model}.w3d");
+    std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(file.as_bytes())
+            .then(|| w3d.clone()))
+    }))
+}
+
+/// `SITE`, whose tree has two spawn points: a quarter turn 10 to the
+/// east, and 5 to the north.
+fn site_w3d() -> Vec<u8> {
+    let h = 0.5f32.sqrt();
+    w3d_model(
+        "SITE",
+        &[
+            ("SPAWNPOINT01", [10.0, 0.0, 2.0], [0.0, 0.0, h, h]),
+            ("SPAWNPOINT02", [0.0, 5.0, 2.0], [0.0, 0.0, 0.0, 1.0]),
+        ],
+    )
 }
 
 #[test]
 fn a_spawner_puts_its_slaves_on_its_spawn_points() {
     use iron_dunes_logic::spawn::NONE_SPAWNED_YET;
-    let w3d = site_w3d();
-    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
-        Ok(name
-            .eq_ignore_ascii_case(b"Art\\W3D\\site.w3d")
-            .then(|| w3d.clone()))
-    }));
+    let art = art_of("site", site_w3d());
     // GameData.ini makes the spawn points public, as the stock one does.
     art.borrow_mut().standard_public_bones = vec![b"SpawnPoint".to_vec()];
     run_frames_with_art(

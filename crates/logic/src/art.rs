@@ -551,24 +551,9 @@ pub(crate) fn find_best_info(
     best
 }
 
-/// The object's transform as `Thing::setOrientation` builds it: z up, x
-/// along the orientation (`u`), `y = z x u` and `x = y x z` by
-/// `Coord3D::crossProduct`, the position its translation. A transform
-/// set whole, or one aligned on the terrain's slope, is not modelled.
-pub(crate) fn object_transform(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) -> io::Result<Matrix3D> {
-    let o = &list.objects[object];
-    if o.rotation.is_some()
-        || is_kind_of(&ctx.things.templates[o.template], "STICK_TO_TERRAIN_SLOPE")
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a tilted object's transform is not ported",
-        ));
-    }
+/// `Thing::setOrientation`'s rotation: z up, x along the angle (`u`),
+/// `y = z x u` and `x = y x z` by `Coord3D::crossProduct`.
+pub(crate) fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [
             a[1] * b[2] - a[2] * b[1],
@@ -577,13 +562,34 @@ pub(crate) fn object_transform(
         ]
     };
     let z = [0.0, 0.0, 1.0];
-    let u = [o.orientation.cos(), o.orientation.sin(), 0.0];
+    let u = [angle.cos(), angle.sin(), 0.0];
     let y = cross(z, u);
     let x = cross(y, z);
+    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+}
+
+/// The object's transform: its rotation (`setOrientation`'s unless set
+/// whole) and its position. One aligned on the terrain's slope is not
+/// modelled.
+pub(crate) fn object_transform(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Matrix3D> {
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "STICK_TO_TERRAIN_SLOPE") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a tilted object's transform is not ported",
+        ));
+    }
+    let r = o
+        .rotation
+        .unwrap_or_else(|| orientation_rotation(o.orientation));
     let p = o.position;
     Ok(Matrix3D([
-        [x[0], y[0], z[0], p[0]],
-        [x[1], y[1], z[1], p[1]],
-        [x[2], y[2], z[2], p[2]],
+        [r[0][0], r[0][1], r[0][2], p[0]],
+        [r[1][0], r[1][1], r[1][2], p[1]],
+        [r[2][0], r[2][1], r[2][2], p[2]],
     ]))
 }
