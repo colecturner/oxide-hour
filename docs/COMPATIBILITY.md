@@ -2282,7 +2282,14 @@ same order.
    distance (`calcSlowDownDist`'s 5% fudge), with no more force than
    needed; a unit that was braking slides straight at its forward speed
    (`getForwardSpeed2D`, with its axis-by-axis quirk), at least a third
-   of a cell a second, not past the point. Then the height behavior
+   of a cell a second, not past the point. Treads turn toward the point
+   too (the angle they had to turn slowing them likewise, or to 60% of
+   their speed within two cells while still turning), brake once closer
+   than they would coast to a stop (two thirds of their speed over the
+   time braking takes), harder the closer, up to five times, stop
+   braking past twice that distance and a cell, and while braking slow
+   by their braking past the stopping distance, by half of it past
+   three quarters of it, else keep their speed. Then the height behavior
    runs, and the unit is an airborne target above the locomotor's
    targeting height. Only the base and
    transport AI modules move; a busy unit's temporary move, a player's
@@ -2295,7 +2302,7 @@ same order.
    a moving unit's path again (with none, blocked and stuck or for two
    seconds, or ten frames after a path when the goal has moved more than
    a tenth of the way), arriving, measuring in 3D, through the air or
-   for a hovercraft, a locomotor other than legs moving toward its
+   for a hovercraft, a locomotor other than legs or treads moving toward its
    point, a least speed toward an angle, turning around a pivot offset,
    a deck's height and a braking missile's slide are errors. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving

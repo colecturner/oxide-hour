@@ -30,6 +30,9 @@ const ALLOW_INVALID_POSITION: u32 = 1 << 1;
 const OBJECT_STATUS_BRAKING: u128 = 1 << 15;
 const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 
+/// `MAX_BRAKING_FACTOR`.
+const MAX_BRAKING_FACTOR: f32 = 5.0;
+
 /// `PI` (`BaseType.h`).
 const PI: f32 = std::f32::consts::PI;
 
@@ -243,8 +246,8 @@ fn fix_invalid_position(
 }
 
 /// `Locomotor::rotateObjAroundLocoPivot` without a pivot offset (or
-/// braking): the object turns toward the goal by at most the turn rate.
-/// A pivot offset turns it around a point ahead of it, which is not
+/// braking): the object turns toward the goal by at most the turn rate;
+/// the angle it had to turn comes back with the turn. A pivot offset turns it around a point ahead of it, which is not
 /// ported.
 fn rotate_obj_around_loco_pivot(
     list: &mut ObjectList,
@@ -253,7 +256,7 @@ fn rotate_obj_around_loco_pivot(
     locomotor: &Locomotor,
     goal: [f32; 3],
     max_turn_rate: f32,
-) -> io::Result<i8> {
+) -> io::Result<(i8, f32)> {
     let mut offset = template(ctx, locomotor).turn_pivot_offset;
     if locomotor.flags & IS_BRAKING != 0 {
         offset = 0.0;
@@ -267,6 +270,7 @@ fn rotate_obj_around_loco_pivot(
     let angle = o.orientation;
     let desired = atan2(goal[1] - o.position[1], goal[0] - o.position[0]);
     let mut amount = normalize_angle(desired - angle)?;
+    let rel_angle = amount;
     let turn = if amount > max_turn_rate {
         amount = max_turn_rate;
         TURN_POSITIVE
@@ -277,7 +281,7 @@ fn rotate_obj_around_loco_pivot(
         TURN_NONE
     };
     set_orientation(list, ctx, object, normalize_angle(angle + amount)?)?;
-    Ok(turn)
+    Ok((turn, rel_angle))
 }
 
 /// `Locomotor::locoUpdate_moveTowardsAngle` with no least speed: the
@@ -311,7 +315,8 @@ fn move_towards_angle(
         pos[2],
     ];
     let turn_rate = max_turn_rate(ctx, &locomotor, damage_state(list, object));
-    let rotating = rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, desired, turn_rate)?;
+    let (rotating, _) =
+        rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, desired, turn_rate)?;
     physics_mut(list, object, p).turning = rotating;
     let pos = list.objects[object].position;
     handle_behavior_z(list, ctx, object, module, current, p, pos)?;
@@ -406,7 +411,7 @@ pub(crate) fn move_towards_position(
         let turn_rate = max_turn_rate(ctx, &locomotor, damage);
         if loco.wander_width_factor == 0.0 {
             *blocked =
-                rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?
+                rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?.0
                     != TURN_NONE;
         }
         handle_behavior_z(list, ctx, object, module, current, p, goal)?;
@@ -420,6 +425,17 @@ pub(crate) fn move_towards_position(
     physics_mut(list, object, p).turning = TURN_NONE;
     if loco.allow_motive_force_while_airborne || !treat_as_airborne {
         match appearance {
+            "TREADS" => move_towards_position_treads(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
             "TWO_LEGS" => move_towards_position_legs(
                 list,
                 ctx,
@@ -537,6 +553,102 @@ fn move_towards_position_legs(
     if speed_delta != 0.0 {
         let mass = physics(list, object, p).mass;
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
+        let mut accel_force = mass * acceleration;
+        let max_force_needed = mass * speed_delta;
+        if accel_force.abs() > max_force_needed.abs() {
+            accel_force = max_force_needed;
+        }
+        let dir = unit_direction_2d(&list.objects[object]);
+        let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}
+
+/// `Locomotor::moveTowardsPositionTreads`: tanks turn toward the goal at
+/// the turn rate and keep a speed that drops the more they have to turn
+/// (none past 45 degrees), or 60% of their speed within two cells while
+/// still turning. Closer than they would coast to a stop (at two thirds
+/// of their speed over the time braking takes), they brake, harder the
+/// closer, by up to five times; far enough off they stop braking. While
+/// braking they slow by their braking past the stopping distance, by
+/// half of it past three quarters of it, and otherwise keep their
+/// speed. They accelerate or brake along their new facing with no more
+/// force than they need.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_treads(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    mut desired_speed: f32,
+) -> io::Result<()> {
+    let damage = damage_state(list, object);
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let max = max_speed(ctx, &locomotor, damage);
+    if desired_speed > max {
+        desired_speed = max;
+    }
+    let max_accel = max_acceleration(ctx, &locomotor, damage);
+    let brake = braking(ctx, &locomotor);
+    let turn_rate = max_turn_rate(ctx, &locomotor, damage);
+    let (rotating, rel_angle) =
+        rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?;
+    physics_mut(list, object, p).turning = rotating;
+    let quarter_pi = PI / 4.0;
+    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    if angle_coeff > 1.0 {
+        angle_coeff = 1.0;
+    }
+    let pos = list.objects[object].position;
+    let (dx, dy) = (pos[0] - goal[0], pos[1] - goal[1]);
+    let mut goal_speed = (1.0 - angle_coeff) * desired_speed;
+    let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
+    let slow_down_time = actual_speed / brake;
+    let slow_down_dist = (actual_speed / 1.50) * slow_down_time;
+    let near = 2.0 * PATHFIND_CELL_SIZE_F;
+    if dx * dx + dy * dy < near * near && f64::from(angle_coeff) > 0.05 {
+        goal_speed = actual_speed * 0.6;
+    }
+    let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
+    if on_path_dist_to_goal < slow_down_dist
+        && locomotor.flags & (IS_BRAKING | NO_SLOW_DOWN_AS_APPROACHING_DEST) == 0
+    {
+        locomotor.flags |= IS_BRAKING;
+        locomotor.braking_factor = 1.1;
+    }
+    if on_path_dist_to_goal > PATHFIND_CELL_SIZE_F
+        && f64::from(on_path_dist_to_goal) > 2.0 * f64::from(slow_down_dist)
+    {
+        locomotor.flags &= !IS_BRAKING;
+    }
+    if locomotor.flags & IS_BRAKING != 0 {
+        locomotor.braking_factor = slow_down_dist / on_path_dist_to_goal;
+        locomotor.braking_factor *= locomotor.braking_factor;
+        if locomotor.braking_factor > MAX_BRAKING_FACTOR {
+            locomotor.braking_factor = MAX_BRAKING_FACTOR;
+        }
+        if slow_down_dist > on_path_dist_to_goal {
+            goal_speed = (actual_speed - brake).max(0.0);
+        } else if slow_down_dist > on_path_dist_to_goal * 0.75 {
+            goal_speed = (actual_speed - brake / 2.0).max(0.0);
+        } else {
+            goal_speed = actual_speed;
+        }
+    }
+    let braking_factor = locomotor.braking_factor;
+    let speed_delta = goal_speed - actual_speed;
+    if speed_delta != 0.0 {
+        let mass = physics(list, object, p).mass;
+        let acceleration = if speed_delta > 0.0 {
+            max_accel
+        } else {
+            -braking_factor * brake
+        };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
         if accel_force.abs() > max_force_needed.abs() {
