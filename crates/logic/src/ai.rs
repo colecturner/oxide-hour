@@ -26,7 +26,7 @@ use crate::physics::{
 };
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
-use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
@@ -61,6 +61,9 @@ const FAST_AS_POSSIBLE: f32 = 999_999.0;
 
 /// `EXTRA_FRIC`, an ultra-accurate locomotor's extra friction.
 const EXTRA_FRIC: f32 = 0.5;
+
+/// `MOTIVE_FRAMES`: a third of a second.
+const MOTIVE_FRAMES: u32 = 10;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
@@ -465,8 +468,11 @@ fn do_locomotor(
 /// is where the object first held; the donut timer restarts and the
 /// locomotor stops braking. Legs, climbers, wheels, motorcycles, treads
 /// and other locomotors only stop turning and stop a moving object
-/// (none is moving yet); the first five then need no calling. Thrust,
-/// hover and wings, and a height to keep, are not ported.
+/// (none is moving yet); the first five then need no calling. Hover and
+/// wings hold only while still. Then the height behavior lifts the
+/// object toward its preferred height (over the surface or absolute),
+/// as a motive force. Thrust, and stopping or circling a moving object,
+/// are not ported.
 fn maintain_current_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -485,39 +491,97 @@ fn maintain_current_position(
     }
     locomotor.donut_timer = now + DONUT_TIME_DELAY_FRAMES;
     locomotor.flags &= !IS_BRAKING;
+    let locomotor = locomotor.clone();
     let Some(p) = has_physics else {
         return Ok(true);
     };
-    let loco = template(ctx, locomotor);
-    let preferred_height = locomotor.preferred_height;
-    let precise = locomotor.flags & PRECISE_Z_POS != 0;
+    let loco = template(ctx, &locomotor);
     let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
         unreachable!("a physics module");
     };
-    // maintainCurrentPositionOther: a motive object has its velocity
-    // scrubbed. Hover and wings, too, act only on a motive object (wings
-    // only above the terrain), but need calling every frame. Each sets
-    // physics' turning to none, as it already is (only moving turns).
+    let motive = physics.motive_force_expires > now;
+    let moving_2d = physics.vel[0] != 0.0 || physics.vel[1] != 0.0;
+    // Each sets physics' turning to none, as it already is (only moving
+    // turns).
     let mut requires_constant_calling = match APPEARANCE_NAMES[loco.appearance] {
-        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => false,
-        "OTHER" | "HOVER" | "WINGS" => true,
+        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => {
+            if motive {
+                return Err(unsupported("stopping a moving object is not ported"));
+            }
+            false
+        }
+        // maintainCurrentPositionOther: a motive object has its velocity
+        // scrubbed.
+        "OTHER" => {
+            if motive {
+                return Err(unsupported("stopping a moving object is not ported"));
+            }
+            true
+        }
+        // maintainCurrentPositionHover: a motive object brakes toward its
+        // least speed, unless its forward speed is already within it (as
+        // with no speed across the ground).
+        "HOVER" => {
+            if motive && moving_2d {
+                return Err(unsupported("stopping a hovering object is not ported"));
+            }
+            true
+        }
+        // maintainCurrentPositionWings: a motive object above the terrain
+        // circles its position.
+        "WINGS" => {
+            let ground = ground_height(ctx.terrain, pos[0], pos[1]);
+            if motive && pos[2] - ground > 0.0 {
+                return Err(unsupported(
+                    "circling a winged object over its position is not ported",
+                ));
+            }
+            true
+        }
         name => {
             return Err(unsupported(&format!(
                 "holding a {name} locomotor's position is not ported"
             )))
         }
     };
-    if physics.motive_force_expires > now {
-        return Err(unsupported("stopping a moving object is not ported"));
-    }
-    // handleBehaviorZ.
+    // handleBehaviorZ, toward the maintained position.
+    let precise = locomotor.flags & PRECISE_Z_POS != 0;
     match BEHAVIOR_Z_NAMES[loco.behavior_z] {
         "NO_Z_MOTIVE_FORCE" => {}
-        "SURFACE_RELATIVE_HEIGHT" | "ABSOLUTE_HEIGHT" | "RELATIVE_TO_HIGHEST_LAYER" => {
+        name @ ("SURFACE_RELATIVE_HEIGHT" | "ABSOLUTE_HEIGHT") => {
             requires_constant_calling = true;
-            if preferred_height != 0.0 || precise {
+            if locomotor.preferred_height != 0.0 || precise {
+                let surface_rel = name == "SURFACE_RELATIVE_HEIGHT";
+                let surface = match (surface_rel, ctx.terrain) {
+                    (true, Some(terrain)) => terrain.surface_height(pos[0], pos[1])?,
+                    _ => 0.0,
+                };
+                let mut preferred = locomotor.preferred_height + surface;
+                if precise {
+                    preferred = locomotor.maintain_pos[2];
+                }
+                let delta = (preferred - pos[2]) * locomotor.preferred_height_damping;
+                let preferred = pos[2] + delta;
+                let damage = list.objects[object]
+                    .body
+                    .and_then(|b| match &list.objects[object].modules[b].state {
+                        ModuleState::ActiveBody(body) => Some(body.damage_state),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let lift =
+                    calc_lift_to_use(ctx, &locomotor, damage, physics.vel[2], pos[2], preferred);
+                if lift != 0.0 {
+                    let force = lift * physics.mass;
+                    apply_motive_force(list, ctx, object, p, [0.0, 0.0, force]);
+                }
+            }
+        }
+        "RELATIVE_TO_HIGHEST_LAYER" => {
+            requires_constant_calling = true;
+            if locomotor.preferred_height != 0.0 || precise {
                 return Err(unsupported(
-                    "a locomotor's lift toward its preferred height is not ported",
+                    "a locomotor's lift toward its height over the highest layer is not ported",
                 ));
             }
         }
@@ -528,6 +592,107 @@ fn maintain_current_position(
         }
     }
     Ok(requires_constant_calling)
+}
+
+/// `Locomotor::calcLiftToUseAtPt`: the upward acceleration that brings
+/// the object to the preferred height and stops it there, assuming it
+/// gets there in a frame, within what its lift (less gravity) and
+/// gravity allow, and the vertical speed limit.
+fn calc_lift_to_use(
+    ctx: &NewObjectContext<'_>,
+    locomotor: &Locomotor,
+    damage: u8,
+    vel_z: f32,
+    cur_z: f32,
+    preferred: f32,
+) -> f32 {
+    let loco = template(ctx, locomotor);
+    let gravity = ctx.minefield.gravity;
+    // IS_CONDITION_BETTER.
+    let mut max_gross = if damage < ctx.minefield.movement_penalty_damage_state {
+        loco.lift
+    } else {
+        loco.lift_damaged
+    };
+    if max_gross > locomotor.max_lift {
+        max_gross = locomotor.max_lift;
+    }
+    let mut max_net = max_gross + gravity;
+    if max_net < 0.0 {
+        max_net = 0.0;
+    }
+    let ultra = locomotor.flags & ULTRA_ACCURATE != 0;
+    let max_accel = match (ultra, vel_z < 0.0) {
+        (true, true) => 2.0 * max_net,
+        (true, false) => -2.0 * max_net,
+        (false, true) => max_net,
+        (false, false) => gravity,
+    };
+    let desired = if max_accel.abs() > 0.001 {
+        let delta_z = preferred - cur_z;
+        let brake_dist = vel_z * vel_z / max_accel.abs();
+        if brake_dist.abs() > delta_z.abs() {
+            max_accel
+        } else if vel_z.abs() > loco.speed_limit_z {
+            loco.speed_limit_z - vel_z
+        } else {
+            2.0 * (delta_z - vel_z)
+        }
+    } else {
+        0.0
+    };
+    let lift = desired - gravity;
+    if ultra {
+        if lift > 3.0 * max_gross {
+            3.0 * max_gross
+        } else if lift < -max_gross {
+            -max_gross
+        } else {
+            lift
+        }
+    } else if lift > max_gross {
+        max_gross
+    } else if lift < 0.0 {
+        0.0
+    } else {
+        lift
+    }
+}
+
+/// `PhysicsBehavior::applyMotiveForce`: the force is taken whole (the
+/// motive force has expired for it), as an acceleration over the mass,
+/// and wakes the physics module next frame unless it is awake; then the
+/// object is motive for `MOTIVE_FRAMES`, a third of a second.
+fn apply_motive_force(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    force: [f32; 3],
+) {
+    let now = ctx.frame;
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    p.motive_force_expires = 0;
+    let mass_inv = 1.0 / p.mass;
+    for (a, f) in p.accel.iter_mut().zip(force) {
+        *a += f * mass_inv;
+    }
+    let made = &list.objects[object];
+    let phase =
+        made.modules[module].update_phase(&ctx.things.templates[made.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef { object, module },
+        now,
+        UPDATE_SLEEP_NONE,
+        phase,
+    );
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    p.motive_force_expires = now + MOTIVE_FRAMES;
 }
 
 /// `AI::findClosestRepulsor` (repulsors are enabled): the closest object

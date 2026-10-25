@@ -68,6 +68,24 @@ impl<'a> Terrain<'a> {
     /// ground there. A water area below 0 never counts. The water grid's
     /// height comes from the client's water mesh, which is not ported.
     pub fn is_underwater(&self, x: f32, y: f32) -> io::Result<bool> {
+        Ok(self
+            .water_height(x, y)?
+            .is_some_and(|z| self.ground_height(x, y) < z))
+    }
+
+    /// `Locomotor::getSurfaceHtAtPt`: the water's height where the point
+    /// is underwater, the ground's elsewhere.
+    pub fn surface_height(&self, x: f32, y: f32) -> io::Result<f32> {
+        let ground = self.ground_height(x, y);
+        Ok(match self.water_height(x, y)? {
+            Some(z) if ground < z => z,
+            _ => ground,
+        })
+    }
+
+    /// The height of the water area `getWaterHandle` finds for the point,
+    /// if any.
+    fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
         if self.water_grid_enabled {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -85,7 +103,7 @@ impl<'a> Terrain<'a> {
                 water_z = Some(z);
             }
         }
-        Ok(water_z.is_some_and(|z| self.ground_height(x, y) < z))
+        Ok(water_z)
     }
 
     /// `isCliffCell`: the cliff flag of the cell holding the point, the

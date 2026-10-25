@@ -69,7 +69,8 @@ included. The eventual engine will load assets from a user's own installation.
   of objects at rest or falling, and the empty garrisons, docks, money
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers' idle
-  state and the jets' first flight: 75 stock maps run
+  state, the jets' first flight and the lift of hovering and flying
+  units toward their preferred heights: 75 stock maps run
   their first frames,
   and the others report what each needs next.
   Most modules' own state is not ported yet.
@@ -162,8 +163,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: physics for moving objects (the lift hovering units
-need), the workers' state machines, the mood target search and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
+Next milestone: the workers' and Chinooks' state machines, physics
+for objects moving across the ground, the mood target search and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
 be compared with the original.
 Build one verified subsystem at a time before joining them into a
 headless simulation and then a graphical client.

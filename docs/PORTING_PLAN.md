@@ -129,12 +129,12 @@ pick the AI's current locomotor, the AI update of an idle unit with
 its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
-dozers' idle state and the jets' first flight, with
-which 75 stock maps run their first frames.
-Next, physics for moving objects (the lift hovering and flying units
-need), the workers' state machines, the mood target search,
+dozers' idle state, the jets' first flight and the lift toward a
+preferred height, with which 75 stock maps run their first frames.
+Next, the workers' and Chinooks' state machines, the mood target
+search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
-them (bone effects, Chinooks, railroads), and the rest of `startNewGame` and the
+them (bone effects, flight decks, railroads), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

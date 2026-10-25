@@ -109,6 +109,23 @@ Object Walker
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Locomotor Lifter
+  Surfaces = GROUND
+  Appearance = HOVER
+  ZAxisBehavior = ABSOLUTE_HEIGHT
+  PreferredHeight = 10
+  Lift = 3600
+End
+Object Hoverer
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 2
+  End
+  Locomotor = SET_NORMAL Lifter
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Fighter
   Behavior = JetAIUpdate ModuleTag_AI
     ReturnToBaseIdleTime = 1000
@@ -2478,6 +2495,15 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
 /// checking it after it is made and after each frame, until a step that is
 /// not ported: its frame and message.
 fn run_until_unported(name: &[u8], check: impl Fn(&ObjectList, usize, u32)) -> (u32, String) {
+    run_frames(name, 100, check).expect_err("no unported step")
+}
+
+/// As `run_until_unported`, for the given number of frames.
+fn run_frames(
+    name: &[u8],
+    frames: u32,
+    check: impl Fn(&ObjectList, usize, u32),
+) -> Result<(), (u32, String)> {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::pathfind;
     let Game {
@@ -2510,14 +2536,14 @@ fn run_until_unported(name: &[u8], check: impl Fn(&ObjectList, usize, u32)) -> (
     let template = data.things.find_index(name).unwrap();
     let made = new_object(&mut list, &mut ctx, template, player, 0).unwrap();
     check(&list, made, ctx.frame);
-    loop {
+    while ctx.frame < frames {
         let frame = ctx.frame;
         if let Err(e) = update_objects(&mut list, &mut ctx) {
-            return (frame, e.to_string());
+            return Err((frame, e.to_string()));
         }
         check(&list, made, ctx.frame);
-        assert!(frame < 100, "no unported step");
     }
+    Ok(())
 }
 
 fn last_ai(object: &Object) -> &AiState {
@@ -2587,4 +2613,45 @@ fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
         unported,
         (31, "a jet returning to base is not ported".to_owned())
     );
+}
+
+#[test]
+fn a_hover_unit_lifts_toward_its_preferred_height() {
+    // Its lift is 4 a frame squared against gravity's 1, its mass 2.
+    run_frames(b"Hoverer", 30, |list, made, frame| {
+        let o = &list.objects[made];
+        let (p, next) = o
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Physics(p) => {
+                    Some((p.as_ref().clone(), m.update.unwrap().next_call_frame()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        // The AI updates before physics, so physics, due on frame 1, takes
+        // the lift that frame; it then stays awake while the object moves.
+        let expected = match frame {
+            // Made, then frame 0 runs nothing.
+            0 | 1 => (0.0, 0.0, 0, 1),
+            // Frame 1: the whole lift, less gravity; motive 10 frames.
+            2 => (3.0000005, 3.0000005, 11, 2),
+            // Frame 2: stopping in time needs only gravity: no lift.
+            3 => (5.000001, 2.0000005, 11, 3),
+            // Frame 3: the whole lift again, motive from now.
+            4 => (10.000002, 5.000001, 13, 4),
+            // Coasting up past the height of 10, then falling back to it.
+            9 => (20.000004, 0.0, 13, 9),
+            14 => (9.000004, -0.9999995, 23, 14),
+            _ => return,
+        };
+        assert_eq!(
+            (o.position[2], p.vel[2], p.motive_force_expires, next),
+            expected,
+            "frame {frame}"
+        );
+        assert_eq!(p.accel, [0.0; 3]);
+    })
+    .unwrap();
 }
