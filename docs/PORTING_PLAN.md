@@ -130,12 +130,12 @@ its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
-preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, with which 92 stock maps
+preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, with which 94 stock maps
 run their first frames.
-Next, the art's bone positions (the W3D hierarchy, HLod and first
-animation frame, which spawn points, initial transport riders and
-parking places need), moving idle units apart, physics for moving
-objects, spawners' slaves, the mood target
+Next, moving idle units apart, the other spawners' exits (a supply
+stash's, a tunnel's), the art's animated bones (the first animation
+frame, which initial transport riders and parking places need),
+physics for moving objects, the mood target
 search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
 them (bone effects, flight decks, railroads), and the rest of `startNewGame` and the

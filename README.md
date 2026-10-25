@@ -70,7 +70,7 @@ included. The eventual engine will load assets from a user's own installation.
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers',
   workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift of hovering and flying
-  units toward their preferred heights, bone effects' timers, collisions' push, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers: 92
+  units toward their preferred heights, bone effects' timers, collisions' push, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones and Stinger sites' soldiers: 94
   stock maps run
   their first frames,
   and the others report what each needs next.
@@ -164,9 +164,9 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json) and [W3D models](reference/w3d.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: the art's bone positions (the W3D hierarchy, HLod and
-first animation frame, which spawners' slaves and transports' initial
-riders need), idle units moved apart, physics for moving objects, spawners' slaves, physics
+Next milestone: idle units moved apart, the other spawners' exits, the
+art's animated bones (which transports' initial riders need), physics
+for moving objects, physics
 for objects moving across the ground, the mood target search and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
 be compared with the original.
 Build one verified subsystem at a time before joining them into a

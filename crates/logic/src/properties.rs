@@ -46,7 +46,8 @@ const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 /// stopping distance sets the current locomotor's close enough distance,
 /// which needs the pathfinder to choose and is not ported (the stock maps
 /// give only 0, which is ignored as below 0.5). The drawable's time of
-/// day, weather and ambient sound are client effects.
+/// day and weather are kept for its model condition; its ambient sound
+/// is a client effect.
 pub fn update_obj_values_from_map_properties(
     list: &mut ObjectList,
     index: usize,
@@ -169,6 +170,10 @@ pub fn update_obj_values_from_map_properties(
             break;
         }
     }
+    let time = int(properties, ctx.name_keys.name_to_key(b"objectTime"));
+    let weather = int(properties, ctx.name_keys.name_to_key(b"objectWeather"));
+    let object = &mut list.objects[index];
+    crate::art::apply_object_time_and_weather(&mut object.time_and_weather, time, weather);
     Ok(())
 }
 

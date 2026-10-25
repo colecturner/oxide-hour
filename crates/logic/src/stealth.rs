@@ -4,14 +4,17 @@
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectId, ObjectList};
 use crate::partition::is_garrisonable;
+use crate::pathfind::ai_module;
 use crate::physics::physics_module;
 use crate::player::Relationship;
 use crate::properties::OBJECT_STATUS_SCRIPT_UNSTEALTHED;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{StealthDetectorUpdateModuleData, StealthUpdateModuleData};
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::module::{
+    ModuleData, StealthDetectorUpdateModuleData, StealthUpdateModuleData,
+};
 use std::io;
 
 /// `OBJECT_STATUS_UNDER_CONSTRUCTION`, `IS_FIRING_WEAPON`, `STEALTHED`,
@@ -44,8 +47,8 @@ fn unsupported(what: &str) -> io::Error {
 /// granted frames: a disabled one sleeps forever. Its own rules apply
 /// (stealth by a rider is not ported); allowed, it stealths once its
 /// allowed frame comes, otherwise it waits its delay from now and
-/// unstealths. Detection, which nothing marks yet, has expired, so it is
-/// not detected. The drawable's opacity, pulse phase and stealth look,
+/// unstealths. It is detected until its detection expires (a spawner
+/// whose slaves cannot all stealth marks them). The drawable's opacity, pulse phase and stealth look,
 /// the sounds and the hint are the client's. It runs every frame while
 /// enabled.
 pub(crate) fn update(
@@ -102,6 +105,109 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `Object::getStealth`: the object's `StealthUpdate` module and data.
+fn stealth_of<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<(usize, &'a StealthUpdateModuleData)> {
+    (0..list.objects[object].modules.len()).find_map(|m| match module_data(list, ctx, object, m) {
+        Some(ModuleData::StealthUpdate(d)) => Some((m, d)),
+        _ => None,
+    })
+}
+
+/// `SpawnBehavior::areAllSlavesStealthed`: each living slave, in order
+/// until one is not, has a stealth module that allows it to stealth.
+fn are_all_slaves_stealthed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    slaves: &[ObjectId],
+) -> io::Result<bool> {
+    for &id in slaves {
+        let Some(slave) = list.find(id) else {
+            continue;
+        };
+        let Some((module, data)) = stealth_of(list, ctx, slave) else {
+            return Ok(false);
+        };
+        let has_riders = list.objects.iter().any(|o| o.contained_by == Some(slave));
+        if !allowed_to_stealth(list, ctx, slave, module, data, has_riders)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `SpawnBehavior::revealSlaves`: `StealthUpdate::markAsDetected` of
+/// each living slave with a stealth module, detected for its stealth
+/// delay from now. A slave stealthed by its rider is not ported.
+fn reveal_slaves(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    slaves: &[ObjectId],
+) -> io::Result<()> {
+    for &id in slaves {
+        let Some(slave) = list.find(id) else {
+            continue;
+        };
+        let Some((module, data)) = stealth_of(list, ctx, slave) else {
+            continue;
+        };
+        let has_riders = list.objects.iter().any(|o| o.contained_by == Some(slave));
+        if data.use_rider_stealth && has_riders {
+            return Err(unsupported(
+                "revealing a slave stealthed by its rider is not ported",
+            ));
+        }
+        let ModuleState::Stealth {
+            detection_expires_frame,
+            ..
+        } = &mut list.objects[slave].modules[module].state
+        else {
+            unreachable!("a stealth module");
+        };
+        *detection_expires_frame = ctx.frame.wrapping_add(data.stealth_delay);
+        if data.order_idle_enemies_to_attack_me_upon_reveal {
+            wake_enemies_in_range(list, ctx, slave);
+        }
+    }
+    Ok(())
+}
+
+/// `markAsDetected`'s order to idle enemies: every object with an AI of
+/// each player that is the revealed object's enemy, within its vision
+/// range of it, `wakeUpAndAttemptToTarget`s. Every AI is idle yet, so
+/// each checks its mood now, randomly offset.
+fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, victim: usize) {
+    let owner = controlling_player(list, ctx, victim);
+    let at = list.objects[victim].position;
+    let now = ctx.frame;
+    for i in 0..list.objects.len() {
+        let player = controlling_player(list, ctx, i);
+        if ctx.players.players[player].relations.get(&owner) != Some(&Relationship::Enemies) {
+            continue;
+        }
+        let Some(ai) = ai_module(list, i) else {
+            continue;
+        };
+        let o = &list.objects[i];
+        let d = [
+            o.position[0] - at[0],
+            o.position[1] - at[1],
+            o.position[2] - at[2],
+        ];
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > o.vision_range {
+            continue;
+        }
+        let ModuleState::Ai(ai) = &mut list.objects[i].modules[ai].state else {
+            unreachable!("an AI module");
+        };
+        ai.next_mood_check_time = now;
+        ai.randomly_offset_mood_check = true;
+    }
+}
+
 /// `StealthUpdate::allowedToStealth`, with the object its own stealth
 /// owner. The black market check, when due, draws a delay from the logic
 /// random stream before looking for a living, finished, unsold black
@@ -120,11 +226,20 @@ fn allowed_to_stealth(
     let flags = data.stealth_level;
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
+    // Slaves that are the weapons stealth all together or not at all.
     if is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
-        return Err(unsupported(
-            "a spawner's check that its slaves are stealthed is not ported",
-        ));
+        let slaves = o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::Spawn(s) => Some(s.spawn_ids.clone()),
+            _ => None,
+        });
+        if let Some(slaves) = slaves {
+            if !are_all_slaves_stealthed(list, ctx, &slaves)? {
+                reveal_slaves(list, ctx, &slaves)?;
+                return Ok(false);
+            }
+        }
     }
+    let o = &list.objects[object];
     let status = o.status;
     if flags & STEALTH_NOT_WHILE_ATTACKING != 0 && status & OBJECT_STATUS_IS_FIRING_WEAPON != 0 {
         return Ok(false);

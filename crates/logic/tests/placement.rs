@@ -5,6 +5,7 @@ use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::game_logic::{
@@ -156,6 +157,7 @@ fn placement_follows_the_original() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
+        art: None,
     };
     let placements = place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
     let z = 1.0 + 16.0 * MAP_HEIGHT_SCALE;
@@ -263,6 +265,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             .unwrap_or_else(|e| panic!("{}: {e:?}", String::from_utf8_lossy(&name)));
     }
 
+    // The asset manager's art, shared by every map.
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        let mut out = Vec::new();
+        Ok(fs.copy(name, &mut out)?.map(|_| out))
+    }));
+    art.borrow_mut().standard_public_bones = data.global_data.standard_public_bones.clone();
+    let (mut time_of_day, mut weather) = (data.global_data.time_of_day, data.global_data.weather);
     let mut paths = find_archives(Path::new(&game))?;
     if let Some(base) = &base {
         paths.extend(find_archives(Path::new(base))?);
@@ -316,6 +325,21 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             };
             players.new_game(&mut teams, &mut map.sides, &mut ctx)?;
             let terrain = WorldHeightMap::load(&bytes, 1)?;
+            // The logical load sets GlobalData's weather from the world
+            // dictionary, the client's its time of day from the lighting;
+            // both stay for the next map otherwise.
+            if let Some(w) = map.world_info.as_ref().and_then(|w| w.weather) {
+                weather = w as usize;
+            }
+            if let Some(lighting) = &terrain.lighting {
+                time_of_day = lighting.time_of_day as usize;
+            }
+            art.borrow_mut().time_and_weather = time_and_weather(
+                time_of_day,
+                weather,
+                data.global_data.force_models_to_follow_time_of_day,
+                data.global_data.force_models_to_follow_weather,
+            );
             logic.new_map(&terrain);
             let terrain = Terrain::new(
                 &terrain,
@@ -353,6 +377,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 body: BodyGlobals::new(&data.global_data),
                 minefield: MinefieldGlobals::new(&data.global_data),
                 terrain: Some(&terrain),
+                art: Some(&art),
             };
             let placements = place_map_objects(&mut map.objects, &mut list, &mut ctx, options)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -457,7 +482,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 195_430, 171_561, 188_793)
+        (636_589, 195_899, 171_122, 188_763)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -488,36 +513,36 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 92);
+    assert_eq!(updated, 94);
     assert_eq!(
         blocked,
         [
+            ("BattlePlanUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponUpdate", 2),
             ("FlightDeckBehavior", 4),
+            ("HelixContain", 1),
             ("HordeUpdate", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
-            ("ParticleUplinkCannonUpdate", 1),
+            ("ParticleUplinkCannonUpdate", 2),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
             ("a hurt unit's search for a heal pad is not ported", 1),
+            ("a spawner leaving through its contain is not ported", 7),
             ("a spawner's aggregate health is not ported", 1),
-            (
-                "a spawner's check that its slaves are stealthed is not ported",
-                2
-            ),
+            ("a spawner's production exit is not ported", 8),
             ("a transport's initial payload is not ported", 3),
+            ("an AI player's produced unit is not ported", 3),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 22),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
-                8
+                9
             ),
             ("redeploying a container's occupants is not ported", 6),
             ("regenerating a damaged base structure is not ported", 1),

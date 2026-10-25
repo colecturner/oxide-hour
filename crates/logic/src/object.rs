@@ -101,6 +101,10 @@ pub struct Object {
     /// `m_weaponBonusCondition`, by `WEAPON_BONUS_NAMES`.
     pub weapon_set_flags: u32,
     pub weapon_bonus_condition: u32,
+    /// The drawable's `NIGHT` and `SNOW` model conditions: the art's
+    /// [`crate::art::ArtLibrary::time_and_weather`] as it is made, then
+    /// the map object's own.
+    pub time_and_weather: u128,
     pub is_selectable: bool,
     pub is_receiving_difficulty_bonus: bool,
     /// `m_safeOcclusionFrame`.
@@ -204,6 +208,9 @@ pub struct NewObjectContext<'a> {
     pub minefield: MinefieldGlobals,
     /// The map's terrain, if loaded.
     pub terrain: Option<&'a Terrain<'a>>,
+    /// The art the asset manager loads, for its pristine bones; none is
+    /// as if every model were missing.
+    pub art: Option<&'a std::cell::RefCell<crate::art::ArtLibrary>>,
 }
 
 /// `ThingTemplate::findWeaponTemplateSet`, the sparse match finder's best
@@ -386,6 +393,7 @@ pub fn new_object(
         experience: 0,
         weapon_set_flags: changes.weapon_set_flags,
         weapon_bonus_condition: 0,
+        time_and_weather: ctx.art.map_or(0, |art| art.borrow().time_and_weather),
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
         // start of every game.

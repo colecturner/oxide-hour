@@ -11,6 +11,17 @@
 //! The original computes them with the x87 unit at 24-bit precision
 //! (`setFPMode`), so each operation rounds to single precision and the
 //! single-precision arithmetic here, in the same order, matches it.
+use crate::game_logic::is_kind_of;
+use crate::module::ModuleState;
+use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
+use crate::object::{NewObjectContext, ObjectList};
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+use iron_dunes_data::module::{
+    ModelConditionInfo, ModuleData, W3DModelDrawModuleData, MODEL_CONDITION_NAMES,
+};
+use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Pivot};
 use std::collections::HashMap;
 use std::io;
@@ -153,21 +164,34 @@ pub type Loader = dyn FnMut(&[u8]) -> io::Result<Option<Vec<u8>>>;
 /// tried. `load` reads `Art\W3D\<name>` from the file system, if there.
 pub struct ArtLibrary {
     load: Box<Loader>,
+    /// `GlobalData`'s `StandardPublicBone`s.
+    pub standard_public_bones: Vec<Vec<u8>>,
+    /// The `NIGHT` and `SNOW` model conditions a new drawable takes:
+    /// `GlobalData`'s time of day (the map's lighting sets it) and weather
+    /// (the map's world dictionary may), each if models are forced to
+    /// follow it. See [`time_and_weather`].
+    pub time_and_weather: u128,
     tried: HashMap<Vec<u8>, ()>,
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
-    /// Each model's pristine bones by its upper-case name and scale.
-    bones: HashMap<(Vec<u8>, u32), PristineBones>,
+    /// Each model's pristine bones by its upper-case name, scale and
+    /// public bone names.
+    bones: HashMap<BonesKey, PristineBones>,
 }
 
 /// A model's pristine bones, lower-case names in the order they were
 /// found, each in the model's space.
 pub type PristineBones = Vec<(Vec<u8>, Matrix3D)>;
 
+/// A model's upper-case name, its scale's bits and its public bone names.
+type BonesKey = (Vec<u8>, u32, Vec<Vec<u8>>);
+
 impl ArtLibrary {
     pub fn new(load: impl FnMut(&[u8]) -> io::Result<Option<Vec<u8>>> + 'static) -> Self {
         Self {
             load: Box::new(load),
+            standard_public_bones: Vec::new(),
+            time_and_weather: 0,
             tried: HashMap::new(),
             hlods: HashMap::new(),
             trees: HashMap::new(),
@@ -231,9 +255,10 @@ impl ArtLibrary {
         scale: f32,
         names: impl IntoIterator<Item = &'n [u8]>,
     ) -> io::Result<&PristineBones> {
-        let key = (model.to_ascii_uppercase(), scale.to_bits());
+        let names: Vec<Vec<u8>> = names.into_iter().map(<[u8]>::to_vec).collect();
+        let key = (model.to_ascii_uppercase(), scale.to_bits(), names);
         if !self.bones.contains_key(&key) {
-            let bones = self.compute_bones(model, scale, names)?;
+            let bones = self.compute_bones(model, scale, key.2.iter().map(Vec::as_slice))?;
             self.bones.insert(key.clone(), bones);
         }
         Ok(&self.bones[&key])
@@ -320,4 +345,245 @@ impl ArtLibrary {
         }
         Ok(bones)
     }
+}
+
+/// The model draw data of a draw module that draws a model (one with an
+/// `ObjectDrawInterface`: `W3DModelDraw` and the draws derived from it).
+pub fn model_draw_data(data: &ModuleData) -> Option<&W3DModelDrawModuleData> {
+    match data {
+        ModuleData::W3DModelDraw(d) => Some(d),
+        ModuleData::W3DTankDraw(d) => Some(&d.model),
+        ModuleData::W3DTruckDraw(d) => Some(&d.model),
+        ModuleData::W3DTankTruckDraw(d) => Some(&d.model),
+        ModuleData::W3DDependencyModelDraw(d) => Some(&d.model),
+        ModuleData::W3DScienceModelDraw(d) => Some(&d.model),
+        ModuleData::W3DSupplyDraw(d) => Some(&d.model),
+        _ => None,
+    }
+}
+
+/// `Drawable::getPristineBonePositions`' transforms, in the model's
+/// space: each model draw module in turn (`W3DModelDraw::
+/// getPristineBonePositionsForConditionState`) gives the bones of the
+/// state the drawable's condition picks ([`model_condition`]), `prefix`
+/// (if `start` is 0) or `prefix01` onward until one is missing, up to
+/// `max` in all. An animated state is not ported. The drawable's scale
+/// is the template's.
+pub(crate) fn pristine_bone_transforms(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    prefix: &[u8],
+    start: usize,
+    max: usize,
+) -> io::Result<Vec<Matrix3D>> {
+    let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let mut out = Vec::new();
+    let Some(art) = ctx.art else {
+        return Ok(out);
+    };
+    let condition = model_condition(list, ctx, object)?;
+    let mut art = art.borrow_mut();
+    for nugget in &thing.draw_modules {
+        if out.len() >= max {
+            break;
+        }
+        let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
+            continue;
+        };
+        let Some(state) = find_best_info(draw, condition) else {
+            continue;
+        };
+        if !state.animations.is_empty() {
+            return Err(unsupported(
+                "a model state's animated pristine bones are not ported",
+            ));
+        }
+        let mut names: Vec<Vec<u8>> = art.standard_public_bones.clone();
+        let mut publics = state.public_bones.clone();
+        for bone in &draw.extra_public_bones {
+            let lower = bone.to_ascii_lowercase();
+            if !bone.is_empty() && !bone.eq_ignore_ascii_case(b"None") && !publics.contains(&lower)
+            {
+                publics.push(lower);
+            }
+        }
+        names.extend(publics);
+        let bones = art.pristine_bones(
+            &state.model_name,
+            thing.asset_scale,
+            names.iter().map(Vec::as_slice),
+        )?;
+        let lower = prefix.to_ascii_lowercase();
+        let end = if start == 0 { 0 } else { 99 };
+        for i in start..=end {
+            let name = if i == 0 {
+                lower.clone()
+            } else {
+                format!("{}{i:02}", String::from_utf8_lossy(&lower)).into_bytes()
+            };
+            let Some((_, m)) = bones.iter().find(|(n, _)| *n == name) else {
+                break;
+            };
+            out.push(*m);
+            if out.len() >= max {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.
+fn condition_bit(name: &str) -> u128 {
+    let index = MODEL_CONDITION_NAMES
+        .iter()
+        .position(|&n| n == name)
+        .expect("a model condition");
+    1 << index
+}
+
+/// [`ArtLibrary::time_and_weather`] from `GlobalData`: `NIGHT` at
+/// `TIME_OF_DAY_NIGHT` (4) and `SNOW` when `WEATHER_SNOWY` (1), as
+/// `Object::onDrawableBoundToObject`'s forced conditions.
+pub fn time_and_weather(
+    time_of_day: usize,
+    weather: usize,
+    follow_time_of_day: bool,
+    follow_weather: bool,
+) -> u128 {
+    let mut c = 0;
+    if follow_time_of_day && time_of_day == 4 {
+        c |= condition_bit("NIGHT");
+    }
+    if follow_weather && weather == 1 {
+        c |= condition_bit("SNOW");
+    }
+    c
+}
+
+/// `objectTime` and `objectWeather` from a map object's properties: 1
+/// clears the drawable's `NIGHT` (or `SNOW`), 2 sets it.
+pub(crate) fn apply_object_time_and_weather(
+    condition: &mut u128,
+    time: Option<i32>,
+    weather: Option<i32>,
+) {
+    for (value, bit) in [
+        (time, condition_bit("NIGHT")),
+        (weather, condition_bit("SNOW")),
+    ] {
+        match value {
+            Some(1) => *condition &= !bit,
+            Some(2) => *condition |= bit,
+            _ => {}
+        }
+    }
+}
+
+/// The drawable's model condition as far as the logic keeps it: its time
+/// and weather, its weapon set's conditions
+/// (`TheWeaponSetTypeToModelConditionTypeMap`: the veterancy, upgrade and
+/// rider sets) and its body's damage (`reactToBodyDamageStateChange`).
+/// An object under construction or sold, whose construction conditions
+/// are not modelled, is an error; the conditions other modules set
+/// (firing, moving, garrisoned and the like) are not kept.
+pub(crate) fn model_condition(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<u128> {
+    let _ = ctx;
+    let o = &list.objects[object];
+    if o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the model condition of an object under construction or sold is not ported",
+        ));
+    }
+    let mut c = o.time_and_weather;
+    for (i, name) in WEAPON_SET_NAMES.iter().enumerate() {
+        if o.weapon_set_flags & (1 << i) == 0 {
+            continue;
+        }
+        match *name {
+            "VEHICLE_HIJACK" | "CARBOMB" | "MINE_CLEARING_DETAIL" => {}
+            n if n.starts_with("WEAPON_RIDER") => c |= condition_bit(&n[7..]),
+            n => c |= condition_bit(&format!("WEAPONSET_{n}")),
+        }
+    }
+    let damage = o.body.and_then(|b| match &o.modules[b].state {
+        ModuleState::ActiveBody(body) => Some(body.damage_state),
+        _ => None,
+    });
+    match damage {
+        Some(1) => c |= condition_bit("DAMAGED"),
+        Some(2) => c |= condition_bit("REALLYDAMAGED"),
+        Some(3) => c |= condition_bit("RUBBLE"),
+        _ => {}
+    }
+    Ok(c)
+}
+
+/// `W3DModelDrawModuleData::findBestInfo`: without the module's ignored
+/// conditions, the sparse match finder's state with the most of the
+/// bits among its condition sets, then the fewest bits not asked for;
+/// the first of equals, each state's sets tried last first.
+pub(crate) fn find_best_info(
+    draw: &W3DModelDrawModuleData,
+    condition: u128,
+) -> Option<&ModelConditionInfo> {
+    let bits = condition & !draw.ignore_condition_states;
+    let mut best = None;
+    let (mut best_yes, mut best_extra) = (0, 999);
+    for state in &draw.condition_states {
+        for yes in state.conditions_yes.iter().rev() {
+            let matched = (bits & yes).count_ones();
+            let extra = (!bits & yes).count_ones();
+            if matched > best_yes || (matched >= best_yes && extra < best_extra) {
+                best = Some(state);
+                best_yes = matched;
+                best_extra = extra;
+            }
+        }
+    }
+    best
+}
+
+/// The object's transform as `Thing::setOrientation` builds it: z up, x
+/// along the orientation (`u`), `y = z x u` and `x = y x z` by
+/// `Coord3D::crossProduct`, the position its translation. A transform
+/// set whole, or one aligned on the terrain's slope, is not modelled.
+pub(crate) fn object_transform(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Matrix3D> {
+    let o = &list.objects[object];
+    if o.rotation.is_some()
+        || is_kind_of(&ctx.things.templates[o.template], "STICK_TO_TERRAIN_SLOPE")
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a tilted object's transform is not ported",
+        ));
+    }
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let z = [0.0, 0.0, 1.0];
+    let u = [o.orientation.cos(), o.orientation.sin(), 0.0];
+    let y = cross(z, u);
+    let x = cross(y, z);
+    let p = o.position;
+    Ok(Matrix3D([
+        [x[0], y[0], z[0], p[0]],
+        [x[1], y[1], z[1], p[1]],
+        [x[2], y[2], z[2], p[2]],
+    ]))
 }

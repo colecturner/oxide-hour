@@ -128,6 +128,17 @@ pub enum ModuleState {
     },
     BoneFx(crate::bonefx::BoneFx),
     Spawn(Box<crate::spawn::Spawn>),
+    SpawnPointExit(Box<crate::spawn::SpawnPointExit>),
+    /// `SlavedUpdate`: its slaver, its guard point's offset from it, its
+    /// wait, and its repair state (`REPAIRSTATE_NONE`, 0, until it
+    /// repairs).
+    Slaved {
+        slaver: crate::object::ObjectId,
+        guard_point_offset: [f32; 3],
+        frames_to_wait: i32,
+        repair_state: i32,
+        repairing: bool,
+    },
     DemoTrap(crate::demo_trap::DemoTrap),
     ShroudRange(Box<crate::shroud_range::ShroudRange>),
     /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
@@ -242,7 +253,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 7] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 18] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 17] = [
     b"CommandButtonHuntUpdate",
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
@@ -252,7 +263,6 @@ const SLEEP_FOREVER_MODULES: [&[u8]; 18] = [
     b"PoisonedBehavior",
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
-    b"SpawnPointProductionExitUpdate",
     b"SpecialAbilityUpdate",
     b"SpyVisionUpdate",
     b"StickyBombUpdate",
@@ -856,6 +866,20 @@ impl Module {
                 }
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Ai(Box::new(state))
+            }
+            // SlavedUpdate.cpp: no slaver until enslaved.
+            ModuleData::SlavedUpdate(_) => ModuleState::Slaved {
+                slaver: 0,
+                guard_point_offset: [0.0; 3],
+                frames_to_wait: 0,
+                repair_state: 0,
+                repairing: false,
+            },
+            // SpawnPointProductionExitUpdate.cpp: its bones are found when
+            // first asked for a door; it never updates.
+            ModuleData::SpawnPointProductionExitUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::SpawnPointExit(Box::default())
             }
             // MobMemberSlavedUpdate.cpp: a wait, then a personal color the
             // drawable no longer uses.

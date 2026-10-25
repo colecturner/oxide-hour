@@ -3,14 +3,42 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `SpawnBehavior`, an object that makes and replaces its slaves: a
-//! Stinger site's soldiers, a mob's members.
+//! Stinger site's soldiers, a mob's members; `SpawnPointProductionExitUpdate`,
+//! the exit that puts them at the art's spawn points; and `SlavedUpdate`,
+//! a slave's side.
 
+use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::contain::relationship;
+use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{
+    new_object, set_position, set_transform, NewObjectContext, ObjectId, ObjectList,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::pathfind::add_object_to_pathfind_map;
+use crate::physics::DISABLED_UNMANNED;
+use crate::player::Relationship;
+use crate::properties::{set_disabled, DISABLED_HELD};
+use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
-use crate::upgrade::controlling_player;
-use iron_dunes_data::module::SpawnBehaviorModuleData;
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::module::{
+    ModuleData, SlavedUpdateModuleData, SpawnBehaviorModuleData,
+    SpawnPointProductionExitUpdateModuleData,
+};
+use std::f32::consts::PI;
 use std::io;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+/// `OBJECT_STATUS_UNSELECTABLE` and `OBJECT_STATUS_STEALTHED`.
+const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+
+/// `MAX_SPAWN_POINTS`.
+const MAX_SPAWN_POINTS: usize = 10;
 
 /// `OBJECT_STATUS_SOLD` and `OBJECT_STATUS_RECONSTRUCTING`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -34,6 +62,10 @@ pub struct Spawn {
     pub initial_burst_countdown: i32,
     pub initial_burst_times_inited: bool,
     pub spawn_count: u32,
+    /// `m_templateNameIterator`: the index of the name to make next.
+    pub template_index: usize,
+    /// `m_spawnIDs`: the slaves made, in order.
+    pub spawn_ids: Vec<ObjectId>,
 }
 
 impl Spawn {
@@ -51,6 +83,8 @@ impl Spawn {
             initial_burst_countdown: data.initial_burst,
             initial_burst_times_inited: false,
             spawn_count: NONE_SPAWNED_YET,
+            template_index: 0,
+            spawn_ids: Vec::new(),
         }
     }
 }
@@ -68,24 +102,19 @@ fn spawn(list: &mut ObjectList, object: usize, module: usize) -> &mut Spawn {
 /// initial burst, whether the spawner was produced (a map object was
 /// not, so 0), as the original pushes that rather than the birth frame
 /// it computes; otherwise the slave's index. Then every half second, if
-/// it should spawn, each slave whose time has passed is made, which is
-/// not ported: a slave leaves through the spawner's exit, at the art's
-/// spawn points (a Stinger site) or told to move to a rally point (a
-/// supply stash's worker), which needs the pathfinder. A spawner that is turned off, under construction, sold
-/// or the neutral player's does not spawn, and a one-shot spawner being
-/// reconstructed turns itself off.
+/// it should spawn, each slave whose time has passed is made, its time
+/// dropped if it was. A spawner that is turned off, under construction,
+/// sold or the neutral player's does not spawn, and a one-shot spawner
+/// being reconstructed turns itself off.
 pub(crate) fn update(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<u32> {
     if data.aggregate_health {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a spawner's aggregate health is not ported",
-        ));
+        return Err(unsupported("a spawner's aggregate health is not ported"));
     }
     let s = spawn(list, object, module);
     if !s.initial_burst_times_inited {
@@ -105,16 +134,14 @@ pub(crate) fn update(
     }
     s.frames_to_wait = SPAWN_UPDATE_RATE;
     if should_try_to_spawn(list, ctx, object, module, data) {
-        let now = ctx.frame as i32;
-        if spawn(list, object, module)
-            .replacement_times
-            .iter()
-            .any(|&time| now > time)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "making a spawner's slaves is not ported",
-            ));
+        let mut index = 0;
+        while index < spawn(list, object, module).replacement_times.len() {
+            let time = spawn(list, object, module).replacement_times[index];
+            if ctx.frame as i64 > time as i64 && create_spawn(list, ctx, object, module, data)? {
+                spawn(list, object, module).replacement_times.remove(index);
+            } else {
+                index += 1;
+            }
         }
         let s = spawn(list, object, module);
         if data.is_one_shot && s.one_shot_countdown <= 0 {
@@ -122,6 +149,265 @@ pub(crate) fn update(
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a
+/// door free, the next template in its list is made on the spawner's
+/// team, its producer the spawner, enslaved to it and put out the door.
+/// Only the spawn-point exit (a Stinger site's) is ported; reclaiming
+/// orphans and leaving by budding are not. `Player::onUnitCreated`'s
+/// score is not kept (nor read by the logic), and an AI player's work
+/// orders, supply trucks and dozers are not ported.
+fn create_spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpawnBehaviorModuleData,
+) -> io::Result<bool> {
+    let exit = object_exit(list, ctx, object)?;
+    if !reserve_door(list, ctx, object, exit)? {
+        return Ok(false);
+    }
+    if data.can_reclaim_orphans && !data.is_one_shot {
+        return Err(unsupported("reclaiming a spawner's orphans is not ported"));
+    }
+    let names = &data.spawn_template_names;
+    let s = spawn(list, object, module);
+    let name = names
+        .get(s.template_index)
+        .ok_or_else(|| unsupported("a spawner without a template is not ported"))?;
+    let template = ctx
+        .things
+        .find_index(name)
+        .ok_or_else(|| unsupported("a spawner's missing template is not ported"))?;
+    let team = list.objects[object].team;
+    let made = new_object(list, ctx, template, Some(team), 0)?;
+    let player = &ctx.players.players[controlling_player(list, ctx, made)];
+    if player.ai.is_some() {
+        // AIPlayer::onUnitProduced: a unit matches a work order only if
+        // one of the player's teams lists it (or one like it) or it is a
+        // supply truck, and a dozer starts the AI building; otherwise it
+        // resets the team delay, of the AI players' state that is not
+        // kept.
+        let unit = &ctx.things.templates[template];
+        let listed = player.team_prototypes.iter().any(|&p| {
+            ctx.teams.prototypes[p].template.units_info.iter().any(|u| {
+                ctx.things.find_index(&u.unit_thing_name).is_some_and(|t| {
+                    t == template
+                        || unit.reskinned_from.is_some()
+                        || ctx.things.templates[t].reskinned_from.is_some()
+                        || u.unit_thing_name.eq_ignore_ascii_case(name)
+                })
+            })
+        });
+        if listed || is_kind_of(unit, "HARVESTER") || is_kind_of(unit, "DOZER") {
+            return Err(unsupported("an AI player's produced unit is not ported"));
+        }
+    }
+    let s = spawn(list, object, module);
+    s.template_index += 1;
+    if s.template_index == names.len() {
+        s.template_index = 0;
+    }
+    let producer = list.objects[object].id;
+    list.objects[made].producer = producer;
+    enslave(list, ctx, made, object)?;
+    let id = list.objects[made].id;
+    spawn(list, object, module).spawn_ids.push(id);
+    if data.exit_by_budding {
+        return Err(unsupported("a slave leaving by budding is not ported"));
+    }
+    exit_via_door(list, ctx, object, exit, made)?;
+    let s = spawn(list, object, module);
+    if data.is_one_shot {
+        s.one_shot_countdown -= 1;
+    }
+    s.spawn_count = if s.spawn_count == NONE_SPAWNED_YET {
+        1
+    } else {
+        s.spawn_count + 1
+    };
+    Ok(true)
+}
+
+/// `Object::getObjectExitInterface`: the first behavior with an update
+/// exit, else the contain's. Only a spawn-point exit is ported; the
+/// module index is returned.
+fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<usize> {
+    for module in 0..list.objects[object].modules.len() {
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::SpawnPointProductionExitUpdate(_)) => return Ok(module),
+            Some(
+                ModuleData::DefaultProductionExitUpdate(_)
+                | ModuleData::FlightDeckBehavior(_)
+                | ModuleData::ParkingPlaceBehavior(_)
+                | ModuleData::QueueProductionExitUpdate(_)
+                | ModuleData::SupplyCenterProductionExitUpdate(_),
+            ) => return Err(unsupported("a spawner's production exit is not ported")),
+            _ => {}
+        }
+    }
+    Err(unsupported(
+        "a spawner leaving through its contain is not ported",
+    ))
+}
+
+/// `SpawnPointProductionExitUpdate`'s state: the art's spawn points in
+/// the world, found when first asked, and who stands on each.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpawnPointExit {
+    pub bones_initialized: bool,
+    /// `m_worldCoordSpawnPoints` (x and y; z is set as a slave leaves).
+    pub points: Vec<[f32; 2]>,
+    pub angles: Vec<f32>,
+    pub occupiers: [ObjectId; MAX_SPAWN_POINTS],
+}
+
+fn spawn_point_exit(list: &mut ObjectList, object: usize, module: usize) -> &mut SpawnPointExit {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::SpawnPointExit(exit) => exit,
+        _ => unreachable!("a SpawnPointProductionExitUpdate module"),
+    }
+}
+
+/// `SpawnPointProductionExitUpdate::initializeBonePositions`: the bones
+/// `<SpawnPointBone>01` onward, at most ten, through the object's
+/// transform. The drawable is taken to exist.
+fn initialize_bone_positions(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let Some(ModuleData::SpawnPointProductionExitUpdate(d)) =
+        module_data(list, ctx, object, module)
+    else {
+        unreachable!("a SpawnPointProductionExitUpdate module");
+    };
+    let d: &SpawnPointProductionExitUpdateModuleData = d;
+    let bones = pristine_bone_transforms(
+        list,
+        ctx,
+        object,
+        &d.spawn_point_bone_name,
+        1,
+        MAX_SPAWN_POINTS,
+    )?;
+    let transform = object_transform(list, ctx, object)?;
+    let exit = spawn_point_exit(list, object, module);
+    for bone in &bones {
+        let world = Matrix3D::multiply(&transform, bone);
+        let [x, y, _] = world.translation();
+        exit.points.push([x, y]);
+        exit.angles.push(world.z_rotation());
+    }
+    exit.bones_initialized = true;
+    Ok(())
+}
+
+/// `SpawnPointProductionExitUpdate::reserveDoorForExit`: whether a spot
+/// is free once those whose occupier is gone are freed.
+fn reserve_door(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    if !spawn_point_exit(list, object, module).bones_initialized {
+        initialize_bone_positions(list, ctx, object, module)?;
+    }
+    let mut occupiers = spawn_point_exit(list, object, module).occupiers;
+    let count = spawn_point_exit(list, object, module).points.len();
+    for occupier in &mut occupiers[..count] {
+        if *occupier != 0 && list.find(*occupier).is_none() {
+            *occupier = 0;
+        }
+    }
+    spawn_point_exit(list, object, module).occupiers = occupiers;
+    Ok(occupiers[..count].contains(&0))
+}
+
+/// `SpawnPointProductionExitUpdate::exitObjectViaDoor`: the slave takes
+/// the first free spot, on the ground there, facing the bone's way and
+/// on the spawner's layer; it is added to the pathfinder's map and held
+/// in place.
+fn exit_via_door(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    let layer = list.objects[object].layer;
+    if layer != crate::object::LAYER_GROUND {
+        return Err(unsupported("a slave leaving onto a bridge is not ported"));
+    }
+    let id = list.objects[made].id;
+    let exit = spawn_point_exit(list, object, module);
+    let count = exit.points.len();
+    let Some(spot) = exit.occupiers[..count].iter().position(|&o| o == 0) else {
+        return Ok(());
+    };
+    let [x, y] = exit.points[spot];
+    let angle = exit.angles[spot];
+    exit.occupiers[spot] = id;
+    let pos = [x, y, ground_height(ctx.terrain, x, y)];
+    set_position(list, ctx, made, pos)?;
+    let pos = list.objects[made].position;
+    set_transform(list, made, pos, angle)?;
+    list.objects[made].layer = layer;
+    add_object_to_pathfind_map(list, ctx, made);
+    set_disabled(list, made, DISABLED_HELD, ctx);
+    Ok(())
+}
+
+/// The first slaved update's `onEnslave`: `SlavedUpdate` takes the
+/// slaver, a guard point a random whole number of radians around it, and
+/// makes the slave unselectable (a stealthed slaver's grant of stealth
+/// is not ported); `MobMemberSlavedUpdate` takes the slaver.
+fn enslave(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    slave: usize,
+    slaver: usize,
+) -> io::Result<()> {
+    let slaver_id = list.objects[slaver].id;
+    let slaver_stealthed = list.objects[slaver].status & OBJECT_STATUS_STEALTHED != 0;
+    for module in 0..list.objects[slave].modules.len() {
+        match module_data(list, ctx, slave, module) {
+            Some(ModuleData::SlavedUpdate(d)) => {
+                let range = d.guard_max_range as f32;
+                // GameLogicRandomValue is the integer one.
+                let direction = ctx.random.inclusive_i32(0, (2.0 * PI) as i32) as f32;
+                let o = &mut list.objects[slave];
+                let ModuleState::Slaved {
+                    slaver,
+                    guard_point_offset,
+                    ..
+                } = &mut o.modules[module].state
+                else {
+                    unreachable!("a SlavedUpdate module");
+                };
+                *slaver = slaver_id;
+                *guard_point_offset = [0.0; 3];
+                guard_point_offset[0] += range * direction.cos();
+                guard_point_offset[1] += range * direction.sin();
+                o.status |= OBJECT_STATUS_UNSELECTABLE;
+                if slaver_stealthed {
+                    return Err(unsupported(
+                        "a stealthed slaver's grant of stealth is not ported",
+                    ));
+                }
+                return Ok(());
+            }
+            Some(ModuleData::MobMemberSlavedUpdate(_)) => {
+                return Err(unsupported("a mob member's slaver is not ported"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// `SpawnBehavior::shouldTryToSpawn`.
@@ -145,4 +431,108 @@ fn should_try_to_spawn(
     }
     // isNeutralControlled: the neutral player is the first.
     controlling_player(list, ctx, object) != 0
+}
+
+/// `SLAVED_UPDATE_RATE`.
+const SLAVED_UPDATE_RATE: i32 = 7;
+
+/// `WEAPONBONUSCONDITION_DRONE_SPOTTING`.
+const WEAPONBONUSCONDITION_DRONE_SPOTTING: u32 = 1 << 6;
+
+/// `SlavedUpdate::update`, every frame, though it acts only every
+/// seventh while not repairing. An enslaved slave that can move checks
+/// its master: one gone, dead or unmanned frees it, and one no longer
+/// allied takes it over, neither of which is ported. It then takes its
+/// guard point's height. Repairing, attacking, scouting and guarding,
+/// for a slave with those ranges, are not ported, nor clearing a drone's
+/// spotting bonus from its master.
+pub(crate) fn update_slaved(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SlavedUpdateModuleData,
+) -> io::Result<u32> {
+    let ModuleState::Slaved {
+        slaver,
+        frames_to_wait,
+        repair_state,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a SlavedUpdate module");
+    };
+    if *frames_to_wait > 0 {
+        *frames_to_wait -= 1;
+    }
+    if *repair_state == 0 {
+        if *frames_to_wait > 0 {
+            return Ok(UPDATE_SLEEP_NONE);
+        }
+        *frames_to_wait = SLAVED_UPDATE_RATE;
+    }
+    let slaver = *slaver;
+    if slaver == 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let Some(ai) = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Ai(ai) => Some(ai.as_ref()),
+            _ => None,
+        })
+    else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    if !ai.current_locomotor_known {
+        return Err(unsupported("a slave's unknown locomotor is not ported"));
+    }
+    if ai.current_locomotor.is_none() {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let master = list.find(slaver);
+    let Some(master) = master.filter(|&m| {
+        let o = &list.objects[m];
+        !o.effectively_dead && o.disabled_mask & DISABLED_UNMANNED == 0
+    }) else {
+        return Err(unsupported("a slave whose master is gone is not ported"));
+    };
+    if relationship(list, ctx, master, object) != Relationship::Allies {
+        return Err(unsupported(
+            "a slave defecting to its master's team is not ported",
+        ));
+    }
+    if data.stay_on_same_layer_as_master {
+        list.objects[object].layer = list.objects[master].layer;
+    }
+    if list.objects[master].weapon_bonus_condition & WEAPONBONUSCONDITION_DRONE_SPOTTING != 0 {
+        return Err(unsupported(
+            "clearing a drone's spotting bonus is not ported",
+        ));
+    }
+    if data.repair_rate_per_second > 0.0 || data.attack_range != 0 || data.scout_range != 0 {
+        return Err(unsupported(
+            "a slave's repairing, attacking and scouting are not ported",
+        ));
+    }
+    if 100 <= data.repair_when_health_below_percentage {
+        return Err(unsupported("a slave's repairing is not ported"));
+    }
+    let master_position = list.objects[master].position;
+    let ModuleState::Slaved {
+        guard_point_offset, ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a SlavedUpdate module");
+    };
+    let pinned = [
+        master_position[0] + guard_point_offset[0],
+        master_position[1] + guard_point_offset[1],
+    ];
+    guard_point_offset[2] = ground_height(ctx.terrain, pinned[0], pinned[1]);
+    if data.guard_max_range != 0 {
+        return Err(unsupported("a slave's guarding is not ported"));
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }

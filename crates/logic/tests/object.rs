@@ -2,6 +2,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::art::ArtLibrary;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::locomotor::{BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING};
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -242,6 +243,34 @@ Object Nest
     SpawnReplaceDelay = 1000
     SpawnTemplateName = Scout
   End
+End
+Object Site
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = SITE
+    End
+    ConditionState = AWAITING_CONSTRUCTION
+      Model = NONE
+    End
+  End
+  Behavior = SpawnPointProductionExitUpdate ModuleTag_Exit
+    SpawnPointBoneName = SpawnPoint
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 3
+    SpawnReplaceDelay = 1000
+    SpawnTemplateName = Guard
+  End
+End
+Object Guard
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = SlavedUpdate ModuleTag_Slaved
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
 End
 Object Tunnel
   Behavior = TunnelContain ModuleTag_Contain
@@ -878,6 +907,7 @@ fn new_object_follows_the_original() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let a = new_object(&mut list, &mut ctx, rock, None, 0).unwrap();
     let b = new_object(&mut list, &mut ctx, tank, Some(player), 1 << 3).unwrap();
@@ -1003,6 +1033,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     for _ in 0..20 {
         let index = new_object(&mut list, &mut ctx, varied, None, 0).unwrap();
@@ -1047,6 +1078,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     let object = &list.objects[index];
@@ -1085,6 +1117,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, healer, None, 0).unwrap();
     let healer = &list.objects[index];
@@ -1183,6 +1216,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     for name in names {
         let template = data.things.find_index(name).unwrap();
@@ -1242,6 +1276,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let mut made = Vec::new();
     for name in [&b"Soldier"[..], b"Statue", b"Idle"] {
@@ -1348,6 +1383,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     let wait = expected.inclusive_i32(0, 20);
@@ -1420,6 +1456,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, scheduled, None, 0).unwrap();
     // Lifetimes of 30 to 60 frames, then a deletion drawn from 0 to 0,
@@ -1519,6 +1556,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
     // The normal (hover) locomotor, the idle offset, then the taxiing
@@ -1576,6 +1614,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, template, Some(player), 0).unwrap();
     // onCreate grants the player upgrade (the module is exempt while under
@@ -1672,6 +1711,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let mask = |level: &str, ctx: &mut NewObjectContext<'_>| {
         let name = format!("Upgrade_Veterancy_{level}");
@@ -1738,6 +1778,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     ctx.body.health_bonus = [1.0, 1.2, 1.3, 1.5];
 
@@ -1863,6 +1904,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     // Made elite, the hero's AI chooses its upgraded normal set, drawing
     // for its two locomotors, and gets the upgraded weapon set flag.
@@ -1908,6 +1950,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, carrier, Some(player), 0).unwrap();
     assert_eq!(index, 0);
@@ -2001,6 +2044,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let index = new_object(&mut list, &mut ctx, layer, Some(player), 0).unwrap();
     list.objects[index].position = [100.0, 200.0, 0.0];
@@ -2091,6 +2135,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let neutral_hut = new_object(&mut list, &mut ctx, hut, neutral, 0).unwrap();
     let captured_hut = new_object(&mut list, &mut ctx, hut, player, 0).unwrap();
@@ -2185,6 +2230,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let made = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[made].position = [100.0, 100.0, 0.0];
@@ -2330,6 +2376,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
+        art: None,
     };
     let soldier = data.things.find_index(b"Soldier").unwrap();
     let structure = data.things.find_index(b"Minelayer").unwrap();
@@ -2421,6 +2468,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
+        art: None,
     };
     pathfind::new_map(&mut list, &ctx);
     let walker = data.things.find_index(b"Walker").unwrap();
@@ -2507,6 +2555,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
+        art: None,
     };
     let tank = data.things.find_index(b"Barrel").unwrap();
     let resting = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
@@ -2584,6 +2633,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     pathfind::new_map(&mut list, &ctx);
     let soldier = data.things.find_index(b"Soldier").unwrap();
@@ -2645,6 +2695,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let derrick = data.things.find_index(b"Derrick").unwrap();
     let made = new_object(&mut list, &mut ctx, derrick, player, 0).unwrap();
@@ -2744,6 +2795,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let spawner = data.things.find_index(b"Spawner").unwrap();
     let made = new_object(&mut list, &mut ctx, spawner, player, 0).unwrap();
@@ -2825,6 +2877,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             body: BodyGlobals::new(&data.global_data),
             minefield: MinefieldGlobals::new(&data.global_data),
             terrain: Some(&terrain),
+            art: None,
         };
         pathfind::new_map(&mut list, &ctx);
         let scout = data.things.find_index(b"Scout").unwrap();
@@ -2872,6 +2925,17 @@ fn run_frames_with(
     setup: impl FnOnce(&mut PlayerList),
     check: impl Fn(&ObjectList, usize, u32),
 ) -> Result<(), (u32, String)> {
+    run_frames_with_art(name, frames, setup, None, check)
+}
+
+/// [`run_frames_with`], with the art the asset manager loads.
+fn run_frames_with_art(
+    name: &[u8],
+    frames: u32,
+    setup: impl FnOnce(&mut PlayerList),
+    art: Option<&std::cell::RefCell<ArtLibrary>>,
+    check: impl Fn(&ObjectList, usize, u32),
+) -> Result<(), (u32, String)> {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::pathfind;
     let Game {
@@ -2900,6 +2964,7 @@ fn run_frames_with(
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art,
     };
     pathfind::new_map(&mut list, &ctx);
     let template = data.things.find_index(name).unwrap();
@@ -3352,6 +3417,124 @@ fn a_neutral_spawner_sets_its_slaves_times_and_waits() {
     .unwrap();
 }
 
+/// A W3D file of one model, `SITE`, whose tree has two spawn points: a
+/// quarter turn 10 to the east, and 5 to the north.
+fn site_w3d() -> Vec<u8> {
+    fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_le_bytes().to_vec();
+        out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+        out.extend(data);
+        out
+    }
+    fn name(s: &str, len: usize) -> Vec<u8> {
+        let mut out = s.as_bytes().to_vec();
+        out.resize(len, 0);
+        out
+    }
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let pivot = |n: &str, parent: u32, t: [f32; 3], q: [f32; 4]| {
+        let mut out = name(n, 16);
+        out.extend(parent.to_le_bytes());
+        out.extend(floats(&t));
+        out.extend(floats(&[0.0; 3]));
+        out.extend(floats(&q));
+        out
+    };
+    let h = 0.5f32.sqrt();
+    let pivots = [
+        pivot("ROOTTRANSFORM", u32::MAX, [0.0; 3], [0.0, 0.0, 0.0, 1.0]),
+        pivot("SPAWNPOINT01", 0, [10.0, 0.0, 2.0], [0.0, 0.0, h, h]),
+        pivot("SPAWNPOINT02", 0, [0.0, 5.0, 2.0], [0.0, 0.0, 0.0, 1.0]),
+    ];
+    let mut header = (4u32 << 16).to_le_bytes().to_vec();
+    header.extend(name("SITE", 16));
+    header.extend((pivots.len() as u32).to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut tree = chunk(0x101, false, &header);
+    tree.extend(chunk(0x102, false, &pivots.concat()));
+    let mut file = chunk(0x100, true, &tree);
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(0u32.to_le_bytes());
+    header.extend(name("SITE", 16));
+    header.extend(name("SITE", 16));
+    file.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
+    file
+}
+
+#[test]
+fn a_spawner_puts_its_slaves_on_its_spawn_points() {
+    use iron_dunes_logic::spawn::NONE_SPAWNED_YET;
+    let w3d = site_w3d();
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(b"Art\\W3D\\site.w3d")
+            .then(|| w3d.clone()))
+    }));
+    // GameData.ini makes the spawn points public, as the stock one does.
+    art.borrow_mut().standard_public_bones = vec![b"SpawnPoint".to_vec()];
+    run_frames_with_art(
+        b"Site",
+        40,
+        |_| {},
+        Some(&art),
+        |list, made, frame| {
+            let o = &list.objects[made];
+            let module = o
+                .modules
+                .iter()
+                .position(|m| matches!(m.state, ModuleState::Spawn(_)))
+                .unwrap();
+            let ModuleState::Spawn(spawn) = &o.modules[module].state else {
+                unreachable!()
+            };
+            // The first check, on frame 1, makes the first slave; the next,
+            // half a second on, the second; the third finds no free point.
+            let made_by = match frame {
+                0..=1 => 0,
+                2..=16 => 1,
+                _ => 2,
+            };
+            assert_eq!(spawn.spawn_ids.len(), made_by, "frame {frame}");
+            let count = if made_by == 0 {
+                NONE_SPAWNED_YET
+            } else {
+                made_by as u32
+            };
+            assert_eq!(spawn.spawn_count, count);
+            // The times are set by the first update, on frame 1.
+            let times = if frame < 2 { 0 } else { 3 - made_by };
+            assert_eq!(spawn.replacement_times.len(), times);
+            let expected = [
+                ([10.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2),
+                ([0.0, 5.0, 0.0], 0.0),
+            ];
+            for (id, (at, angle)) in spawn.spawn_ids.iter().zip(expected) {
+                let slave = &list.objects[list.find(*id).unwrap()];
+                assert!(slave
+                    .position
+                    .iter()
+                    .zip(at)
+                    .all(|(a, b)| (a - b).abs() < 1e-5));
+                assert!((slave.orientation - angle).abs() < 1e-5);
+                assert_eq!(slave.producer, o.id);
+                // Held, unselectable and enslaved.
+                assert_ne!(slave.disabled_mask & 1 << 3, 0);
+                assert_ne!(slave.status & 1 << 4, 0);
+                let slaved = slave
+                    .modules
+                    .iter()
+                    .find_map(|m| match m.state {
+                        ModuleState::Slaved { slaver, .. } => Some(slaver),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(slaved, o.id);
+            }
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn tunnels_join_their_players_tunnel_system() {
     let Game {
@@ -3381,6 +3564,7 @@ fn tunnels_join_their_players_tunnel_system() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let ids: Vec<u32> = (0..2)
         .map(|_| {
@@ -3454,6 +3638,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     pathfind::new_map(&mut list, &ctx);
     let a = new_object(&mut list, &mut ctx, terrorist, player, 0).unwrap();
@@ -3616,6 +3801,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let made = new_object(&mut list, &mut ctx, dish, player, 0).unwrap();
     let radar = |list: &ObjectList| list.objects[made].modules.last().unwrap().state.clone();
@@ -3880,6 +4066,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
         terrain: None,
+        art: None,
     };
     let made = new_object(&mut list, &mut ctx, lookout, player, 0).unwrap();
     list.objects[made].position = [100.0, 100.0, 0.0];

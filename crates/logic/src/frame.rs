@@ -410,6 +410,9 @@ fn update_module(
             crate::demo_trap::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::SpawnBehavior(d)) => spawn::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::SlavedUpdate(d)) => {
+            spawn::update_slaved(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::CountermeasuresBehavior(d)) => {
             heal::update_countermeasures(list, at.object, at.module, d.reload_frames)

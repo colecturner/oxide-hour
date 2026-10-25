@@ -1797,9 +1797,15 @@ same order.
    every `BlackMarketCheckDelay` plus a logic random 0 to 10 frames),
    needs a living, finished, unsold black market of the controlling
    player, and between checks does not apply, as in the original.
-   Spawners whose slaves are the weapons, firing rules while firing and
-   riders' attacks are errors. Detection, which nothing marks yet, has
-   expired, clearing `DETECTED`. The drawable's opacity, pulse and look,
+   A spawner whose slaves are the weapons stealths only if each living
+   slave in turn has a stealth module that allows it (the first that
+   does not ends the check); otherwise every slave with stealth is
+   marked detected for its stealth delay, and one that orders idle
+   enemies to attack it wakes each AI of an enemy player within that
+   object's vision range (every AI is idle yet, so each checks its mood
+   now, randomly offset). Firing rules while firing and riders' attacks
+   are errors. Detection, unless marked so, has expired, clearing
+   `DETECTED`. The drawable's opacity, pulse and look,
    and the sounds, are the client's. `AutoFindHealingUpdate`, every
    frame, does nothing for a human player's unit; otherwise it scans on
    its first update and then after each `ScanRate` of frames: with an
@@ -1859,9 +1865,30 @@ same order.
    computes; otherwise the slave's index), then every half second,
    unless it is off, under construction, sold or neutral (a one-shot
    spawner being reconstructed turns off), it makes each slave whose
-   time has passed, which is an error: the slaves leave at the art's
-   spawn points or are told to move to a rally point. A mob's aggregate
-   health is an error. `EnemyNearUpdate`, every frame, counts down its
+   time has passed, dropping its time if it was made. A slave is made
+   only through a spawn-point exit (`SpawnPointProductionExitUpdate`,
+   the first exit among the behaviors; any other exit, an orphan
+   reclaimed or leaving by budding is an error) with a point free: the
+   exit finds its points once, the art's `<SpawnPointBone>01` onward
+   (at most ten) through the object's transform, and frees those whose
+   occupier is gone. The next template in the list is made on the
+   spawner's team, its producer the spawner; an AI player's unit that
+   one of its teams lists (or one like it), a supply truck or a dozer
+   is an error, as the AI players' work orders are not kept, and the
+   score is not kept. Its first slaved update is enslaved:
+   `SlavedUpdate` takes the slaver, a guard point offset by its guard
+   range in a logic random whole number of radians 0 to 6, and makes it
+   unselectable (a stealthed slaver's grant is an error); a mob
+   member's is an error. It takes the first free point, on the ground
+   there, facing the bone's way on the spawner's layer (a bridge is an
+   error), joins the pathfinder's map and is held. A mob's aggregate
+   health is an error. `SlavedUpdate`, every frame, acts every seventh
+   while not repairing: an enslaved slave with a current locomotor
+   whose master is allied and alive takes its master's layer if it
+   should and its guard point's height; a master gone, dead, unmanned
+   or no longer allied, its drone spotting bonus, and repairing,
+   attacking, scouting and guarding (any of those ranges or rates) are
+   errors. `EnemyNearUpdate`, every frame, counts down its
    scan delay and at 0 looks for the closest enemy it can see within
    its vision range (`AI::findClosestEnemy`), its result setting the
    drawable's condition. That search is ported as far as its first
@@ -2095,7 +2122,16 @@ same order.
    the logic's 24-bit precision is single-precision arithmetic. Each
    public bone name (`GlobalData`'s standard ones, then the state's),
    lowered, is found as a pivot other than the root (the first of the
-   name), then `name01` onward until one is missing. All 9,000 stock
+   name), then `name01` onward until one is missing. Each model draw
+   module gives the bones of the state `findBestInfo` picks for the
+   drawable's condition (without its ignored conditions, the state with
+   the most of its bits, then the fewest others, the first of equals).
+   The condition kept is the drawable's `NIGHT` and `SNOW` (the map's
+   time of day and weather, when models follow them, then the map
+   object's `objectTime` and `objectWeather`, looked up after its
+   upgrades), its weapon set's conditions and its body's damage; an
+   object under construction or sold is an error, and the conditions
+   other modules set are not kept. All 9,000 stock
    W3D files read (one stock animation's last chunk runs past its end,
    where the asset manager stops), and every HLod's tree is among
    them. Not ported yet: a state's animations (the first one's first
@@ -2107,19 +2143,20 @@ same order.
    other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 21 maps: idle units on top of each
-other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
+`startNewGame`) or on frame 1, stop 22 maps: idle units on top of each
+other (9), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
-`MinefieldBehavior` (one). Of the others, 92 run frames 0 and 1 of their
-objects' updates; the rest first need making a spawner's slaves (22),
-redeploying a container's occupants (6), `RailroadBehavior` (5),
-`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each), a
-transport's initial payload (3), `FireWeaponUpdate`, a spawner's check
-that its slaves are stealthed and a unit on a water grid map whose
-locomotor is unknown (2 each), and `HordeUpdate`,
-`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
-spawner's aggregate health, firing a damaged object's continuous weapon,
-killing an object resting on the ground and regenerating a damaged base
+`MinefieldBehavior` (one). Of the others, 94 run frames 0 and 1 of their
+objects' updates; the rest first need a spawner's production exit (8), a
+spawner leaving through its contain (7), redeploying a container's
+occupants (6), `RailroadBehavior` (5), `FlightDeckBehavior` and
+`RailedTransportAIUpdate` (4 each), a transport's initial payload and an
+AI player's produced unit (3 each), `FireWeaponUpdate`,
+`ParticleUplinkCannonUpdate` and a unit on a water grid map whose
+locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
+`HordeUpdate`, a hurt unit's search for a heal pad, a spawner's
+aggregate health, firing a damaged object's continuous weapon, killing
+an object resting on the ground and regenerating a damaged base
 structure (one each). On the way, hovering and flying units lift toward
 their preferred heights, workers idle as dozers, supply trucks and
 Chinooks turn idle, stealthy units stealth, hurt computer units look for
@@ -2129,7 +2166,7 @@ aircraft wait, healers with no one to heal sleep, demo traps scan,
 radars extend, floating objects ride the water, damaged objects'
 continuous weapons and Spectre deployments wait, lookouts find no enemy
 near, stealth detectors find no one, bridges stand, spawners set their
-slaves' times, and empty tunnels, transports, assault transports and
+slaves' times, Stinger sites put their soldiers on their spawn points, and empty tunnels, transports, assault transports and
 countermeasures wait. No repulsor is in range of any unit as the maps
 start. The pathfinder classifies the cells of 167 maps (11,877,227
 clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle, 18,300
