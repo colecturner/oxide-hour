@@ -2119,7 +2119,26 @@ same order.
    they pick, as they are before `newMap`, where the original has no
    cells to read. Units' goals (item 2) share the cells' infos with
    obstacles: a cell gives its info back once it holds no obstacle,
-   unit or aircraft goal. Not ported: zones, the bridge and wall layers
+   unit or aircraft goal. The cells' zones (`calculateZones`) are found
+   as the map is classified, before any footprint: in blocks of ten by
+   ten cells, each cell joins its left and upper neighbors of its type
+   (a cell's zone kept in 14 bits), the zones are renumbered, each of
+   the 16 layers takes one more, each block keeps its own tables of
+   zones joined across water (any type with the water bit, so rubble
+   too), rubble, cliffs and fences, and the map's tables join zones
+   across blocks (hierarchically, for the same type), as terrain (an
+   obstacle counting as clear), for crushers (a fence's cell beside a
+   clear one), and then over water, rubble or cliffs, which a cell's
+   left neighbor skips once it joined as terrain or for crushers, but
+   its upper neighbor does not. Each footprint's changed cells lose
+   their zones and take one back from a neighbor of their type
+   (`updateZonesForModify`), and the zones are due again at frame 2
+   (later, within 300 frames), when the pathfinder's update calculates
+   them instead of finding paths. A fence's bounds have no high corner
+   set; it is taken to lie past the map, the stack's value the
+   community's retail-compatible build finds off the destroy list. On
+   maps with bridges or walls the zones are unknown, as are more zones
+   than the original's 24,000. Not ported: the bridge and wall layers
    (every object stays on the ground layer), removing footprints, units'
    positions, and paths.
 7. The partition's closest object query (`getClosestObjects`, with

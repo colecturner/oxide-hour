@@ -2700,6 +2700,47 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
     assert!(pinched(6, 10) && pinched(6, 6) && !pinched(6, 5));
     assert_eq!(kind(6, 10), CellType::Clear);
 
+    // The zones came before the footprint: a zone for each block of ten
+    // by ten clear cells, all one hierarchically, and the 16 layers'.
+    // The structure's cells lost theirs, and the zones are due again at
+    // frame 2.
+    let zones = &pathfinder.zones;
+    let zone = |x, y| pathfinder.cell(x, y).unwrap().zone;
+    assert_eq!(zones.unknown, None);
+    assert_eq!(zones.max_zone, 1 + 4 + 16);
+    assert_eq!(
+        [zone(0, 0), zone(0, 19), zone(19, 0), zone(19, 19)],
+        [1, 2, 3, 4]
+    );
+    assert_eq!(zones.hierarchical[1..5], [1; 4]);
+    assert_eq!((zone(7, 6), zone(13, 14)), (0, 0));
+    assert_eq!(zones.next_frame_to_calculate, 2);
+    let mut later = list.clone();
+    pathfind::process_pathfind_queue(&mut later, 1);
+    assert_eq!(later.pathfinder, list.pathfinder);
+    pathfind::process_pathfind_queue(&mut later, 2);
+    let pathfinder = &later.pathfinder;
+    let (zones, zone) = (&pathfinder.zones, |x, y| {
+        pathfinder.cell(x, y).unwrap().zone
+    });
+    assert_eq!(zones.next_frame_to_calculate, u32::MAX);
+    // The structure's cells, in four blocks, are one zone apart from the
+    // ground's, but one with it as terrain; a ground locomotor sees them
+    // apart.
+    let (obstacle, ground) = (zone(7, 6), zone(0, 0));
+    let h = |z: u16| zones.hierarchical[z as usize];
+    assert!(obstacle != 0 && h(obstacle) == h(zone(13, 14)) && h(obstacle) != h(ground));
+    assert_eq!(
+        zones.terrain[obstacle as usize],
+        zones.terrain[ground as usize]
+    );
+    assert_ne!(
+        zones.effective_zone(1, false, obstacle),
+        zones.effective_zone(1, false, ground)
+    );
+    // Flying, all is zone 1.
+    assert_eq!(zones.effective_zone(1 << 3, false, obstacle), 1);
+
     // On a clear cell the soldier walks; made inside an obstacle at the
     // origin it hovers, its first locomotor that flies.
     let walker = new_object(&mut list, &mut ctx, soldier, player, 0).unwrap();

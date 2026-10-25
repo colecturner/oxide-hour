@@ -287,6 +287,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut upgraded, mut veterans) = (0, [0usize; 4]);
     let (mut named, mut disabled, mut dead, mut contained) = (0, 0, 0, 0);
     let (mut cells, mut unknown_cells, mut max_infos) = (BTreeMap::new(), BTreeMap::new(), 0);
+    let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
@@ -403,6 +404,15 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 *unknown_cells.entry(reason.clone()).or_insert(0usize) += 1;
             }
             max_infos = max_infos.max(pathfinder.infos_in_use);
+            match &pathfinder.zones.unknown {
+                Some(reason) => *unknown_zones.entry(reason.clone()).or_insert(0usize) += 1,
+                None if pathfinder.unknown.is_none() => {
+                    zoned += 1;
+                    zones += pathfinder.zones.max_zone;
+                    max_zones = max_zones.max(pathfinder.zones.max_zone);
+                }
+                None => {}
+            }
             created += list.objects.len();
             heap += list.sleepy_updates.heap.len();
             for object in &list.objects {
@@ -482,6 +492,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         "pathfinder cells {cells:?}, at most {max_infos} cell infos; unknown on {unknown_cells:?}; \
          current locomotors (some, none, unknown) {current_locomotors:?}"
     );
+    eprintln!(
+        "{zoned} maps zoned, {zones} zones, at most {max_zones}; zones unknown on {unknown_zones:?}"
+    );
     eprintln!("{updated} maps run frames 0 and 1; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
@@ -496,6 +509,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((named, disabled, dead, contained), (6_173, 239, 20_601, 42));
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
+    // The zones of the maps without bridges or walls.
+    assert_eq!((zoned, zones, max_zones), (85, 117_397, 3_894));
+    assert_eq!(unknown_zones.values().sum::<usize>(), 82);
     use iron_dunes_logic::pathfind::CellType;
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),

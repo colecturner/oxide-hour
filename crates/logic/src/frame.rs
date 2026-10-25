@@ -16,6 +16,7 @@ use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::ocl;
 use crate::partition;
+use crate::pathfind;
 use crate::physics;
 use crate::spawn;
 use crate::stealth;
@@ -551,12 +552,14 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 }
 
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
+/// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
 /// partition manager, the disabledness check, and the next frame. The
-/// script engine, terrain, CRC, recorder, commands, AI, build assistant,
+/// script engine, terrain, CRC, recorder, commands, build assistant,
 /// destroy list, weapon and locomotor stores and victory conditions that
 /// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_sleepy_modules(list, ctx)?;
+    pathfind::process_pathfind_queue(list, ctx.frame);
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     ctx.frame += 1;

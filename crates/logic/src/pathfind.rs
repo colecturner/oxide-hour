@@ -7,10 +7,12 @@
 //! The pathfinder's ground cells: `Pathfinder::newMap` classifies them
 //! from the terrain, then each structure placed marks the cells under it
 //! as obstacles and closes off the pinched cells around it. A new game
-//! asks them which locomotor an AI module starts with. Zones, bridge and
-//! wall layers, removing obstacles, and paths are not ported. Units
-//! claim the cells around their goals, as idle units do once their AI
-//! first updates.
+//! asks them which locomotor an AI module starts with. The cells' zones
+//! are in [`zone`]. Bridge and wall layers, removing obstacles, and
+//! paths are not ported. Units claim the cells around their goals, as
+//! idle units do once their AI first updates.
+pub mod zone;
+
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
@@ -23,6 +25,7 @@ use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
+use zone::{ZoneManager, UNINITIALIZED_ZONE};
 
 /// `PATHFIND_CELL_SIZE_F`.
 pub const PATHFIND_CELL_SIZE_F: f32 = 10.0;
@@ -80,6 +83,8 @@ pub struct PathfindCell {
     pub pinched: bool,
     pub flags: CellFlags,
     pub aircraft_goal: bool,
+    /// `m_zone`.
+    pub zone: u16,
     /// The cell's info, from the pool.
     pub info: Option<CellInfo>,
 }
@@ -104,6 +109,8 @@ pub struct Pathfinder {
     pub unknown: Option<String>,
     /// The cell infos in use.
     pub infos_in_use: usize,
+    /// `m_zoneManager`.
+    pub zones: ZoneManager,
 }
 
 /// What an object's footprint needs.
@@ -189,10 +196,16 @@ impl Pathfinder {
     /// `PathfindCell::setTypeAsObstacle`: only a clear or impassable cell
     /// takes an obstacle; rubble makes it rubble. With no cell info left,
     /// the cell is an obstacle all the same, but the call fails.
-    fn set_type_as_obstacle(&mut self, x: i32, y: i32, obstacle: &Footprint, is_fence: bool) {
+    fn set_type_as_obstacle(
+        &mut self,
+        x: i32,
+        y: i32,
+        obstacle: &Footprint,
+        is_fence: bool,
+    ) -> bool {
         let cell = self.get(x, y);
         if cell.kind != CellType::Clear && cell.kind != CellType::Impassable {
-            return;
+            return false;
         }
         if obstacle.is_rubble {
             cell.kind = CellType::Rubble;
@@ -200,15 +213,26 @@ impl Pathfinder {
                 info.obstacle = INVALID_ID;
                 self.release_info(x, y);
             }
-            return;
+            return true;
         }
         cell.kind = CellType::Obstacle;
-        if self.allocate_info(x, y) {
-            let info = self.get(x, y).info.as_mut().expect("an allocated info");
-            info.obstacle = obstacle.id;
-            info.obstacle_is_fence = is_fence;
-            info.obstacle_is_transparent = obstacle.is_transparent;
+        if !self.allocate_info(x, y) {
+            return false;
         }
+        let info = self.get(x, y).info.as_mut().expect("an allocated info");
+        info.obstacle = obstacle.id;
+        info.obstacle_is_fence = is_fence;
+        info.obstacle_is_transparent = obstacle.is_transparent;
+        true
+    }
+
+    /// `setTypeAsObstacle`, a cell it changes losing its zone.
+    fn mark_obstacle(&mut self, x: i32, y: i32, obstacle: &Footprint, is_fence: bool) -> bool {
+        let changed = self.set_type_as_obstacle(x, y, obstacle, is_fence);
+        if changed {
+            self.get(x, y).zone = UNINITIALIZED_ZONE;
+        }
+        changed
     }
 
     /// `PathfindCell::setType`: a cell holding an obstacle stays one.
@@ -352,22 +376,40 @@ impl Pathfinder {
             }
         }
         self.pinch_around_cliffs();
+        self.calculate_zones();
         Ok(())
     }
 
     /// `classifyFence`: the fence's line, a cell's tenth wide, stepped
     /// in half cells. The last row and column of cells never take it.
-    fn classify_fence(&mut self, obstacle: &Footprint, width: f32, x_offset: f32) {
+    /// If it changes any, the zones are dirty and refilled from the
+    /// fence's cell on. The bounds' high corner is never set; it is taken
+    /// to be the stack's value off the destroy list, as the community's
+    /// retail-compatible build finds it, past the map.
+    fn classify_fence(&mut self, obstacle: &Footprint, width: f32, x_offset: f32, frame: u32) {
         let half_y = PATHFIND_CELL_SIZE_F / 10.0;
         let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
         let [x, y, _] = obstacle.position;
         let top_left = [x - x_offset * c - half_y * s, y + half_y * c - x_offset * s];
-        self.step_rect(obstacle, width / 2.0, half_y, top_left, true);
+        let (touched, changed) = self.step_rect(obstacle, width / 2.0, half_y, top_left, true);
+        if !changed {
+            return;
+        }
+        let mut lo = [
+            real_to_int_floor((x + 0.5) / PATHFIND_CELL_SIZE_F),
+            real_to_int_floor((y + 0.5) / PATHFIND_CELL_SIZE_F),
+        ];
+        for (cx, cy) in touched {
+            lo = [lo[0].min(cx), lo[1].min(cy)];
+        }
+        self.zones.mark_zones_dirty(frame);
+        self.update_zones_for_modify(lo, [1_000_000; 2]);
     }
 
     /// A rectangle's rows and columns of half-cell steps from its top
     /// left corner, each step's cell taking the obstacle; returns the
-    /// cells within the extent but the last row and column.
+    /// cells within the extent but the last row and column, and whether
+    /// any changed.
     fn step_rect(
         &mut self,
         obstacle: &Footprint,
@@ -375,7 +417,7 @@ impl Pathfinder {
         half_y: f32,
         top_left: [f32; 2],
         is_fence: bool,
-    ) -> Vec<(i32, i32)> {
+    ) -> (Vec<(i32, i32)>, bool) {
         let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
         let step = PATHFIND_CELL_SIZE_F * 0.5;
         let (ydx, ydy, xdx, xdy) = (s * step, -c * step, c * step, s * step);
@@ -383,14 +425,14 @@ impl Pathfinder {
         let steps_y = real_to_int_ceil(2.0 * half_y / step);
         let [mut row_x, mut row_y] = top_left;
         let [hx, hy] = self.extent_hi;
-        let mut touched = Vec::new();
+        let (mut touched, mut changed) = (Vec::new(), false);
         for _ in 0..steps_y {
             let (mut x, mut y) = (row_x, row_y);
             for _ in 0..steps_x {
                 let cx = real_to_int_floor((x + 0.5) / PATHFIND_CELL_SIZE_F);
                 let cy = real_to_int_floor((y + 0.5) / PATHFIND_CELL_SIZE_F);
                 if cx >= 0 && cy >= 0 && cx < hx && cy < hy {
-                    self.set_type_as_obstacle(cx, cy, obstacle, is_fence);
+                    changed |= self.mark_obstacle(cx, cy, obstacle, is_fence);
                     touched.push((cx, cy));
                 }
                 x += xdx;
@@ -399,7 +441,7 @@ impl Pathfinder {
             row_x += ydx;
             row_y += ydy;
         }
-        touched
+        (touched, changed)
     }
 
     /// `internal_classifyObjectFootprint`, inserting: the cells under a
@@ -407,7 +449,9 @@ impl Pathfinder {
     /// within two cells, clear cells with too few clear neighbors become
     /// impassable and clear cells beside an obstacle are pinched. As in
     /// `classifyFence`, the last row and column never take an obstacle.
-    fn internal_classify_footprint(&mut self, obstacle: &Footprint) {
+    /// The zones are dirty, and the changed cells' zones are refilled.
+    fn internal_classify_footprint(&mut self, obstacle: &Footprint, frame: u32) {
+        self.zones.mark_zones_dirty(frame);
         let pos = obstacle.position;
         let start = [
             real_to_int_floor((pos[0] + 0.5) / PATHFIND_CELL_SIZE_F),
@@ -422,7 +466,7 @@ impl Pathfinder {
                     pos[0] - half_x * c - half_y * s,
                     pos[1] + half_y * c - half_x * s,
                 ];
-                self.step_rect(obstacle, half_x, half_y, top_left, false)
+                self.step_rect(obstacle, half_x, half_y, top_left, false).0
             }
             // Spheres too: "not quite right, but close enough".
             _ => {
@@ -442,7 +486,7 @@ impl Pathfinder {
                         let dx = i as f32 + 0.5 - center[0];
                         let dy = j as f32 + 0.5 - center[1];
                         if dx * dx + dy * dy <= r2 && i >= 0 && j >= 0 && i < hx && j < hy {
-                            self.set_type_as_obstacle(i, j, obstacle, false);
+                            self.mark_obstacle(i, j, obstacle, false);
                             touched.push((i, j));
                         }
                     }
@@ -455,6 +499,7 @@ impl Pathfinder {
             lo = [lo[0].min(x), lo[1].min(y)];
             hi = [hi[0].max(x), hi[1].max(y)];
         }
+        self.update_zones_for_modify(lo, hi);
         // The bounds grow by two cells, clamped to the extent.
         let lo = [(lo[0] - 2).max(0), (lo[1] - 2).max(0)];
         let hi = [(hi[0] + 2).min(hx), (hi[1] + 2).min(hy)];
@@ -508,10 +553,11 @@ impl Pathfinder {
 }
 
 /// `Pathfinder::newMap` for a new game: the cells the terrain's largest
-/// boundary covers (`getMaximumPathfindExtent`), classified, then the
-/// footprints of the objects already made, newest first as the object
-/// list holds them. On a map whose cells cannot be classified, the
-/// reason is kept and the cells stay unknown.
+/// boundary covers (`getMaximumPathfindExtent`), classified and zoned,
+/// then the footprints of the objects already made, newest first as the
+/// object list holds them. On a map whose cells cannot be classified,
+/// the reason is kept and the cells stay unknown; a map with bridges or
+/// walls (the objects of the first pass) leaves the zones unknown.
 pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     let mut extent = [0.0f32; 2];
     if let Some(terrain) = ctx.terrain {
@@ -521,25 +567,48 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
         }
     }
     let hi = extent.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
+    let layers = ctx.terrain.is_some_and(|t| !t.bridges.is_empty())
+        || list.registered.iter().any(|&o| {
+            let thing = &ctx.things.templates[list.objects[o].template];
+            thing.is_bridge || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
+        });
     let pathfinder = &mut list.pathfinder;
     *pathfinder = Pathfinder {
         extent_hi: hi,
         cells: vec![PathfindCell::default(); ((hi[0] + 1).max(0) * (hi[1] + 1).max(0)) as usize],
         ..Pathfinder::default()
     };
-    if let Some(terrain) = ctx.terrain {
-        if let Err(e) = pathfinder.classify_map(terrain) {
-            *pathfinder = Pathfinder {
-                unknown: Some(e.to_string()),
-                ..Pathfinder::default()
-            };
-            return;
+    if layers {
+        pathfinder.zones.unknown =
+            Some("the zones of bridges' and walls' pathfinding layers are not ported".to_owned());
+    }
+    match ctx.terrain {
+        None => pathfinder.calculate_zones(),
+        Some(terrain) => {
+            if let Err(e) = pathfinder.classify_map(terrain) {
+                *pathfinder = Pathfinder {
+                    unknown: Some(e.to_string()),
+                    ..Pathfinder::default()
+                };
+                return;
+            }
         }
     }
     for at in (0..list.registered.len()).rev() {
         classify_object_footprint(list, ctx, list.registered[at]);
     }
     list.pathfinder.map_ready = true;
+}
+
+/// `Pathfinder::processPathfindQueue`, as far as the zones go: once
+/// their frame has come, they are calculated again, and no paths are
+/// found that frame. The queue of path requests is not ported.
+pub fn process_pathfind_queue(list: &mut ObjectList, frame: u32) {
+    let pathfinder = &mut list.pathfinder;
+    if !pathfinder.map_ready || !pathfinder.zones.need_to_calculate_zones(frame) {
+        return;
+    }
+    pathfinder.calculate_zones();
 }
 
 /// `addObjectToPathfindMap` (`classifyObjectFootprint`, inserting): a
@@ -580,7 +649,8 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
     };
     if thing.fence_width > 0.0 && !kind("DEFENSIVE_WALL") {
         let (width, offset) = (thing.fence_width, thing.fence_x_offset);
-        list.pathfinder.classify_fence(&footprint, width, offset);
+        list.pathfinder
+            .classify_fence(&footprint, width, offset, ctx.frame);
         return;
     }
     let mobile = !kind("IMMOBILE") && o.disabled_mask == 0;
@@ -591,7 +661,8 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
     if z - ground_height(ctx.terrain, x, y) > PATHFIND_CELL_SIZE_F && !kind("BLAST_CRATER") {
         return;
     }
-    list.pathfinder.internal_classify_footprint(&footprint);
+    list.pathfinder
+        .internal_classify_footprint(&footprint, ctx.frame);
 }
 
 /// The object's AI module (`getAIUpdateInterface`), the last one made.
