@@ -492,10 +492,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AutoHealBehavior", 3),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
-            ("DemoTrapUpdate", 3),
+            ("DemoTrapUpdate", 4),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("EnemyNearUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
@@ -522,7 +521,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 2
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 11),
+            ("making a spawner's slaves is not ported", 13),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

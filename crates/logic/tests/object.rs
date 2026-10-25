@@ -281,6 +281,28 @@ Object Scanner
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Medkit
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AutoHealBehavior ModuleTag_Heal
+    StartsActive = Yes
+    HealingAmount = 5
+    HealingDelay = 1000
+  End
+End
+Object HurtMedkit
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 50
+  End
+  Behavior = AutoHealBehavior ModuleTag_Heal
+    StartsActive = Yes
+    HealingAmount = 5
+    HealingDelay = 1000
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3305,4 +3327,35 @@ fn an_idle_turret_scans_holds_and_recenters() {
         }
     })
     .unwrap();
+}
+
+#[test]
+fn a_healthy_self_healer_sleeps_until_damaged() {
+    // Its first heal comes 1 to 30 frames out; at full health it then
+    // sleeps forever.
+    run_frames(b"Medkit", 32, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::AutoHeal { .. }))
+            .unwrap();
+        let next = schedule(o, module).unwrap().0;
+        if frame == 0 {
+            assert!((1..=30).contains(&next));
+        }
+        if frame == 31 {
+            assert_eq!(next, UPDATE_SLEEP_FOREVER);
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn healing_a_hurt_self_healer_is_not_ported() {
+    let result = run_frames(b"HurtMedkit", 32, |_, _, _| {});
+    assert_eq!(
+        result.map_err(|(_, e)| e),
+        Err("healing an object is not ported".to_owned())
+    );
 }

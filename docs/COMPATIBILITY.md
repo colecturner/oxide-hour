@@ -1825,6 +1825,14 @@ same order.
    it sleeps forever, and otherwise, with no flares out, shot to react
    to or volley due, waits every frame (reloading an empty one, whose
    reload frame the constructor never sets, is an error).
+   `AutoHealBehavior`, stopped, without its upgrade or dead, sleeps
+   forever; healing the whole player it looks for the controlling
+   player's living, hurt objects of its kinds (but itself if it skips
+   itself) and sleeps its delay; with no radius, at full health it
+   sleeps forever; with a radius it looks for such allies within it
+   across the ground, sleeping its delay, or forever after a single
+   burst. Healing is not ported, so any object to heal is an error (the
+   off-map status is not kept, which can only add errors).
    `TransportContain` makes its initial payload on its first update
    (no stock map places one with a payload; putting the riders at the
    art's fire points, which also places their value and threat, is not
@@ -2000,14 +2008,14 @@ On the stock maps, collisions, at the first partition update (which ends
 other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 83 run frames 0 and 1 of their
-objects' updates; the rest first need making a spawner's slaves (11),
+objects' updates; the rest first need making a spawner's slaves (13),
 `RailroadBehavior` and redeploying a container's occupants (5 each),
-`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`AutoHealBehavior`, `DemoTrapUpdate`, `FireWeaponWhenDamagedBehavior`
-and `FloatUpdate` (3 each), `BridgeBehavior`, `HackInternetAIUpdate`,
-`RadarUpdate`, `RiderChangeContain`, `StealthDetectorUpdate`, a
-spawner's check that its slaves are stealthed and a unit on a water grid
-map whose locomotor is unknown (2 each), and `CleanupHazardUpdate`,
+`DemoTrapUpdate`, `FlightDeckBehavior` and `RailedTransportAIUpdate` (4
+each), `FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3 each),
+`BridgeBehavior`, `HackInternetAIUpdate`, `RadarUpdate`,
+`RiderChangeContain`, `StealthDetectorUpdate`, a spawner's check that
+its slaves are stealthed and a unit on a water grid map whose locomotor
+is unknown (2 each), and `CleanupHazardUpdate`,
 `DynamicShroudClearingRangeUpdate`, `EnemyNearUpdate`,
 `FireOCLAfterWeaponCooldownUpdate`, `InternetHackContain`,
 `ParkingPlaceBehavior`, `ParticleUplinkCannonUpdate`, a hurt unit's
@@ -2017,7 +2025,7 @@ each). On the way, hovering and flying units lift toward their preferred
 heights, workers idle as dozers, supply trucks and Chinooks turn idle,
 stealthy units stealth, hurt computer units look for heal pads, bone
 effects start their timers, objects without AI that overlap are pushed
-apart, idle deploying units stay packed, delivery aircraft wait,
+apart, idle deploying units stay packed, delivery aircraft wait, healers with no one to heal sleep,
 spawners set their slaves' times, and empty tunnels, transports, assault
 transports and countermeasures wait. No repulsor is in range of any unit
 as the maps start. The pathfinder classifies the cells of 167 maps
