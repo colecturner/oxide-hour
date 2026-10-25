@@ -411,6 +411,11 @@ Object PrimarySprayer
     MinShotsToCreateOCL = 2
   End
 End
+Object HackVan
+  Behavior = InternetHackContain ModuleTag_Contain
+    Slots = 2
+  End
+End
 Object Buoy
   Behavior = FloatUpdate ModuleTag_Float
     Enabled = Yes
@@ -3766,6 +3771,23 @@ fn an_ocl_after_cooldown_waits_for_its_current_weapon() {
             "counting a weapon's shots for an OCL is not ported".to_owned()
         ))
     );
+}
+
+#[test]
+fn an_empty_internet_hack_center_updates_as_a_transport() {
+    run_frames(b"HackVan", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let contain = o
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Transport(c) => Some(c),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(contain.payload_created, frame > 1, "frame {frame}");
+    })
+    .unwrap();
 }
 
 #[test]

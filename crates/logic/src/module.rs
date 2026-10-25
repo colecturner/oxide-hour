@@ -755,9 +755,9 @@ impl Module {
             ModuleData::ActiveBody(d) => body(d, changes),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
-            ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_) => {
-                ModuleState::Transport(Box::default())
-            }
+            ModuleData::TransportContain(_)
+            | ModuleData::RiderChangeContain(_)
+            | ModuleData::InternetHackContain(_) => ModuleState::Transport(Box::default()),
             ModuleData::UndeadBody(d) => body(&d.body, changes),
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;

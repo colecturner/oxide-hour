@@ -1841,7 +1841,9 @@ same order.
    frame (riders are an error). `RiderChangeContain` (a combat bike)
    would kill a bike being scuttled once its time passes, which only a
    rider leaving starts (not ported), then updates as a transport; the
-   stock bikes' initial riders are an error. `DeployStyleAIUpdate`, idle, has no
+   stock bikes' initial riders are an error. `InternetHackContain`
+   updates as a transport; only a rider entering, which sets it
+   hacking, differs. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2093,7 +2095,7 @@ redeploying a container's occupants (6), `RailroadBehavior` (5),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each), a
 transport's initial payload (3), `FireWeaponUpdate`, a spawner's check
 that its slaves are stealthed and a unit on a water grid map whose
-locomotor is unknown (2 each), and `InternetHackContain`,
+locomotor is unknown (2 each), and `HordeUpdate`,
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
 spawner's aggregate health, firing a damaged object's continuous weapon,
 killing an object resting on the ground and regenerating a damaged base

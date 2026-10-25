@@ -437,6 +437,11 @@ fn update_module(
         Some(ModuleData::RiderChangeContain(d)) => {
             contain::update_transport(list, at.object, at.module, &d.transport)
         }
+        // InternetHackContain.cpp: TransportContain's update; only a rider
+        // entering (which sets it hacking) differs.
+        Some(ModuleData::InternetHackContain(d)) => {
+            contain::update_transport(list, at.object, at.module, &d.transport)
+        }
         Some(
             ModuleData::GarrisonContain(_)
             | ModuleData::HealContain(_)
