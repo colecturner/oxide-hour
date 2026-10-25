@@ -493,11 +493,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         blocked,
         [
             ("AssaultTransportAIUpdate", 2),
-            ("AutoFindHealingUpdate", 2),
+            ("AutoFindHealingUpdate", 4),
             ("AutoHealBehavior", 1),
             ("BoneFXUpdate", 6),
             ("BridgeBehavior", 2),
             ("ChinookAIUpdate", 7),
+            ("CleanupHazardUpdate", 1),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
             ("CountermeasuresBehavior", 3),
             ("DeliverPayloadAIUpdate", 2),
@@ -517,16 +518,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 4),
             ("SpawnBehavior", 3),
-            ("StealthUpdate", 3),
+            ("StealthUpdate", 5),
             ("SupplyTruckAIUpdate", 1),
             ("TransportContain", 1),
-            ("TunnelContain", 1),
-            ("WorkerAIUpdate", 7),
+            ("TunnelContain", 2),
             ("a turret's idle scan is not ported", 1),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 7
             ),
+            ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 1

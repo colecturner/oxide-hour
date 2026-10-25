@@ -143,6 +143,14 @@ Object Dozer
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Worker
+  Behavior = WorkerAIUpdate ModuleTag_AI
+    BoredTime = 200
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2654,4 +2662,31 @@ fn a_hover_unit_lifts_toward_its_preferred_height() {
         assert_eq!(p.accel, [0.0; 3]);
     })
     .unwrap();
+}
+
+#[test]
+fn a_worker_acts_as_a_dozer_and_gets_bored() {
+    use iron_dunes_logic::module::DozerIdle;
+    let unported = run_until_unported(b"Worker", |list, made, frame| {
+        let o = &list.objects[made];
+        // Its dozer machine's idle state wants mines cleared from the
+        // constructor on.
+        assert_eq!(o.weapon_set_flags, 1 << 8);
+        assert_eq!(
+            last_ai(o).dozer.clone().unwrap(),
+            DozerIdle {
+                idle_too_long_timestamp: 0,
+                is_marked_as_idle: frame > 1,
+                idle_player_number: if frame > 1 { 1 } else { 0 },
+            }
+        );
+    });
+    // Bored once idle more than 6 frames (200 ms): on frame 7.
+    assert_eq!(
+        unported,
+        (
+            7,
+            "a bored dozer's search for something to repair is not ported".to_owned()
+        )
+    );
 }

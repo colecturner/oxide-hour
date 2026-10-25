@@ -1574,8 +1574,11 @@ yet: the state of the constructors above that set only a wake frame,
 and of those that set none (and the particle system, upgrade FX and
 removals of a self upgrade in a constructor); the derived AI
 constructors other than the dozer's (whose primary machine enters its
-idle state, setting the mine clearing weapon set flag) and the jet's,
-including the worker and supply truck state machines;
+idle state, setting the mine clearing weapon set flag), the worker's
+(the same primary machine; its worker machine acts as a dozer and its
+supply truck machine stays busy, their transitions finding no AI on
+the object yet) and the jet's, including the supply truck's state
+machine;
 the other modules' `onObjectCreated`, `onCreate` and `onBuildComplete`;
 and the other upgrade implementations, which count as executed without
 their effects. On the stock maps those are the drawable's
@@ -1759,7 +1762,9 @@ same order.
    the user interface's), and idle longer than its `BoredTime` it looks
    for something to repair or a mine to clear (an error). Setting the
    flag picks a new weapon set; the weapons are not modelled. Every
-   frame. `JetAIUpdate`, every frame: the first time it keeps its
+   frame. `WorkerAIUpdate` is the same without setting the flag first:
+   its worker machine stays acting as a dozer (neither forced to supply
+   nor docking), with no task to check. `JetAIUpdate`, every frame: the first time it keeps its
    producer's location (its own without one) and, with no airfield
    parking place (an error if its producer is one), may fly, choosing
    its normal locomotors for the cell it stands on; idle and allowed to
@@ -1896,20 +1901,21 @@ On the stock maps, the first partition update, which ends
 an object without AI (9), idle units on top of each other (7), car bomb
 and weapon collides (4 each), railroads (3), and a minefield and a
 toppling (one each). Of the others, 75 run frames 0 and 1 of their
-objects' updates; the rest first need `ChinookAIUpdate` and
-`WorkerAIUpdate` (7 each), `BoneFXUpdate` (6), `FlightDeckBehavior`
-and `RailroadBehavior` (4 each), `CountermeasuresBehavior`,
-`FireWeaponWhenDamagedBehavior`, `FloatUpdate`, `SpawnBehavior` and
-`StealthUpdate` (3 each), `AssaultTransportAIUpdate`,
-`AutoFindHealingUpdate`, `BridgeBehavior`, `DeliverPayloadAIUpdate`
-and `DeployStyleAIUpdate` (2 each), and `AutoHealBehavior`,
-`DemoTrapUpdate`, `DynamicShroudClearingRangeUpdate`,
-`FireOCLAfterWeaponCooldownUpdate`, `HackInternetAIUpdate`,
-`InternetHackContain`, `RadarUpdate`, `RailedTransportAIUpdate`,
-`SupplyTruckAIUpdate`, `TransportContain`, `TunnelContain`, a turret's
-idle scan and a unit on a water grid map whose locomotor is unknown
-(one each). Hovering and flying units lift toward their preferred
-heights on the way. No repulsor
+objects' updates; the rest first need `ChinookAIUpdate` (7),
+`BoneFXUpdate` (6), `StealthUpdate` (5), `AutoFindHealingUpdate`,
+`FlightDeckBehavior` and `RailroadBehavior` (4 each),
+`CountermeasuresBehavior`, `FireWeaponWhenDamagedBehavior`,
+`FloatUpdate` and `SpawnBehavior` (3 each),
+`AssaultTransportAIUpdate`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
+`DeployStyleAIUpdate` and `TunnelContain` (2 each), and
+`AutoHealBehavior`, `CleanupHazardUpdate`, `DemoTrapUpdate`,
+`DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
+`HackInternetAIUpdate`, `InternetHackContain`, `RadarUpdate`,
+`RailedTransportAIUpdate`, `SupplyTruckAIUpdate`, `TransportContain`,
+regenerating a damaged base structure, a turret's idle scan and a unit
+on a water grid map whose locomotor is unknown (one each). Hovering
+and flying units lift toward their preferred heights, and workers idle
+as dozers, on the way. No repulsor
 is in range of any unit as the maps start. The pathfinder classifies the cells of
 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442

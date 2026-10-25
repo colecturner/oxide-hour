@@ -31,7 +31,9 @@ use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
-use iron_dunes_data::module::{DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData};
+use iron_dunes_data::module::{
+    DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData, WorkerAiUpdateModuleData,
+};
 use std::io;
 
 /// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
@@ -747,27 +749,59 @@ pub(crate) fn update_dozer(
     if list.objects[object].effectively_dead {
         return Ok(UPDATE_SLEEP_NONE);
     }
+    list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `WorkerAIUpdate::update`: the AI update, then the worker machine, which
+/// stays acting as a dozer (only a forced supply run or docking makes it
+/// a supply truck), with no task to check, so its dozer machine updates.
+/// Unlike a dozer, it sets no weapon set flag first.
+pub(crate) fn update_worker(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &WorkerAiUpdateModuleData,
+) -> io::Result<u32> {
+    update(list, ctx, object, module)?;
+    if list.objects[object].effectively_dead {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `DozerPrimaryIdleState::update`, with the AI idle, the only state
+/// ported, and no task pending: listed as an idle worker once, and bored
+/// after the bored time, which is an error.
+fn dozer_primary_idle(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    bored_time: f32,
+) -> io::Result<()> {
     let now = ctx.frame;
     let player = controlling_player(list, ctx, object) as i32;
     let o = &mut list.objects[object];
-    o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
     let ModuleState::Ai(ai) = &mut o.modules[module].state else {
         unreachable!("an AI module");
     };
     let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
-    // The AI is idle, the only state ported.
     if !idle.is_marked_as_idle {
         idle.idle_player_number = player;
         idle.is_marked_as_idle = true;
         o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
     }
-    if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > data.bored_time {
+    if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > bored_time {
         idle.idle_too_long_timestamp = now;
         return Err(unsupported(
             "a bored dozer's search for something to repair is not ported",
         ));
     }
-    Ok(UPDATE_SLEEP_NONE)
+    Ok(())
 }
 
 /// `JetAIUpdate::update`, every frame. The first time, the producer's

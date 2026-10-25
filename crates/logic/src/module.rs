@@ -731,10 +731,13 @@ impl Module {
             // AIUpdate.cpp: the base constructor, which wakes next frame
             // in the initial phase. The derived modules' constructors
             // (FlightDeckBehavior's waking next frame too, already so) and
-            // the worker and supply truck state machines they make are not
-            // ported. A dozer's makes its primary machine, entering the
-            // idle state: idle from now, it may go clear mines (a weapon
-            // set flag; the weapons it picks are not modelled).
+            // the supply truck's state machine are not ported. A dozer's
+            // makes its primary machine, entering the idle state: idle
+            // from now, it may go clear mines (a weapon set flag; the
+            // weapons it picks are not modelled). A worker's makes the
+            // same, and its worker machine acts as a dozer, while its
+            // supply truck machine stays busy: the object has no AI yet
+            // for their transitions to ask about.
             _ if data.ai_update().is_some() => {
                 let ai = data.ai_update().expect("AI module data");
                 let mut state = AiState::new(ai, refs, now, random)?;
@@ -746,7 +749,7 @@ impl Module {
                         return_to_base_frame: 0,
                     });
                 }
-                if let ModuleData::DozerAiUpdate(_) = data {
+                if let ModuleData::DozerAiUpdate(_) | ModuleData::WorkerAiUpdate(_) = data {
                     state.dozer = Some(DozerIdle {
                         idle_too_long_timestamp: now,
                         is_marked_as_idle: false,

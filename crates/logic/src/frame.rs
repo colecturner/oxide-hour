@@ -181,6 +181,9 @@ fn update_module(
         ) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::JetAiUpdate(d)) => ai::update_jet(list, ctx, at.object, at.module, d),
         Some(ModuleData::DozerAiUpdate(d)) => ai::update_dozer(list, ctx, at.object, at.module, d),
+        Some(ModuleData::WorkerAiUpdate(d)) => {
+            ai::update_worker(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         // ProductionUpdate.cpp: its doors and construction complete state
         // change only as it produces, so with an empty queue (nothing
