@@ -393,6 +393,10 @@ Object Detector
     DetectionRate = 500
   End
 End
+Object Span
+  Behavior = BridgeBehavior ModuleTag_Bridge
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3680,6 +3684,20 @@ fn a_stealth_detector_alone_sleeps_its_rate() {
             w + 15 * (frame - w).div_ceil(15)
         };
         assert_eq!(next, expected, "frame {frame}");
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_living_bridge_waits_every_frame() {
+    run_frames(b"Span", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o.modules.len() - 1;
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
     })
     .unwrap();
 }

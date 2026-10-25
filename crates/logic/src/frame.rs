@@ -210,6 +210,17 @@ fn update_module(
             stealth::update_detector(list, ctx, at.object, d)
         }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        // BridgeBehavior.cpp: only a bridge that has died (its death frame
+        // set in onDie, which is not ported) launches its timed effects
+        // and object creation lists; a living one waits, every frame.
+        Some(ModuleData::BridgeBehavior(_)) => {
+            if list.objects[at.object].effectively_dead {
+                return Err(unsupported(
+                    "a dead bridge's effects are not ported".to_owned(),
+                ));
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         // EnemyNearUpdate.cpp: every scan delay it looks for the closest
         // enemy it can see within its vision range; whether one is near
         // sets the drawable's condition. Every frame.

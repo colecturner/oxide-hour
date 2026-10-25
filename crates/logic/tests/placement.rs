@@ -488,12 +488,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 90);
+    assert_eq!(updated, 92);
     assert_eq!(
         blocked,
         [
             ("AssistedTargetingUpdate", 1),
-            ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
