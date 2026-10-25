@@ -70,7 +70,8 @@ included. The eventual engine will load assets from a user's own installation.
   deposits and base regeneration, the object creation timers and the
   partition's closest object query (for repulsors), the dozers',
   workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift of hovering and flying
-  units toward their preferred heights: 75 stock maps run
+  units toward their preferred heights, and bone effects' timers: 80
+  stock maps run
   their first frames,
   and the others report what each needs next.
   Most modules' own state is not ported yet.
@@ -163,7 +164,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [players and teams](reference/logic.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
-Next milestone: bone effects, transports, spawners, physics
+Next milestone: collisions with force, idle units moved apart,
+transports, spawners, physics
 for objects moving across the ground, the mood target search and the other module updates the frame loop needs, and the rest of the frame, so a new game can run idle frames and
 be compared with the original.
 Build one verified subsystem at a time before joining them into a

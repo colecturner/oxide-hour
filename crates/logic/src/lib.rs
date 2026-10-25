@@ -5,6 +5,7 @@
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod ai;
 pub mod body;
+pub mod bonefx;
 pub mod collide;
 pub mod contain;
 pub mod deposit;

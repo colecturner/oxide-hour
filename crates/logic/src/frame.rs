@@ -8,6 +8,7 @@
 //! Module updates that are not ported yet stop the frame with an error
 //! naming the module.
 use crate::ai;
+use crate::bonefx;
 use crate::deposit;
 use crate::heal;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
@@ -192,6 +193,7 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::AutoFindHealingUpdate(d)) => {
             heal::update(list, ctx, at.object, at.module, d)
         }

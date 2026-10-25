@@ -193,6 +193,14 @@ Object Medic
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Smokestack
+  Behavior = BoneFXUpdate ModuleTag_BoneFX
+    PristineFXList1 = bone:Chimney OnlyOnce:No 100 200 FXList:FX_Smoke
+    PristineOCL2 = bone:Door OnlyOnce:Yes 1000 1000 OCL:OCL_Debris
+  End
+  Behavior = BoneFXDamage ModuleTag_BoneFXDamage
+  End
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2871,4 +2879,50 @@ fn a_hurt_unit_looks_for_a_heal_pad_between_its_scan_frames() {
         scans(PlayerType::Computer),
         [0, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3]
     );
+}
+
+#[test]
+fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
+    use iron_dunes_logic::bonefx::BoneFx;
+    let timers = std::cell::RefCell::new(Vec::new());
+    let unported = run_until_unported(b"Smokestack", |list, made, _| {
+        let state = list.objects[made]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::BoneFx(b) => Some(b.clone()),
+                _ => None,
+            })
+            .unwrap();
+        timers.borrow_mut().push(state);
+    });
+    // The OCL's timer, 30 frames from frame 1, ends the run.
+    assert_eq!(
+        unported,
+        (
+            31,
+            "creating an object creation list at a bone is not ported".to_owned()
+        )
+    );
+    // Replayed: on frame 1 the FX list's delay (3 to 6 frames) then the
+    // OCL's (30) are drawn; the FX list's timer restarts each time it is
+    // due. Nothing else draws (the object is made with the stream
+    // untouched).
+    let mut random = Random::new(1);
+    let delay = |random: &mut Random, low: f32, high: f32| random.real_f32(low, high) as i32;
+    let mut expected = BoneFx::default();
+    let timers = timers.into_inner();
+    assert_eq!(timers[0], expected);
+    assert_eq!(timers[1], expected);
+    for frame in 1..31 {
+        if frame == 1 {
+            expected.active = true;
+            expected.next_fx_frame[0] = 1 + delay(&mut random, 3.0, 6.0);
+            expected.next_ocl_frame[1] = 1 + delay(&mut random, 30.0, 30.0);
+        }
+        if expected.next_fx_frame[0] <= frame {
+            expected.next_fx_frame[0] = frame + delay(&mut random, 3.0, 6.0);
+        }
+        assert_eq!(timers[frame as usize + 1], expected, "frame {frame}");
+    }
 }

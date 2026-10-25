@@ -130,8 +130,10 @@ its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
-preferred height, with which 75 stock maps run their first frames.
-Next, bone effects, transports, spawners, the mood target
+preferred height and the bone effects' timers, with which 80 stock maps
+run their first frames.
+Next, collisions with force, moving idle units apart, transports,
+spawners, the mood target
 search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
 them (bone effects, flight decks, railroads), and the rest of `startNewGame` and the

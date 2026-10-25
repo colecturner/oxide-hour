@@ -126,6 +126,7 @@ pub enum ModuleState {
     Lifetime {
         die_frame: u32,
     },
+    BoneFx(crate::bonefx::BoneFx),
     /// `AutoFindHealingUpdate`'s `m_nextScanFrames`.
     AutoFindHealing {
         next_scan_frames: i32,
@@ -950,6 +951,9 @@ impl Module {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Scheduled
             }
+            // BoneFXUpdate.cpp: inactive, its timers unset, until its
+            // first update.
+            ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
             // AutoFindHealingUpdate.cpp: scans on its first update.
             ModuleData::AutoFindHealingUpdate(_) => ModuleState::AutoFindHealing {
                 next_scan_frames: 0,

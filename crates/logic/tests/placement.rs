@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 191_810, 171_904, 192_070)
+        (636_589, 191_936, 171_904, 191_944)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -488,13 +488,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 75);
+    assert_eq!(updated, 80);
     assert_eq!(
         blocked,
         [
             ("AssaultTransportAIUpdate", 3),
             ("AutoHealBehavior", 2),
-            ("BoneFXUpdate", 6),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
@@ -504,7 +503,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("DeployStyleAIUpdate", 4),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
-            ("FireWeaponCollide's onCollide is not ported", 4),
+            ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponWhenDamagedBehavior", 3),
             ("FlightDeckBehavior", 4),
             ("FloatUpdate", 3),
