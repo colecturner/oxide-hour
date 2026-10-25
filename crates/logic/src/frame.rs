@@ -207,6 +207,51 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        // SpectreGunshipDeploymentUpdate.cpp: sold, being built or dead,
+        // it sleeps forever; otherwise it waits for its special power,
+        // every frame.
+        Some(ModuleData::SpectreGunshipDeploymentUpdate(_)) => {
+            let o = &list.objects[at.object];
+            if o.status & (OBJECT_STATUS_SOLD | OBJECT_STATUS_UNDER_CONSTRUCTION) != 0
+                || o.effectively_dead
+            {
+                return Ok(UPDATE_SLEEP_FOREVER);
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
+        // FireWeaponWhenDamagedBehavior.cpp: without its upgrade it sleeps
+        // forever; otherwise the continuous weapon for the body's damage
+        // state (an inactive body is pristine) fires when ready, which
+        // is an error, and it runs every frame.
+        Some(ModuleData::FireWeaponWhenDamagedBehavior(d)) => {
+            let o = &list.objects[at.object];
+            if !o.modules[at.module]
+                .upgrade
+                .as_ref()
+                .is_some_and(|u| u.executed)
+            {
+                return Ok(UPDATE_SLEEP_FOREVER);
+            }
+            let state = o
+                .body
+                .and_then(|b| match &o.modules[b].state {
+                    ModuleState::ActiveBody(body) => Some(body.damage_state),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            let weapon = match state {
+                3 => d.continuous_weapon_rubble,
+                2 => d.continuous_weapon_really_damaged,
+                1 => d.continuous_weapon_damaged,
+                _ => d.continuous_weapon_pristine,
+            };
+            if weapon.is_some() {
+                return Err(unsupported(
+                    "firing a damaged object's continuous weapon is not ported".to_owned(),
+                ));
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         // FloatUpdate.cpp: enabled (scripts that change it are not
         // ported), the object snaps to the height of the water it is in;
         // away from water the original reads an unset height, which is

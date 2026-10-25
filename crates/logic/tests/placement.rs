@@ -488,17 +488,17 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 86);
+    assert_eq!(updated, 89);
     assert_eq!(
         blocked,
         [
+            ("AssistedTargetingUpdate", 1),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("DynamicShroudClearingRangeUpdate", 1),
-            ("EnemyNearUpdate", 1),
+            ("EnemyNearUpdate", 2),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
-            ("FireWeaponWhenDamagedBehavior", 3),
             ("FlightDeckBehavior", 4),
             ("HackInternetAIUpdate", 2),
             ("InternetHackContain", 1),
@@ -510,7 +510,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
             ("RiderChangeContain", 2),
-            ("SpectreGunshipDeploymentUpdate", 4),
             ("StealthDetectorUpdate", 2),
             ("a hurt unit's search for a heal pad is not ported", 1),
             ("a spawner's aggregate health is not ported", 1),
@@ -518,8 +517,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a spawner's check that its slaves are stealthed is not ported",
                 2
             ),
+            (
+                "firing a damaged object's continuous weapon is not ported",
+                1
+            ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 15),
+            ("making a spawner's slaves is not ported", 16),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

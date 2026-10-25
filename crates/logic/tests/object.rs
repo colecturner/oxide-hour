@@ -357,6 +357,30 @@ Object Wreck
   Behavior = FloatUpdate ModuleTag_Float
   End
 End
+Object Burner
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = FireWeaponWhenDamagedBehavior ModuleTag_Fire
+    StartsActive = Yes
+    ContinuousWeaponDamaged = Gun
+  End
+End
+Object HurtBurner
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 40
+  End
+  Behavior = FireWeaponWhenDamagedBehavior ModuleTag_Fire
+    StartsActive = Yes
+    ContinuousWeaponDamaged = Gun
+  End
+End
+Object Spectre
+  Behavior = SpectreGunshipDeploymentUpdate ModuleTag_Deploy
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3521,4 +3545,40 @@ fn a_floating_object_needs_water_only_when_enabled() {
             "a floating object away from water is not ported".to_owned()
         ))
     );
+}
+
+#[test]
+fn a_continuous_weapon_waits_for_its_damage_state() {
+    // Pristine, its damaged weapon does not fire; it updates every frame.
+    run_frames(b"Burner", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o.modules.len() - 1;
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        run_frames(b"HurtBurner", 3, |_, _, _| {}),
+        Err((
+            1,
+            "firing a damaged object's continuous weapon is not ported".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_spectre_deployment_waits_every_frame() {
+    run_frames(b"Spectre", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o.modules.len() - 1;
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
 }
