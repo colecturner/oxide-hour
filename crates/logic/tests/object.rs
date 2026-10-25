@@ -217,6 +217,11 @@ Object AssaultBay
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Humvee
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 5
+  End
+End
 Object Flares
   Behavior = CountermeasuresBehavior ModuleTag_Flares
     TriggeredBy = Upgrade_Boost
@@ -1623,7 +1628,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
 
 #[test]
 fn an_overlord_makes_its_payload_inside_its_constructor() {
-    use iron_dunes_logic::contain::OverlordContain;
+    use iron_dunes_logic::contain::TransportContain;
     let Game {
         mut data,
         mut players,
@@ -1674,7 +1679,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
     };
     assert_eq!(
         **contain,
-        OverlordContain {
+        TransportContain {
             contained: vec![1],
             stealth_units_contained: 0,
             player_entered_mask: 1 << 1,
@@ -2995,6 +3000,31 @@ fn countermeasures_sleep_until_their_upgrade_is_active() {
         let next = schedule(o, module).unwrap().0;
         let expected = if frame > 1 { UPDATE_SLEEP_FOREVER } else { 1 };
         assert_eq!(next, expected, "frame {frame}");
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_empty_transport_updates_every_frame() {
+    run_frames(b"Humvee", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Transport(_)))
+            .unwrap();
+        let ModuleState::Transport(contain) = &o.modules[module].state else {
+            unreachable!()
+        };
+        // The payload (none) is made on the first update, on frame 1;
+        // then it is due every frame.
+        assert_eq!(contain.payload_created, frame > 1, "frame {frame}");
+        assert!(contain.contained.is_empty());
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
     })
     .unwrap();
 }

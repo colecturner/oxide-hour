@@ -6,7 +6,7 @@
 //! The modules an object is made with, as far as their constructors are
 //! ported.
 use crate::body::{ActiveBody, BodyGlobals};
-use crate::contain::OverlordContain;
+use crate::contain::TransportContain;
 use crate::deposit::AutoDeposit;
 use crate::locomotor::{surface, LocomotorSet};
 use crate::minefield::{GenerateMinefield, Minefield};
@@ -157,7 +157,9 @@ pub enum ModuleState {
     ActiveBody(ActiveBody),
     /// `InactiveBody`, which has no health.
     InactiveBody,
-    Overlord(Box<OverlordContain>),
+    Overlord(Box<TransportContain>),
+    /// `TransportContain`.
+    Transport(Box<TransportContain>),
     GenerateMinefield(Box<GenerateMinefield>),
     Minefield(Box<Minefield>),
     Physics(Box<Physics>),
@@ -715,6 +717,7 @@ impl Module {
             ModuleData::ActiveBody(d) => body(d, changes),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
+            ModuleData::TransportContain(_) => ModuleState::Transport(Box::default()),
             ModuleData::UndeadBody(d) => body(&d.body, changes),
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;

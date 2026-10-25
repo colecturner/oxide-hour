@@ -9,6 +9,7 @@
 //! naming the module.
 use crate::ai;
 use crate::bonefx;
+use crate::contain;
 use crate::deposit;
 use crate::heal;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
@@ -209,6 +210,9 @@ fn update_module(
         Some(ModuleData::ProductionUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::AutoDepositUpdate(d)) => {
             Ok(deposit::update(list, ctx, at.object, at.module, d))
+        }
+        Some(ModuleData::TransportContain(d)) => {
+            contain::update_transport(list, at.object, at.module, d)
         }
         Some(ModuleData::GarrisonContain(_) | ModuleData::HealContain(_)) => {
             if list

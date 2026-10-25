@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 192_056, 171_784, 191_944)
+        (636_589, 192_892, 171_784, 191_108)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -488,7 +488,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 80);
+    assert_eq!(updated, 83);
     assert_eq!(
         blocked,
         [
@@ -500,6 +500,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("DemoTrapUpdate", 3),
             ("DeployStyleAIUpdate", 7),
             ("DynamicShroudClearingRangeUpdate", 1),
+            ("EnemyNearUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponWhenDamagedBehavior", 3),
@@ -510,14 +511,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 1),
-            ("RadarUpdate", 1),
+            ("RadarUpdate", 2),
             ("RailedTransportAIUpdate", 1),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 4),
             ("RiderChangeContain", 1),
-            ("SpawnBehavior", 4),
-            ("TransportContain", 9),
-            ("TunnelContain", 2),
+            ("SpawnBehavior", 6),
+            ("TunnelContain", 4),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a spawner's check that its slaves are stealthed is not ported",

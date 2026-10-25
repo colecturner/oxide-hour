@@ -11,8 +11,9 @@ use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
+use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::OverlordContainModuleData;
+use iron_dunes_data::module::{OverlordContainModuleData, TransportContainModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
@@ -21,10 +22,10 @@ const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 const OBJECT_STATUS_MASKED: u128 = 1 << 22;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 
-/// An `OverlordContain`'s state, with its `OpenContain` and
-/// `TransportContain` parts.
+/// A `TransportContain`'s state, with its `OpenContain` part, and an
+/// `OverlordContain`'s redirection.
 #[derive(Debug, Clone, PartialEq)]
-pub struct OverlordContain {
+pub struct TransportContain {
     /// `m_containList`: object indices, in order.
     pub contained: Vec<usize>,
     pub stealth_units_contained: i32,
@@ -36,7 +37,7 @@ pub struct OverlordContain {
     pub payload_created: bool,
 }
 
-impl Default for OverlordContain {
+impl Default for TransportContain {
     fn default() -> Self {
         Self {
             contained: Vec::new(),
@@ -50,10 +51,10 @@ impl Default for OverlordContain {
     }
 }
 
-fn overlord(list: &mut ObjectList, object: usize, module: usize) -> &mut OverlordContain {
+fn overlord(list: &mut ObjectList, object: usize, module: usize) -> &mut TransportContain {
     match &mut list.objects[object].modules[module].state {
-        ModuleState::Overlord(contain) => contain,
-        _ => unreachable!("an OverlordContain module"),
+        ModuleState::Overlord(contain) | ModuleState::Transport(contain) => contain,
+        _ => unreachable!("a TransportContain module"),
     }
 }
 
@@ -202,4 +203,37 @@ fn add_to_contain(
     object.status &= !OBJECT_STATUS_MASKED;
     object.contained_by = Some(container);
     object.contained_by_frame = frame;
+}
+
+/// `TransportContain::update`. The first update makes the initial
+/// payload, which is not ported: each rider is put at the art's next
+/// fire point (the drawable's bones), which also places its value and
+/// threat. Then the riders are healed (an empty transport has none), and
+/// `OpenContain::update` forgets who entered, redeploys the riders if the
+/// drawable's condition changed (none to redeploy), and has no door
+/// closing nor anyone waiting to enter or exit. It updates every frame.
+pub(crate) fn update_transport(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &TransportContainModuleData,
+) -> io::Result<u32> {
+    let contain = overlord(list, object, module);
+    if !contain.payload_created {
+        if data.initial_payload.count > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a transport's initial payload is not ported",
+            ));
+        }
+        contain.payload_created = true;
+    }
+    if !contain.contained.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a transport's riders are not ported",
+        ));
+    }
+    contain.player_entered_mask = 0;
+    Ok(UPDATE_SLEEP_NONE)
 }
