@@ -1168,6 +1168,30 @@
     "sha256": "45911f6580d3e890d8e46bf8761503c88459ac9dad4acd862f3c7adfc3f8966b"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp",
+    "snapshot": "ea-DozerAIUpdate.cpp",
+    "sha256": "5c3b6705c59b8bc5d18df7979700f49733cfc2bbdc83d53c62703a2d6ce64799"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp",
+    "snapshot": "ea-Weapon.cpp",
+    "sha256": "2ab45f9f35811aaf20012b4495ab0637f3df78006e011e1a8013cca48560fbbf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp",
+    "snapshot": "ea-WeaponSet.cpp",
+    "sha256": "85cd91f8c10ec92a1f875a8b304748ada1f898921b6012d644361fb8bdea1fb4"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2334,5 +2358,29 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/TransportAIUpdate.cpp",
     "snapshot": "community-TransportAIUpdate.cpp",
     "sha256": "83981ba41548bd184846cadffcdd99c94b8b59983c9f6c78adcc46e51a87faba"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/DozerAIUpdate.cpp",
+    "snapshot": "community-DozerAIUpdate.cpp",
+    "sha256": "d27212af3483e704fea40fce28b8903d0d9d87bfdb36d1a74a3c86ffcac0fbd3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Weapon.cpp",
+    "snapshot": "community-Weapon.cpp",
+    "sha256": "7fe11fa5ed56f8bd12a46a6ac9e248d89724184810b31a2c3c3743a0e407dc5e"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp",
+    "snapshot": "community-WeaponSet.cpp",
+    "sha256": "510986a124419b7479728b5d9fbe79da0844b778280a40a998239bf3f9315b1b"
   }
 ]

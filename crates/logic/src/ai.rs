@@ -14,7 +14,10 @@ use crate::locomotor::{
     surface, Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
-use crate::module::{AiState, ModuleState, Turret, IDLE_COUNTDOWN_DELAY};
+use crate::module::{
+    AiState, ModuleState, Turret, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
+    WEAPONSET_MINE_CLEARING_DETAIL,
+};
 use crate::object::{set_position, NewObjectContext, ObjectList};
 use crate::partition::closest_object;
 use crate::pathfind::{goal_position, update_goal};
@@ -28,13 +31,15 @@ use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::module::{DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 /// `OBJECT_STATUS_REPULSOR`, `DETECTED` and `DISGUISED`.
 const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
@@ -490,10 +495,12 @@ fn maintain_current_position(
         unreachable!("a physics module");
     };
     // maintainCurrentPositionOther: a motive object has its velocity
-    // scrubbed.
+    // scrubbed. Hover and wings, too, act only on a motive object (wings
+    // only above the terrain), but need calling every frame. Each sets
+    // physics' turning to none, as it already is (only moving turns).
     let mut requires_constant_calling = match APPEARANCE_NAMES[loco.appearance] {
         "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => false,
-        "OTHER" => true,
+        "OTHER" | "HOVER" | "WINGS" => true,
         name => {
             return Err(unsupported(&format!(
                 "holding a {name} locomotor's position is not ported"
@@ -556,4 +563,107 @@ fn closest_repulsor(
             && !(o.status & OBJECT_STATUS_STEALTHED != 0
                 && o.status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0))
     })
+}
+
+/// `DozerAIUpdate::update`: the AI update (its sleep ignored), then for a
+/// living dozer with no task, the mine clearing weapon set flag, and its
+/// primary machine's idle state: idle, it is listed as an idle worker
+/// (setting the flag again), and once idle longer than its bored time it
+/// searches for something to repair, or else a mine to clear (not
+/// ported). It runs every frame.
+pub(crate) fn update_dozer(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &DozerAiUpdateModuleData,
+) -> io::Result<u32> {
+    update(list, ctx, object, module)?;
+    if list.objects[object].effectively_dead {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let now = ctx.frame;
+    let player = controlling_player(list, ctx, object) as i32;
+    let o = &mut list.objects[object];
+    o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    let ModuleState::Ai(ai) = &mut o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
+    // The AI is idle, the only state ported.
+    if !idle.is_marked_as_idle {
+        idle.idle_player_number = player;
+        idle.is_marked_as_idle = true;
+        o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    }
+    if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > data.bored_time {
+        idle.idle_too_long_timestamp = now;
+        return Err(unsupported(
+            "a bored dozer's search for something to repair is not ported",
+        ));
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `JetAIUpdate::update`, every frame. The first time, the producer's
+/// location is kept (its own without one), and with no airfield parking
+/// place reserved (a jet placed on the map has no producer) it may fly,
+/// choosing its normal locomotors where it stands. Idle and allowed to
+/// fly, it starts a return to base timer, if it has an idle time, and on
+/// it returns to land (not ported). Its weapons start with full clips, so
+/// none is out of the ammo it must return to reload. The AI update runs
+/// last, its sleep ignored. The engines' ambient sound, the minimum
+/// height drawn, the exhaust and lockon drawables are client effects.
+pub(crate) fn update_jet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &JetAiUpdateModuleData,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    let jet = ai(list, object, module).jet.clone().expect("a jet's state");
+    if !jet.has_producer_location {
+        let o = &list.objects[object];
+        let airfield = list.find(o.producer);
+        let location = airfield.map_or(o.position, |a| list.objects[a].position);
+        if let Some(a) = airfield {
+            let a = &list.objects[a];
+            let thing = &ctx.things.templates[a.template];
+            if !a.effectively_dead
+                && is_kind_of(thing, "FS_AIRFIELD")
+                && a.status & OBJECT_STATUS_SOLD == 0
+            {
+                return Err(unsupported("a jet's airfield parking place is not ported"));
+            }
+        }
+        let [x, y, _] = o.position;
+        let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+        let state = ai_mut(list, object, module);
+        let jet = state.jet.as_mut().expect("a jet's state");
+        jet.producer_location = location;
+        jet.allow_air_loco = true;
+        jet.has_producer_location = true;
+        state.choose_locomotor_set(
+            &data.ai,
+            LOCOMOTORSET_NORMAL,
+            ctx.locomotors,
+            now,
+            ctx.random,
+            surfaces,
+        );
+    }
+    let jet = ai_mut(list, object, module)
+        .jet
+        .as_mut()
+        .expect("a jet's state");
+    if jet.allow_air_loco {
+        if jet.return_to_base_frame != 0 && now >= jet.return_to_base_frame {
+            return Err(unsupported("a jet returning to base is not ported"));
+        } else if jet.return_to_base_frame == 0 && data.return_to_base_idle_time > 0 {
+            jet.return_to_base_frame = now.wrapping_add(data.return_to_base_idle_time);
+        }
+    }
+    update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
 }

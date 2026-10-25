@@ -128,10 +128,11 @@ object at rest can have, and the pathfinder's ground cells, which
 pick the AI's current locomotor, the AI update of an idle unit with
 its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
-object creation timers and the partition's closest object query, with
+object creation timers, the partition's closest object query, the
+dozers' idle state and the jets' first flight, with
 which 75 stock maps run their first frames.
-Next, the dozers' and workers' own state machines, the jets, the
-mood target search,
+Next, physics for moving objects (the lift hovering and flying units
+need), the workers' state machines, the mood target search,
 then the other module updates in the order the maps need
 them (bone effects, Chinooks, railroads), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.

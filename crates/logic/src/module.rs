@@ -170,6 +170,22 @@ pub(crate) struct ObjectChanges {
     pub max_height_above_position: Option<f32>,
     /// `setEffectivelyDead(true)`, from an `InactiveBody`.
     pub effectively_dead: bool,
+    /// Weapon set flags set, indexed by `WEAPON_SET_NAMES`.
+    pub weapon_set_flags: u32,
+}
+
+/// `WEAPONSET_MINE_CLEARING_DETAIL`.
+pub(crate) const WEAPONSET_MINE_CLEARING_DETAIL: u32 = 1 << 8;
+
+/// `DozerPrimaryIdleState`, the first state of the dozer's primary
+/// machine, which its constructor makes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DozerIdle {
+    /// `m_idleTooLongTimestamp`: when it last did something.
+    pub idle_too_long_timestamp: u32,
+    /// `m_isMarkedAsIdle`: listed with the user interface's idle workers.
+    pub is_marked_as_idle: bool,
+    pub idle_player_number: i32,
 }
 
 /// `OBJECT_STATUS_PARACHUTING`, `OBJECT_STATUS_CAN_STEALTH` and
@@ -259,6 +275,22 @@ pub struct AiState {
     pub blocked_frames: u32,
     /// `m_curMaxBlockedSpeed`.
     pub cur_max_blocked_speed: f32,
+    /// A dozer's primary machine, in its idle state (its tasks are not
+    /// ported; it has none as a game starts).
+    pub dozer: Option<DozerIdle>,
+    /// A jet's own state.
+    pub jet: Option<Jet>,
+}
+
+/// `JetAIUpdate`'s state, so far as ported.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Jet {
+    /// The `ALLOW_AIR_LOCO` and `HAS_PRODUCER_LOCATION` flags.
+    pub allow_air_loco: bool,
+    pub has_producer_location: bool,
+    pub producer_location: [f32; 3],
+    /// `m_returnToBaseFrame`, 0 for none.
+    pub return_to_base_frame: u32,
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
@@ -289,7 +321,7 @@ pub struct Turret {
 
 /// `LOCOMOTORSET_NORMAL`, `LOCOMOTORSET_NORMAL_UPGRADED` and
 /// `LOCOMOTORSET_TAXIING`.
-const LOCOMOTORSET_NORMAL: usize = 0;
+pub(crate) const LOCOMOTORSET_NORMAL: usize = 0;
 const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
 const LOCOMOTORSET_TAXIING: usize = 5;
 
@@ -358,6 +390,8 @@ impl AiState {
             is_blocked: false,
             blocked_frames: 0,
             cur_max_blocked_speed: 0.0,
+            dozer: None,
+            jet: None,
         };
         state.choose_locomotor_set(
             data,
@@ -375,7 +409,7 @@ impl AiState {
     /// the template names replaces the current one, its locomotors made
     /// in order, and the current locomotor is chosen from it for the
     /// surfaces the pathfinder's cell under the object accepts.
-    fn choose_locomotor_set(
+    pub(crate) fn choose_locomotor_set(
         &mut self,
         data: &AiUpdateModuleData,
         set: usize,
@@ -453,7 +487,7 @@ impl Module {
     /// `onObjectCreated` of a behavior module, for the ported ones: an AI
     /// module makes its state machine and enters the idle state, which
     /// draws its sleep offset; a jet then leaves the air locomotors for
-    /// its taxiing set (its `ALLOW_AIR_LOCO` flag is not modelled). Returns
+    /// its taxiing set, no longer allowed to fly. Returns
     /// whether the idle state was entered, which resets the mood check of
     /// the object's AI module (the last one made).
     pub(crate) fn on_object_created(
@@ -475,6 +509,9 @@ impl Module {
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {
+            if let Some(jet) = state.jet.as_mut() {
+                jet.allow_air_loco = false;
+            }
             let surfaces = refs.origin_surfaces;
             state.choose_locomotor_set(
                 ai,
@@ -694,11 +731,29 @@ impl Module {
             // AIUpdate.cpp: the base constructor, which wakes next frame
             // in the initial phase. The derived modules' constructors
             // (FlightDeckBehavior's waking next frame too, already so) and
-            // the dozer, worker and supply truck state machines they make
-            // are not ported.
+            // the worker and supply truck state machines they make are not
+            // ported. A dozer's makes its primary machine, entering the
+            // idle state: idle from now, it may go clear mines (a weapon
+            // set flag; the weapons it picks are not modelled).
             _ if data.ai_update().is_some() => {
                 let ai = data.ai_update().expect("AI module data");
-                let state = AiState::new(ai, refs, now, random)?;
+                let mut state = AiState::new(ai, refs, now, random)?;
+                if let ModuleData::JetAiUpdate(_) = data {
+                    state.jet = Some(Jet {
+                        allow_air_loco: false,
+                        has_producer_location: false,
+                        producer_location: [0.0; 3],
+                        return_to_base_frame: 0,
+                    });
+                }
+                if let ModuleData::DozerAiUpdate(_) = data {
+                    state.dozer = Some(DozerIdle {
+                        idle_too_long_timestamp: now,
+                        is_marked_as_idle: false,
+                        idle_player_number: 0,
+                    });
+                    changes.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+                }
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Ai(Box::new(state))
             }

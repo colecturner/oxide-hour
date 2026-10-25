@@ -109,6 +109,23 @@ Object Walker
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Fighter
+  Behavior = JetAIUpdate ModuleTag_AI
+    ReturnToBaseIdleTime = 1000
+  End
+  Locomotor = SET_NORMAL Legs
+  Locomotor = SET_TAXIING Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Dozer
+  Behavior = DozerAIUpdate ModuleTag_AI
+    BoredTime = 100
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2454,5 +2471,120 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
     assert_eq!(
         error.to_string(),
         "moving away from repulsors is not ported"
+    );
+}
+
+/// Makes the named AI object for the player on frame 0, then runs frames,
+/// checking it after it is made and after each frame, until a step that is
+/// not ported: its frame and message.
+fn run_until_unported(name: &[u8], check: impl Fn(&ObjectList, usize, u32)) -> (u32, String) {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::pathfind;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let template = data.things.find_index(name).unwrap();
+    let made = new_object(&mut list, &mut ctx, template, player, 0).unwrap();
+    check(&list, made, ctx.frame);
+    loop {
+        let frame = ctx.frame;
+        if let Err(e) = update_objects(&mut list, &mut ctx) {
+            return (frame, e.to_string());
+        }
+        check(&list, made, ctx.frame);
+        assert!(frame < 100, "no unported step");
+    }
+}
+
+fn last_ai(object: &Object) -> &AiState {
+    let module = object
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai(object, module)
+}
+
+#[test]
+fn a_dozer_goes_clear_mines_and_gets_bored() {
+    use iron_dunes_logic::module::DozerIdle;
+    let unported = run_until_unported(b"Dozer", |list, made, frame| {
+        let o = &list.objects[made];
+        // The constructor's idle state wants mines cleared.
+        assert_eq!(o.weapon_set_flags, 1 << 8);
+        let idle = last_ai(o).dozer.clone().unwrap();
+        // Listed as an idle worker from its first update, on frame 1.
+        assert_eq!(
+            idle,
+            DozerIdle {
+                idle_too_long_timestamp: 0,
+                is_marked_as_idle: frame > 1,
+                idle_player_number: if frame > 1 { 1 } else { 0 },
+            }
+        );
+    });
+    // Bored once idle more than 3 frames: on frame 4.
+    assert_eq!(
+        unported,
+        (
+            4,
+            "a bored dozer's search for something to repair is not ported".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
+    use iron_dunes_logic::module::Jet;
+    let unported = run_until_unported(b"Fighter", |list, made, frame| {
+        let o = &list.objects[made];
+        let state = last_ai(o);
+        let jet = state.jet.clone().unwrap();
+        if frame <= 1 {
+            // Taxiing as made.
+            assert!(!jet.allow_air_loco);
+            assert_eq!(state.current_locomotor_set, Some(5));
+        } else {
+            // No producer: its own position, flying on its normal set, and
+            // back to base 30 frames after its first update.
+            assert_eq!(
+                jet,
+                Jet {
+                    allow_air_loco: true,
+                    has_producer_location: true,
+                    producer_location: o.position,
+                    return_to_base_frame: 31,
+                }
+            );
+            assert_eq!(state.current_locomotor_set, Some(0));
+        }
+    });
+    assert_eq!(
+        unported,
+        (31, "a jet returning to base is not ported".to_owned())
     );
 }

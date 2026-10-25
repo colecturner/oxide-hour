@@ -1573,8 +1573,9 @@ others leave theirs to registration as the original does. Not ported
 yet: the state of the constructors above that set only a wake frame,
 and of those that set none (and the particle system, upgrade FX and
 removals of a self upgrade in a constructor); the derived AI
-constructors, including the dozer, worker and supply truck state
-machines (a dozer's idle state sets the mine clearing weapon set flag);
+constructors other than the dozer's (whose primary machine enters its
+idle state, setting the mine clearing weapon set flag) and the jet's,
+including the worker and supply truck state machines;
 the other modules' `onObjectCreated`, `onCreate` and `onBuildComplete`;
 and the other upgrade implementations, which count as executed without
 their effects. On the stock maps those are the drawable's
@@ -1687,8 +1688,8 @@ same order.
    ultra-accurate flags; it sets physics' extra friction (plus 0.5 if
    ultra-accurate), airborne friction and sticking to the ground, then
    holds the position: legs, climbers, wheels, motorcycles and treads
-   need no further calls, other locomotors do, and thrust, hover and
-   wings are errors, as is stopping a moving object; a height behavior
+   need no further calls, other locomotors (hover and wings among them)
+   do, and thrust is an error, as is stopping a moving object; a height behavior
    other than none is an error unless its preferred height is 0. The
    unit is an airborne target above its locomotor's targeting height.
    The module sleeps the least of its parts: forever once the locomotor
@@ -1738,7 +1739,23 @@ same order.
    its doors and construction complete state only as it produces;
    nothing queues production yet, so it does nothing, every frame.
    `TransportAIUpdate` is the AI update (it adds only passengers'
-   orders). Any other due
+   orders). `DozerAIUpdate` runs the AI update (its sleep ignored), then
+   for a living dozer with no task (none has one yet) sets the mine
+   clearing weapon set flag and runs its primary machine's idle state:
+   it is listed as an idle worker (setting the flag again; the list is
+   the user interface's), and idle longer than its `BoredTime` it looks
+   for something to repair or a mine to clear (an error). Setting the
+   flag picks a new weapon set; the weapons are not modelled. Every
+   frame. `JetAIUpdate`, every frame: the first time it keeps its
+   producer's location (its own without one) and, with no airfield
+   parking place (an error if its producer is one), may fly, choosing
+   its normal locomotors for the cell it stands on; idle and allowed to
+   fly, it starts the return to base timer of its `ReturnToBaseIdleTime`
+   and when it is up returns to land (an error). Its weapons start with
+   full clips, so none is out of the ammo it returns to reload. The AI
+   update runs last, its sleep ignored; the engines' sound, the minimum
+   height drawn and the exhaust and lockon drawables are client effects.
+   Any other due
    update is an error naming the module, so
    a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
@@ -1866,17 +1883,18 @@ On the stock maps, the first partition update, which ends
 an object without AI (9), idle units on top of each other (7), car bomb
 and weapon collides (4 each), railroads (3), and a minefield and a
 toppling (one each). Of the others, 75 run frames 0 and 1 of their
-objects' updates; the rest first need `DozerAIUpdate` (11 maps),
-`JetAIUpdate` (9), `BoneFXUpdate` (6), `ChinookAIUpdate` (5),
-`RailroadBehavior`, `WorkerAIUpdate` and holding a hover locomotor's
-position (4 each), `FloatUpdate` and `SpawnBehavior` (3 each),
-`AssaultTransportAIUpdate`, `DeliverPayloadAIUpdate`,
+objects' updates; the rest first need a locomotor's lift toward its
+preferred height (17 maps: hovering and flying units, whose lift is a
+motive force physics must move), `BoneFXUpdate` and `ChinookAIUpdate`
+(6 each), `RailroadBehavior` and `WorkerAIUpdate` (4 each),
+`FloatUpdate`, `SpawnBehavior` and `StealthUpdate` (3 each),
+`AssaultTransportAIUpdate`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
 `DeployStyleAIUpdate`, `FireWeaponWhenDamagedBehavior` and
-`StealthUpdate` (2 each), and `BridgeBehavior`, `FlightDeckBehavior`,
-`RadarUpdate`, `SupplyTruckAIUpdate`, a turret's idle scan, holding a
-winged locomotor's position and a unit on a water grid map whose
-locomotor is unknown (one each). No repulsor is in range of any unit as
-the maps start. The pathfinder classifies the cells of
+`FlightDeckBehavior` (2 each), and `AutoHealBehavior`,
+`DemoTrapUpdate`, `HackInternetAIUpdate`, `InternetHackContain`,
+`RadarUpdate`, `SupplyTruckAIUpdate`, a turret's idle scan and a unit
+on a water grid map whose locomotor is unknown (one each). No repulsor
+is in range of any unit as the maps start. The pathfinder classifies the cells of
 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
 of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a

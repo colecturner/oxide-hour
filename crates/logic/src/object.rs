@@ -364,7 +364,7 @@ pub fn new_object(
         disabled_mask: 0,
         veterancy_level: 0,
         experience: 0,
-        weapon_set_flags: 0,
+        weapon_set_flags: changes.weapon_set_flags,
         weapon_bonus_condition: 0,
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
