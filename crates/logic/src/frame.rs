@@ -207,6 +207,26 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        // FloatUpdate.cpp: enabled (scripts that change it are not
+        // ported), the object snaps to the height of the water it is in;
+        // away from water the original reads an unset height, which is
+        // an error. Its bobbing is the drawable's. Every frame.
+        Some(ModuleData::FloatUpdate(d)) => {
+            if d.enabled {
+                let [x, y, _] = list.objects[at.object].position;
+                let water = match ctx.terrain {
+                    Some(terrain) => terrain.water_height(x, y)?,
+                    None => None,
+                };
+                let Some(z) = water else {
+                    return Err(unsupported(
+                        "a floating object away from water is not ported".to_owned(),
+                    ));
+                };
+                crate::object::set_position(list, ctx, at.object, [x, y, z])?;
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         // RadarUpdate.cpp: once its extension (begun by a radar upgrade)
         // has passed its done frame, it is complete; the extending and
         // extended conditions are the drawable's. Every frame.

@@ -85,7 +85,7 @@ impl<'a> Terrain<'a> {
 
     /// The height of the water area `getWaterHandle` finds for the point,
     /// if any.
-    fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
+    pub(crate) fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
         if self.water_grid_enabled {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,

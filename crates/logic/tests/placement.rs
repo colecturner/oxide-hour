@@ -488,7 +488,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 83);
+    assert_eq!(updated, 86);
     assert_eq!(
         blocked,
         [
@@ -500,7 +500,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponWhenDamagedBehavior", 3),
             ("FlightDeckBehavior", 4),
-            ("FloatUpdate", 3),
             ("HackInternetAIUpdate", 2),
             ("InternetHackContain", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),

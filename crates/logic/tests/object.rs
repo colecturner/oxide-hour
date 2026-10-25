@@ -348,6 +348,15 @@ Object Dish
     RadarExtendTime = 100
   End
 End
+Object Buoy
+  Behavior = FloatUpdate ModuleTag_Float
+    Enabled = Yes
+  End
+End
+Object Wreck
+  Behavior = FloatUpdate ModuleTag_Float
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3498,4 +3507,18 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
             "frame {frame}"
         );
     }
+}
+
+#[test]
+fn a_floating_object_needs_water_only_when_enabled() {
+    // Disabled, it only bobs, which is the drawable's; enabled away from
+    // water, it would read an unset height.
+    run_frames(b"Wreck", 3, |_, _, _| {}).unwrap();
+    assert_eq!(
+        run_frames(b"Buoy", 3, |_, _, _| {}),
+        Err((
+            1,
+            "a floating object away from water is not ported".to_owned()
+        ))
+    );
 }
