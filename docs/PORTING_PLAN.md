@@ -132,7 +132,9 @@ object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
 preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, with which 94 stock maps
 run their first frames.
-Next, moving idle units apart, the other spawners' exits (a supply
+Next, moving idle units apart (the AI's move state and paths, and
+the bridge and wall layers' zones the search for a place needs), the
+other spawners' exits (a supply
 stash's, a tunnel's), the art's animated bones (the first animation
 frame, which initial transport riders and parking places need),
 physics for moving objects, the mood target

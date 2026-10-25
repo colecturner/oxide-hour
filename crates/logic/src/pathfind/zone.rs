@@ -176,6 +176,12 @@ impl ZoneManager {
         self.next_frame_to_calculate <= frame
     }
 
+    /// `PathfindZoneManager::getEffectiveTerrainZone`: the zone as terrain,
+    /// an obstacle counting as clear.
+    pub fn effective_terrain_zone(&self, zone: u16) -> u16 {
+        self.hierarchical[self.terrain[zone as usize] as usize]
+    }
+
     /// `PathfindZoneManager::getEffectiveZone`: the zone a locomotor set
     /// that crosses the surfaces sees.
     pub fn effective_zone(&self, surfaces: u32, crusher: bool, zone: u16) -> u16 {

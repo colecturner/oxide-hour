@@ -560,20 +560,25 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a spawner's aggregate health is not ported", 1),
             ("a spawner's production exit is not ported", 10),
             ("an AI player's produced unit is not ported", 3),
+            ("an idle unit's move to a position is not ported", 2),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
             ("healing a transport's riders is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
-            (
-                "moving idle units off each other, through the pathfinder, is not ported",
-                9
-            ),
             ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
+            ),
+            (
+                "the pathfinder's cells, which a destination is adjusted on, are not known",
+                1
+            ),
+            (
+                "the zones of bridges' and walls' pathfinding layers are not ported",
+                6
             ),
             ("toppling an object is not ported", 2),
         ]

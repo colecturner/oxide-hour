@@ -2059,9 +2059,10 @@ same order.
      unknown, the answer is given only where it cannot matter: no
      locomotors, all flying, or none flying and one for the ground).
      Two idle units half a pathfinding
-     cell or more apart ignore each other; nearer, they are moved apart
-     through the pathfinder, which is an error, as are a projectile's
-     collisions. Otherwise the collision applies a force: between the
+     cell or more apart ignore each other; nearer, the first, unless
+     using an ability, looks for the nearest place it can stand
+     (`adjustToPossibleDestination`, item 6), and moving there is an
+     error, as are a projectile's collisions. Otherwise the collision applies a force: between the
      geometries' centers (half the height up, but a sphere's), with
      bounding spheres in 3D for an object above the terrain or bounding
      circles in 2D, overlapping objects push each other apart by the
@@ -2150,7 +2151,23 @@ same order.
    (`UNIT_PRESENT_FIXED`); a unit cannot stand on a cell another fixed
    there, and a cell keeps its info while anyone stands on it. Before
    the map is ready nothing is marked, though the integer position is
-   kept. The trigger areas entered and exited are not kept. Not ported:
+   kept. The trigger areas entered and exited are not kept.
+   Where a unit may end a move (`checkDestination`): an aircraft that
+   adjusts its destination (its current locomotor hovers or has wings,
+   even on the ground) minds only other aircraft's goals; other units
+   need the cells around the destination's cell on the map, not
+   obstacles or impassable, and not an ally's goal, nor the goal of an
+   enemy standing on it, unless it could crush the enemy (an unmanned
+   or non-crusher cannot; whether a crusher can is an error). The
+   nearest such place (`adjustToPossibleDestination`): a destination off
+   the map fails; one the unit can claim in its zone stands; otherwise
+   the cells around it are tried in a square spiral (one right, one
+   down, two left, two up, three right, and so on), until 400 have been
+   tried, for a passable cell in the unit's zone (zones for its
+   locomotors' surfaces, as a crusher if it is one, and as terrain from
+   an obstacle). Each such cell becomes the destination even when the
+   unit cannot claim it, and the first it can claim ends the search.
+   The search is an error where the zones or cells are unknown. Not ported:
    the bridge and wall layers (every object stays on the ground layer),
    removing footprints, and paths.
 7. The partition's closest object query (`getClosestObjects`, with
@@ -2226,7 +2243,9 @@ same order.
 
 On the stock maps, collisions, at the first partition update (which ends
 `startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
-other (9), `FireWeaponCollide` (6), `RailroadBehavior` (3),
+other (9: on 6 the zones of bridges or walls are unknown, on one the
+cells, and on 2 the units would move apart), `FireWeaponCollide` (6),
+`RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
 objects' updates; the rest first need a spawner's production exit (10),

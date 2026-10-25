@@ -12,6 +12,7 @@
 //! paths are not ported. Units claim the cells around their goals, as
 //! idle units do once their AI first updates, and stand on the cells
 //! around their positions.
+pub mod destination;
 pub mod zone;
 
 use crate::game_logic::is_kind_of;
@@ -22,7 +23,6 @@ use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GR
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Terrain};
-use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
@@ -824,14 +824,7 @@ fn update_aircraft_goal(
             "the current locomotor, which the pathfinder's cells pick, is not known",
         ));
     }
-    let adjusts = ai.current_locomotor.is_some_and(|i| {
-        let key = ai.locomotor_set.locomotors[i].template;
-        ctx.locomotors
-            .templates
-            .get(&key)
-            .is_some_and(|t| matches!(APPEARANCE_NAMES[t.appearance], "HOVER" | "WINGS"))
-    });
-    if !adjusts {
+    if !destination::is_aircraft_that_adjusts_destination(ctx, ai) {
         return Ok(());
     }
     let (radius, center) = radius_and_center(&o.geometry);
@@ -1016,17 +1009,7 @@ pub(crate) fn goal_position(
     if x < 0 || y < 0 {
         return None;
     }
-    let to_world = |v: i32| {
-        if center {
-            (v as f32 + 0.5) * PATHFIND_CELL_SIZE_F
-        } else {
-            // A double constant: the sum is rounded to the x87 unit's
-            // single precision, then multiplied.
-            ((f64::from(v) + 0.05) as f32) * PATHFIND_CELL_SIZE_F
-        }
-    };
-    let (x, y) = (to_world(x), to_world(y));
-    Some([x, y, ground_height(ctx.terrain, x, y)])
+    Some(destination::adjust_coord_to_cell(ctx, [x, y], center))
 }
 
 fn unsupported(message: &str) -> io::Error {

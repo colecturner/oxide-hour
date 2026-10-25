@@ -15,6 +15,7 @@ use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     OBJECT_STATUS_DESTROYED,
 };
+use crate::pathfind::destination::adjust_to_possible_destination;
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
@@ -24,6 +25,8 @@ use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
+/// `OBJECT_STATUS_IS_USING_ABILITY`.
+const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `DISABLED_UNMANNED` and `DISABLED_HELD`.
 pub(crate) const DISABLED_UNMANNED: u32 = 1 << 5;
 const DISABLED_HELD: u32 = 1 << 3;
@@ -212,7 +215,9 @@ pub(crate) fn is_doing_ground_movement(
 /// the object. Units that cannot path through others start collision
 /// checks at once; one whose fellow has no AI, or either of which is
 /// not moving on the ground, ignores the collision, as do two idle units
-/// half a pathfinding cell or more apart.
+/// half a pathfinding cell or more apart. Closer, unless using an
+/// ability, each finds the nearest place it can stand
+/// (`adjustToPossibleDestination`), to move there, which is not ported.
 fn process_collision(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -234,12 +239,17 @@ fn process_collision(
     }
     let (a, b) = (list.objects[object].position, list.objects[other].position);
     let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
-    if dx * dx + dy * dy < PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
-        return Err(unsupported(
-            "moving idle units off each other, through the pathfinder, is not ported",
-        ));
+    if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
+        return Ok(false);
     }
-    Ok(false)
+    if list.objects[object].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+        return Ok(false);
+    }
+    let mut safe = a;
+    adjust_to_possible_destination(list, ctx, object, &mut safe)?;
+    Err(unsupported(
+        "an idle unit's move to a position is not ported",
+    ))
 }
 
 /// `PhysicsBehavior::onCollide` with another object: none between a

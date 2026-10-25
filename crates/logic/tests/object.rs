@@ -2870,6 +2870,78 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
 }
 
 #[test]
+fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::pathfind::{self, destination};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    // The first walker claims cell (10, 5) as its idle state starts.
+    let first = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[first].position = [101.3, 57.8, 0.0];
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(list.objects[first].position, [105.0, 55.0, 0.0]);
+
+    // A second on top of it may not take its ally's goal: the spiral's
+    // first step, a cell to the right, is free.
+    let second = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[second].position = [105.0, 55.0, 0.0];
+    let mut dest = list.objects[second].position;
+    assert!(destination::adjust_to_possible_destination(&list, &ctx, second, &mut dest).unwrap());
+    assert_eq!(dest, [115.0, 55.0, 0.0]);
+    // Its own goal it may keep, and the destination stands.
+    let mut dest = list.objects[first].position;
+    assert!(destination::adjust_to_possible_destination(&list, &ctx, first, &mut dest).unwrap());
+    assert_eq!(dest, [105.0, 55.0, 0.0]);
+    // Off the map, it fails at once.
+    let mut dest = [-30.0, 55.0, 0.0];
+    assert!(!destination::adjust_to_possible_destination(&list, &ctx, second, &mut dest).unwrap());
+    assert_eq!(dest, [-30.0, 55.0, 0.0]);
+    // Cells off the map cannot be claimed.
+    assert!(!destination::check_destination(&list, &ctx, second, [-1, 5], 0, true).unwrap());
+    assert!(destination::check_destination(&list, &ctx, second, [0, 5], 0, true).unwrap());
+}
+
+#[test]
 fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::module::ModuleState;
