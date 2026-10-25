@@ -2823,11 +2823,16 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
     assert_eq!(list.objects[made].position, [101.3, 57.8, 0.0]);
     update_objects(&mut list, &mut ctx).unwrap();
     assert_eq!(list.objects[made].position, [105.0, 55.0, 0.0]);
+    // Moving there, to a new integer position, it stands on the cell too
+    // (Object::setTriggerAreaFlagsForChangeInPosition's updatePos).
     let state = ai(&list);
     assert_eq!(state.pathfind_goal_cell, [10, 5]);
+    assert_eq!(state.pathfind_cur_cell, [10, 5]);
+    assert_eq!(list.objects[made].i_pos, [105, 55]);
     let cell = list.pathfinder.cell(10, 5).unwrap();
     assert_eq!(cell.goal_unit(), list.objects[made].id);
-    assert_eq!(cell.flags, CellFlags::UnitGoal);
+    assert_eq!(cell.info.unwrap().pos_unit, list.objects[made].id);
+    assert_eq!(cell.flags, CellFlags::UnitPresentFixed);
     assert_eq!(list.pathfinder.infos_in_use, 1);
     // Its idle state sleeps two seconds and its offset; without physics
     // its locomotor wants calling every frame.
@@ -2839,6 +2844,29 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         .find(|m| matches!(m.state, ModuleState::Ai(_)))
         .unwrap();
     assert_eq!(module.update.unwrap().next_call_frame(), 2);
+
+    // Moved within the integer position, nothing changes; moved a cell
+    // over, it leaves its cell, still its goal, for the next.
+    let id = list.objects[made].id;
+    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [105.4, 55.0, 0.0]).unwrap();
+    assert_eq!(ai(&list).pathfind_cur_cell, [10, 5]);
+    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [115.0, 55.0, 0.0]).unwrap();
+    assert_eq!(ai(&list).pathfind_cur_cell, [11, 5]);
+    let old = list.pathfinder.cell(10, 5).unwrap();
+    assert_eq!(old.flags, CellFlags::UnitGoal);
+    assert_eq!(
+        old.info.unwrap().pos_unit,
+        iron_dunes_logic::object::INVALID_ID
+    );
+    let new = list.pathfinder.cell(11, 5).unwrap();
+    assert_eq!(new.flags, CellFlags::UnitPresentMoving);
+    assert_eq!(new.info.unwrap().pos_unit, id);
+    assert_eq!(list.pathfinder.infos_in_use, 2);
+    // Leaving the pathfinder's map, as a rider does, frees both.
+    pathfind::remove_unit_from_pathfind_map(&mut list, &ctx, made).unwrap();
+    assert_eq!(ai(&list).pathfind_cur_cell, [-1, -1]);
+    assert_eq!(ai(&list).pathfind_goal_cell, [-1, -1]);
+    assert_eq!(list.pathfinder.infos_in_use, 0);
 }
 
 #[test]

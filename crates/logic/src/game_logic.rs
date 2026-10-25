@@ -5,7 +5,9 @@
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::dict::ascii;
-use crate::object::{new_object, NewObjectContext, ObjectList};
+use crate::object::{
+    new_object, set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
+};
 use crate::pathfind;
 use crate::properties::update_obj_values_from_map_properties;
 use crate::terrain::ground_height;
@@ -229,6 +231,9 @@ pub fn place_map_objects(
         let made = &mut list.objects[created];
         made.orientation = angle;
         made.position = position;
+        if position.iter().any(|p| p.abs() > 0.01) {
+            set_trigger_area_flags_for_change_in_position(list, ctx, created)?;
+        }
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
         // Walls' pieces are kept for the pathfinder's wall layer, which
         // is not ported.
@@ -292,9 +297,14 @@ pub fn place_map_objects(
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
         made.orientation = angle;
         made.position = position;
-        // setOrientation and setPosition move a payload's riders with it.
-        if position.iter().any(|p| p.abs() > 0.01) || angle.abs() > 0.01 {
+        // setOrientation and setPosition move a payload's riders with it,
+        // and the position puts a unit on the pathfinder's cells.
+        let moved = position.iter().any(|p| p.abs() > 0.01);
+        if moved || angle.abs() > 0.01 {
             crate::contain::redeploy_occupants(list, ctx, created)?;
+        }
+        if moved {
+            set_trigger_area_flags_for_change_in_position(list, ctx, created)?;
         }
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
         // Made as if built.

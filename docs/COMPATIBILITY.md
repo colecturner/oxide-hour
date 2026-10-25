@@ -1514,7 +1514,7 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     player's bit is kept, an enclosed rider (all a transport's, all but
     an overlord's first) leaves the world (`addOrRemoveObjFromWorld`:
     the partition, where only a structure would keep a ghost, and the
-    pathfinder's goal cells; an enclosed structure, wall walker, fence or
+    pathfinder's position and goal cells; an enclosed structure, wall walker, fence or
     container with riders is an error), the riders are redeployed
     (below), the rider is disabled as held (its first disabledness, so
     `onDisabledEdge` runs) and takes its extra slots; with
@@ -2138,9 +2138,21 @@ same order.
    set; it is taken to lie past the map, the stack's value the
    community's retail-compatible build finds off the destroy list. On
    maps with bridges or walls the zones are unknown, as are more zones
-   than the original's 24,000. Not ported: the bridge and wall layers
-   (every object stays on the ground layer), removing footprints, units'
-   positions, and paths.
+   than the original's 24,000. Units' positions share the infos too
+   (`updatePos`): whenever an object with an AI moves to a new integer
+   position (`REAL_TO_INT`, truncating, of x and y, which
+   `setTriggerAreaFlagsForChangeInPosition` keeps for every object but
+   projectiles and inert ones, from placement on), a mobile unit moving
+   on the ground stands on the cells its goal would claim around the
+   cell under it (or the nearest corner), leaving the ones it stood on;
+   a unit not moving on the ground leaves them, and so does a rider
+   leaving the world. A cell whose goal unit stands on it is fixed
+   (`UNIT_PRESENT_FIXED`); a unit cannot stand on a cell another fixed
+   there, and a cell keeps its info while anyone stands on it. Before
+   the map is ready nothing is marked, though the integer position is
+   kept. The trigger areas entered and exited are not kept. Not ported:
+   the bridge and wall layers (every object stays on the ground layer),
+   removing footprints, and paths.
 7. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
    circles across the ground (`FROM_BOUNDINGSPHERE_2D`). `init` files
@@ -2242,7 +2254,7 @@ empty tunnels, transports, assault transports and countermeasures wait.
 No repulsor is in range of any unit as the maps start. The pathfinder
 classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,
 2,029,090 water, 709,639 obstacle, 18,300 impassable and 1,877 rubble);
-the busiest uses 28,442 of the 30,000 cell infos. Of the 11,762 AI
+the busiest uses 29,515 of the 30,000 cell infos. Of the 11,762 AI
 modules, 10,302 start with a current locomotor and 966 with none; the
 494 on the three water grid maps are unknown. 71 module types are due on
 frame 1 across the maps, most often physics (11,177), the AI (10,886),

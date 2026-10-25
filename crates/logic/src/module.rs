@@ -310,6 +310,9 @@ pub struct AiState {
     pub current_locomotor_known: bool,
     /// `m_pathfindGoalCell`, `[-1, -1]` for none.
     pub pathfind_goal_cell: [i32; 2],
+    /// `m_pathfindCurCell`, the cell the unit stands on, `[-1, -1]` for
+    /// none.
+    pub pathfind_cur_cell: [i32; 2],
     /// The object's `m_destinationLayer`, which its constructor leaves
     /// unset: `None` until a goal sets it.
     pub destination_layer: Option<u8>,
@@ -472,6 +475,7 @@ impl AiState {
             current_locomotor: None,
             current_locomotor_known: true,
             pathfind_goal_cell: [-1, -1],
+            pathfind_cur_cell: [-1, -1],
             destination_layer: None,
             is_blocked: false,
             blocked_frames: 0,

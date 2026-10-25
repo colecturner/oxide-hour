@@ -10,7 +10,7 @@ use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
-use crate::partition::{self, PartitionManager, Sightings};
+use crate::partition::{self, real_to_int, PartitionManager, Sightings};
 use crate::pathfind::Pathfinder;
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
@@ -111,6 +111,9 @@ pub struct Object {
     /// `m_safeOcclusionFrame`.
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
+    /// `m_iPos`: the integer position (x and y) the trigger areas and
+    /// the pathfinder last saw.
+    pub i_pos: [i32; 2],
     pub orientation: f32,
     /// The transform's rotation (its rows' first three columns) once it
     /// is set whole; `None` while it is `setOrientation`'s, built from
@@ -403,6 +406,7 @@ pub fn new_object(
         is_receiving_difficulty_bonus: true,
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
+        i_pos: [0, 0],
         rotation: None,
         orientation: match changes.orientation {
             Some(angle) => normalize_angle(angle)?,
@@ -694,7 +698,8 @@ pub(crate) fn set_transform(
 
 /// `Object::reactToTransformChange`: moving or turning more than a
 /// hundredth dirties the partition cells, and a container redeploys its
-/// occupants.
+/// occupants; moving then updates the trigger areas. The `OFF_MAP`
+/// status is not kept.
 fn react_to_transform_change(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -711,5 +716,35 @@ fn react_to_transform_change(
         }
         crate::contain::redeploy_occupants(list, ctx, index)?;
     }
+    if moved {
+        set_trigger_area_flags_for_change_in_position(list, ctx, index)?;
+    }
+    Ok(())
+}
+
+/// `Object::setTriggerAreaFlagsForChangeInPosition`: not for projectiles
+/// or inert objects. Once the integer position changes, an AI object's
+/// cells in the pathfinder follow it. The polygon trigger areas entered
+/// and exited, which only scripts read, are not kept.
+pub(crate) fn set_trigger_area_flags_for_change_in_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+) -> io::Result<()> {
+    let object = &list.objects[index];
+    let thing = &ctx.things.templates[object.template];
+    if is_kind_of(thing, "PROJECTILE") || is_kind_of(thing, "INERT") {
+        return Ok(());
+    }
+    let [x, y, _] = object.position;
+    let i_pos = [real_to_int(x), real_to_int(y)];
+    if object.i_pos == i_pos {
+        return Ok(());
+    }
+    if crate::pathfind::ai_module(list, index).is_some() {
+        let pos = list.objects[index].position;
+        crate::pathfind::update_pos(list, ctx, index, pos)?;
+    }
+    list.objects[index].i_pos = i_pos;
     Ok(())
 }

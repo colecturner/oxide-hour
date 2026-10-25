@@ -3,8 +3,8 @@
 
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
+use crate::partition::real_to_int;
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::fields::RandomVariable;
 use iron_dunes_data::module::{BoneFxInfo, BoneFxUpdateModuleData, BONE_FX_MAX_BONES};
@@ -34,11 +34,6 @@ impl Default for BoneFx {
             next_ocl_frame: [-1; BONE_FX_MAX_BONES],
         }
     }
-}
-
-/// `REAL_TO_INT`.
-fn real_to_int(value: f32) -> i32 {
-    fast_float2long_round(fast_float_trunc(value))
 }
 
 /// `GameLogicRandomVariable::getValue` for the uniform delays these read

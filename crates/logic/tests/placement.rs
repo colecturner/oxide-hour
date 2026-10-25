@@ -524,7 +524,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             (CellType::Impassable, 18_300),
         ]
     );
-    assert_eq!(max_infos, 28_442);
+    assert_eq!(max_infos, 29_515);
     assert_eq!(
         unknown_cells.into_iter().collect::<Vec<_>>(),
         [("the water grid's height is not ported".to_owned(), 3)]

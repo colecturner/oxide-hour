@@ -10,7 +10,8 @@
 //! asks them which locomotor an AI module starts with. The cells' zones
 //! are in [`zone`]. Bridge and wall layers, removing obstacles, and
 //! paths are not ported. Units claim the cells around their goals, as
-//! idle units do once their AI first updates.
+//! idle units do once their AI first updates, and stand on the cells
+//! around their positions.
 pub mod zone;
 
 use crate::game_logic::is_kind_of;
@@ -276,6 +277,42 @@ impl Pathfinder {
         } else {
             CellFlags::UnitGoalOtherMoving
         };
+    }
+
+    /// `PathfindCell::setPosUnit`: a unit standing on the cell joins its
+    /// info, unless one already stands on its own goal there, or leaves
+    /// it. Out of infos, the position is dropped, as for goals.
+    fn set_pos_unit(&mut self, x: i32, y: i32, unit: ObjectId) {
+        if unit == INVALID_ID {
+            let cell = self.get(x, y);
+            let Some(info) = &mut cell.info else {
+                return;
+            };
+            info.pos_unit = INVALID_ID;
+            if info.goal_unit == INVALID_ID {
+                cell.flags = CellFlags::NoUnits;
+                self.release_info(x, y);
+            } else {
+                cell.flags = CellFlags::UnitGoal;
+            }
+            return;
+        }
+        if !self.allocate_info(x, y) {
+            return;
+        }
+        let cell = self.get(x, y);
+        let info = cell.info.as_mut().expect("an allocated info");
+        if info.goal_unit != INVALID_ID && info.goal_unit == info.pos_unit {
+            return;
+        }
+        info.pos_unit = unit;
+        if unit == info.goal_unit {
+            cell.flags = CellFlags::UnitPresentFixed;
+        } else if info.goal_unit == INVALID_ID {
+            cell.flags = CellFlags::UnitPresentMoving;
+        } else {
+            cell.flags = CellFlags::UnitGoalOtherMoving;
+        }
     }
 
     /// `PathfindCell::setGoalAircraft`.
@@ -858,6 +895,108 @@ pub(crate) fn remove_goal(
         }
     }
     Ok(())
+}
+
+/// `Pathfinder::updatePos` on the ground layer: a mobile AI unit moving
+/// on the ground stands on the cells around the one holding it (in the
+/// middle of cells) or the nearest corner, leaving those it stood on
+/// when the cell changes; one not moving on the ground leaves its cells.
+/// Bridge layers are not ported.
+pub fn update_pos(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
+        return Ok(());
+    }
+    let Some(module) = ai_module(list, object) else {
+        return Ok(());
+    };
+    let ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let current = ai.pathfind_cur_cell;
+    if !is_doing_ground_movement(list, ctx, object, ai)? {
+        if current[0] >= 0 && current[1] >= 0 {
+            remove_pos(list, ctx, object)?;
+        }
+        return Ok(());
+    }
+    let (radius, center) = radius_and_center(&o.geometry);
+    let new_cell = goal_cell(pos, center);
+    if new_cell == current {
+        return Ok(());
+    }
+    if o.layer != LAYER_GROUND {
+        return Err(unsupported("a position on a bridge layer is not ported"));
+    }
+    let id = o.id;
+    ai_state(list, object, module).pathfind_cur_cell = new_cell;
+    if current[0] >= 0 && current[1] >= 0 {
+        leave_cells(list, current, radius, center, id);
+    }
+    for (i, j) in claimed(new_cell, radius, center) {
+        if list.pathfinder.cell(i, j).is_some() {
+            list.pathfinder.set_pos_unit(i, j, id);
+        }
+    }
+    Ok(())
+}
+
+/// The unit leaves the cells around `cell` it stands on.
+fn leave_cells(list: &mut ObjectList, cell: [i32; 2], radius: i32, center: bool, id: ObjectId) {
+    for (i, j) in claimed(cell, radius, center) {
+        let standing = list
+            .pathfinder
+            .cell(i, j)
+            .is_some_and(|c| c.info.is_some_and(|info| info.pos_unit == id));
+        if standing {
+            list.pathfinder.set_pos_unit(i, j, INVALID_ID);
+        }
+    }
+}
+
+/// `Pathfinder::removePos`: a mobile AI unit leaves the cells it stands
+/// on.
+pub fn remove_pos(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
+        return Ok(());
+    }
+    let Some(module) = ai_module(list, object) else {
+        return Ok(());
+    };
+    let (radius, center) = radius_and_center(&o.geometry);
+    let (id, layer) = (o.id, o.layer);
+    let ai = ai_state(list, object, module);
+    let current = ai.pathfind_cur_cell;
+    ai.pathfind_cur_cell = [-1, -1];
+    if current[0] < 0 || current[1] < 0 {
+        return Ok(());
+    }
+    if layer != LAYER_GROUND {
+        return Err(unsupported("a position on a bridge layer is not ported"));
+    }
+    leave_cells(list, current, radius, center, id);
+    Ok(())
+}
+
+/// `Pathfinder::removeUnitFromPathfindMap`: the unit's position, then
+/// its goal.
+pub fn remove_unit_from_pathfind_map(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    remove_pos(list, ctx, object)?;
+    remove_goal(list, ctx, object)
 }
 
 /// `Pathfinder::goalPosition`: where an AI unit's goal cell puts it, in

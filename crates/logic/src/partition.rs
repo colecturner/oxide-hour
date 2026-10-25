@@ -53,6 +53,11 @@ pub(crate) fn real_to_int_floor(f: f32) -> i32 {
     fast_float2long_round(fast_float_floor(f))
 }
 
+/// `REAL_TO_INT`.
+pub(crate) fn real_to_int(f: f32) -> i32 {
+    fast_float2long_round(fast_float_trunc(f))
+}
+
 /// `REAL_TO_UNSIGNEDINT`.
 fn real_to_unsigned_int(f: f32) -> u32 {
     fast_float2long_round(fast_float_trunc(f)) as u32

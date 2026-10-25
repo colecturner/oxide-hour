@@ -14,7 +14,7 @@ use crate::module::ModuleState;
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{new_object, set_position, set_transform_matrix, NewObjectContext, ObjectList};
 use crate::partition::{handle_partition_cell_maintenance, unregister_object};
-use crate::pathfind::{remove_goal, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::{remove_unit_from_pathfind_map, PATHFIND_CELL_SIZE_F};
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -242,9 +242,9 @@ fn is_enclosing_container_for(
 
 /// `OpenContain::addOrRemoveObjFromWorld`, removing: the rider leaves the
 /// partition (a structure would keep a ghost, which is not ported) and
-/// the pathfinder's map (`removeUnitFromPathfindMap`: a unit's goal; a
-/// fence, a wall walker and its own riders are not ported). A new rider
-/// is in no group.
+/// the pathfinder's map (`removeUnitFromPathfindMap`: a unit's position
+/// and goal; a fence, a wall walker and its own riders are not ported).
+/// A new rider is in no group.
 fn remove_obj_from_world(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -272,7 +272,7 @@ fn remove_obj_from_world(
         && !is_kind_of(thing, "BRIDGE_TOWER")
         && !is_kind_of(thing, "BLAST_CRATER")
     {
-        remove_goal(list, ctx, rider)?;
+        remove_unit_from_pathfind_map(list, ctx, rider)?;
     }
     Ok(())
 }
