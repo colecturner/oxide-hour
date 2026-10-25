@@ -343,6 +343,11 @@ Object ManualTrap
     AutoDetonationWithFriendsInvolved = Yes
   End
 End
+Object Dish
+  Behavior = RadarUpdate ModuleTag_RadarUpdate
+    RadarExtendTime = 100
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3439,5 +3444,58 @@ fn a_demo_trap_scans_in_proximity_mode_and_waits_in_manual_mode() {
             );
         })
         .unwrap();
+    }
+}
+
+#[test]
+fn a_radar_completes_its_extension_after_the_done_frame() {
+    use iron_dunes_logic::frame::update_objects;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let dish = data.things.find_index(b"Dish").unwrap();
+    let player = players.players[1].default_team;
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    let made = new_object(&mut list, &mut ctx, dish, player, 0).unwrap();
+    let radar = |list: &ObjectList| list.objects[made].modules.last().unwrap().state.clone();
+    // As a radar upgrade would extend it on frame 0, done on frame 3.
+    list.objects[made].modules.last_mut().unwrap().state = ModuleState::Radar {
+        radar_active: true,
+        extend_done_frame: 3,
+        extend_complete: false,
+    };
+    for frame in 0..5 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let done = frame > 3;
+        assert_eq!(
+            radar(&list),
+            ModuleState::Radar {
+                radar_active: true,
+                extend_done_frame: if done { 0 } else { 3 },
+                extend_complete: done,
+            },
+            "frame {frame}"
+        );
     }
 }

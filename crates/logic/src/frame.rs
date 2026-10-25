@@ -207,6 +207,24 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        // RadarUpdate.cpp: once its extension (begun by a radar upgrade)
+        // has passed its done frame, it is complete; the extending and
+        // extended conditions are the drawable's. Every frame.
+        Some(ModuleData::RadarUpdate(_)) => {
+            let ModuleState::Radar {
+                extend_done_frame,
+                extend_complete,
+                ..
+            } = &mut list.objects[at.object].modules[at.module].state
+            else {
+                unreachable!("a RadarUpdate");
+            };
+            if *extend_done_frame != 0 && !*extend_complete && ctx.frame > *extend_done_frame {
+                *extend_complete = true;
+                *extend_done_frame = 0;
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         Some(ModuleData::DemoTrapUpdate(d)) => {
             crate::demo_trap::update(list, ctx, at.object, at.module, d)
         }
