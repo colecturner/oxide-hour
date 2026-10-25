@@ -238,6 +238,25 @@ Object Tunnel
     TimeForFullHeal = 5000
   End
 End
+Object Terrorist
+  KindOf = INFANTRY
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = ConvertToCarBombCrateCollide ModuleTag_CarBomb
+    RequiredKindOf = VEHICLE
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Jeep
+  KindOf = VEHICLE
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3159,4 +3178,61 @@ fn an_empty_tunnel_updates_every_frame() {
         );
     })
     .unwrap();
+}
+
+#[test]
+fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
+    use iron_dunes_logic::partition;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let terrorist = data.things.find_index(b"Terrorist").unwrap();
+    let jeep = data.things.find_index(b"Jeep").unwrap();
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let a = new_object(&mut list, &mut ctx, terrorist, player, 0).unwrap();
+    let b = new_object(&mut list, &mut ctx, jeep, player, 0).unwrap();
+    list.objects[a].position = [100.0, 100.0, 0.0];
+    list.objects[b].position = [104.0, 100.0, 0.0];
+    let before = list.objects[b].clone();
+    // The jeep is a valid crate taker, but the terrorist has no goal
+    // object to convert, so the crate stays and nothing changes.
+    partition::update(&mut list, &ctx).unwrap();
+    assert_eq!(list.objects[b].status, before.status);
+    assert_eq!(list.objects[b].team, before.team);
+    assert_eq!(list.objects[a].status & 1 << 1, 0, "not destroyed");
 }

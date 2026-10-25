@@ -1916,8 +1916,11 @@ same order.
      moving toward it.
    - `ToppleUpdate`: nothing below crusher level 2; toppling is an
      error.
-   - The crates: `CrateCollide::isValidToExecute`, after which each
-     crate's own checks and effect are errors.
+      - The crates: `CrateCollide::isValidToExecute`, after which each
+     crate's own checks and effect are errors, but for the car bomb
+     crate (a terrorist's): it converts only its AI's goal object,
+     which an idle unit has none of, so it does nothing whatever its
+     own checks (without an AI it is an error).
 6. The pathfinder's ground cells (`crates/logic/src/pathfind.rs`):
    `startNewGame` runs `newMap` after the bridge pass, over the cells
    the largest boundary covers (`getMaximumPathfindExtent`, cells of 10
@@ -1977,38 +1980,38 @@ same order.
    other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 24 maps: idle units on top of each
-other (8), `FireWeaponCollide` (5), `ConvertToCarBombCrateCollide` (4),
-`RailroadBehavior` (3), `MoneyCrateCollide` (2), and `MinefieldBehavior`
-and toppling an object (one each). Of the others, 83 run frames 0 and 1
-of their objects' updates; the rest first need making a spawner's slaves
-(10), `RailroadBehavior` (5), `FlightDeckBehavior`, a turret's idle scan
-and redeploying a container's occupants (4 each), `AutoHealBehavior`,
-`DemoTrapUpdate`, `FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3
-each), `BridgeBehavior`, `DeliverPayloadAIUpdate`, `RadarUpdate`, a
-spawner's check that its slaves are stealthed and a unit on a water grid
-map whose locomotor is unknown (2 each), and `CleanupHazardUpdate`,
-`DynamicShroudClearingRangeUpdate`, `EnemyNearUpdate`,
-`FireOCLAfterWeaponCooldownUpdate`, `HackInternetAIUpdate`,
-`InternetHackContain`, `ParticleUplinkCannonUpdate`,
-`RailedTransportAIUpdate`, `RiderChangeContain`,
-`StealthDetectorUpdate`, a hurt unit's search for a heal pad, a
-spawner's aggregate health, killing an object resting on the ground and
-regenerating a damaged base structure (one each). On the way, hovering
-and flying units lift toward their preferred heights, workers idle as
-dozers, supply trucks and Chinooks turn idle, stealthy units stealth,
-hurt computer units look for heal pads, bone effects start their timers,
-objects without AI that overlap are pushed apart, idle deploying units
-stay packed, spawners set their slaves' times, and empty tunnels, transports,
-assault transports and countermeasures wait. No repulsor is in range of
-any unit as the maps start. The pathfinder classifies the cells of 167
-maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
-obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
-of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a
-current locomotor and 966 with none; the 494 on the three water grid
-maps are unknown. 71 module types are due on frame 1 across the maps,
-most often physics (11,177), the AI (10,886), the weapon status helper
-(10,673) and garrisons (8,994).
+`startNewGame`) or on frame 1, stop 21 maps: idle units on top of each
+other (8), `FireWeaponCollide` (5), `RailroadBehavior` (3),
+`MoneyCrateCollide` and toppling an object (2 each), and
+`MinefieldBehavior` (one). Of the others, 83 run frames 0 and 1 of their
+objects' updates; the rest first need making a spawner's slaves (10),
+`DeliverPayloadAIUpdate` and `RailroadBehavior` (5 each),
+`FlightDeckBehavior`, a turret's idle scan and redeploying a container's
+occupants (4 each), `AutoHealBehavior`, `DemoTrapUpdate`,
+`FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3 each),
+`BridgeBehavior`, `RadarUpdate`, a spawner's check that its slaves are
+stealthed and a unit on a water grid map whose locomotor is unknown (2
+each), and `CleanupHazardUpdate`, `DynamicShroudClearingRangeUpdate`,
+`EnemyNearUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
+`HackInternetAIUpdate`, `InternetHackContain`,
+`ParticleUplinkCannonUpdate`, `RailedTransportAIUpdate`,
+`RiderChangeContain`, `StealthDetectorUpdate`, a hurt unit's search for
+a heal pad, a spawner's aggregate health, killing an object resting on
+the ground and regenerating a damaged base structure (one each). On the
+way, hovering and flying units lift toward their preferred heights,
+workers idle as dozers, supply trucks and Chinooks turn idle, stealthy
+units stealth, hurt computer units look for heal pads, bone effects
+start their timers, objects without AI that overlap are pushed apart,
+idle deploying units stay packed, spawners set their slaves' times, and
+empty tunnels, transports, assault transports and countermeasures wait.
+No repulsor is in range of any unit as the maps start. The pathfinder
+classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,
+2,029,090 water, 709,639 obstacle, 18,300 impassable and 1,877 rubble);
+the busiest uses 28,442 of the 30,000 cell infos. Of the 11,762 AI
+modules, 10,302 start with a current locomotor and 966 with none; the
+494 on the three water grid maps are unknown. 71 module types are due on
+frame 1 across the maps, most often physics (11,177), the AI (10,886),
+the weapon status helper (10,673) and garrisons (8,994).
 
 ## Evidence and limitations
 

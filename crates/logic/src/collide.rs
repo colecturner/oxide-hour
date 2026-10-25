@@ -504,6 +504,24 @@ pub(crate) fn on_collide(
                 continue;
             }
         }
+        // ConvertToCarBombCrateCollide::executeCrateBehavior converts
+        // only the AI's goal object, which an idle unit (the only state
+        // ported) has none of, so the crate is not used up whatever its
+        // own checks; the animation it may play is the client's. Without
+        // an AI it would convert any valid vehicle, which is not ported.
+        if name == b"ConvertToCarBombCrateCollide" {
+            let has_ai = list.objects[object]
+                .modules
+                .iter()
+                .any(|m| matches!(m.state, ModuleState::Ai(_)));
+            if !has_ai {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "converting a car bomb without an AI is not ported",
+                ));
+            }
+            continue;
+        }
         if name == b"SquishCollide" {
             squish_collide(list, ctx, object, other)?;
             continue;

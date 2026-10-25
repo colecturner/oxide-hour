@@ -495,8 +495,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("AutoHealBehavior", 3),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
-            ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
-            ("DeliverPayloadAIUpdate", 2),
+            ("DeliverPayloadAIUpdate", 5),
             ("DemoTrapUpdate", 3),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("EnemyNearUpdate", 1),
@@ -535,7 +534,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
             ),
-            ("toppling an object is not ported", 1),
+            ("toppling an object is not ported", 2),
         ]
     );
     Ok(())
