@@ -1866,7 +1866,17 @@ same order.
      Two idle units half a pathfinding
      cell or more apart ignore each other; nearer, they are moved apart
      through the pathfinder, which is an error, as are a projectile's
-     collisions and the force physics applies to an object without AI.
+     collisions. Otherwise the collision applies a force: between the
+     geometries' centers (half the height up, but a sphere's), with
+     bounding spheres in 3D for an object above the terrain or bounding
+     circles in 2D, overlapping objects push each other apart by the
+     overlap (at most 5) over the distance (at least 1), recording the
+     other as the last collidee; against something immobile the object
+     instead bounces as off the ground, by its speed (at least a 150th),
+     mass and the clamped structure stiffness, and stops (a parachute
+     jammed out of it, and falling onto a structure or as a vehicle,
+     are errors). The force is an acceleration over the mass, waking
+     physics.
    - Containers (`OpenContain`, and the garrisons, transports and others
      derived from it) take in only an AI object trying to enter, which
      none is as a game starts; a parachute minds only the ground.
@@ -1935,28 +1945,29 @@ same order.
    single player rank points at the end of `startNewGame`, and every
    other part of the frame above.
 
-On the stock maps, the first partition update, which ends
-`startNewGame`, stops 29 maps at a collision: the force of physics on an
-object without AI (9), idle units on top of each other (7), car bomb and
-weapon collides (4 each), railroads (3), and a minefield and a toppling
-(one each). Of the others, 80 run frames 0 and 1 of their objects'
-updates (one more meets a weapon collide on frame 1); the rest first
-need `CountermeasuresBehavior`, `DeployStyleAIUpdate`,
-`FlightDeckBehavior`, `RailroadBehavior`, `SpawnBehavior` and
-`TransportContain` (4 each), `AssaultTransportAIUpdate`,
-`DemoTrapUpdate`, `FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3
-each), `AutoHealBehavior`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
-`TunnelContain`, a spawner's check that its slaves are stealthed and a
-turret's idle scan (2 each), and `CleanupHazardUpdate`,
+On the stock maps, collisions, at the first partition update (which ends
+`startNewGame`) or on frame 1, stop 24 maps: idle units on top of each
+other (8), `FireWeaponCollide` (5), `ConvertToCarBombCrateCollide` (4),
+`RailroadBehavior` (3), `MoneyCrateCollide` (2), and `MinefieldBehavior`
+and toppling an object (one each). Of the others, 80 run frames 0 and 1
+of their objects' updates; the rest first need
+`AssaultTransportAIUpdate` (5), `CountermeasuresBehavior`,
+`DeployStyleAIUpdate`, `FlightDeckBehavior`, `RailroadBehavior`,
+`SpawnBehavior` and `TransportContain` (4 each), `DemoTrapUpdate`,
+`FireWeaponWhenDamagedBehavior`, `FloatUpdate` and redeploying a
+container's occupants (3 each), `AutoHealBehavior`, `BridgeBehavior`,
+`DeliverPayloadAIUpdate`, `TunnelContain`, a spawner's check that its
+slaves are stealthed, a turret's idle scan and a unit on a water grid
+map whose locomotor is unknown (2 each), and `CleanupHazardUpdate`,
 `DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
 `HackInternetAIUpdate`, `InternetHackContain`,
 `ParticleUplinkCannonUpdate`, `RadarUpdate`, `RailedTransportAIUpdate`,
-`RiderChangeContain`, a hurt unit's search for a heal pad, a unit on a
-water grid map whose locomotor is unknown and regenerating a damaged
-base structure (one each). On the way, hovering and flying units lift
-toward their preferred heights, workers idle as dozers, supply trucks
-and Chinooks turn idle, stealthy units stealth, hurt computer units look
-for heal pads and bone effects start their timers. No repulsor is in
+`RiderChangeContain`, a hurt unit's search for a heal pad and
+regenerating a damaged base structure (one each). On the way, hovering
+and flying units lift toward their preferred heights, workers idle as
+dozers, supply trucks and Chinooks turn idle, stealthy units stealth,
+hurt computer units look for heal pads, bone effects start their timers,
+and objects without AI that overlap are pushed apart. No repulsor is in
 range of any unit as the maps start. The pathfinder classifies the cells
 of 167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
 obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442

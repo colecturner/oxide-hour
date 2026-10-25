@@ -9,14 +9,17 @@
 //! does then, and the force a collision applies, are not ported.
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
+use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, ModuleKind, ModuleState};
 use crate::object::{
-    set_transform, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    OBJECT_STATUS_DESTROYED,
 };
 use crate::terrain::ground_height;
-use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
@@ -244,8 +247,13 @@ fn process_collision(
 /// either ignores; none with an object without physics unless it is
 /// immobile; and an AI object leaves it to its AI unless dead or
 /// parachuting into something immobile. Projectiles handle their own,
-/// which is not ported, nor is crushing a moving object does, nor the
-/// force a collision applies.
+/// which is not ported, nor is crushing a moving object does. Then the
+/// force: between the geometries' centers (in 3D above the terrain,
+/// with bounding spheres, else in 2D with bounding circles), overlapping
+/// objects push apart by the overlap (at most 5), or, against something
+/// immobile, bounce off it as off the ground (stopping the object; a
+/// parachute's jam and falling onto it are not ported); the force is an
+/// acceleration over the mass, waking physics.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -294,9 +302,165 @@ pub(crate) fn on_collide(
             return Ok(());
         }
     }
-    Err(unsupported(
-        "the force of a physics collision is not ported",
-    ))
+    collide_force(list, ctx, object, module, other, other_immobile)
+}
+
+/// `GeometryInfo::getCenterPosition`: a sphere's center is its position,
+/// others' are half their height above.
+fn center_position(o: &Object) -> [f32; 3] {
+    let mut center = o.position;
+    if GEOMETRY_NAMES[o.geometry.geometry_type] != "SPHERE" {
+        center[2] += o.geometry.height * 0.5;
+    }
+    center
+}
+
+/// `getBoundingSphereRadius`, which `calcBoundingStuff` keeps.
+fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
+    let (major, minor, half) = (
+        geometry.major_radius,
+        geometry.minor_radius,
+        geometry.height * 0.5,
+    );
+    match GEOMETRY_NAMES[geometry.geometry_type] {
+        "SPHERE" => major,
+        "CYLINDER" => half.max(major),
+        _ => (major * major + minor * minor + half * half).sqrt(),
+    }
+}
+
+/// The rest of `PhysicsBehavior::onCollide`: the force of the collision.
+fn collide_force(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: usize,
+    other_immobile: bool,
+) -> io::Result<()> {
+    let (o, them) = (&list.objects[object], &list.objects[other]);
+    let us_center = center_position(o);
+    let them_center = center_position(them);
+    let mut delta = [
+        them_center[0] - us_center[0],
+        them_center[1] - us_center[1],
+        them_center[2] - us_center[2],
+    ];
+    let above_terrain =
+        o.position[2] - ground_height(ctx.terrain, o.position[0], o.position[1]) > 0.0;
+    let (us_radius, them_radius, dist_sqr) = if above_terrain {
+        (
+            bounding_sphere_radius(&o.geometry),
+            bounding_sphere_radius(&them.geometry),
+            delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2],
+        )
+    } else {
+        delta[2] = 0.0;
+        (
+            bounding_circle_radius(&o.geometry),
+            bounding_circle_radius(&them.geometry),
+            delta[0] * delta[0] + delta[1] * delta[1],
+        )
+    };
+    let sum = us_radius + them_radius;
+    if dist_sqr > sum * sum {
+        return Ok(());
+    }
+    let (them_id, destroyed, parachuting) = (
+        them.id,
+        o.status & OBJECT_STATUS_DESTROYED != 0,
+        o.status & OBJECT_STATUS_PARACHUTING != 0,
+    );
+    let (z, vehicle) = (
+        o.position[2],
+        is_kind_of(&ctx.things.templates[o.template], "VEHICLE"),
+    );
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    p.last_collidee = them_id;
+    let mut dist = dist_sqr.sqrt();
+    let overlap = sum - dist;
+    if dist < 1.0 {
+        dist = 1.0;
+    }
+    if p.flags & ALLOW_COLLIDE_FORCE == 0 {
+        return Ok(());
+    }
+    let factor = if other_immobile && !destroyed {
+        if parachuting {
+            return Err(unsupported(
+                "jamming a parachute out of something immobile is not ported",
+            ));
+        }
+        let stiffness = ctx.minefield.structure_stiffness.clamp(0.01, 0.99);
+        if p.vel_mag == INVALID_VEL_MAG {
+            let [x, y, z] = p.vel;
+            p.vel_mag = (x * x + y * y + z * z).sqrt();
+        }
+        // MINBOUNCESPEED, in single precision.
+        let min_bounce_speed = 1.0f32 / (30.0f32 * 5.0f32);
+        let mag = p.vel_mag.max(min_bounce_speed);
+        let factor = -mag * p.mass * stiffness;
+        if delta[2] < 0.0 && z >= ctx.body.default_structure_rubble_height {
+            let structure = is_kind_of(
+                &ctx.things.templates[list.objects[other].template],
+                "STRUCTURE",
+            );
+            if structure || vehicle {
+                return Err(unsupported("falling onto something immobile is not ported"));
+            }
+        }
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        p.vel = [0.0; 3];
+        p.vel_mag = INVALID_VEL_MAG;
+        factor
+    } else {
+        -overlap.min(5.0)
+    };
+
+    let force = delta.map(|d| factor * d / dist);
+    apply_force(list, ctx, object, module, force);
+    Ok(())
+}
+
+/// `PhysicsBehavior::applyForce`, from outside the physics update: as an
+/// acceleration over the mass (only its lateral part while motive, which
+/// nothing is yet), waking the module.
+pub(crate) fn apply_force(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    force: [f32; 3],
+) {
+    if force.iter().any(|f| f.is_nan()) {
+        return;
+    }
+    let now = ctx.frame;
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    assert!(
+        p.motive_force_expires <= now,
+        "a motive object's lateral force"
+    );
+    let mass_inv = 1.0 / p.mass;
+    for (a, f) in p.accel.iter_mut().zip(force) {
+        *a += f * mass_inv;
+    }
+    let made = &list.objects[object];
+    let phase =
+        made.modules[module].update_phase(&ctx.things.templates[made.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef { object, module },
+        now,
+        UPDATE_SLEEP_NONE,
+        phase,
+    );
 }
 
 /// `INVALID_VEL_MAG`.

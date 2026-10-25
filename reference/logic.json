@@ -1208,6 +1208,14 @@
     "sha256": "bdf6ebb1b389e19ba34d09ae51e50894ab8b6dcccce3fbf3db88b92c3507730b"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Damage/BoneFXDamage.cpp",
+    "snapshot": "ea-BoneFXDamage.cpp",
+    "sha256": "30039196accac7c3e1bdb919b6d6616d45a4a6d618edf63768e1e32d2c168dd0"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2414,5 +2422,13 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp",
     "snapshot": "community-SupplyTruckAIUpdate.cpp",
     "sha256": "619db31ff1435fdf6cc035dd0975d6927155d295ae82225348e5b69c76ddd38a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Damage/BoneFXDamage.cpp",
+    "snapshot": "community-BoneFXDamage.cpp",
+    "sha256": "fe644c4481258cf622b548a0a6a8af2494fadf6bad118ffb293d0aa2fd8f7cbe"
   }
 ]

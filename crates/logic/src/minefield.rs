@@ -38,6 +38,7 @@ pub struct MinefieldGlobals {
     pub gravity: f32,
     /// `m_groundStiffness`, for bounces.
     pub ground_stiffness: f32,
+    pub structure_stiffness: f32,
     /// `m_movementPenaltyDamageState`: from this damage state on, a
     /// locomotor uses its damaged values.
     pub movement_penalty_damage_state: u8,
@@ -49,6 +50,7 @@ impl MinefieldGlobals {
             standard_minefield_distance: global.standard_minefield_distance,
             gravity: global.gravity,
             ground_stiffness: global.ground_stiffness,
+            structure_stiffness: global.structure_stiffness,
             movement_penalty_damage_state: global.movement_penalty_damage_state as u8,
         }
     }

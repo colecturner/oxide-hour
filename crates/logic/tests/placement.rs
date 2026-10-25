@@ -492,7 +492,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AssaultTransportAIUpdate", 3),
+            ("AssaultTransportAIUpdate", 5),
             ("AutoHealBehavior", 2),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
@@ -510,6 +510,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("HackInternetAIUpdate", 1),
             ("InternetHackContain", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
+            ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 1),
             ("RadarUpdate", 1),
             ("RailedTransportAIUpdate", 1),
@@ -527,14 +528,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a turret's idle scan is not ported", 2),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
-                7
+                8
             ),
+            ("redeploying a container's occupants is not ported", 3),
             ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
-                1
+                2
             ),
-            ("the force of a physics collision is not ported", 9),
             ("toppling an object is not ported", 1),
         ]
     );

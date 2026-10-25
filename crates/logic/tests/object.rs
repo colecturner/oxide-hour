@@ -1940,11 +1940,27 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
     // away, which is not ported.
     let third = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[third].position = [101.0, 100.0, 0.0];
-    let error = partition::update(&mut list, &ctx).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "the force of a physics collision is not ported"
-    );
+    partition::update(&mut list, &ctx).unwrap();
+    // With no AI, physics pushes the two apart by their overlap (1, as
+    // far apart as their unit spheres' radius) over the distance (1, the
+    // least it takes), over their unit mass, each recording the other;
+    // the untouched one is not pushed.
+    let pushed = |i: usize| {
+        let o = &list.objects[i];
+        let m = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Physics(_)))
+            .unwrap();
+        let ModuleState::Physics(p) = &o.modules[m].state else {
+            unreachable!()
+        };
+        (p.accel, p.last_collidee, schedule(o, m).unwrap().0)
+    };
+    let id = |i: usize| list.objects[i].id;
+    assert_eq!(pushed(made), ([-1.0, 0.0, 0.0], id(third), 1));
+    assert_eq!(pushed(third), ([1.0, 0.0, 0.0], id(made), 1));
+    assert_eq!(pushed(other).0, [0.0; 3]);
 }
 
 #[test]
