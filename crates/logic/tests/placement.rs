@@ -503,13 +503,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("InternetHackContain", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
-            ("ParkingPlaceBehavior", 1),
+            ("ParkingPlaceBehavior", 2),
             ("ParticleUplinkCannonUpdate", 1),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
             ("RiderChangeContain", 2),
-            ("StealthDetectorUpdate", 2),
             ("a hurt unit's search for a heal pad is not ported", 1),
             ("a spawner's aggregate health is not ported", 1),
             (
@@ -521,7 +520,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 17),
+            ("making a spawner's slaves is not ported", 18),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

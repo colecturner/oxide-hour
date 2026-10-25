@@ -387,6 +387,12 @@ Object Lookout
     ScanDelayTime = 100
   End
 End
+Object Detector
+  VisionRange = 100
+  Behavior = StealthDetectorUpdate ModuleTag_Detect
+    DetectionRate = 500
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3652,4 +3658,28 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         assert_eq!(delay, expected, "frame {frame}");
         previous = delay;
     }
+}
+
+#[test]
+fn a_stealth_detector_alone_sleeps_its_rate() {
+    // Due on the frame its constructor drew; finding no one, it then
+    // sleeps its 15 frames each time.
+    let first = std::cell::Cell::new(0);
+    run_frames(b"Detector", 40, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o.modules.len() - 1;
+        let next = schedule(o, module).unwrap().0;
+        if frame == 0 {
+            assert!((1..=15).contains(&next));
+            first.set(next);
+        }
+        let w = first.get();
+        let expected = if frame <= w {
+            w
+        } else {
+            w + 15 * (frame - w).div_ceil(15)
+        };
+        assert_eq!(next, expected, "frame {frame}");
+    })
+    .unwrap();
 }

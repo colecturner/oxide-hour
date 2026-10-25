@@ -206,6 +206,9 @@ fn update_module(
         }
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::StealthDetectorUpdate(d)) => {
+            stealth::update_detector(list, ctx, at.object, d)
+        }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
         // EnemyNearUpdate.cpp: every scan delay it looks for the closest
         // enemy it can see within its vision range; whether one is near

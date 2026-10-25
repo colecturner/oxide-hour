@@ -1,15 +1,17 @@
 //! `StealthUpdate`: an object that stealths once allowed and its delay
 //! has passed, and is revealed while detected.
 
+use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition::is_garrisonable;
 use crate::physics::physics_module;
+use crate::player::Relationship;
 use crate::properties::OBJECT_STATUS_SCRIPT_UNSTEALTHED;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::StealthUpdateModuleData;
+use iron_dunes_data::module::{StealthDetectorUpdateModuleData, StealthUpdateModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_UNDER_CONSTRUCTION`, `IS_FIRING_WEAPON`, `STEALTHED`,
@@ -197,4 +199,73 @@ fn allowed_to_stealth(
         return Ok(false);
     }
     Ok(true)
+}
+
+/// `StealthDetectorUpdate::update`. Dead or sold, it sleeps forever;
+/// being built, it waits a frame; contained where it may not detect, it
+/// sleeps its rate. Otherwise it looks at everything within its
+/// detection range (its vision range without one), center to center
+/// across the ground, that is stealthed or a garrison holding stealthy
+/// units, an enemy or neutral, and of its extra kinds: marking a living
+/// one detected (and its feedback) is not ported, so finding one is an
+/// error; the off-map status is not kept, which can only add errors. Its
+/// pings and particle effects are the client's. It sleeps its rate.
+pub(crate) fn update_detector(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    data: &StealthDetectorUpdateModuleData,
+) -> io::Result<u32> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if o.status & OBJECT_STATUS_SOLD != 0 {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if let Some(container) = o.contained_by {
+        let allowed = if is_garrisonable(list, ctx, container) {
+            data.can_detect_while_garrisoned
+        } else {
+            data.can_detect_while_transported
+        };
+        if !allowed {
+            return Ok(data.update_rate);
+        }
+    }
+    let range = if data.detection_range > 0.0 {
+        data.detection_range
+    } else {
+        o.vision_range
+    };
+    let [x, y, _] = o.position;
+    for other in 0..list.objects.len() {
+        if !list.partition.data.get(other).is_some_and(Option::is_some) {
+            continue;
+        }
+        let them = &list.objects[other];
+        let [ox, oy, _] = them.position;
+        if (ox - x) * (ox - x) + (oy - y) * (oy - y) > range * range {
+            continue;
+        }
+        let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
+            || (is_garrisonable(list, ctx, other)
+                && list.objects.iter().any(|r| r.contained_by == Some(other)));
+        if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
+            continue;
+        }
+        let kind_of = ctx.things.templates[them.template].kind_of;
+        if kind_of & data.extra_detect_kind_of != data.extra_detect_kind_of
+            || kind_of & data.extra_detect_kind_of_not != 0
+        {
+            continue;
+        }
+        if !them.effectively_dead {
+            return Err(unsupported("detecting a stealthed object is not ported"));
+        }
+    }
+    Ok(data.update_rate)
 }
