@@ -1192,6 +1192,22 @@
     "sha256": "85cd91f8c10ec92a1f875a8b304748ada1f898921b6012d644361fb8bdea1fb4"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp",
+    "snapshot": "ea-WorkerAIUpdate.cpp",
+    "sha256": "7ae481b1ad6e4524e8dd1d47917a1a5111a221b4d3cda29d9af09871251ae692"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp",
+    "snapshot": "ea-SupplyTruckAIUpdate.cpp",
+    "sha256": "bdf6ebb1b389e19ba34d09ae51e50894ab8b6dcccce3fbf3db88b92c3507730b"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2382,5 +2398,21 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/WeaponSet.cpp",
     "snapshot": "community-WeaponSet.cpp",
     "sha256": "510986a124419b7479728b5d9fbe79da0844b778280a40a998239bf3f9315b1b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/WorkerAIUpdate.cpp",
+    "snapshot": "community-WorkerAIUpdate.cpp",
+    "sha256": "1c79225dde45dabc636c8a55ca834f9e293c13c950c248d7d9fcd3cad3d03cbe"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/SupplyTruckAIUpdate.cpp",
+    "snapshot": "community-SupplyTruckAIUpdate.cpp",
+    "sha256": "619db31ff1435fdf6cc035dd0975d6927155d295ae82225348e5b69c76ddd38a"
   }
 ]

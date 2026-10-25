@@ -21,6 +21,7 @@ pub mod pathfind;
 pub mod physics;
 pub mod player;
 pub mod properties;
+pub mod stealth;
 pub mod team;
 pub mod terrain;
 pub mod update;

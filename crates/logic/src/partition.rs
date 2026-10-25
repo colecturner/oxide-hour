@@ -869,7 +869,11 @@ fn shroud_clearing_range(list: &ObjectList, object: usize) -> f32 {
 /// Whether the object's contain module (its first) is garrisonable: a
 /// garrison is, and an overlord redirecting to its first rider's contain
 /// is as that one is.
-fn is_garrisonable(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+pub(crate) fn is_garrisonable(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     let contain = o.modules.iter().find_map(|m| match m.kind {

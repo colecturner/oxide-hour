@@ -1771,7 +1771,24 @@ same order.
    and it is not docking). `ChinookAIUpdate`, flying with no airfield
    for healing, pending command, objects waiting to enter or exit or
    victim, neither lands nor takes off, makes no rotor wash (only near
-   the ground), and then is the supply truck update. `JetAIUpdate`, every frame: the first time it keeps its
+   the ground), and then is the supply truck update. `StealthUpdate`
+   sleeps forever while disabled and otherwise runs every frame: with
+   its own rules (a rider's are an error), no victim to be revealed
+   near and no granted frames, an object allowed to stealth does so
+   once its allowed frame comes, and one not allowed waits its delay
+   from now and unstealths. It is not allowed while firing if it may
+   not stealth attacking, while using an ability if it may not then,
+   without `CAN_STEALTH`, its required status or with a forbidden one, inside
+   a container that is not a garrison, moving faster than its
+   threshold (the physics' cached speed), or unstealthed by a script;
+   a black market rule, when its check is due (from frame 1, then
+   every `BlackMarketCheckDelay` plus a logic random 0 to 10 frames),
+   needs a living, finished, unsold black market of the controlling
+   player, and between checks does not apply, as in the original.
+   Spawners whose slaves are the weapons, firing rules while firing and
+   riders' attacks are errors. Detection, which nothing marks yet, has
+   expired, clearing `DETECTED`. The drawable's opacity, pulse and look,
+   and the sounds, are the client's. `JetAIUpdate`, every frame: the first time it keeps its
    producer's location (its own without one) and, with no airfield
    parking place (an error if its producer is one), may fly, choosing
    its normal locomotors for the cell it stands on; idle and allowed to
@@ -1904,33 +1921,33 @@ same order.
    other part of the frame above.
 
 On the stock maps, the first partition update, which ends
-`startNewGame`, stops 29 maps at a collision: the force of physics on
-an object without AI (9), idle units on top of each other (7), car bomb
-and weapon collides (4 each), railroads (3), and a minefield and a
-toppling (one each). Of the others, 75 run frames 0 and 1 of their
-objects' updates; the rest first need `StealthUpdate` (7),
-`BoneFXUpdate` (6), `AutoFindHealingUpdate` (5),
-`CountermeasuresBehavior`, `DeployStyleAIUpdate`, `FlightDeckBehavior`
-and `RailroadBehavior` (4 each), `AssaultTransportAIUpdate`,
+`startNewGame`, stops 29 maps at a collision: the force of physics on an
+object without AI (9), idle units on top of each other (7), car bomb and
+weapon collides (4 each), railroads (3), and a minefield and a toppling
+(one each). Of the others, 75 run frames 0 and 1 of their objects'
+updates; the rest first need `AutoFindHealingUpdate` and `BoneFXUpdate`
+(6 each), `CountermeasuresBehavior`, `DeployStyleAIUpdate`,
+`FlightDeckBehavior` and `RailroadBehavior` (4 each),
+`AssaultTransportAIUpdate`, `DemoTrapUpdate`,
 `FireWeaponWhenDamagedBehavior`, `FloatUpdate` and `SpawnBehavior` (3
-each), `BridgeBehavior`, `DeliverPayloadAIUpdate`, `TunnelContain` and
-a turret's idle scan (2 each), and `AutoHealBehavior`,
-`CleanupHazardUpdate`, `DemoTrapUpdate`,
+each), `AutoHealBehavior`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
+`TunnelContain`, a spawner's check that its slaves are stealthed and a
+turret's idle scan (2 each), and `CleanupHazardUpdate`,
 `DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
 `HackInternetAIUpdate`, `InternetHackContain`, `RadarUpdate`,
-`RailedTransportAIUpdate`, `TransportContain`, regenerating a damaged
-base structure and a unit on a water grid map whose locomotor is
-unknown (one each). Hovering and flying units lift toward their
-preferred heights, workers idle as dozers, and supply trucks and
-Chinooks turn idle, on the way. No repulsor
-is in range of any unit as the maps start. The pathfinder classifies the cells of
-167 maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
-obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
-of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a
-current locomotor and 966 with none; the 494 on the three water grid
-maps are unknown. 71 module types are due on frame 1
-across the maps, most often physics (11,177), the AI (10,886), the
-weapon status helper (10,673) and garrisons (8,994).
+`RailedTransportAIUpdate`, `RiderChangeContain`, `TransportContain`, a
+unit on a water grid map whose locomotor is unknown and regenerating a
+damaged base structure (one each). Hovering and flying units lift toward
+their preferred heights, workers idle as dozers, and supply trucks and
+Chinooks turn idle, and stealthy units stealth, on the way. No repulsor is in range of any unit as
+the maps start. The pathfinder classifies the cells of 167 maps
+(11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle,
+18,300 impassable and 1,877 rubble); the busiest uses 28,442 of the
+30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a current
+locomotor and 966 with none; the 494 on the three water grid maps are
+unknown. 71 module types are due on frame 1 across the maps, most often
+physics (11,177), the AI (10,886), the weapon status helper (10,673) and
+garrisons (8,994).
 
 ## Evidence and limitations
 

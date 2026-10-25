@@ -165,6 +165,18 @@ Object Chinook
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Ghost
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 100
+  End
+End
+Object Smuggler
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 100
+    StealthForbiddenConditions = NO_BLACK_MARKET
+    BlackMarketCheckDelay = 1000
+  End
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -1148,7 +1160,9 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         object.modules[first + 2].state,
         ModuleState::Stealth {
             stealth_allowed_frame: 7,
-            enabled: true
+            enabled: true,
+            detection_expires_frame: 0,
+            next_black_market_check_frame: 0,
         }
     );
     assert_eq!(object.modules[first + 5].state, ModuleState::Scheduled);
@@ -2737,6 +2751,59 @@ fn supply_trucks_and_chinooks_turn_idle_from_busy() {
     run_frames(b"Worker", 3, |list, made, _| {
         let state = last_ai(&list.objects[made]);
         assert_eq!(state.supply_truck, Some(SupplyTruckState::Busy));
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_innate_stealth_stealths_after_its_delay_unless_without_a_black_market() {
+    let stealth = |list: &ObjectList, made: usize| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Stealth { .. }))
+            .unwrap();
+        let ModuleState::Stealth {
+            stealth_allowed_frame,
+            next_black_market_check_frame,
+            ..
+        } = o.modules[module].state
+        else {
+            unreachable!()
+        };
+        let next = schedule(o, module).unwrap().0;
+        (
+            o.status & (1 << 16) != 0,
+            stealth_allowed_frame,
+            next_black_market_check_frame,
+            next,
+        )
+    };
+    // Allowed from frame 1 (3 frames after it was made), stealthed from
+    // then, every frame.
+    run_frames(b"Ghost", 10, |list, made, frame| {
+        let (stealthed, allowed, _, next) = stealth(list, made);
+        assert_eq!((stealthed, allowed), (frame > 3, 3), "frame {frame}");
+        assert_eq!(next, frame.max(1));
+    })
+    .unwrap();
+    // Without a black market it unstealths only on the frames it looks
+    // for one: frame 1, then after 30 frames and a logic random 0 to 10
+    // more (9, then 3); between them the rule does not apply, so it
+    // stealths once its delay from the last look has passed.
+    run_frames(b"Smuggler", 80, |list, made, frame| {
+        let expected = match frame {
+            0 | 1 => (false, 3, 0),
+            2..=4 => (false, 4, 39),
+            5..=40 => (true, 4, 39),
+            41..=43 => (false, 43, 72),
+            44..=73 => (true, 43, 72),
+            74..=76 => (false, 76, 104),
+            _ => (true, 76, 104),
+        };
+        let (stealthed, allowed, check, _) = stealth(list, made);
+        assert_eq!((stealthed, allowed, check), expected, "frame {frame}");
     })
     .unwrap();
 }

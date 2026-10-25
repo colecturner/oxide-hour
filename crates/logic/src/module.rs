@@ -129,6 +129,9 @@ pub enum ModuleState {
     Stealth {
         stealth_allowed_frame: u32,
         enabled: bool,
+        /// `m_detectionExpiresFrame` and `m_nextBlackMarketCheckFrame`.
+        detection_expires_frame: u32,
+        next_black_market_check_frame: u32,
     },
     /// `RadarUpdate`.
     Radar {
@@ -868,6 +871,8 @@ impl Module {
                 ModuleState::Stealth {
                     stealth_allowed_frame: now.wrapping_add(d.stealth_delay),
                     enabled: !d.team_disguised,
+                    detection_expires_frame: 0,
+                    next_black_market_check_frame: 0,
                 }
             }
             // FireWeaponWhenDamagedBehavior.cpp: an active one gives itself
