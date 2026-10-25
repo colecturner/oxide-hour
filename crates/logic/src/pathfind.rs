@@ -8,11 +8,13 @@
 //! from the terrain, then each structure placed marks the cells under it
 //! as obstacles and closes off the pinched cells around it. A new game
 //! asks them which locomotor an AI module starts with. The cells' zones
-//! are in [`zone`]. Bridge and wall layers, removing obstacles, and
-//! paths are not ported. Units claim the cells around their goals, as
-//! idle units do once their AI first updates, and stand on the cells
-//! around their positions.
+//! are in [`zone`], and the search for a path in [`search`]. Bridge and
+//! wall layers and removing obstacles are not ported. Units claim the
+//! cells around their goals, as idle units do once their AI first
+//! updates, and stand on the cells around their positions.
 pub mod destination;
+pub mod path;
+pub mod search;
 pub mod zone;
 
 use crate::game_logic::is_kind_of;
@@ -52,7 +54,9 @@ pub enum CellType {
     Impassable = 6,
 }
 
-/// `PathfindCellInfo`, as far as obstacles and goals use it.
+/// `PathfindCellInfo`: an obstacle's, the units' goals and positions,
+/// and a search's lists and costs. The lists and the path's parent link
+/// cells by their index in the map.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CellInfo {
     pub obstacle: ObjectId,
@@ -62,6 +66,14 @@ pub struct CellInfo {
     pub goal_unit: ObjectId,
     pub pos_unit: ObjectId,
     pub goal_aircraft: ObjectId,
+    pub next_open: Option<usize>,
+    pub prev_open: Option<usize>,
+    pub path_parent: Option<usize>,
+    pub cost_so_far: u32,
+    pub total_cost: u32,
+    pub open: bool,
+    pub closed: bool,
+    pub blocked_by_ally: bool,
 }
 
 /// `PathfindCell::CellFlags`.
@@ -118,6 +130,14 @@ pub struct Pathfinder {
     pub logical_extent: [[i32; 2]; 2],
     /// `m_queuedPathfindRequests`, from head to tail.
     pub queue: Vec<ObjectId>,
+    /// A search's `m_openList` and `m_closedList` heads, and whether it
+    /// is tunneling out of cells the unit cannot stand on.
+    pub open_list: Option<usize>,
+    pub closed_list: Option<usize>,
+    pub is_tunneling: bool,
+    /// `m_cumulativeCellsAllocated`: the cells the searches gave back
+    /// this frame.
+    pub cumulative_cells_allocated: i32,
 }
 
 /// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
@@ -191,10 +211,16 @@ impl Pathfinder {
     }
 
     /// `releaseInfo`: not while the cell is an obstacle, holds units or
-    /// an aircraft's goal.
+    /// an aircraft's goal, nor while it is on a search's list.
     fn release_info(&mut self, x: i32, y: i32) {
         let cell = self.get(x, y);
         if cell.kind == CellType::Obstacle || cell.flags != CellFlags::NoUnits || cell.aircraft_goal
+        {
+            return;
+        }
+        if cell
+            .info
+            .is_some_and(|i| i.prev_open.is_some() || i.next_open.is_some() || i.open || i.closed)
         {
             return;
         }
@@ -605,13 +631,7 @@ impl Pathfinder {
 /// the reason is kept and the cells stay unknown; a map with bridges or
 /// walls (the objects of the first pass) leaves the zones unknown.
 pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
-    let mut extent = [0.0f32; 2];
-    if let Some(terrain) = ctx.terrain {
-        for &(x, y) in &terrain.height_map.boundaries {
-            extent[0] = extent[0].max(x as f32 * MAP_XY_FACTOR);
-            extent[1] = extent[1].max(y as f32 * MAP_XY_FACTOR);
-        }
-    }
+    let extent = maximum_pathfind_extent(ctx);
     let hi = extent.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
     let layers = ctx.terrain.is_some_and(|t| !t.bridges.is_empty())
         || list.registered.iter().any(|&o| {
@@ -650,7 +670,8 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
 /// they are calculated again, and no paths are found that frame.
 /// Otherwise the logical extent is taken from the terrain's (its active
 /// boundary, the first, in whole cells, less one at the top), and the
-/// queued requests would be served, which is not ported.
+/// queued units find their paths, from the head, until the searches
+/// have given back `PATHFIND_CELLS_PER_FRAME` cells.
 pub fn process_pathfind_queue(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -674,10 +695,31 @@ pub fn process_pathfind_queue(
         [0, 0],
         hi.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1),
     ];
-    if !pathfinder.queue.is_empty() {
-        return Err(unsupported("finding a unit's path is not ported"));
+    pathfinder.cumulative_cells_allocated = 0;
+    while list.pathfinder.cumulative_cells_allocated < search::PATHFIND_CELLS_PER_FRAME
+        && !list.pathfinder.queue.is_empty()
+    {
+        let id = list.pathfinder.queue.remove(0);
+        if let Some(object) = list.find(id) {
+            if let Some(module) = ai_module(list, object) {
+                crate::ai::moving::do_pathfind(list, ctx, object, module)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// `TerrainLogic::getMaximumPathfindExtent`'s high corner: the terrain's
+/// largest boundary; the low corner is the origin.
+pub(crate) fn maximum_pathfind_extent(ctx: &NewObjectContext<'_>) -> [f32; 2] {
+    let mut extent = [0.0f32; 2];
+    if let Some(terrain) = ctx.terrain {
+        for &(x, y) in &terrain.height_map.boundaries {
+            extent[0] = extent[0].max(x as f32 * MAP_XY_FACTOR);
+            extent[1] = extent[1].max(y as f32 * MAP_XY_FACTOR);
+        }
+    }
+    extent
 }
 
 /// `Pathfinder::queueForPath`: an object not already queued joins the

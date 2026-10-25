@@ -49,6 +49,9 @@ pub struct ZoneBlock {
     pub crusher: Vec<u16>,
     /// `m_interactsWithBridge`.
     pub interacts_with_bridge: bool,
+    /// Not `m_markedPassable`, which a block starts with: whether a
+    /// search's hierarchical path left the block out.
+    pub not_passable: bool,
 }
 
 /// `PathfindZoneManager`. The equivalency tables are as long as the

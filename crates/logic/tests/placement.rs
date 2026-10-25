@@ -551,6 +551,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 6),
+            ("a blocked unit turning along its path is not ported", 1),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a locomotor's lift toward its height over the highest layer is not ported",
@@ -560,11 +561,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a spawner's aggregate health is not ported", 1),
             ("a spawner's production exit is not ported", 10),
             ("an AI player's produced unit is not ported", 3),
-            ("finding a unit's path is not ported", 2),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
+            ("following a path is not ported", 1),
             ("healing a transport's riders is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),

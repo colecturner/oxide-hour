@@ -11,6 +11,7 @@ use crate::deposit::AutoDeposit;
 use crate::locomotor::{surface, LocomotorSet};
 use crate::minefield::{GenerateMinefield, Minefield};
 use crate::ocl::OclUpdate;
+use crate::pathfind::path::Path;
 use crate::physics::Physics;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
@@ -343,6 +344,11 @@ pub struct AiState {
     pub path_extra_distance: f32,
     /// `m_lastCommandSource`.
     pub last_command_source: CommandSource,
+    /// `m_path`, `m_retryPath` (whether the path is only the closest
+    /// one) and `m_locomotorGoalType`.
+    pub path: Option<Path>,
+    pub retry_path: bool,
+    pub locomotor_goal: LocomotorGoalType,
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
@@ -414,10 +420,19 @@ pub enum AiStateId {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoveToState {
     pub goal_position: [f32; 3],
+    /// `m_pathGoalPosition`, the goal its path was found for.
+    pub path_goal_position: [f32; 3],
     pub adjusts_destination: bool,
     pub waiting_for_path: bool,
     pub try_one_more_repath: bool,
     pub path_timestamp: u32,
+}
+
+/// `LocomotorGoalType`, of those ported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocomotorGoalType {
+    None,
+    PositionOnPath,
 }
 
 /// `CommandSourceType`.
@@ -545,6 +560,9 @@ impl AiState {
             desired_speed: FAST_AS_POSSIBLE,
             path_extra_distance: 0.0,
             last_command_source: CommandSource::Ai,
+            path: None,
+            retry_path: false,
+            locomotor_goal: LocomotorGoalType::None,
             dozer: None,
             jet: None,
             supply_truck: None,
@@ -571,9 +589,9 @@ impl AiState {
     }
 
     /// `AIUpdateInterface::isMoving`: not idle, and with a locomotor goal
-    /// (none is set before a path is found) or moving.
+    /// or moving.
     pub fn is_moving(&self) -> bool {
-        !self.is_idle() && self.is_moving
+        !self.is_idle() && (self.locomotor_goal != LocomotorGoalType::None || self.is_moving)
     }
 
     /// `chooseLocomotorSet` (the normal set is the upgraded one once the

@@ -2179,9 +2179,10 @@ same order.
    locomotors' surfaces, as a crusher if it is one, and as terrain from
    an obstacle). Each such cell becomes the destination even when the
    unit cannot claim it, and the first it can claim ends the search.
-   The search is an error where the zones or cells are unknown. Not ported:
-   the bridge and wall layers (every object stays on the ground layer),
-   removing footprints, and paths.
+   The search is an error where the zones or cells are unknown. Paths
+   are found as moves ask for them (item 7). Not ported: the bridge and
+   wall layers (every object stays on the ground layer) and removing
+   footprints.
 7. Moves (`crates/logic/src/ai/moving.rs`): `aiMoveToPosition` from
    the AI, through `aiDoCommand` (the dead, and a computer player's
    sleeping units, ignore it) and `privateMoveToPosition` (an immobile
@@ -2205,14 +2206,59 @@ same order.
    cells, less one) only when the pathfinder's update finds paths, so
    before the first, a human player's unit can end a move only in the
    first cell, which the spiral reaches from destinations near the
-   corner. The state's update notes the frame while it waits. Only the
-   base and transport AI modules move; a busy unit's temporary move, a
-   player's command, a flying unit's quick path, a repath within three
-   frames, an alert or aggressive computer unit's attack move, an
-   immobile unit's failure and finding, following or missing a path
-   are errors. Healing searches and `wakeUpAndAttemptToTarget` skip
-   units that are not idle. The moving model condition is the
-   drawable's and is not kept.
+   corner. The state's update notes the frame while it waits.
+   The pathfinder's update serves the queue from its head
+   (`processPathfindQueue`) until its searches have given back 5,000
+   cells. A unit still waiting computes its path (`doPathfind`,
+   `computePath`): the old path goes and, to a destination its surfaces
+   can stand on (`validMovementPosition`, truncating), `findPath` checks
+   that the zones join the ends, marks the zone blocks a hierarchical
+   path crosses passable, then searches the cells. The hierarchical
+   search (`internal_findHierarchicalPath`) is an A* over the blocks'
+   edges, outward from each edge's middle, stepping only through an
+   edge cell that already holds an info, as retail Zero Hour does; it
+   reaches the goal's block in the goal's zone, and marks passable the
+   blocks of its cells and those within a block's width of its start
+   (with no such path, every block is). The cell search
+   (`internalFindPath`) needs a goal the unit can claim in its zone (as
+   terrain from inside an obstacle) and keeps the original's open list,
+   sorted by total cost with a new cell after those costing the same.
+   Each cell expanded first opens the cells on Bresenham's line to the
+   goal, at half a step each from the one before, while the way is clear
+   (no pinch, cliff, unpassable block, ally fixed there or enemy it
+   cannot crush); then the eight neighbors, a diagonal only beside an
+   open orthogonal one. A step costs 10, or 14 diagonally, plus 4, 8 or
+   16 for a turn of 45, 90 or 135 degrees, 24 into a pinch, 98 onto an
+   unpinched cliff less than a cell higher or lower, 42 near
+   allies moving within ten cells of the start or for allies fixed there
+   (which mark the path as blocked by allies), 1,000 for a block not
+   marked passable or an obstacle; the remaining cost is ten a cell
+   along the longer axis and five along the shorter. A human player's
+   unit stays within the logical extent, a dozer may cross its own
+   side's structures, and a unit starting where it cannot stand tunnels
+   out. The path is built back from the goal (a pinched goal reached
+   from an unpinched cell gives way to that cell) through the middle or
+   corner of each cell, with the unit's own position first, and is
+   optimized: each anchor links to the farthest node it reaches in a
+   passable line (`isLinePassable`), onto an unpinched cliff, one
+   diagonal step away, or along a straight run of steps on an axis or
+   diagonal, the run checks carrying their last differences into those
+   after them as the original's do. The searches take their cells'
+   infos from the pool and give back those of the cells on their lists.
+   An ultra-accurate locomotor ends the path exactly at the destination;
+   the locomotor's goal becomes the path, the unit claims the path's end
+   and stops waiting, and its state's update takes the path, keeping the
+   goal it is for and giving up its one more repath. Only the base and
+   transport AI modules move; a busy unit's temporary move, a player's
+   command, a flying unit's quick path (or one off the map, or part of
+   the way in a clear line), a repath within three frames, an alert or
+   aggressive computer unit's attack move, an immobile unit's failure,
+   clipping a path to the map, a hierarchical path across a bridge,
+   patching a stuck unit's path, the closest path when none is found,
+   moving allies out of a path's way, a move that found no path and
+   following a path are errors. Healing searches and
+   `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
+   model condition is the drawable's and is not kept.
 8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
    circles across the ground (`FROM_BOUNDINGSPHERE_2D`). `init` files
@@ -2287,8 +2333,9 @@ same order.
 On the stock maps, collisions, at the first partition update (which ends
 `startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
 other (9: on 6 the zones of bridges or walls are unknown, on one the
-cells, and on 2 the units move apart and wait for paths, which the
-pathfinder does not find yet), `FireWeaponCollide` (6),
+cells, and on 2 the units find paths apart, then one would follow its
+path and, on the other, a moving unit blocked by another would turn
+along its path), `FireWeaponCollide` (6),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their

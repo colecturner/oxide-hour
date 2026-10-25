@@ -184,7 +184,7 @@ pub fn check_destination(
 }
 
 /// The zones must be known to compare them.
-fn known_zones(list: &ObjectList) -> io::Result<()> {
+pub(crate) fn known_zones(list: &ObjectList) -> io::Result<()> {
     let pathfinder = &list.pathfinder;
     if !pathfinder.map_ready {
         return Err(unsupported(
@@ -318,7 +318,12 @@ pub fn adjust_to_possible_destination(
 /// (`REAL_TO_INT`, truncating, of the point over the cell size): a cell
 /// on the map whose type the surfaces cross. The ignored obstacle is
 /// never set as a game starts.
-fn valid_movement_position(list: &ObjectList, crusher: bool, surfaces: u32, pos: [f32; 3]) -> bool {
+pub(crate) fn valid_movement_position(
+    list: &ObjectList,
+    crusher: bool,
+    surfaces: u32,
+    pos: [f32; 3],
+) -> bool {
     let x = real_to_int(pos[0] / PATHFIND_CELL_SIZE_F);
     let y = real_to_int(pos[1] / PATHFIND_CELL_SIZE_F);
     let Some(cell) = list.pathfinder.cell(x, y) else {

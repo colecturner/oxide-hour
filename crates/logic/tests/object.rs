@@ -2947,10 +2947,10 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
 }
 
 #[test]
-fn a_move_enters_the_move_state_and_waits_for_its_path() {
+fn a_move_waits_for_the_path_the_pathfinder_finds() {
     use iron_dunes_logic::ai::moving::ai_move_to_position;
     use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::module::{AiStateId, CommandSource, LocomotorGoalType, ModuleState};
     use iron_dunes_logic::pathfind;
     use iron_dunes_logic::terrain::Terrain;
     use iron_dunes_map::height_map::WorldHeightMap;
@@ -3028,15 +3028,67 @@ fn a_move_enters_the_move_state_and_waits_for_its_path() {
     assert_eq!(state.pathfind_goal_cell, [0, 0]);
     assert_eq!(list.pathfinder.queue, [list.objects[made].id]);
 
-    // Its update waits for the path, noting the frame; the pathfinder's
-    // update would then find it.
+    // Its update waits for the path, noting the frame.
+    let err = update_objects(&mut list, &mut ctx);
+    assert!(err.is_ok(), "{err:?}");
+
+    // The pathfinder's update, with the logical extent now the map's,
+    // finds the path: the cells on the straight line to the goal are
+    // tried first, at half a step's cost each, so the path follows that
+    // line's cells, back from the goal to the unit's feet; the unit
+    // walks straight from its feet to the goal. It stops waiting, and
+    // its locomotor heads along the path.
+    assert_eq!(list.pathfinder.logical_extent, [[0, 0], [19, 19]]);
+    assert!(list.pathfinder.queue.is_empty());
+    let state = ai(&list);
+    assert!(!state.waiting_for_path);
+    assert_eq!(state.locomotor_goal, LocomotorGoalType::PositionOnPath);
+    let path = state.path.clone().unwrap();
+    let mut nodes = Vec::new();
+    let mut node = path.first();
+    while let Some(n) = node {
+        nodes.push(path.nodes[n].position);
+        node = path.nodes[n].next;
+    }
+    let cells = [
+        (10, 4),
+        (9, 4),
+        (8, 4),
+        (8, 3),
+        (7, 3),
+        (6, 3),
+        (6, 2),
+        (5, 2),
+        (4, 2),
+        (4, 1),
+        (3, 1),
+        (2, 1),
+        (2, 0),
+        (1, 0),
+        (0, 0),
+    ];
+    let mut expected = vec![[101.3, 57.8, 0.0]];
+    expected.extend(cells.map(|(x, y)| [x as f32 * 10.0 + 5.0, y as f32 * 10.0 + 5.0, 0.0]));
+    assert_eq!(nodes, expected);
+    let first = path.first().unwrap();
+    assert_eq!(path.nodes[first].next_optimized, path.last());
+    assert!(path.is_optimized && !path.blocked_by_ally);
+    // The search gave back the cells on its lists, keeping only the
+    // goal's.
+    assert_eq!(list.pathfinder.cumulative_cells_allocated, 22);
+    assert_eq!(list.pathfinder.infos_in_use, 1);
+
+    // The move state takes the path and would follow it.
+    ctx.frame = 1;
     let err = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(err.to_string(), "finding a unit's path is not ported");
+    assert_eq!(err.to_string(), "following a path is not ported");
     let AiStateId::MoveTo(move_to) = ai(&list).machine.unwrap().state else {
         panic!("not moving");
     };
-    assert_eq!(move_to.path_timestamp, 0);
-    assert_eq!(list.pathfinder.logical_extent, [[0, 0], [19, 19]]);
+    assert!(!move_to.waiting_for_path && !move_to.try_one_more_repath);
+    assert_eq!(move_to.path_timestamp, 1);
+    assert_eq!(move_to.path_goal_position, [5.0, 5.0, 0.0]);
+    assert_eq!(ai(&list).pathfind_goal_cell, [0, 0]);
 }
 
 #[test]

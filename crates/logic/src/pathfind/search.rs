@@ -1,0 +1,1347 @@
+// Based on EA's AIPathfind.cpp and .h; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `Pathfinder::findPath` on the ground layer: an A* search over the
+//! zone blocks (`findHierarchicalPath`) marks the blocks a path may
+//! cross cheaply, then an A* search over the cells finds the path, which
+//! is built back from the goal and optimized by line of sight. The
+//! searches take their cells' infos from the same pool as obstacles and
+//! units, and give them back as they end.
+use super::destination::{
+    adjust_coord_to_cell, can_crush_or_squish, check_destination,
+    client_safe_quick_does_path_exist, known_zones, valid_movement_position, world_to_cell,
+};
+use super::path::Path;
+use super::zone::ZONE_BLOCK_SIZE;
+use super::{
+    ai_module, radius_and_center, unsupported, valid_surfaces_for_cell_type, CellFlags, CellType,
+    PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F,
+};
+use crate::contain::relationship;
+use crate::game_logic::is_kind_of;
+use crate::locomotor::surface;
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND};
+use crate::partition::real_to_int_floor;
+use crate::player::{PlayerType, Relationship};
+use crate::terrain::ground_height;
+use crate::upgrade::controlling_player;
+use std::io;
+
+/// `COST_ORTHOGONAL` and `COST_DIAGONAL`.
+const COST_ORTHOGONAL: u32 = 10;
+const COST_DIAGONAL: u32 = 14;
+
+/// `PATHFIND_CELLS_PER_FRAME`: the cells the queue's searches may give
+/// back in a frame before it waits for the next.
+pub const PATHFIND_CELLS_PER_FRAME: i32 = 5000;
+
+/// The neighbors `examineNeighboringCells` tries, orthogonal first.
+const DELTA: [[i32; 2]; 8] = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [-1, -1],
+    [1, -1],
+];
+
+/// `TCheckMovementInfo`'s output.
+#[derive(Debug, Clone, Copy, Default)]
+struct Movement {
+    ally_fixed_count: i32,
+    enemy_fixed: bool,
+    ally_moving: bool,
+    ally_goal: bool,
+}
+
+/// What a search knows of the unit it is for.
+struct Searcher {
+    object: usize,
+    surfaces: u32,
+    crusher: bool,
+    is_human: bool,
+    radius: i32,
+    center: bool,
+}
+
+impl Pathfinder {
+    /// The cell at an index of `cells`.
+    fn xy(&self, at: usize) -> [i32; 2] {
+        let column = (self.extent_hi[1] + 1) as usize;
+        [(at / column) as i32, (at % column) as i32]
+    }
+
+    /// The index of a cell on the map.
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
+        self.cell(x, y).map(|_| self.at(x, y))
+    }
+
+    fn info(&self, at: usize) -> &super::CellInfo {
+        self.cells[at].info.as_ref().expect("a cell's info")
+    }
+
+    fn info_mut(&mut self, at: usize) -> &mut super::CellInfo {
+        self.cells[at].info.as_mut().expect("a cell's info")
+    }
+
+    /// Whether a cell is on the open or closed list.
+    fn on_list(&self, at: usize) -> bool {
+        self.cells[at].info.is_some_and(|i| i.open || i.closed)
+    }
+
+    fn allocate(&mut self, at: usize) -> bool {
+        let [x, y] = self.xy(at);
+        self.allocate_info(x, y)
+    }
+
+    fn release(&mut self, at: usize) {
+        let [x, y] = self.xy(at);
+        self.release_info(x, y);
+    }
+
+    /// `PathfindZoneManager::isPassable`: whether a cell's block is
+    /// marked passable.
+    fn is_passable(&self, x: i32, y: i32) -> bool {
+        let zones = &self.zones;
+        let [bx, by] = [x / ZONE_BLOCK_SIZE, y / ZONE_BLOCK_SIZE];
+        if bx < 0 || bx >= zones.block_extent[0] || by < 0 || by >= zones.block_extent[1] {
+            return false;
+        }
+        !zones.blocks[(bx * zones.block_extent[1] + by) as usize].not_passable
+    }
+
+    /// `PathfindZoneManager::setPassable`.
+    fn set_passable(&mut self, x: i32, y: i32, passable: bool) {
+        let zones = &mut self.zones;
+        let [bx, by] = [x / ZONE_BLOCK_SIZE, y / ZONE_BLOCK_SIZE];
+        if bx < 0 || bx >= zones.block_extent[0] || by < 0 || by >= zones.block_extent[1] {
+            return;
+        }
+        zones.blocks[(bx * zones.block_extent[1] + by) as usize].not_passable = !passable;
+    }
+
+    /// `clearPassableFlags` and `setAllPassable`.
+    fn set_all_passable(&mut self, passable: bool) {
+        for block in &mut self.zones.blocks {
+            block.not_passable = !passable;
+        }
+    }
+
+    /// `PathfindZoneManager::getBlockZone`: a cell's zone within its
+    /// block.
+    fn block_zone(&self, surfaces: u32, crusher: bool, x: i32, y: i32) -> u16 {
+        let zones = &self.zones;
+        let [bx, by] = [x / ZONE_BLOCK_SIZE, y / ZONE_BLOCK_SIZE];
+        if bx < 0 || bx >= zones.block_extent[0] || by < 0 || by >= zones.block_extent[1] {
+            return 0;
+        }
+        let block = &zones.blocks[(bx * zones.block_extent[1] + by) as usize];
+        let zone = block.effective_zone(surfaces, crusher, self.cells[self.at(x, y)].zone);
+        if zone as usize >= zones.max_zone {
+            return super::zone::UNINITIALIZED_ZONE;
+        }
+        zone
+    }
+
+    /// `PathfindCell::startPathfind`: the first cell of a search, on the
+    /// open list, costing what it is from the goal.
+    fn start_pathfind(&mut self, at: usize, goal: Option<usize>) {
+        let total = goal.map_or(0, |goal| self.cost_to_goal(at, goal));
+        let info = self.info_mut(at);
+        info.next_open = None;
+        info.prev_open = None;
+        info.path_parent = None;
+        info.cost_so_far = 0;
+        info.total_cost = total;
+        info.open = true;
+        info.closed = false;
+    }
+
+    /// `putOnSortedOpenList`: before the first cell that costs more.
+    fn put_on_sorted_open_list(&mut self, at: usize) {
+        match self.open_list {
+            None => {
+                let info = self.info_mut(at);
+                info.prev_open = None;
+                info.next_open = None;
+                self.open_list = Some(at);
+            }
+            Some(head) => {
+                let cost = self.info(at).total_cost;
+                let (mut c, mut last) = (Some(head), None);
+                while let Some(ci) = c {
+                    if self.info(ci).total_cost > cost {
+                        break;
+                    }
+                    last = Some(ci);
+                    c = self.info(ci).next_open;
+                }
+                match c {
+                    Some(ci) => {
+                        let prev = self.info(ci).prev_open;
+                        match prev {
+                            Some(p) => self.info_mut(p).next_open = Some(at),
+                            None => self.open_list = Some(at),
+                        }
+                        self.info_mut(at).prev_open = prev;
+                        self.info_mut(ci).prev_open = Some(at);
+                        self.info_mut(at).next_open = Some(ci);
+                    }
+                    None => {
+                        let last = last.expect("a last cell");
+                        self.info_mut(last).next_open = Some(at);
+                        let info = self.info_mut(at);
+                        info.prev_open = Some(last);
+                        info.next_open = None;
+                    }
+                }
+            }
+        }
+        let info = self.info_mut(at);
+        info.open = true;
+        info.closed = false;
+    }
+
+    /// Unlinks a cell from the open or closed list, returning the list.
+    fn unlink(&mut self, at: usize, list: Option<usize>) -> Option<usize> {
+        let (prev, next) = (self.info(at).prev_open, self.info(at).next_open);
+        if let Some(n) = next {
+            self.info_mut(n).prev_open = prev;
+        }
+        let list = match prev {
+            Some(p) => {
+                self.info_mut(p).next_open = next;
+                list
+            }
+            None => next,
+        };
+        let info = self.info_mut(at);
+        info.next_open = None;
+        info.prev_open = None;
+        list
+    }
+
+    /// `removeFromOpenList`.
+    fn remove_from_open_list(&mut self, at: usize) {
+        self.open_list = self.unlink(at, self.open_list);
+        self.info_mut(at).open = false;
+    }
+
+    /// `removeFromClosedList`.
+    fn remove_from_closed_list(&mut self, at: usize) {
+        self.closed_list = self.unlink(at, self.closed_list);
+        self.info_mut(at).closed = false;
+    }
+
+    /// `putOnClosedList`: at the head, if not on it already.
+    fn put_on_closed_list(&mut self, at: usize) {
+        if self.info(at).closed {
+            return;
+        }
+        let list = self.closed_list;
+        let info = self.info_mut(at);
+        info.closed = true;
+        info.prev_open = None;
+        info.next_open = list;
+        if let Some(head) = list {
+            self.info_mut(head).prev_open = Some(at);
+        }
+        self.closed_list = Some(at);
+    }
+
+    /// `releaseOpenList` and `releaseClosedList`: each cell leaves the
+    /// list and gives back its info if it can. The count of cells.
+    fn release_list(&mut self, mut list: Option<usize>) -> i32 {
+        let mut count = 0;
+        while let Some(at) = list {
+            count += 1;
+            let info = self.info_mut(at);
+            list = info.next_open;
+            info.next_open = None;
+            info.prev_open = None;
+            info.open = false;
+            info.closed = false;
+            self.release(at);
+        }
+        count
+    }
+
+    /// `cleanOpenAndClosedLists`: the cells given back count toward the
+    /// frame's.
+    fn clean_open_and_closed_lists(&mut self) {
+        let mut count = 0;
+        if let Some(open) = self.open_list.take() {
+            count += self.release_list(Some(open));
+        }
+        if let Some(closed) = self.closed_list.take() {
+            count += self.release_list(Some(closed));
+        }
+        self.cumulative_cells_allocated += count;
+    }
+
+    /// `costToGoal`: ten a cell along the longer axis, five along the
+    /// shorter.
+    fn cost_to_goal(&self, at: usize, goal: usize) -> u32 {
+        let ([x, y], [gx, gy]) = (self.xy(at), self.xy(goal));
+        let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
+        if dx > dy {
+            COST_ORTHOGONAL * dx + (COST_ORTHOGONAL * dy) / 2
+        } else {
+            COST_ORTHOGONAL * dy + (COST_ORTHOGONAL * dx) / 2
+        }
+    }
+
+    /// `costToHierGoal`: ten a cell in a straight line, rounded.
+    fn cost_to_hier_goal(&self, at: usize, goal: usize) -> u32 {
+        let ([x, y], [gx, gy]) = (self.xy(at), self.xy(goal));
+        let (dx, dy) = (x - gx, y - gy);
+        let distance = f64::from(dx * dx + dy * dy).sqrt();
+        real_to_int_floor((10.0 * distance + 0.5) as f32) as u32
+    }
+
+    /// `PathfindCell::costSoFar`: the parent's cost and a step, more
+    /// into a pinched cell, and more for each turn from the parent's own
+    /// step.
+    fn cost_so_far(&self, at: usize, parent: usize) -> u32 {
+        let ([x, y], [px, py]) = (self.xy(at), self.xy(parent));
+        let prev_dir = [px - x, py - y];
+        let parent_cost = self.info(parent).cost_so_far;
+        let mut cost = if prev_dir[0] == 0 || prev_dir[1] == 0 {
+            parent_cost + COST_ORTHOGONAL
+        } else {
+            parent_cost + COST_DIAGONAL
+        };
+        if self.cells[at].pinched {
+            cost += COST_DIAGONAL;
+        }
+        let mut turns = 0;
+        if let Some(prev) = self.info(parent).path_parent {
+            let [qx, qy] = self.xy(prev);
+            let dir = [qx - px, qy - py];
+            if dir != prev_dir {
+                let dot = dir[0] * prev_dir[0] + dir[1] * prev_dir[1];
+                turns = if dot > 0 {
+                    4
+                } else if dot == 0 {
+                    8
+                } else {
+                    16
+                };
+            }
+        }
+        cost + turns
+    }
+
+    /// `setParentCell` and `setParentCellHierarchical`.
+    fn set_parent(&mut self, at: usize, parent: usize) {
+        self.info_mut(at).path_parent = Some(parent);
+    }
+}
+
+/// `Pathfinder::validMovementPosition` from one cell to another on the
+/// ground layer: a crusher crosses fences; otherwise the cell's type must
+/// take one of the surfaces. The ignored obstacle is never set.
+fn valid_movement_cell(cell: &PathfindCell, crusher: bool, surfaces: u32) -> bool {
+    if crusher && cell.info.is_some_and(|i| i.obstacle_is_fence) {
+        return true;
+    }
+    valid_surfaces_for_cell_type(cell.kind) & surfaces != 0
+}
+
+/// `Pathfinder::checkForMovement` on the ground layer: whether the unit
+/// may pass the cells around one (all on the map), counting the allies
+/// standing fixed there (or moving, with `consider_transient`), and
+/// whether an enemy it cannot crush is. Infantry pass through infantry;
+/// an ally with no AI blocks the way.
+fn check_for_movement(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    cell: [i32; 2],
+    consider_transient: bool,
+    out: &mut Movement,
+) -> bool {
+    *out = Movement::default();
+    let mut allies = Vec::with_capacity(5);
+    let id = list.objects[s.object].id;
+    let infantry = is_kind_of(
+        &ctx.things.templates[list.objects[s.object].template],
+        "INFANTRY",
+    );
+    let above = s.radius + i32::from(s.center);
+    for i in cell[0] - s.radius..cell[0] + above {
+        for j in cell[1] - s.radius..cell[1] + above {
+            let Some(c) = list.pathfinder.cell(i, j) else {
+                return false;
+            };
+            let flags = c.flags;
+            let pos_unit = c.info.map_or(INVALID_ID, |i| i.pos_unit);
+            if matches!(flags, CellFlags::UnitGoal | CellFlags::UnitGoalOtherMoving) {
+                out.ally_goal = true;
+            }
+            // The ignored obstacle, never set, is INVALID_ID: a cell that
+            // is only a goal is passed too.
+            if flags == CellFlags::NoUnits || pos_unit == id || pos_unit == INVALID_ID {
+                continue;
+            }
+            let mut check = false;
+            let mut unit = None;
+            if matches!(
+                flags,
+                CellFlags::UnitPresentMoving | CellFlags::UnitGoalOtherMoving
+            ) {
+                unit = list.find(pos_unit);
+                if unit
+                    .is_some_and(|u| relationship(list, ctx, s.object, u) == Relationship::Allies)
+                {
+                    out.ally_moving = true;
+                }
+                check = consider_transient;
+            }
+            if flags == CellFlags::UnitPresentFixed {
+                check = true;
+                unit = list.find(pos_unit);
+            }
+            let (true, Some(unit)) = (check, unit) else {
+                continue;
+            };
+            let them = &ctx.things.templates[list.objects[unit].template];
+            if infantry && is_kind_of(them, "INFANTRY") {
+                continue;
+            }
+            if relationship(list, ctx, s.object, unit) == Relationship::Allies {
+                if ai_module(list, unit).is_none() {
+                    return false;
+                }
+                let unit_id = list.objects[unit].id;
+                if !allies.contains(&unit_id) {
+                    out.ally_fixed_count += 1;
+                    if allies.len() < 5 {
+                        allies.push(unit_id);
+                    }
+                }
+            } else if !can_crush_or_squish(list, ctx, s.object, unit) {
+                out.enemy_fixed = true;
+            }
+        }
+    }
+    true
+}
+
+/// `Pathfinder::clip`: the ends of a line within the map stay; clipping
+/// a line that leaves it is not ported.
+fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Result<()> {
+    let hi = list.pathfinder.extent_hi;
+    for pos in [from, to] {
+        let cell = [0, 1].map(|a| real_to_int_floor(pos[a] / PATHFIND_CELL_SIZE_F));
+        if cell[0] < 0 || cell[1] < 0 || cell[0] > hi[0] || cell[1] > hi[1] {
+            return Err(unsupported("clipping a path to the map is not ported"));
+        }
+    }
+    Ok(())
+}
+
+/// `Pathfinder::iterateCellsAlongLine` on the ground layer: Bresenham's
+/// line from one cell to another, calling `proc` with each cell and the
+/// one before it (none for the first), until it returns non-zero or the
+/// line leaves the map.
+fn iterate_cells_along_line<F>(
+    pathfinder: &Pathfinder,
+    start: [i32; 2],
+    end: [i32; 2],
+    mut proc: F,
+) -> io::Result<i32>
+where
+    F: FnMut(Option<[i32; 2]>, [i32; 2]) -> io::Result<i32>,
+{
+    let delta_x = (end[0] - start[0]).abs();
+    let delta_y = (end[1] - start[1]).abs();
+    let [mut x, mut y] = start;
+    let (mut xinc1, mut xinc2) = if end[0] >= start[0] { (1, 1) } else { (-1, -1) };
+    let (mut yinc1, mut yinc2) = if end[1] >= start[1] { (1, 1) } else { (-1, -1) };
+    let (den, mut num, numadd, numpixels);
+    if delta_x >= delta_y {
+        xinc1 = 0;
+        yinc2 = 0;
+        den = delta_x;
+        num = delta_x / 2;
+        numadd = delta_y;
+        numpixels = delta_x;
+    } else {
+        xinc2 = 0;
+        yinc1 = 0;
+        den = delta_y;
+        num = delta_y / 2;
+        numadd = delta_x;
+        numpixels = delta_y;
+    }
+    let mut from = None;
+    for _ in 0..=numpixels {
+        if pathfinder.cell(x, y).is_none() {
+            return Ok(0);
+        }
+        let ret = proc(from, [x, y])?;
+        if ret != 0 {
+            return Ok(ret);
+        }
+        num += numadd;
+        if num >= den {
+            num -= den;
+            from = Some([x, y]);
+            x += xinc1;
+            y += yinc1;
+            if pathfinder.cell(x, y).is_none() {
+                return Ok(0);
+            }
+            let ret = proc(from, [x, y])?;
+            if ret != 0 {
+                return Ok(ret);
+            }
+        }
+        from = Some([x, y]);
+        x += xinc2;
+        y += yinc2;
+    }
+    Ok(0)
+}
+
+/// `Pathfinder::isLinePassable` on the ground layer: no cell along the
+/// line holds an ally standing fixed, an enemy the unit cannot crush, a
+/// pinch (unless allowed), or a type the surfaces cannot cross.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn is_line_passable(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    start: [f32; 3],
+    end: [f32; 3],
+    blocked: bool,
+    allow_pinched: bool,
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    let (radius, center) = radius_and_center(&o.geometry);
+    let s = Searcher {
+        object,
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human: false,
+        radius,
+        center,
+    };
+    let (start, _) = world_to_cell(list, start);
+    let (end, _) = world_to_cell(list, end);
+    let pathfinder = &list.pathfinder;
+    let ret = iterate_cells_along_line(pathfinder, start, end, |_, to| {
+        let mut info = Movement::default();
+        if !check_for_movement(list, ctx, &s, to, blocked, &mut info) {
+            return Ok(1);
+        }
+        if info.ally_fixed_count != 0 || info.enemy_fixed {
+            return Ok(1);
+        }
+        let cell = pathfinder.cell(to[0], to[1]).expect("a cell on the line");
+        if !allow_pinched && cell.pinched {
+            return Ok(1);
+        }
+        if !valid_movement_cell(cell, s.crusher, s.surfaces) {
+            return Ok(1);
+        }
+        Ok(0)
+    })?;
+    Ok(ret == 0)
+}
+
+/// `Pathfinder::findPath` on the ground layer: no path where the terrain
+/// does not join the ends. The blocks along a hierarchical path are
+/// marked passable (or all are, without one) for the search over the
+/// cells.
+pub(crate) fn find_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    downhill_only: bool,
+    from: [f32; 3],
+    raw_to: [f32; 3],
+) -> io::Result<Option<Path>> {
+    known_zones(list)?;
+    if !client_safe_quick_does_path_exist(list, surfaces, from, raw_to) {
+        return Ok(None);
+    }
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    list.pathfinder.set_all_passable(false);
+    let hierarchical = find_hierarchical_path(list, ctx, is_human, surfaces, from, raw_to, false)?;
+    if hierarchical.is_none() {
+        list.pathfinder.set_all_passable(true);
+    }
+    internal_find_path(list, ctx, object, surfaces, downhill_only, from, raw_to)
+}
+
+/// `Pathfinder::internal_findHierarchicalPath`, not settling for the
+/// closest: an A* search from the start's cell to the goal's block,
+/// stepping from block to block through the cells on their edges. Its
+/// path marks the blocks it crosses passable, and those around its
+/// start.
+fn find_hierarchical_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    is_human: bool,
+    surfaces: u32,
+    from: [f32; 3],
+    raw_to: [f32; 3],
+    crusher: bool,
+) -> io::Result<Option<Path>> {
+    if raw_to[0] == 0.0 && raw_to[1] == 0.0 {
+        return Ok(None);
+    }
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    clip(list, from, raw_to)?;
+    list.pathfinder.is_tunneling = false;
+    let (cell, _) = world_to_cell(list, raw_to);
+    let (start, _) = world_to_cell(list, from);
+    let pf = &mut list.pathfinder;
+    let goal = pf.at(cell[0], cell[1]);
+    if !pf.allocate(goal) {
+        return Ok(None);
+    }
+    let parent = pf.at(start[0], start[1]);
+    if parent != goal && !pf.allocate(parent) {
+        pf.release(goal);
+        return Ok(None);
+    }
+    let zone1 = pf
+        .zones
+        .effective_zone(surfaces, false, pf.cells[parent].zone);
+    let zone2 = pf
+        .zones
+        .effective_zone(surfaces, false, pf.cells[goal].zone);
+    if zone1 != zone2 {
+        pf.release(goal);
+        pf.release(parent);
+        return Ok(None);
+    }
+    pf.start_pathfind(parent, Some(goal));
+    pf.closed_list = None;
+    let goal_block_zone = pf.block_zone(surfaces, crusher, cell[0], cell[1]);
+    let goal_block = [cell[0] / ZONE_BLOCK_SIZE, cell[1] / ZONE_BLOCK_SIZE];
+    pf.open_list = Some(parent);
+    while let Some(parent) = list.pathfinder.open_list {
+        let pf = &mut list.pathfinder;
+        pf.remove_from_open_list(parent);
+        let [px, py] = pf.xy(parent);
+        let parent_zone = pf.block_zone(surfaces, crusher, px, py);
+        let block = [px / ZONE_BLOCK_SIZE, py / ZONE_BLOCK_SIZE];
+        let reached_goal = parent_zone == goal_block_zone && block == goal_block;
+        let zones = &pf.zones;
+        if !reached_goal
+            && zones.blocks[(block[0] * zones.block_extent[1] + block[1]) as usize]
+                .interacts_with_bridge
+        {
+            return Err(unsupported(
+                "a hierarchical path across a bridge is not ported",
+            ));
+        }
+        if reached_goal {
+            if parent != goal {
+                pf.set_parent(goal, parent);
+            }
+            list.pathfinder.is_tunneling = false;
+            let path = build_hierarchical_path(list, ctx, from, goal);
+            let pf = &mut list.pathfinder;
+            if pf.cells[goal].info.is_some() && !pf.on_list(goal) {
+                pf.release(goal);
+            }
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        pf.put_on_closed_list(parent);
+        let extent = pf.zones.block_extent;
+        let [bx, by] = block;
+        let mut examined = Vec::with_capacity(ZONE_BLOCK_SIZE as usize);
+        // Left, right, top and bottom: the edge's cells from its middle
+        // outward, each stepping out of the block.
+        let sides = [
+            (bx > 0, [-1, 0]),
+            (bx < extent[0] - 1, [1, 0]),
+            (by > 0, [0, -1]),
+            (by < extent[1] - 1, [0, 1]),
+        ];
+        for (side, (present, delta)) in sides.into_iter().enumerate() {
+            if !present {
+                continue;
+            }
+            // The left side counts on from no zones examined; each other
+            // side starts again.
+            if side > 0 {
+                examined.clear();
+            }
+            for i in 1..=ZONE_BLOCK_SIZE {
+                let mut offset = i >> 1;
+                if i & 1 != 0 {
+                    offset = -offset;
+                }
+                let edge = |b: i32, far: bool| {
+                    b * ZONE_BLOCK_SIZE + if far { ZONE_BLOCK_SIZE - 1 } else { 0 }
+                };
+                let middle = |b: i32| b * ZONE_BLOCK_SIZE + ZONE_BLOCK_SIZE / 2 + offset;
+                let scan = if delta[0] != 0 {
+                    [edge(bx, delta[0] > 0), middle(by)]
+                } else {
+                    [middle(bx), edge(by, delta[1] > 0)]
+                };
+                let pf = &list.pathfinder;
+                let Some(at) = pf.index(scan[0], scan[1]) else {
+                    continue;
+                };
+                if pf.on_list(at)
+                    && parent_zone == pf.block_zone(surfaces, crusher, scan[0], scan[1])
+                {
+                    break;
+                }
+                if is_human {
+                    let [lo, hi] = pf.logical_extent;
+                    if scan[0] < lo[0] || scan[0] > hi[0] || scan[1] < lo[1] || scan[1] > hi[1] {
+                        continue;
+                    }
+                }
+                process_hierarchical_cell(
+                    &mut list.pathfinder,
+                    scan,
+                    delta,
+                    parent,
+                    goal,
+                    parent_zone,
+                    &mut examined,
+                    crusher,
+                );
+            }
+        }
+    }
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.release(goal);
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
+/// `Pathfinder::processHierarchicalCell`: from an edge cell in the
+/// parent's zone (for ground units) that already has an info and is on
+/// no list, a step into the next block's cell in the same global zone,
+/// and in a zone not yet stepped into from this side, opens that cell.
+/// A pinch at either end costs more, and leaves the zone to be stepped
+/// into again.
+#[allow(clippy::too_many_arguments)]
+fn process_hierarchical_cell(
+    pf: &mut Pathfinder,
+    scan: [i32; 2],
+    delta: [i32; 2],
+    parent: usize,
+    goal: usize,
+    parent_zone: u16,
+    examined: &mut Vec<u16>,
+    crusher: bool,
+) {
+    let ground = surface("GROUND");
+    let Some(new) = pf.index(scan[0], scan[1]) else {
+        return;
+    };
+    if parent_zone == super::zone::UNINITIALIZED_ZONE {
+        return;
+    }
+    if parent_zone != pf.block_zone(ground, crusher, scan[0], scan[1]) {
+        return;
+    }
+    if pf.cells[new].info.is_none() || pf.on_list(new) {
+        return;
+    }
+    if parent_zone != pf.cells[new].zone {
+        return;
+    }
+    let adjacent = [scan[0] + delta[0], scan[1] + delta[1]];
+    let Some(adj) = pf.index(adjacent[0], adjacent[1]) else {
+        return;
+    };
+    if pf.on_list(adj) {
+        return;
+    }
+    let parent_global = pf.zones.effective_zone(ground, crusher, parent_zone);
+    let new_zone = pf.block_zone(ground, crusher, adjacent[0], adjacent[1]);
+    let new_global = pf.zones.effective_zone(ground, crusher, new_zone);
+    if new_global != parent_global || examined.contains(&new_zone) {
+        return;
+    }
+    if !pf.on_list(new) {
+        pf.put_on_closed_list(new);
+    }
+    if !pf.allocate(adj) {
+        return;
+    }
+    let mut cur_cost = pf.cost_to_hier_goal(adj, parent);
+    let rem_cost = pf.cost_to_hier_goal(adj, goal);
+    if pf.cells[adj].pinched || pf.cells[new].pinched {
+        cur_cost += 2 * COST_ORTHOGONAL;
+    } else {
+        examined.push(new_zone);
+    }
+    let cost = pf.info(parent).cost_so_far + cur_cost;
+    let info = pf.info_mut(adj);
+    info.cost_so_far = cost;
+    info.total_cost = cost + rem_cost;
+    pf.set_parent(adj, parent);
+    pf.put_on_sorted_open_list(adj);
+}
+
+/// `Pathfinder::buildHierachicalPath`: the cells' path, then the blocks
+/// within a block's width of its start are marked passable.
+fn build_hierarchical_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    goal: usize,
+) -> Path {
+    let mut path = Path::default();
+    prepend_cells(list, ctx, &mut path, from, goal, true);
+    let pos = path.nodes[path.first().expect("a node")].position;
+    let reach = ZONE_BLOCK_SIZE as f32 * PATHFIND_CELL_SIZE_F;
+    let (lo, _) = world_to_cell(list, [pos[0] - reach, pos[1] - reach, pos[2]]);
+    let (hi, _) = world_to_cell(list, [pos[0] + reach, pos[1] + reach, pos[2]]);
+    for i in lo[0]..=hi[0] {
+        for j in lo[1]..=hi[1] {
+            list.pathfinder.set_passable(i, j, true);
+        }
+    }
+    path
+}
+
+/// `Pathfinder::prependCells` on the ground layer: from the goal back
+/// to the start, a node in each cell (its middle or corner) whose
+/// block is marked passable; a step onto or off a cliff cannot be
+/// optimized past. The start's cell gets a node only when it is the
+/// goal; the unit's own position heads the path.
+fn prepend_cells(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    path: &mut Path,
+    from: [f32; 3],
+    goal: usize,
+    center: bool,
+) {
+    let pf = &mut list.pathfinder;
+    let goal_null = pf.cells[goal].info.and_then(|i| i.path_parent).is_none();
+    let (mut cell, mut prev): (usize, Option<usize>) = (goal, None);
+    while let Some(parent) = pf.cells[cell].info.and_then(|i| i.path_parent) {
+        let [x, y] = pf.xy(cell);
+        pf.set_passable(x, y, true);
+        let pos = adjust_coord_to_cell(ctx, [x, y], center);
+        let mut can_optimize = true;
+        let kind = pf.cells[cell].kind;
+        let prev_kind = prev.map(|p| pf.cells[p].kind);
+        if kind == CellType::Cliff {
+            if prev_kind.is_some_and(|k| k != CellType::Cliff) {
+                if let Some(head) = path.first() {
+                    path.nodes[head].can_optimize = false;
+                }
+            }
+        } else if prev_kind == Some(CellType::Cliff) {
+            can_optimize = false;
+        }
+        path.prepend_node(pos, LAYER_GROUND);
+        let head = path.first().expect("a node");
+        path.nodes[head].can_optimize = can_optimize;
+        if pf.info(cell).blocked_by_ally {
+            path.blocked_by_ally = true;
+        }
+        if let Some(p) = prev {
+            pf.info_mut(p).path_parent = None;
+        }
+        prev = Some(cell);
+        cell = parent;
+    }
+    let [x, y] = pf.xy(cell);
+    pf.set_passable(x, y, true);
+    if goal_null {
+        path.prepend_node(adjust_coord_to_cell(ctx, [x, y], center), LAYER_GROUND);
+    }
+    let head = path.nodes[path.first().expect("a node")].position;
+    if from[0] != head[0] || from[1] != head[1] {
+        path.prepend_node(from, LAYER_GROUND);
+    }
+}
+
+/// `Pathfinder::internalFindPath` on the ground layer: an A* search
+/// over the cells from the unit's to the destination's, which the unit
+/// must be able to claim, reach in its zone (as terrain, from inside an
+/// obstacle) and stand on. A unit off the cells its surfaces cross
+/// tunnels out, ignoring them until it reaches one it can stand on.
+fn internal_find_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    downhill_only: bool,
+    from: [f32; 3],
+    raw_to: [f32; 3],
+) -> io::Result<Option<Path>> {
+    let o = &list.objects[object];
+    let (radius, center) = radius_and_center(&o.geometry);
+    let player = controlling_player(list, ctx, object);
+    let s = Searcher {
+        object,
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human: ctx.players.players[player].player_type != PlayerType::Computer,
+        radius,
+        center,
+    };
+    if raw_to[0] == 0.0 && raw_to[1] == 0.0 {
+        return Ok(None);
+    }
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let mut to = raw_to;
+    clip(list, from, to)?;
+    if !center {
+        to[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        to[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    list.pathfinder.is_tunneling = false;
+    let (cell, overflow) = world_to_cell(list, to);
+    if overflow {
+        return Ok(None);
+    }
+    if !check_destination(list, ctx, object, cell, radius, center)? {
+        return Ok(None);
+    }
+    let (start, _) = world_to_cell(list, from);
+    let pf = &mut list.pathfinder;
+    let goal = pf.at(cell[0], cell[1]);
+    let parent = pf.at(start[0], start[1]);
+    if !pf.allocate(goal) {
+        return Ok(None);
+    }
+    if parent != goal && !pf.allocate(parent) {
+        pf.release(goal);
+        return Ok(None);
+    }
+    pf.is_tunneling = pf.cells[parent].kind == CellType::Obstacle;
+    let zones = &pf.zones;
+    let mut zone1 = zones.effective_zone(surfaces, s.crusher, pf.cells[parent].zone);
+    let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.cells[goal].zone);
+    if pf.is_tunneling {
+        zone2 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone2));
+        zone1 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone1));
+    }
+    if zone1 != zone2 {
+        pf.release(goal);
+        pf.release(parent);
+        return Ok(None);
+    }
+    if !valid_movement_position(list, s.crusher, surfaces, to) {
+        let pf = &mut list.pathfinder;
+        pf.is_tunneling = false;
+        pf.release(goal);
+        pf.release(parent);
+        return Ok(None);
+    }
+    if !valid_movement_position(list, s.crusher, surfaces, from) {
+        list.pathfinder.is_tunneling = true;
+    }
+    let pf = &mut list.pathfinder;
+    pf.start_pathfind(parent, Some(goal));
+    pf.open_list = Some(parent);
+    pf.closed_list = None;
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        if parent == goal {
+            list.pathfinder.is_tunneling = false;
+            let path = build_actual_path(list, ctx, object, surfaces, from, goal, center)?;
+            let pf = &mut list.pathfinder;
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        // checkChangeLayers: no cell of the ground layer connects to
+        // another while bridges and walls are not ported.
+        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
+    }
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.release(goal);
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
+/// `Pathfinder::examineNeighboringCells` toward a goal: first the cells
+/// in a straight line to the goal (`examineCellsCallback`), each opened
+/// as a step from the one before while the way is clear; then the eight
+/// neighbors, a diagonal only beside an open orthogonal one. A neighbor
+/// costs more for each turn, for a pinch, a cliff no higher than a
+/// cell, allies standing in it or moving near the start, a block not
+/// marked passable, or an obstacle. The count of cells newly given
+/// infos.
+fn examine_neighboring_cells(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    downhill_only: bool,
+    parent: usize,
+    goal: usize,
+    start: [i32; 2],
+) -> io::Result<i32> {
+    let thing = &ctx.things.templates[list.objects[s.object].template];
+    // m_canPathThroughUnits is set only for a unit leaving a factory.
+    let can_path_through_units = false;
+    if !list.pathfinder.is_tunneling && !downhill_only {
+        let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
+        let mut cells = Vec::new();
+        // The line's cells are visited in order; each is examined as the
+        // callback would, the search's lists changing as it goes.
+        iterate_cells_along_line(&list.pathfinder, from, to, |prev, cell| {
+            cells.push((prev, cell));
+            Ok(0)
+        })?;
+        for (prev, cell) in cells {
+            if examine_cell_on_line(list, ctx, s, prev, cell, goal) != 0 {
+                break;
+            }
+        }
+    }
+    let mut cell_count = 0;
+    let mut neighbor_flags = [false; 8];
+    const ADJACENT: [usize; 5] = [0, 1, 2, 3, 0];
+    let [px, py] = list.pathfinder.xy(parent);
+    for (i, delta) in DELTA.iter().enumerate() {
+        neighbor_flags[i] = false;
+        let coord = [px + delta[0], py + delta[1]];
+        let Some(new) = list.pathfinder.index(coord[0], coord[1]) else {
+            continue;
+        };
+        let pf = &list.pathfinder;
+        let not_zone_passable = !pf.is_passable(coord[0], coord[1]);
+        if s.is_human {
+            let [lo, hi] = pf.logical_extent;
+            if coord[0] < lo[0] || coord[1] < lo[1] || coord[0] > hi[0] || coord[1] > hi[1] {
+                continue;
+            }
+        }
+        if pf.on_list(new) {
+            continue;
+        }
+        if i >= 4 && !neighbor_flags[ADJACENT[i - 4]] && !neighbor_flags[ADJACENT[i - 3]] {
+            continue;
+        }
+        if downhill_only {
+            let height = |c: [i32; 2]| {
+                let (x, y) = (
+                    c[0] as f32 * PATHFIND_CELL_SIZE_F,
+                    c[1] as f32 * PATHFIND_CELL_SIZE_F,
+                );
+                ground_height(ctx.terrain, x, y)
+            };
+            if height([px, py]) < height(coord) {
+                continue;
+            }
+        }
+        let mut movement_valid = true;
+        let mut dozer_hack = false;
+        if !valid_movement_cell(&pf.cells[new], s.crusher, s.surfaces) {
+            movement_valid = false;
+            if is_kind_of(thing, "DOZER") && pf.cells[new].kind == CellType::Obstacle {
+                let obstacle = pf.cells[new].info.map_or(INVALID_ID, |i| i.obstacle);
+                if let Some(obstacle) = list.find(obstacle) {
+                    if relationship(list, ctx, s.object, obstacle) != Relationship::Enemies {
+                        movement_valid = true;
+                        dozer_hack = true;
+                    }
+                }
+            }
+            if !movement_valid && !pf.is_tunneling {
+                continue;
+            }
+        }
+        if !dozer_hack {
+            neighbor_flags[i] = true;
+        }
+        let mut info = Movement::default();
+        let dx = (coord[0] - start[0]).abs();
+        let dy = (coord[1] - start[1]).abs();
+        if !check_for_movement(list, ctx, s, coord, false, &mut info) || info.enemy_fixed {
+            if !list.pathfinder.is_tunneling {
+                continue;
+            }
+            movement_valid = false;
+        }
+        let pf = &mut list.pathfinder;
+        if movement_valid && !pf.cells[new].pinched {
+            pf.is_tunneling = false;
+        }
+        if pf.cells[new].info.is_none() {
+            if !pf.allocate(new) {
+                return Ok(cell_count);
+            }
+            cell_count += 1;
+        }
+        let mut new_cost = pf.cost_so_far(new, parent);
+        if info.ally_moving && dx < 10 && dy < 10 {
+            new_cost += 3 * COST_DIAGONAL;
+        }
+        let pinched = pf.cells[new].pinched;
+        if pf.cells[new].kind == CellType::Cliff && !pinched {
+            let height = |c: [i32; 2]| {
+                let (x, y) = (
+                    c[0] as f32 * PATHFIND_CELL_SIZE_F,
+                    c[1] as f32 * PATHFIND_CELL_SIZE_F,
+                );
+                ground_height(ctx.terrain, x, y)
+            };
+            if (height([px, py]) - height(coord)).abs() < PATHFIND_CELL_SIZE_F {
+                new_cost += 7 * COST_DIAGONAL;
+            }
+        } else if pinched {
+            new_cost += COST_ORTHOGONAL;
+        }
+        pf.info_mut(new).blocked_by_ally = false;
+        if info.ally_fixed_count > 0 {
+            if !can_path_through_units {
+                pf.info_mut(new).blocked_by_ally = true;
+            }
+            new_cost += 3 * COST_DIAGONAL;
+        }
+        let mut cost_remaining = pf.cost_to_goal(new, goal);
+        if not_zone_passable {
+            new_cost += 100 * COST_ORTHOGONAL;
+        }
+        if pf.cells[new].kind == CellType::Obstacle {
+            new_cost += 100 * COST_ORTHOGONAL;
+        }
+        if pf.is_tunneling && !valid_movement_cell(&pf.cells[new], s.crusher, s.surfaces) {
+            new_cost += 10 * COST_ORTHOGONAL;
+        }
+        pf.info_mut(new).cost_so_far = new_cost;
+        pf.set_parent(new, parent);
+        if pf.is_tunneling {
+            cost_remaining = 0;
+        }
+        pf.info_mut(new).total_cost = new_cost + cost_remaining;
+        if pf.info(new).closed {
+            pf.remove_from_closed_list(new);
+        }
+        if pf.info(new).open {
+            pf.remove_from_open_list(new);
+        }
+        pf.put_on_sorted_open_list(new);
+    }
+    Ok(cell_count)
+}
+
+/// `Pathfinder::examineCellsCallback`: a cell on the straight line to
+/// the goal, after the first, is opened as a step from the one before
+/// it (at half a step's cost) if the unit can stand and pass there; a
+/// cell already on a list keeps a cheaper way. Non-zero stops the line.
+fn examine_cell_on_line(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    from: Option<[i32; 2]>,
+    to: [i32; 2],
+    goal: usize,
+) -> i32 {
+    if list.pathfinder.is_tunneling {
+        return 1;
+    }
+    let Some(from) = from else {
+        return 0;
+    };
+    let pf = &list.pathfinder;
+    let (from, at) = (pf.at(from[0], from[1]), pf.at(to[0], to[1]));
+    if !valid_movement_cell(&pf.cells[at], s.crusher, s.surfaces) {
+        return 1;
+    }
+    if !pf.is_passable(to[0], to[1]) {
+        return 1;
+    }
+    let on_list = pf.on_list(at);
+    if pf.cells[at].pinched {
+        return 1;
+    }
+    if s.is_human {
+        let [lo, hi] = pf.logical_extent;
+        if to[0] < lo[0] || to[1] < lo[1] || to[0] > hi[0] || to[1] > hi[1] {
+            return 1;
+        }
+    }
+    let mut info = Movement::default();
+    if !check_for_movement(list, ctx, s, to, false, &mut info) || info.enemy_fixed {
+        return 1;
+    }
+    let pf = &mut list.pathfinder;
+    let new_cost = (pf.info(from).cost_so_far as f32 + 0.5 * COST_ORTHOGONAL as f32) as u32;
+    if pf.cells[at].kind == CellType::Cliff || info.ally_fixed_count != 0 {
+        return 1;
+    }
+    if !pf.allocate(at) {
+        return 1;
+    }
+    pf.info_mut(at).blocked_by_ally = false;
+    let cost_remaining = pf.cost_to_goal(at, goal);
+    if on_list && pf.info(at).cost_so_far <= new_cost {
+        return 0;
+    }
+    pf.info_mut(at).cost_so_far = new_cost;
+    pf.set_parent(at, from);
+    pf.info_mut(at).total_cost = new_cost + cost_remaining;
+    if pf.info(at).closed {
+        pf.remove_from_closed_list(at);
+    }
+    if pf.info(at).open {
+        pf.remove_from_open_list(at);
+    }
+    pf.put_on_sorted_open_list(at);
+    0
+}
+
+/// `Pathfinder::buildActualPath`: a pinched goal reached from a cell
+/// that is not gives way to that cell; the path is built back from it
+/// and optimized.
+fn build_actual_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    from: [f32; 3],
+    mut goal: usize,
+    center: bool,
+) -> io::Result<Path> {
+    let pf = &list.pathfinder;
+    if let Some(parent) = pf.cells[goal].info.and_then(|i| i.path_parent) {
+        if pf.cells[goal].pinched && !pf.cells[parent].pinched {
+            goal = parent;
+        }
+    }
+    let mut path = Path::default();
+    prepend_cells(list, ctx, &mut path, from, goal, center);
+    optimize(list, ctx, object, surfaces, &mut path, false)?;
+    Ok(path)
+}
+
+/// `Path::optimize` on the ground layer: from each anchor, the farthest
+/// node (before the last, and not past one that cannot be optimized)
+/// back toward it that it can reach in a passable line, or over a cliff
+/// that is not pinched, or by a straight run of steps along an axis or
+/// diagonal, becomes its next optimized node; otherwise the next node
+/// does.
+fn optimize(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    path: &mut Path,
+    blocked: bool,
+) -> io::Result<()> {
+    let mut anchor = path.first().expect("a node");
+    let last = path.last().expect("a node");
+    let pos = |path: &Path, n: usize| path.nodes[n].position;
+    while anchor != last {
+        let mut optimized_segment = false;
+        let mut node = path.nodes[anchor].next.expect("a next node");
+        while let Some(next) = path.nodes[node].next {
+            if !path.nodes[node].can_optimize {
+                break;
+            }
+            node = next;
+        }
+        while node != anchor {
+            let (a, n) = (pos(path, anchor), pos(path, node));
+            let mut passable = is_line_passable(list, ctx, object, surfaces, a, n, blocked, false)?;
+            let (cell, overflow) = world_to_cell(list, n);
+            if !overflow {
+                let c = list.pathfinder.cell(cell[0], cell[1]).expect("a cell");
+                if c.kind == CellType::Cliff && !c.pinched {
+                    passable = true;
+                }
+            }
+            if !passable {
+                let mut dx = (n[0] - a[0]) as i32;
+                let mut dy = (n[1] - a[1]) as i32;
+                let mut might_be_passable = false;
+                if dx.abs() == PATHFIND_CELL_SIZE_F as i32
+                    && dy.abs() == PATHFIND_CELL_SIZE_F as i32
+                {
+                    passable = true;
+                }
+                // Each run's check leaves its last step's difference in
+                // dx or dy for the checks after it, as the original's
+                // does.
+                let steps = |path: &Path, f: &mut dyn FnMut(i32, i32) -> bool| {
+                    let mut ok = true;
+                    let mut tmp = path.nodes[node].prev;
+                    while let Some(t) = tmp {
+                        if t == anchor {
+                            break;
+                        }
+                        let next = path.nodes[t].next.expect("a next node");
+                        let (tp, np) = (pos(path, t), pos(path, next));
+                        if !f((np[0] - tp[0]) as i32, (np[1] - tp[1]) as i32) {
+                            ok = false;
+                        }
+                        tmp = path.nodes[t].prev;
+                    }
+                    ok
+                };
+                if dx == 0 {
+                    might_be_passable = steps(path, &mut |x, _| {
+                        dx = x;
+                        x == 0
+                    });
+                }
+                if dy == 0 {
+                    might_be_passable = steps(path, &mut |_, y| {
+                        dy = y;
+                        y == 0
+                    });
+                }
+                if dx == dy {
+                    might_be_passable = steps(path, &mut |x, y| {
+                        dx = x;
+                        dy = y;
+                        y == x
+                    });
+                }
+                if dx == -dy {
+                    might_be_passable = steps(path, &mut |x, y| {
+                        dx = x;
+                        dy = y;
+                        y == -x
+                    });
+                }
+                if might_be_passable {
+                    passable = true;
+                }
+            }
+            if passable {
+                path.set_next_optimized(anchor, Some(node));
+                anchor = node;
+                optimized_segment = true;
+                break;
+            }
+            node = path.nodes[node].prev.expect("a previous node");
+        }
+        if !optimized_segment {
+            let next = path.nodes[anchor].next;
+            path.set_next_optimized(anchor, next);
+            anchor = next.expect("a next node");
+        }
+    }
+    path.is_optimized = true;
+    Ok(())
+}

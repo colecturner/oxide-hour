@@ -5,17 +5,27 @@
 // See LICENSE.md.
 //! Moving a unit to a position: `aiMoveToPosition`, which puts an idle
 //! unit's state machine in `AI_MOVE_TO`; the state's entry adjusts the
-//! destination, claims it and asks the pathfinder for a path, and its
-//! update waits for that path. Following a path is not ported.
+//! destination, claims it and asks the pathfinder for a path, which the
+//! pathfinder's queue finds (`doPathfind`), and its update takes the
+//! path. Following a path is not ported.
 use super::{ai, ai_mut, unsupported, AI_SLEEP};
+use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
-use crate::locomotor::{DONUT_TIME_DELAY_FRAMES, ULTRA_ACCURATE};
-use crate::module::{AiStateId, CommandSource, ModuleKind, MoveToState, FAST_AS_POSSIBLE};
-use crate::object::{NewObjectContext, ObjectList};
-use crate::pathfind::destination::{adjust_destination, snap_closest_goal_position};
-use crate::pathfind::{queue_for_path, update_goal};
+use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, ULTRA_ACCURATE};
+use crate::module::{
+    AiStateId, CommandSource, LocomotorGoalType, ModuleKind, MoveToState, FAST_AS_POSSIBLE,
+};
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::pathfind::destination::{
+    adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
+};
+use crate::pathfind::path::Path;
+use crate::pathfind::search::{find_path, is_line_passable};
+use crate::pathfind::{
+    ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal, update_goal,
+};
 use crate::physics::is_doing_ground_movement;
-use crate::player::PlayerType;
+use crate::player::{PlayerType, Relationship};
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use std::io;
@@ -25,6 +35,9 @@ use std::io;
 const OBJECT_STATUS_IMMOBILE: u128 = 1 << 42;
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
 const OBJECT_STATUS_RIDER8: u128 = 1 << 37;
+
+/// `OBJECT_STATUS_IS_USING_ABILITY`.
+const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 
 /// `AI_ALERT` and `AI_AGGRESSIVE`, the attitudes that make a computer
 /// player's move an attack move.
@@ -162,6 +175,7 @@ fn enter_move_to(
     machine(list, object, module).sleep_till = 0;
     let mut state = MoveToState {
         goal_position: goal,
+        path_goal_position: [0.0; 3],
         adjusts_destination: true,
         waiting_for_path: ai(list, object, module).waiting_for_path,
         try_one_more_repath: true,
@@ -245,7 +259,11 @@ fn request_path(
 /// move, and a missile chase its goal, which are not ported. Then
 /// `AIInternalMoveToState::update`: waiting, the state notes the frame
 /// and continues while the AI waits. A wait that ended without a path
-/// fails, and following a path is not ported.
+/// fails, which is not ported; with one, the state stops waiting, keeps
+/// the goal the path is for, claims the path's end (or, not adjusting
+/// its destination, gives up its claim), and gives up its one more
+/// repath unless the path is only the closest. Following the path is
+/// not ported.
 pub(crate) fn update_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -267,16 +285,221 @@ pub(crate) fn update_move_to(
         return Err(unsupported("a missile's move is not ported"));
     }
     let now = ctx.frame;
-    let waiting = ai(list, object, module).waiting_for_path;
+    let (waiting, retry_path) = {
+        let ai = ai(list, object, module);
+        (ai.waiting_for_path, ai.retry_path)
+    };
+    let last = ai(list, object, module)
+        .path
+        .as_ref()
+        .map(|p| p.nodes[p.last().expect("a node")].position);
     let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
         unreachable!("the move-to state");
     };
+    if state.waiting_for_path {
+        state.path_timestamp = now;
+        if waiting {
+            return Ok(UPDATE_SLEEP_NONE);
+        }
+        let Some(last) = last else {
+            return Err(unsupported("a move that found no path is not ported"));
+        };
+        state.waiting_for_path = false;
+        state.path_goal_position = state.goal_position;
+        let adjusts = state.adjusts_destination;
+        if adjusts {
+            update_goal(list, ctx, object, last)?;
+        } else {
+            remove_goal(list, ctx, object)?;
+        }
+        if !retry_path {
+            let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
+                unreachable!("the move-to state");
+            };
+            state.try_one_more_repath = false;
+        }
+    }
+    Err(unsupported("following a path is not ported"))
+}
+
+/// `AIUpdateInterface::doPathfind`, as the pathfinder's queue reaches
+/// the unit: a unit still waiting computes its path to the destination
+/// it asked for (no safe, approach or attack path is ever asked for),
+/// claims the path's end if that is its final goal and it moves on the
+/// ground, waits again if it is to queue later, and otherwise wakes.
+pub(crate) fn do_pathfind(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if !ai(list, object, module).waiting_for_path {
+        return Ok(());
+    }
+    ai_mut(list, object, module).waiting_for_path = false;
+    let destination = ai(list, object, module).requested_destination;
+    compute_path(list, ctx, object, module, destination)?;
+    let state = ai(list, object, module);
+    if state.is_final_goal && is_doing_ground_movement(list, ctx, object, state)? {
+        if let Some(path) = &state.path {
+            let last = path.nodes[path.last().expect("a node")].position;
+            update_goal(list, ctx, object, last)?;
+        }
+    }
+    let state = ai_mut(list, object, module);
+    if state.queue_for_path_frame > ctx.frame {
+        state.waiting_for_path = true;
+    }
     if !state.waiting_for_path {
-        return Err(unsupported("following a path is not ported"));
+        wake_up_now(list, ctx, object, module);
     }
-    state.path_timestamp = now;
-    if !waiting {
-        return Err(unsupported("a move that found no path is not ported"));
+    Ok(())
+}
+
+/// `AIUpdateInterface::computePath` on the ground: the old path goes
+/// (unless the unit is blocked and stuck, whose path would be patched,
+/// which is not ported), and the pathfinder finds a path to a
+/// destination the unit can stand on. An ultra-accurate locomotor ends
+/// the path exactly at the destination. The locomotor heads along the
+/// path, and allies blocking it are moved out of the way. A unit that
+/// flies, or one off the map going off it, or one going part of the way
+/// in a clear line, would take a straight path; a unit with no path
+/// would take the closest one; neither is ported.
+fn compute_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    destination: [f32; 3],
+) -> io::Result<()> {
+    if !ai(list, object, module).is_blocked_and_stuck {
+        ai_mut(list, object, module).path = None;
     }
-    Ok(UPDATE_SLEEP_NONE)
+    let state = ai(list, object, module);
+    let surfaces = state.locomotor_set.valid_surfaces;
+    if surfaces & surface("AIR") != 0 && !is_doing_ground_movement(list, ctx, object, state)? {
+        return Err(unsupported("a flying unit's quick path is not ported"));
+    }
+    ai_mut(list, object, module).retry_path = false;
+    let hi = maximum_pathfind_extent(ctx);
+    let inside = |p: [f32; 3]| 0.0 < p[0] && p[0] < hi[0] && 0.0 < p[1] && p[1] < hi[1];
+    let pos = list.objects[object].position;
+    if !inside(destination) && !inside(pos) {
+        return Err(unsupported(
+            "the quick path of a unit off the map is not ported",
+        ));
+    }
+    let state = ai(list, object, module);
+    if !state.is_final_goal
+        && is_line_passable(list, ctx, object, surfaces, pos, destination, false, true)?
+    {
+        return Err(unsupported(
+            "a unit's quick path in a clear line is not ported",
+        ));
+    }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let crusher = thing.crusher_level > 0;
+    let mut new_path = None;
+    if valid_movement_position(list, crusher, surfaces, destination) {
+        if ai(list, object, module).is_blocked_and_stuck {
+            return Err(unsupported("patching a blocked unit's path is not ported"));
+        }
+        let downhill = ai(list, object, module).locomotor_set.downhill_only;
+        new_path = find_path(list, ctx, object, surfaces, downhill, pos, destination)?;
+    }
+    if new_path.is_none() && ai(list, object, module).path.is_none() {
+        return Err(unsupported("finding a unit's closest path is not ported"));
+    }
+    if let Some(mut path) = new_path {
+        let state = ai(list, object, module);
+        let ultra_accurate = state
+            .current_locomotor
+            .is_some_and(|c| state.locomotor_set.locomotors[c].flags & ULTRA_ACCURATE != 0);
+        if ultra_accurate {
+            path.update_last_node(destination);
+        }
+        let no_collide = is_kind_of(thing, "NO_COLLIDE");
+        let state = ai_mut(list, object, module);
+        state.path = Some(path);
+        state.locomotor_goal = LocomotorGoalType::PositionOnPath;
+        if !no_collide {
+            move_allies(list, ctx, object, module)?;
+        }
+    }
+    // A stuck unit keeping its old path, with no new one, was turned away
+    // above.
+    let state = ai_mut(list, object, module);
+    state.path_timestamp = ctx.frame;
+    state.blocked_frames = 0;
+    state.is_blocked_and_stuck = false;
+    Ok(())
+}
+
+/// `Pathfinder::moveAllies`: only for a path blocked by allies (or any
+/// dozer's or harvester's), the allies standing on the cells around its
+/// nodes, from the end back to before the first, would be asked to move
+/// out of the way, which is not ported: not infantry by infantry, nor
+/// vehicles by infantry unless the path is blocked, nor allies moving,
+/// attacking, busy or using an ability.
+fn move_allies(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let path: &Path = ai(list, object, module).path.as_ref().expect("a path");
+    if !is_kind_of(thing, "DOZER") && !is_kind_of(thing, "HARVESTER") && !path.blocked_by_ally {
+        return Ok(());
+    }
+    let (radius, center) = radius_and_center(&o.geometry);
+    let above = radius + i32::from(center);
+    let infantry = is_kind_of(thing, "INFANTRY");
+    let mut node = path.last();
+    while let Some(n) = node {
+        if Some(n) == path.first() {
+            break;
+        }
+        let (cell, _) = world_to_cell(list, path.nodes[n].position);
+        for i in cell[0] - radius..cell[0] + above {
+            for j in cell[1] - radius..cell[1] + above {
+                let Some(c) = list.pathfinder.cell(i, j) else {
+                    continue;
+                };
+                let pos_unit = c.info.map_or(INVALID_ID, |info| info.pos_unit);
+                if pos_unit == INVALID_ID || pos_unit == o.id {
+                    continue;
+                }
+                let Some(other) = list.find(pos_unit) else {
+                    continue;
+                };
+                if relationship(list, ctx, object, other) != Relationship::Allies {
+                    continue;
+                }
+                let them = &ctx.things.templates[list.objects[other].template];
+                if infantry && is_kind_of(them, "INFANTRY") {
+                    continue;
+                }
+                if infantry && !path.blocked_by_ally {
+                    continue;
+                }
+                let Some(their_module) = ai_module(list, other) else {
+                    continue;
+                };
+                let theirs = ai(list, other, their_module);
+                // No attacking or busy state is ported.
+                if theirs.is_moving()
+                    || list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0
+                {
+                    continue;
+                }
+                return Err(unsupported(
+                    "moving an ally out of a path's way is not ported",
+                ));
+            }
+        }
+        node = path.nodes[n].prev;
+    }
+    Ok(())
 }

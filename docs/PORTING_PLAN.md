@@ -125,14 +125,15 @@ partition manager's cells, dirty list and sight, shroud, threat and
 value, with the stock maps reporting what each needs next. The partition's
 collisions follow, with physics' state and the collide responses an
 object at rest can have, and the pathfinder's ground cells, which
-pick the AI's current locomotor, the AI update of an idle unit with
+pick the AI's current locomotor, the AI's moves with the pathfinder's
+search for a path, the AI update of an idle unit with
 its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
 preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, with which 94 stock maps
 run their first frames.
-Next, moving idle units apart (finding and following paths, and the
+Next, moving idle units apart (following paths, and the
 bridge and wall layers' zones the search for a place needs), the
 other spawners' exits (a supply
 stash's, a tunnel's), the art's animated bones (the first animation
