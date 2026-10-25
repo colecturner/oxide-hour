@@ -360,6 +360,14 @@ Object Scan
   Behavior = AssistedTargetingUpdate ModuleTag_Assist
   End
 End
+Object Airfield
+  Behavior = ParkingPlaceBehavior ModuleTag_Parking
+    NumRows = 2
+    NumCols = 3
+    HasRunways = Yes
+    HealAmountPerSecond = 10
+  End
+End
 Object Buoy
   Behavior = FloatUpdate ModuleTag_Float
     Enabled = Yes
@@ -3601,6 +3609,30 @@ fn a_dynamic_shroud_clearing_range_grows_holds_and_shrinks() {
         assert_eq!(
             s.state == ShroudRangeState::Sleeping,
             updates >= 28.0,
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_airfield_builds_its_empty_spaces_on_its_first_update() {
+    run_frames(b"Airfield", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let state = o
+            .modules
+            .iter()
+            .find(|m| matches!(m.state, ModuleState::ParkingPlace { .. }))
+            .map(|m| m.state.clone())
+            .unwrap();
+        let built = frame > 1;
+        assert_eq!(
+            state,
+            ModuleState::ParkingPlace {
+                got_info: built,
+                spaces: if built { 6 } else { 0 },
+                runways: if built { 3 } else { 0 },
+            },
             "frame {frame}"
         );
     })

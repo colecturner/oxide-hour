@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 195_130, 171_784, 188_870)
+        (636_589, 195_172, 171_742, 188_870)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -500,8 +500,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("InternetHackContain", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
-            ("ParkingPlaceBehavior", 3),
             ("ParticleUplinkCannonUpdate", 1),
+            ("PointDefenseLaserUpdate", 2),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
@@ -517,7 +517,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 19),
+            ("making a spawner's slaves is not ported", 20),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8

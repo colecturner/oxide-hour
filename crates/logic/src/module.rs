@@ -146,6 +146,14 @@ pub enum ModuleState {
         detection_expires_frame: u32,
         next_black_market_check_frame: u32,
     },
+    /// `ParkingPlaceBehavior`: whether its spaces and runways are built,
+    /// and how many. Their places, the art's bones, are not ported;
+    /// nothing reads them until an aircraft parks.
+    ParkingPlace {
+        got_info: bool,
+        spaces: u32,
+        runways: u32,
+    },
     /// `RadarUpdate`.
     Radar {
         radar_active: bool,
@@ -215,10 +223,9 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 9] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 8] = [
     b"BunkerBusterBehavior",
     b"GrantStealthBehavior",
-    b"ParkingPlaceBehavior",
     b"PilotFindVehicleUpdate",
     b"PointDefenseLaserUpdate",
     b"PropagandaTowerBehavior",
@@ -936,6 +943,15 @@ impl Module {
                     UPDATE_SLEEP_FOREVER
                 });
                 ModuleState::Scheduled
+            }
+            // ParkingPlaceBehavior.cpp: no heal is due, waking next frame.
+            ModuleData::ParkingPlaceBehavior(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::ParkingPlace {
+                    got_info: false,
+                    spaces: 0,
+                    runways: 0,
+                }
             }
             // RadarUpdate.cpp.
             ModuleData::RadarUpdate(_) => ModuleState::Radar {
