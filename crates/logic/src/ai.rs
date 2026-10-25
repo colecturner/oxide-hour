@@ -854,6 +854,20 @@ pub(crate) fn update_assault_transport(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `DeployStyleAIUpdate::update`: an idle unit (the only state ported)
+/// has no path, no attack and no guard to deploy for, and nothing to
+/// finish deploying, so it stays ready to move, without its moving
+/// condition. Then the AI update, every frame.
+pub(crate) fn update_deploy_style(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
 /// `DozerPrimaryIdleState::update`, with the AI idle, the only state
 /// ported, and no task pending: listed as an idle worker once, and bored
 /// after the bored time, which is an error.

@@ -194,6 +194,9 @@ fn update_module(
         Some(ModuleData::AssaultTransportAiUpdate(_)) => {
             ai::update_assault_transport(list, ctx, at.object, at.module)
         }
+        Some(ModuleData::DeployStyleAiUpdate(_)) => {
+            ai::update_deploy_style(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),

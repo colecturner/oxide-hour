@@ -217,6 +217,15 @@ Object AssaultBay
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Tomahawk
+  Behavior = DeployStyleAIUpdate ModuleTag_AI
+    PackTime = 1000
+    UnpackTime = 1000
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3020,6 +3029,25 @@ fn an_empty_transport_updates_every_frame() {
         // then it is due every frame.
         assert_eq!(contain.payload_created, frame > 1, "frame {frame}");
         assert!(contain.contained.is_empty());
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_idle_deploying_unit_stays_ready_to_move() {
+    run_frames(b"Tomahawk", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap();
+        // Due every frame from frame 1, whatever its idle AI sleeps.
         assert_eq!(
             schedule(o, module).unwrap().0,
             frame.max(1),

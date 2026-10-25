@@ -492,13 +492,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AutoHealBehavior", 2),
+            ("AutoHealBehavior", 3),
             ("BridgeBehavior", 2),
             ("CleanupHazardUpdate", 1),
             ("ConvertToCarBombCrateCollide's onCollide is not ported", 4),
             ("DeliverPayloadAIUpdate", 2),
             ("DemoTrapUpdate", 3),
-            ("DeployStyleAIUpdate", 7),
             ("DynamicShroudClearingRangeUpdate", 1),
             ("EnemyNearUpdate", 1),
             ("FireOCLAfterWeaponCooldownUpdate", 1),
@@ -514,22 +513,22 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RadarUpdate", 2),
             ("RailedTransportAIUpdate", 1),
             ("RailroadBehavior's onCollide is not ported", 3),
-            ("RailroadBehavior", 4),
+            ("RailroadBehavior", 5),
             ("RiderChangeContain", 1),
-            ("SpawnBehavior", 6),
-            ("TunnelContain", 4),
+            ("SpawnBehavior", 7),
+            ("TunnelContain", 5),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a spawner's check that its slaves are stealthed is not ported",
                 2
             ),
-            ("a turret's idle scan is not ported", 2),
+            ("a turret's idle scan is not ported", 4),
             ("killing an object resting on the ground is not ported", 1),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8
             ),
-            ("redeploying a container's occupants is not ported", 3),
+            ("redeploying a container's occupants is not ported", 4),
             ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",

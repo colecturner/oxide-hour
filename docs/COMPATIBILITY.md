@@ -1818,7 +1818,9 @@ same order.
    art's fire points, which also places their value and threat, is not
    ported), then with no riders to heal or redeploy, no door closing
    and no one waiting to enter or exit only forgets who entered, every
-   frame (riders are an error). `JetAIUpdate`, every frame: the first time it keeps its
+   frame (riders are an error). `DeployStyleAIUpdate`, idle, has no
+   path, attack or guard to deploy or pack for, so it stays ready to
+   move; then the AI update, every frame. `JetAIUpdate`, every frame: the first time it keeps its
    producer's location (its own without one) and, with no airfield
    parking place (an error if its producer is one), may fly, choosing
    its normal locomotors for the cell it stands on; idle and allowed to
@@ -1965,25 +1967,25 @@ On the stock maps, collisions, at the first partition update (which ends
 other (8), `FireWeaponCollide` (5), `ConvertToCarBombCrateCollide` (4),
 `RailroadBehavior` (3), `MoneyCrateCollide` (2), and `MinefieldBehavior`
 and toppling an object (one each). Of the others, 83 run frames 0 and 1
-of their objects' updates; the rest first need `DeployStyleAIUpdate`
-(7), `SpawnBehavior` (6), `FlightDeckBehavior`, `RailroadBehavior` and
-`TunnelContain` (4 each), `DemoTrapUpdate`,
-`FireWeaponWhenDamagedBehavior`, `FloatUpdate` and redeploying a
-container's occupants (3 each), `AutoHealBehavior`, `BridgeBehavior`,
-`DeliverPayloadAIUpdate`, `RadarUpdate`, a spawner's check that its
-slaves are stealthed, a turret's idle scan and a unit on a water grid
-map whose locomotor is unknown (2 each), and `CleanupHazardUpdate`,
-`DynamicShroudClearingRangeUpdate`, `EnemyNearUpdate`,
-`FireOCLAfterWeaponCooldownUpdate`, `HackInternetAIUpdate`,
-`InternetHackContain`, `ParticleUplinkCannonUpdate`,
-`RailedTransportAIUpdate`, `RiderChangeContain`, a hurt unit's search
-for a heal pad, killing an object resting on the ground and regenerating
-a damaged base structure (one each). On the way, hovering and flying
-units lift toward their preferred heights, workers idle as dozers,
-supply trucks and Chinooks turn idle, stealthy units stealth, hurt
-computer units look for heal pads, bone effects start their timers,
-objects without AI that overlap are pushed apart, and empty transports, assault transports and countermeasures wait. No repulsor is in range of any unit as the
-maps start. The pathfinder classifies the cells of 167 maps (11,877,227
+of their objects' updates; the rest first need `SpawnBehavior` (7),
+`RailroadBehavior` and `TunnelContain` (5 each), `FlightDeckBehavior`, a
+turret's idle scan and redeploying a container's occupants (4 each),
+`AutoHealBehavior`, `DemoTrapUpdate`, `FireWeaponWhenDamagedBehavior`
+and `FloatUpdate` (3 each), `BridgeBehavior`, `DeliverPayloadAIUpdate`,
+`RadarUpdate`, a spawner's check that its slaves are stealthed and a
+unit on a water grid map whose locomotor is unknown (2 each), and
+`CleanupHazardUpdate`, `DynamicShroudClearingRangeUpdate`,
+`EnemyNearUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
+`HackInternetAIUpdate`, `InternetHackContain`,
+`ParticleUplinkCannonUpdate`, `RailedTransportAIUpdate`,
+`RiderChangeContain`, a hurt unit's search for a heal pad, killing an
+object resting on the ground and regenerating a damaged base structure
+(one each). On the way, hovering and flying units lift toward their
+preferred heights, workers idle as dozers, supply trucks and Chinooks
+turn idle, stealthy units stealth, hurt computer units look for heal
+pads, bone effects start their timers, objects without AI that overlap are pushed apart, idle deploying units stay packed, and empty transports, assault transports and
+countermeasures wait. No repulsor is in range of any unit as the maps
+start. The pathfinder classifies the cells of 167 maps (11,877,227
 clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle, 18,300
 impassable and 1,877 rubble); the busiest uses 28,442 of the 30,000 cell
 infos. Of the 11,762 AI modules, 10,302 start with a current locomotor
