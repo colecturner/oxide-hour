@@ -11,6 +11,7 @@ pub mod deposit;
 pub mod dict;
 pub mod frame;
 pub mod game_logic;
+pub mod heal;
 pub mod locomotor;
 pub mod minefield;
 pub mod module;

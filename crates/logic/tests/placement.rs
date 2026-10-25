@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 190_804, 171_904, 193_076)
+        (636_589, 191_810, 171_904, 192_070)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -493,7 +493,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         blocked,
         [
             ("AssaultTransportAIUpdate", 3),
-            ("AutoFindHealingUpdate", 6),
             ("AutoHealBehavior", 2),
             ("BoneFXUpdate", 6),
             ("BridgeBehavior", 2),
@@ -512,14 +511,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("HackInternetAIUpdate", 1),
             ("InternetHackContain", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
+            ("ParticleUplinkCannonUpdate", 1),
             ("RadarUpdate", 1),
             ("RailedTransportAIUpdate", 1),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 4),
             ("RiderChangeContain", 1),
-            ("SpawnBehavior", 3),
-            ("TransportContain", 1),
+            ("SpawnBehavior", 4),
+            ("TransportContain", 4),
             ("TunnelContain", 2),
+            ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a spawner's check that its slaves are stealthed is not ported",
                 2

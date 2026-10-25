@@ -177,6 +177,22 @@ Object Smuggler
     BlackMarketCheckDelay = 1000
   End
 End
+Object Medic
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 50
+  End
+  Behavior = AutoFindHealingUpdate ModuleTag_Heal
+    ScanRate = 100
+    ScanRange = 300
+    NeverHeal = 0.85
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Scout
   KindOf = CAN_BE_REPULSED
   VisionRange = 100
@@ -2540,6 +2556,16 @@ fn run_frames(
     frames: u32,
     check: impl Fn(&ObjectList, usize, u32),
 ) -> Result<(), (u32, String)> {
+    run_frames_with(name, frames, |_| {}, check)
+}
+
+/// As `run_frames`, changing the players first.
+fn run_frames_with(
+    name: &[u8],
+    frames: u32,
+    setup: impl FnOnce(&mut PlayerList),
+    check: impl Fn(&ObjectList, usize, u32),
+) -> Result<(), (u32, String)> {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::pathfind;
     let Game {
@@ -2547,6 +2573,7 @@ fn run_frames(
         mut players,
         mut teams,
     } = new_game(false);
+    setup(&mut players);
     let mut list = ObjectList::default();
     let player = players.players[1].default_team;
     let mut random = Random::new(1);
@@ -2806,4 +2833,42 @@ fn an_innate_stealth_stealths_after_its_delay_unless_without_a_black_market() {
         assert_eq!((stealthed, allowed, check), expected, "frame {frame}");
     })
     .unwrap();
+}
+
+#[test]
+fn a_hurt_unit_looks_for_a_heal_pad_between_its_scan_frames() {
+    use iron_dunes_logic::player::PlayerType;
+    let scans = |player_type| {
+        let next = std::cell::RefCell::new(Vec::new());
+        run_frames_with(
+            b"Medic",
+            10,
+            |players| players.players[1].player_type = player_type,
+            |list, made, _| {
+                let o = &list.objects[made];
+                next.borrow_mut().push(
+                    o.modules
+                        .iter()
+                        .find_map(|m| match m.state {
+                            ModuleState::AutoFindHealing { next_scan_frames } => {
+                                Some(next_scan_frames)
+                            }
+                            _ => None,
+                        })
+                        .unwrap(),
+                );
+            },
+        )
+        .unwrap();
+        next.into_inner()
+    };
+    // A human player's never scans.
+    assert_eq!(scans(PlayerType::Human), [0; 11]);
+    // A computer player's scans on frame 1, then every fourth frame (its 3
+    // frames between); at half health it looks for a heal pad, finding
+    // none.
+    assert_eq!(
+        scans(PlayerType::Computer),
+        [0, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3]
+    );
 }

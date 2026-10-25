@@ -129,9 +129,9 @@ pick the AI's current locomotor, the AI update of an idle unit with
 its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
-dozers', workers', supply trucks' and Chinooks' idle state, stealth, the jets' first flight and the lift toward a
+dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
 preferred height, with which 75 stock maps run their first frames.
-Next, bone effects, healing, the mood target
+Next, bone effects, transports, spawners, the mood target
 search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
 them (bone effects, flight decks, railroads), and the rest of `startNewGame` and the

@@ -1788,7 +1788,13 @@ same order.
    Spawners whose slaves are the weapons, firing rules while firing and
    riders' attacks are errors. Detection, which nothing marks yet, has
    expired, clearing `DETECTED`. The drawable's opacity, pulse and look,
-   and the sounds, are the client's. `JetAIUpdate`, every frame: the first time it keeps its
+   and the sounds, are the client's. `AutoFindHealingUpdate`, every
+   frame, does nothing for a human player's unit; otherwise it scans on
+   its first update and then after each `ScanRate` of frames: with an
+   AI, a body at most `NeverHeal` of its maximum health (an inactive
+   body has none) and the AI idle, it looks for the closest heal pad in
+   its `ScanRange`, and being told to get healed is not ported, so any
+   heal pad on the map is an error. `JetAIUpdate`, every frame: the first time it keeps its
    producer's location (its own without one) and, with no airfield
    parking place (an error if its producer is one), may fly, choosing
    its normal locomotors for the cell it stands on; idle and allowed to
@@ -1925,28 +1931,30 @@ On the stock maps, the first partition update, which ends
 object without AI (9), idle units on top of each other (7), car bomb and
 weapon collides (4 each), railroads (3), and a minefield and a toppling
 (one each). Of the others, 75 run frames 0 and 1 of their objects'
-updates; the rest first need `AutoFindHealingUpdate` and `BoneFXUpdate`
-(6 each), `CountermeasuresBehavior`, `DeployStyleAIUpdate`,
-`FlightDeckBehavior` and `RailroadBehavior` (4 each),
+updates; the rest first need `BoneFXUpdate` (6),
+`CountermeasuresBehavior`, `DeployStyleAIUpdate`, `FlightDeckBehavior`,
+`RailroadBehavior`, `SpawnBehavior` and `TransportContain` (4 each),
 `AssaultTransportAIUpdate`, `DemoTrapUpdate`,
-`FireWeaponWhenDamagedBehavior`, `FloatUpdate` and `SpawnBehavior` (3
-each), `AutoHealBehavior`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
+`FireWeaponWhenDamagedBehavior` and `FloatUpdate` (3 each),
+`AutoHealBehavior`, `BridgeBehavior`, `DeliverPayloadAIUpdate`,
 `TunnelContain`, a spawner's check that its slaves are stealthed and a
 turret's idle scan (2 each), and `CleanupHazardUpdate`,
 `DynamicShroudClearingRangeUpdate`, `FireOCLAfterWeaponCooldownUpdate`,
-`HackInternetAIUpdate`, `InternetHackContain`, `RadarUpdate`,
-`RailedTransportAIUpdate`, `RiderChangeContain`, `TransportContain`, a
-unit on a water grid map whose locomotor is unknown and regenerating a
-damaged base structure (one each). Hovering and flying units lift toward
-their preferred heights, workers idle as dozers, and supply trucks and
-Chinooks turn idle, and stealthy units stealth, on the way. No repulsor is in range of any unit as
-the maps start. The pathfinder classifies the cells of 167 maps
-(11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle,
-18,300 impassable and 1,877 rubble); the busiest uses 28,442 of the
-30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a current
-locomotor and 966 with none; the 494 on the three water grid maps are
-unknown. 71 module types are due on frame 1 across the maps, most often
-physics (11,177), the AI (10,886), the weapon status helper (10,673) and
+`HackInternetAIUpdate`, `InternetHackContain`,
+`ParticleUplinkCannonUpdate`, `RadarUpdate`, `RailedTransportAIUpdate`,
+`RiderChangeContain`, a hurt unit's search for a heal pad, a unit on a
+water grid map whose locomotor is unknown and regenerating a damaged
+base structure (one each). Hovering and flying units lift toward their
+preferred heights, workers idle as dozers, and supply trucks and
+Chinooks turn idle, stealthy units stealth and hurt computer units look
+for heal pads, on the way. No repulsor is in range of any unit as the
+maps start. The pathfinder classifies the cells of 167 maps (11,877,227
+clear, 3,420,528 cliff, 2,029,090 water, 709,639 obstacle, 18,300
+impassable and 1,877 rubble); the busiest uses 28,442 of the 30,000 cell
+infos. Of the 11,762 AI modules, 10,302 start with a current locomotor
+and 966 with none; the 494 on the three water grid maps are unknown. 71
+module types are due on frame 1 across the maps, most often physics
+(11,177), the AI (10,886), the weapon status helper (10,673) and
 garrisons (8,994).
 
 ## Evidence and limitations

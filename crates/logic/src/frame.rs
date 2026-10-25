@@ -9,6 +9,7 @@
 //! naming the module.
 use crate::ai;
 use crate::deposit;
+use crate::heal;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::ocl;
@@ -191,6 +192,9 @@ fn update_module(
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::AutoFindHealingUpdate(d)) => {
+            heal::update(list, ctx, at.object, at.module, d)
+        }
         // ProductionUpdate.cpp: its doors and construction complete state
         // change only as it produces, so with an empty queue (nothing
         // queues production yet) it does nothing, every frame.

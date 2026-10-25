@@ -126,6 +126,10 @@ pub enum ModuleState {
     Lifetime {
         die_frame: u32,
     },
+    /// `AutoFindHealingUpdate`'s `m_nextScanFrames`.
+    AutoFindHealing {
+        next_scan_frames: i32,
+    },
     Stealth {
         stealth_allowed_frame: u32,
         enabled: bool,
@@ -946,6 +950,10 @@ impl Module {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Scheduled
             }
+            // AutoFindHealingUpdate.cpp: scans on its first update.
+            ModuleData::AutoFindHealingUpdate(_) => ModuleState::AutoFindHealing {
+                next_scan_frames: 0,
+            },
             _ => ModuleState::Unported,
         };
         Ok(Self {
