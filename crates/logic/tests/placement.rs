@@ -519,13 +519,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 94);
+    assert_eq!(updated, 95);
     assert_eq!(
         blocked,
         [
             ("BattlePlanUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 6),
-            ("FireWeaponUpdate", 2),
+            ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
             ("HelixContain", 1),
             ("HordeUpdate", 1),
@@ -540,15 +540,15 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a locomotor's lift toward its height over the highest layer is not ported",
                 1
             ),
-            ("a model state's animated pristine bones are not ported", 4),
             ("a spawner leaving through its contain is not ported", 8),
             ("a spawner's aggregate health is not ported", 1),
-            ("a spawner's production exit is not ported", 9),
+            ("a spawner's production exit is not ported", 10),
             ("an AI player's produced unit is not ported", 3),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
+            ("healing a transport's riders is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",

@@ -1,9 +1,11 @@
-// Based on EA's w3d_file.h, chunkio.cpp, htree.cpp and hlod.cpp; see
+// Based on EA's w3d_file.h, chunkio.cpp, htree.cpp, hlod.cpp, hrawanim.cpp,
+// motchan.cpp and hanimmgr.cpp; see
 // reference/w3d.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! W3D model files: the parts game logic reads, hierarchy trees and HLods.
+//! W3D model files: the parts game logic reads, hierarchy trees, HLods and
+//! raw animations.
 //!
 //! A W3D file is a run of chunks, each an id, a size whose top bit marks
 //! a chunk of further chunks (`ChunkLoadClass`), and that many bytes.
@@ -17,6 +19,14 @@ pub const W3D_NAME_LEN: usize = 16;
 pub const W3D_CHUNK_HIERARCHY: u32 = 0x100;
 pub const W3D_CHUNK_HIERARCHY_HEADER: u32 = 0x101;
 pub const W3D_CHUNK_PIVOTS: u32 = 0x102;
+pub const W3D_CHUNK_ANIMATION: u32 = 0x200;
+pub const W3D_CHUNK_ANIMATION_HEADER: u32 = 0x201;
+pub const W3D_CHUNK_ANIMATION_CHANNEL: u32 = 0x202;
+pub const W3D_CHUNK_BIT_CHANNEL: u32 = 0x203;
+pub const W3D_CHUNK_COMPRESSED_ANIMATION: u32 = 0x280;
+pub const W3D_CHUNK_COMPRESSED_ANIMATION_HEADER: u32 = 0x281;
+pub const W3D_CHUNK_MORPH_ANIMATION: u32 = 0x2c0;
+pub const W3D_CHUNK_MORPH_ANIMATION_HEADER: u32 = 0x2c1;
 pub const W3D_CHUNK_HLOD: u32 = 0x700;
 pub const W3D_CHUNK_HLOD_HEADER: u32 = 0x701;
 pub const W3D_CHUNK_HLOD_LOD_ARRAY: u32 = 0x702;
@@ -26,7 +36,7 @@ pub const W3D_CHUNK_HLOD_AGGREGATE_ARRAY: u32 = 0x705;
 pub const W3D_CHUNK_HLOD_PROXY_ARRAY: u32 = 0x706;
 
 /// `W3D_MAKE_VERSION(3,0)`: older hierarchies get a root pivot added.
-const W3D_VERSION_3_0: u32 = 3 << 16;
+pub const W3D_VERSION_3_0: u32 = 3 << 16;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -83,6 +93,9 @@ impl<'a> Reader<'a> {
         let (head, tail) = self.data.split_at(n);
         self.data = tail;
         Ok(head)
+    }
+    fn u16(&mut self) -> io::Result<u16> {
+        Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
     }
     fn u32(&mut self) -> io::Result<u32> {
         Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
@@ -267,28 +280,274 @@ pub fn read_hlod(data: &[u8]) -> io::Result<HLod> {
     })
 }
 
-/// The hierarchies and HLods of one W3D file, in file order.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct W3dFile {
-    pub hierarchies: Vec<Hierarchy>,
-    pub hlods: Vec<HLod>,
+/// `ANIM_CHANNEL_Q`: a quaternion channel; `ANIM_CHANNEL_X` (0) to
+/// `ANIM_CHANNEL_Z` (2) translate.
+pub const ANIM_CHANNEL_Q: u16 = 6;
+
+/// A `MotionChannelClass` as loaded: a pivot's values of one type from
+/// its first frame to its last, `vector_len` floats each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionChannel {
+    pub first_frame: u16,
+    pub last_frame: u16,
+    pub vector_len: u16,
+    /// `Flags`: the channel type, `ANIM_CHANNEL_X` and on.
+    pub kind: u16,
+    pub pivot: u16,
+    pub data: Vec<f32>,
 }
 
-/// Reads the top-level chunks of a W3D file, keeping its hierarchies and
-/// HLods. The asset manager skips chunks it does not know, so a file
-/// whose last chunk runs past its end (one stock animation does) ends
-/// there; a hierarchy or HLod that is short is an error.
-pub fn read(data: &[u8]) -> io::Result<W3dFile> {
-    let mut file = W3dFile::default();
-    for chunk in chunks(data) {
-        let Ok(chunk) = chunk else {
+/// An `HRawAnimClass` as loaded, before its hierarchy is looked up: its
+/// header and motion channels in file order (bit channels, which only
+/// show and hide pivots, are checked and dropped).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawAnimation {
+    pub version: u32,
+    pub name: Vec<u8>,
+    pub hierarchy_name: Vec<u8>,
+    pub num_frames: u32,
+    pub frame_rate: u32,
+    pub channels: Vec<MotionChannel>,
+}
+
+impl RawAnimation {
+    /// `HRawAnimClass::Get_Name`: the hierarchy's name, a period and the
+    /// animation's.
+    pub fn full_name(&self) -> Vec<u8> {
+        let mut name = self.hierarchy_name.clone();
+        name.push(b'.');
+        name.extend(&self.name);
+        name
+    }
+}
+
+/// `ChunkLoadClass` over a whole file for an animation: sub-chunks are
+/// not bounded by their parent, so one whose header is junk sends the
+/// reads past the parent, and a seek may go past the file's end, after
+/// which every read fails.
+struct ChunkCursor<'a> {
+    file: &'a [u8],
+    /// The file position, perhaps past its end.
+    pos: usize,
+}
+
+impl ChunkCursor<'_> {
+    /// `File->Read` of a chunk header.
+    fn header(&mut self) -> Option<(u32, usize)> {
+        let bytes = self.file.get(self.pos..self.pos.checked_add(8)?)?;
+        self.pos += 8;
+        let id = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let size = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        Some((id, (size & 0x7fff_ffff) as usize))
+    }
+}
+
+/// `MotionChannelClass::Load_W3D`: the `W3dAnimChannelStruct` with its
+/// first value, then the rest, each read within the chunk and the file;
+/// extra data, which an exporter bug left, is skipped. A channel too
+/// short for its frames fails.
+fn read_motion_channel(data: &[u8]) -> Option<MotionChannel> {
+    let mut r = Reader { data };
+    let first_frame = r.u16().ok()?;
+    let last_frame = r.u16().ok()?;
+    let vector_len = r.u16().ok()?;
+    let kind = r.u16().ok()?;
+    let pivot = r.u16().ok()?;
+    let _pad = r.u16().ok()?;
+    let frames = usize::from(last_frame).checked_sub(usize::from(first_frame))? + 1;
+    let count = frames * usize::from(vector_len);
+    if count == 0 {
+        return None;
+    }
+    let mut data = Vec::with_capacity(count);
+    for _ in 0..count {
+        data.push(r.f32().ok()?);
+    }
+    Some(MotionChannel {
+        first_frame,
+        last_frame,
+        vector_len,
+        kind,
+        pivot,
+        data,
+    })
+}
+
+/// `BitChannelClass::Load_W3D`: the `W3dBitChannelStruct` (10 bytes)
+/// then the rest of its bits; short fails.
+fn check_bit_channel(data: &[u8]) -> Option<()> {
+    let mut r = Reader { data };
+    let first_frame = r.u16().ok()?;
+    let last_frame = r.u16().ok()?;
+    r.bytes(6).ok()?;
+    let bits = u32::from(last_frame)
+        .wrapping_sub(u32::from(first_frame))
+        .wrapping_add(1);
+    let bytes = (bits.wrapping_add(7) / 8).wrapping_sub(1);
+    r.bytes(bytes as usize).ok()?;
+    Some(())
+}
+
+/// `HRawAnimClass::Load_W3D` of the animation chunk whose data starts at
+/// `start` and is `size` long: the header first, then motion and bit
+/// channels until the chunk is used up exactly or a header cannot be
+/// read. Each sub-chunk's data is what the file holds of it; one that
+/// fails to load fails the animation (`None`), which leaves the chunk
+/// reader inside it (`None`; how the asset manager reads on from there
+/// is not ported). Returns the animation and the file position the
+/// asset manager reads on from (`Close_Chunk` seeks to the chunk's end
+/// only if it is not past it).
+fn read_raw_animation_at(file: &[u8], start: usize, size: usize) -> Option<(RawAnimation, usize)> {
+    let mut cursor = ChunkCursor { file, pos: start };
+    let sub = |cursor: &ChunkCursor<'_>, len: usize| {
+        let from = cursor.pos.min(file.len());
+        &file[from..cursor.pos.saturating_add(len).min(file.len())]
+    };
+    if size == 0 {
+        return None;
+    }
+    let (id, len) = cursor.header()?;
+    if id != W3D_CHUNK_ANIMATION_HEADER {
+        return None;
+    }
+    let mut r = Reader {
+        data: sub(&cursor, len),
+    };
+    let header = (|| {
+        let version = r.u32()?;
+        let name = r.name(W3D_NAME_LEN)?;
+        let hierarchy_name = r.name(W3D_NAME_LEN)?;
+        let num_frames = r.u32()?;
+        let frame_rate = r.u32()?;
+        io::Result::Ok((version, name, hierarchy_name, num_frames, frame_rate))
+    })();
+    let (version, name, hierarchy_name, num_frames, frame_rate) = header.ok()?;
+    cursor.pos += len;
+    let mut used = len + 8;
+    let mut channels = Vec::new();
+    while used != size {
+        let Some((id, len)) = cursor.header() else {
             break;
         };
-        match chunk.id {
-            W3D_CHUNK_HIERARCHY => file.hierarchies.push(read_hierarchy(chunk.data)?),
-            W3D_CHUNK_HLOD => file.hlods.push(read_hlod(chunk.data)?),
+        let data = sub(&cursor, len);
+        match id {
+            W3D_CHUNK_ANIMATION_CHANNEL => channels.push(read_motion_channel(data)?),
+            W3D_CHUNK_BIT_CHANNEL => check_bit_channel(data)?,
             _ => {}
         }
+        cursor.pos = cursor.pos.saturating_add(len);
+        used = used.saturating_add(len + 8);
+    }
+    let next = if used < size {
+        start + size
+    } else {
+        cursor.pos
+    };
+    let anim = RawAnimation {
+        version,
+        name,
+        hierarchy_name,
+        num_frames,
+        frame_rate,
+        channels,
+    };
+    Some((anim, next))
+}
+
+/// The name (`hierarchy.animation`) of a compressed or morph animation,
+/// whose motion is not read: their headers start with a version, the
+/// animation's name and the hierarchy's.
+fn other_animation_name(data: &[u8], header_id: u32) -> Option<Vec<u8>> {
+    let header = chunks(data).next()?.ok()?;
+    if header.id != header_id {
+        return None;
+    }
+    let mut r = Reader { data: header.data };
+    r.u32().ok()?;
+    let name = r.name(W3D_NAME_LEN).ok()?;
+    let mut full = r.name(W3D_NAME_LEN).ok()?;
+    full.push(b'.');
+    full.extend(name);
+    Some(full)
+}
+
+/// One of a W3D file's hierarchies, HLods or animations.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    Hierarchy(Hierarchy),
+    HLod(HLod),
+    RawAnimation(RawAnimation),
+    /// A compressed or morph animation's name.
+    OtherAnimation(Vec<u8>),
+}
+
+/// The hierarchies, HLods and animations of one W3D file, in file order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct W3dFile {
+    pub items: Vec<Item>,
+}
+
+impl W3dFile {
+    pub fn hierarchies(&self) -> impl Iterator<Item = &Hierarchy> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Hierarchy(h) => Some(h),
+            _ => None,
+        })
+    }
+
+    pub fn hlods(&self) -> impl Iterator<Item = &HLod> {
+        self.items.iter().filter_map(|i| match i {
+            Item::HLod(h) => Some(h),
+            _ => None,
+        })
+    }
+}
+
+/// Reads the top-level chunks of a W3D file, keeping its hierarchies,
+/// HLods and animations. The asset manager skips chunks it does not
+/// know, so a file whose last chunk runs past its end (one stock
+/// animation does) ends there; a hierarchy or HLod that is short is an
+/// error. A raw animation is read as the chunk reader reads it from the
+/// file (see [`read_raw_animation_at`]).
+pub fn read(data: &[u8]) -> io::Result<W3dFile> {
+    let mut file = W3dFile::default();
+    let mut pos: usize = 0;
+    while let Some(head) = data.get(pos..pos.saturating_add(8)) {
+        let id = u32::from_le_bytes(head[0..4].try_into().unwrap());
+        let len = (u32::from_le_bytes(head[4..8].try_into().unwrap()) & 0x7fff_ffff) as usize;
+        let start = pos + 8;
+        if id == W3D_CHUNK_ANIMATION {
+            let Some((anim, next)) = read_raw_animation_at(data, start, len) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a W3D animation that fails to load is not ported",
+                ));
+            };
+            file.items.push(Item::RawAnimation(anim));
+            pos = next;
+            continue;
+        }
+        let Some(chunk) = data.get(start..start + len) else {
+            break;
+        };
+        pos = start + len;
+        let item = match id {
+            W3D_CHUNK_HIERARCHY => Item::Hierarchy(read_hierarchy(chunk)?),
+            W3D_CHUNK_HLOD => Item::HLod(read_hlod(chunk)?),
+            W3D_CHUNK_COMPRESSED_ANIMATION | W3D_CHUNK_MORPH_ANIMATION => {
+                let header = if id == W3D_CHUNK_COMPRESSED_ANIMATION {
+                    W3D_CHUNK_COMPRESSED_ANIMATION_HEADER
+                } else {
+                    W3D_CHUNK_MORPH_ANIMATION_HEADER
+                };
+                match other_animation_name(chunk, header) {
+                    Some(name) => Item::OtherAnimation(name),
+                    None => continue,
+                }
+            }
+            _ => continue,
+        };
+        file.items.push(item);
     }
     Ok(file)
 }

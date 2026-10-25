@@ -46,7 +46,7 @@ fn a_missing_model_has_no_bones() {
     let mut art = ArtLibrary::empty();
     let names: [&[u8]; 1] = [b"SpawnPoint"];
     assert!(art
-        .pristine_bones(b"Nothing", 1.0, names)
+        .pristine_bones(b"Nothing", 1.0, None, names)
         .unwrap()
         .is_empty());
 }
@@ -66,7 +66,7 @@ fn finds_the_stinger_sites_spawn_points_in_a_local_installation() -> std::io::Re
         Ok(fs.copy(name, &mut out)?.map(|_| out))
     });
     let names: [&[u8]; 2] = [b"FirePoint", b"SpawnPoint"];
-    let bones = art.pristine_bones(b"UBStingerS", 1.0, names)?;
+    let bones = art.pristine_bones(b"UBStingerS", 1.0, None, names)?;
     for (name, m) in bones {
         println!(
             "{} {:?} {}",
@@ -84,5 +84,100 @@ fn finds_the_stinger_sites_spawn_points_in_a_local_installation() -> std::io::Re
         spawn,
         [&b"spawnpoint01"[..], b"spawnpoint02", b"spawnpoint03"]
     );
+    Ok(())
+}
+
+fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+fn name(s: &str, len: usize) -> Vec<u8> {
+    let mut out = s.as_bytes().to_vec();
+    out.resize(len, 0);
+    out
+}
+
+/// A `W3dAnimChannelStruct` and its values.
+fn channel(first: u16, len: u16, kind: u16, pivot: u16, values: &[f32]) -> Vec<u8> {
+    let last = first + (values.len() / usize::from(len)) as u16 - 1;
+    let mut data = Vec::new();
+    for v in [first, last, len, kind, pivot, 0] {
+        data.extend(v.to_le_bytes());
+    }
+    for v in values {
+        data.extend(v.to_le_bytes());
+    }
+    chunk(0x202, false, &data)
+}
+
+#[test]
+fn an_animated_state_poses_its_bones_at_its_first_or_last_frame() -> std::io::Result<()> {
+    // MODEL's tree TREE has a fire point one along x.
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let pivot = |n: &str, parent: u32, t: [f32; 3]| {
+        let mut out = name(n, 16);
+        out.extend(parent.to_le_bytes());
+        out.extend(floats(&t));
+        out.extend(floats(&[0.0; 3]));
+        out.extend(floats(&[0.0, 0.0, 0.0, 1.0]));
+        out
+    };
+    let mut header = (4u32 << 16).to_le_bytes().to_vec();
+    header.extend(name("TREE", 16));
+    header.extend(2u32.to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut tree = chunk(0x101, false, &header);
+    let pivots = [
+        pivot("ROOTTRANSFORM", u32::MAX, [0.0; 3]),
+        pivot("FIREPOINT01", 0, [1.0, 0.0, 0.0]),
+    ];
+    tree.extend(chunk(0x102, false, &pivots.concat()));
+    let mut model = chunk(0x100, true, &tree);
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(0u32.to_le_bytes());
+    header.extend(name("MODEL", 16));
+    header.extend(name("TREE", 16));
+    model.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
+    // TREE.WAVE, in WAVE.w3d, moves it 10 then 20 along x, and on its
+    // last frame turns it a quarter; a channel for a pivot past the
+    // tree's is dropped.
+    let mut header = (4u32 << 16 | 1).to_le_bytes().to_vec();
+    header.extend(name("WAVE", 16));
+    header.extend(name("TREE", 16));
+    header.extend(2u32.to_le_bytes());
+    header.extend(30u32.to_le_bytes());
+    let h = 0.5f32.sqrt();
+    let mut anim = chunk(0x201, false, &header);
+    anim.extend(channel(0, 1, 0, 1, &[10.0, 20.0]));
+    anim.extend(channel(1, 4, 6, 1, &[0.0, 0.0, h, h]));
+    anim.extend(channel(0, 1, 1, 2, &[5.0, 5.0]));
+    let wave = chunk(0x200, true, &anim);
+    let mut art = ArtLibrary::new(move |file| {
+        Ok(if file.eq_ignore_ascii_case(b"Art\\W3D\\MODEL.w3d") {
+            Some(model.clone())
+        } else if file.eq_ignore_ascii_case(b"Art\\W3D\\WAVE.w3d") {
+            Some(wave.clone())
+        } else {
+            None
+        })
+    });
+    let names: [&[u8]; 1] = [b"FirePoint"];
+    let first = art.pristine_bones(b"model", 1.0, Some((b"tree.wave", false)), names)?;
+    let (n, m) = &first.clone()[0];
+    assert_eq!(
+        (n.as_slice(), m.translation()),
+        (&b"firepoint01"[..], [11.0, 0.0, 0.0])
+    );
+    assert_eq!(m.z_rotation(), 0.0);
+    let last = art.pristine_bones(b"model", 1.0, Some((b"tree.wave", true)), names)?;
+    let m = last[0].1;
+    assert_eq!(m.translation(), [21.0, 0.0, 0.0]);
+    assert!((m.z_rotation() - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    // A missing animation leaves the base pose.
+    let base = art.pristine_bones(b"model", 1.0, Some((b"tree.none", false)), names)?;
+    assert_eq!(base[0].1.translation(), [1.0, 0.0, 0.0]);
     Ok(())
 }

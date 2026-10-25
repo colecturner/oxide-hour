@@ -96,6 +96,38 @@
     "sha256": "19c9ba808156eac18649ce7aba9a01e97767e37e4076363b4162329d738f1a97"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hrawanim.cpp",
+    "snapshot": "ea-hrawanim.cpp",
+    "sha256": "faff27d09b9bfa02568ea993cbb743c3b89439ee6d83ab36a8016e34f5e46385"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/motchan.cpp",
+    "snapshot": "ea-motchan.cpp",
+    "sha256": "3f4073ba25920c48700909621a54fa34d0bd4cc326179f1d5f388d707674977e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/motchan.h",
+    "snapshot": "ea-motchan.h",
+    "sha256": "bce611b64cd9c198ad9aedba9e42840977403b2603d8047eec08e0a93206ddb7"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hanimmgr.cpp",
+    "snapshot": "ea-hanimmgr.cpp",
+    "sha256": "e6d455c3cb9cd414ecb945381fce974f5145445a7ff0493bd0b062b2cc3effd3"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -190,5 +222,37 @@
     "path": "Core/Libraries/Source/WWVegas/WWMath/quat.h",
     "snapshot": "community-quat.h",
     "sha256": "2a616a6e4c09faa7ca36b2d7d5ccea3fd67484342c782354ea3906af4837259d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hrawanim.cpp",
+    "snapshot": "community-hrawanim.cpp",
+    "sha256": "5542414e809922698d90033024072b93163fc737d1ebd4f8198ff05a0f5b18ee"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/motchan.cpp",
+    "snapshot": "community-motchan.cpp",
+    "sha256": "d21cae0e32bb2b2fd855089ba471e05417a778e65d9e6cb33093e72e4faebbb2"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/motchan.h",
+    "snapshot": "community-motchan.h",
+    "sha256": "6b7f91bd0f6f8e414343f06048f40d8c284be244ec173cf56e17a922df775d14"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hanimmgr.cpp",
+    "snapshot": "community-hanimmgr.cpp",
+    "sha256": "98fecb7ac706aa74a4d08d56dc9f6e00314cc434a05d455b6e3d1792d50e10df"
   }
 ]

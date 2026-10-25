@@ -22,7 +22,7 @@ use iron_dunes_data::module::{
     ModelConditionInfo, ModuleData, W3DModelDrawModuleData, MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Pivot};
+use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot, W3D_VERSION_3_0};
 use std::collections::HashMap;
 use std::io;
 
@@ -136,6 +136,29 @@ pub fn base_pose(
     root: &Matrix3D,
     scale: Option<f32>,
 ) -> io::Result<Vec<Matrix3D>> {
+    pose(tree, root, scale, None)
+}
+
+/// `HTreeClass::Anim_Update` at a whole frame: as the base pose, then
+/// each pivot the animation covers (below its hierarchy's pivot count)
+/// translated by its motion (times the scaled copy's scale) and turned
+/// by its orientation.
+pub fn anim_pose(
+    tree: &Hierarchy,
+    root: &Matrix3D,
+    scale: Option<f32>,
+    anim: &Animation,
+    frame: i32,
+) -> io::Result<Vec<Matrix3D>> {
+    pose(tree, root, scale, Some((anim, frame)))
+}
+
+fn pose(
+    tree: &Hierarchy,
+    root: &Matrix3D,
+    scale: Option<f32>,
+    anim: Option<(&Animation, i32)>,
+) -> io::Result<Vec<Matrix3D>> {
     let mut out: Vec<Matrix3D> = Vec::with_capacity(tree.pivots.len());
     for (i, pivot) in tree.pivots.iter().enumerate() {
         let mut base = base_transform(pivot);
@@ -151,9 +174,84 @@ pub fn base_pose(
         let parent = pivot.parent.filter(|&p| p < i).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidData, "a pivot before its parent")
         })?;
-        out.push(Matrix3D::multiply(&out[parent], &base));
+        let mut m = Matrix3D::multiply(&out[parent], &base);
+        if let Some((anim, frame)) = anim.filter(|(a, _)| i < a.num_pivots) {
+            let motion = &anim.motion[i];
+            let factor = scale.unwrap_or(1.0);
+            m.translate(motion.translation(frame).map(|t| t * factor));
+            m.post_mul(&Matrix3D::from_quaternion(motion.orientation(frame)?));
+        }
+        out.push(m);
     }
     Ok(out)
+}
+
+/// The `PRISTINE_BONE_POS_IN_FINAL_FRAME` state flag.
+const PRISTINE_BONE_POS_IN_FINAL_FRAME: u32 = 1 << 4;
+
+/// `ANIM_CHANNEL_X`, `Y` and `Z`.
+const ANIM_CHANNEL_X: u16 = 0;
+const ANIM_CHANNEL_Y: u16 = 1;
+const ANIM_CHANNEL_Z: u16 = 2;
+
+/// An `HRawAnimClass` registered: its frames and its hierarchy's pivot
+/// count (`Get_Num_Pivots`), and each pivot's motion channels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Animation {
+    pub num_frames: u32,
+    pub num_pivots: usize,
+    pub motion: Vec<NodeMotion>,
+}
+
+/// `NodeMotionStruct`'s translation and orientation channels, the last
+/// of each type for the pivot (`add_channel`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NodeMotion {
+    pub x: Option<MotionChannel>,
+    pub y: Option<MotionChannel>,
+    pub z: Option<MotionChannel>,
+    pub q: Option<MotionChannel>,
+}
+
+/// `MotionChannelClass::Get_Vector`'s first value: outside its frames, 0.
+fn channel_value(channel: &MotionChannel, frame: i32) -> f32 {
+    let (first, last) = (
+        i32::from(channel.first_frame),
+        i32::from(channel.last_frame),
+    );
+    if frame < first || frame > last {
+        return 0.0;
+    }
+    channel.data[(frame - first) as usize * usize::from(channel.vector_len)]
+}
+
+impl NodeMotion {
+    /// `HRawAnimClass::Get_Translation` at a whole frame (no blend): none
+    /// without channels, else each channel's value.
+    fn translation(&self, frame: i32) -> [f32; 3] {
+        [&self.x, &self.y, &self.z].map(|c| c.as_ref().map_or(0.0, |c| channel_value(c, frame)))
+    }
+
+    /// `HRawAnimClass::Get_Orientation` at a whole frame (no blend), with
+    /// `Get_Vector_As_Quat`: the identity without a channel or outside its
+    /// frames. A channel of fewer than four values is not ported.
+    fn orientation(&self, frame: i32) -> io::Result<[f32; 4]> {
+        let Some(q) = &self.q else {
+            return Ok([0.0, 0.0, 0.0, 1.0]);
+        };
+        if q.vector_len < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "an orientation channel of fewer than four values is not ported",
+            ));
+        }
+        let (first, last) = (i32::from(q.first_frame), i32::from(q.last_frame));
+        if frame < first || frame > last {
+            return Ok([0.0, 0.0, 0.0, 1.0]);
+        }
+        let at = (frame - first) as usize * usize::from(q.vector_len);
+        Ok([q.data[at], q.data[at + 1], q.data[at + 2], q.data[at + 3]])
+    }
 }
 
 /// Reads a file by name from the game's file system, if it is there.
@@ -164,6 +262,9 @@ pub type Loader = dyn FnMut(&[u8]) -> io::Result<Option<Vec<u8>>>;
 /// tried. `load` reads `Art\W3D\<name>` from the file system, if there.
 pub struct ArtLibrary {
     load: Box<Loader>,
+    /// Raw animations by their upper-case `hierarchy.animation` names;
+    /// compressed and morph ones' names map to `None` (not ported).
+    anims: HashMap<Vec<u8>, Option<Animation>>,
     /// `GlobalData`'s `StandardPublicBone`s.
     pub standard_public_bones: Vec<Vec<u8>>,
     /// The `NIGHT` and `SNOW` model conditions a new drawable takes:
@@ -183,13 +284,16 @@ pub struct ArtLibrary {
 /// found, each in the model's space.
 pub type PristineBones = Vec<(Vec<u8>, Matrix3D)>;
 
-/// A model's upper-case name, its scale's bits and its public bone names.
-type BonesKey = (Vec<u8>, u32, Vec<Vec<u8>>);
+/// A model's upper-case name, its scale's bits, its pose's animation
+/// (upper-case) and whether in its final frame, and its public bone
+/// names.
+type BonesKey = (Vec<u8>, u32, Option<(Vec<u8>, bool)>, Vec<Vec<u8>>);
 
 impl ArtLibrary {
     pub fn new(load: impl FnMut(&[u8]) -> io::Result<Option<Vec<u8>>> + 'static) -> Self {
         Self {
             load: Box::new(load),
+            anims: HashMap::new(),
             standard_public_bones: Vec::new(),
             time_and_weather: 0,
             tried: HashMap::new(),
@@ -208,6 +312,15 @@ impl ArtLibrary {
     /// file before it), once.
     fn load_file(&mut self, name: &[u8]) -> io::Result<()> {
         let stem = name.split(|&b| b == b'.').next().unwrap_or(name);
+        self.load_stem(stem)
+    }
+
+    /// `Load_3D_Assets` of `<stem>.w3d`, once: its hierarchies, HLods and
+    /// animations in file order, the first of a name kept. A raw
+    /// animation (`HRawAnimClass::Load_W3D`) needs its hierarchy, loaded
+    /// on demand, for its pivot count; channels for pivots past it are
+    /// dropped, and before version 3.0 each channel's pivot is one more.
+    fn load_stem(&mut self, stem: &[u8]) -> io::Result<()> {
         let mut file = b"Art\\W3D\\".to_vec();
         file.extend(stem);
         file.extend(b".w3d");
@@ -219,17 +332,75 @@ impl ArtLibrary {
             return Ok(());
         };
         let parsed = w3d::read(&data)?;
-        for tree in parsed.hierarchies {
-            self.trees
-                .entry(tree.name.to_ascii_uppercase())
-                .or_insert(tree);
-        }
-        for hlod in parsed.hlods {
-            self.hlods
-                .entry(hlod.name.to_ascii_uppercase())
-                .or_insert(hlod);
+        for item in parsed.items {
+            match item {
+                Item::Hierarchy(tree) => {
+                    self.trees
+                        .entry(tree.name.to_ascii_uppercase())
+                        .or_insert(tree);
+                }
+                Item::HLod(hlod) => {
+                    self.hlods
+                        .entry(hlod.name.to_ascii_uppercase())
+                        .or_insert(hlod);
+                }
+                Item::RawAnimation(raw) => {
+                    let Some(tree) = self.tree(&raw.hierarchy_name)? else {
+                        continue;
+                    };
+                    let num_pivots = tree.pivots.len();
+                    let mut motion = vec![NodeMotion::default(); num_pivots];
+                    for mut channel in raw.channels.iter().cloned() {
+                        if raw.version < W3D_VERSION_3_0 {
+                            channel.pivot = channel.pivot.wrapping_add(1);
+                        }
+                        let Some(node) = motion.get_mut(usize::from(channel.pivot)) else {
+                            continue;
+                        };
+                        match channel.kind {
+                            ANIM_CHANNEL_X => node.x = Some(channel),
+                            ANIM_CHANNEL_Y => node.y = Some(channel),
+                            ANIM_CHANNEL_Z => node.z = Some(channel),
+                            w3d::ANIM_CHANNEL_Q => node.q = Some(channel),
+                            _ => {}
+                        }
+                    }
+                    let anim = Animation {
+                        num_frames: raw.num_frames,
+                        num_pivots,
+                        motion,
+                    };
+                    self.anims
+                        .entry(raw.full_name().to_ascii_uppercase())
+                        .or_insert(Some(anim));
+                }
+                Item::OtherAnimation(name) => {
+                    self.anims.entry(name.to_ascii_uppercase()).or_insert(None);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// `WW3DAssetManager::Get_HAnim`, loading `<after the period>.w3d` on
+    /// demand; a name without a period has none. A compressed or morph
+    /// animation is not ported.
+    fn anim(&mut self, name: &[u8]) -> io::Result<Option<&Animation>> {
+        let key = name.to_ascii_uppercase();
+        if !self.anims.contains_key(&key) {
+            let Some(dot) = name.iter().position(|&b| b == b'.') else {
+                return Ok(None);
+            };
+            self.load_stem(&name[dot + 1..])?;
+        }
+        match self.anims.get(&key) {
+            Some(Some(anim)) => Ok(Some(anim)),
+            Some(None) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a compressed or morph animation's pristine bones are not ported",
+            )),
+            None => Ok(None),
+        }
     }
 
     /// `WW3DAssetManager::Get_HTree`, loading on demand.
@@ -253,12 +424,15 @@ impl ArtLibrary {
         &mut self,
         model: &[u8],
         scale: f32,
+        anim: Option<(&[u8], bool)>,
         names: impl IntoIterator<Item = &'n [u8]>,
     ) -> io::Result<&PristineBones> {
         let names: Vec<Vec<u8>> = names.into_iter().map(<[u8]>::to_vec).collect();
-        let key = (model.to_ascii_uppercase(), scale.to_bits(), names);
+        let anim = anim.map(|(name, last)| (name.to_ascii_uppercase(), last));
+        let key = (model.to_ascii_uppercase(), scale.to_bits(), anim, names);
         if !self.bones.contains_key(&key) {
-            let bones = self.compute_bones(model, scale, key.2.iter().map(Vec::as_slice))?;
+            let anim = key.2.as_ref().map(|(n, last)| (n.as_slice(), *last));
+            let bones = self.compute_bones(model, scale, anim, key.3.iter().map(Vec::as_slice))?;
             self.bones.insert(key.clone(), bones);
         }
         Ok(&self.bones[&key])
@@ -268,6 +442,7 @@ impl ArtLibrary {
         &mut self,
         model: &[u8],
         scale: f32,
+        anim: Option<(&[u8], bool)>,
         names: impl IntoIterator<Item = &'n [u8]>,
     ) -> io::Result<PristineBones> {
         let mut bones = PristineBones::new();
@@ -292,7 +467,19 @@ impl ArtLibrary {
         let really_scale = (scale - 1.0).abs() > 0.01;
         let mut root = Matrix3D::IDENTITY;
         root.scale(scale);
-        let pose = base_pose(&tree, &root, really_scale.then_some(scale))?;
+        // The state's animation, if found, at its first or last frame.
+        let anim = match anim {
+            Some((name, last)) => self.anim(name)?.cloned().map(|a| (a, last)),
+            None => None,
+        };
+        let scaled = really_scale.then_some(scale);
+        let pose = match &anim {
+            Some((a, last)) => {
+                let frame = if *last { a.num_frames as i32 - 1 } else { 0 };
+                anim_pose(&tree, &root, scaled, a, frame)?
+            }
+            None => base_pose(&tree, &root, scaled)?,
+        };
         let find = |name: &[u8]| {
             tree.pivots
                 .iter()
@@ -367,8 +554,9 @@ pub fn model_draw_data(data: &ModuleData) -> Option<&W3DModelDrawModuleData> {
 /// getPristineBonePositionsForConditionState`) gives the bones of the
 /// state the drawable's condition picks ([`model_condition`]), `prefix`
 /// (if `start` is 0) or `prefix01` onward until one is missing, up to
-/// `max` in all. An animated state is not ported. The drawable's scale
-/// is the template's.
+/// `max` in all, posed by the state's first animation (if any) at its
+/// first frame or, with `PRISTINE_BONE_POS_IN_FINAL_FRAME`, its last.
+/// The drawable's scale is the template's.
 pub(crate) fn pristine_bone_transforms(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -377,7 +565,6 @@ pub(crate) fn pristine_bone_transforms(
     start: usize,
     max: usize,
 ) -> io::Result<Vec<Matrix3D>> {
-    let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
     let thing = &ctx.things.templates[list.objects[object].template];
     let mut out = Vec::new();
     let Some(art) = ctx.art else {
@@ -395,11 +582,11 @@ pub(crate) fn pristine_bone_transforms(
         let Some(state) = find_best_info(draw, condition) else {
             continue;
         };
-        if !state.animations.is_empty() {
-            return Err(unsupported(
-                "a model state's animated pristine bones are not ported",
-            ));
-        }
+        let in_final_frame = state.flags & PRISTINE_BONE_POS_IN_FINAL_FRAME != 0;
+        let anim = state
+            .animations
+            .first()
+            .map(|a| (a.name.as_slice(), in_final_frame));
         let mut names: Vec<Vec<u8>> = art.standard_public_bones.clone();
         let mut publics = state.public_bones.clone();
         for bone in &draw.extra_public_bones {
@@ -413,6 +600,7 @@ pub(crate) fn pristine_bone_transforms(
         let bones = art.pristine_bones(
             &state.model_name,
             thing.asset_scale,
+            anim,
             names.iter().map(Vec::as_slice),
         )?;
         let lower = prefix.to_ascii_lowercase();

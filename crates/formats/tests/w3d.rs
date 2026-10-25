@@ -66,10 +66,12 @@ fn reads_a_hierarchy_and_an_hlod_skipping_other_chunks() {
     file.extend(chunk(0x700, true, &hlod));
 
     let read = w3d::read(&file).unwrap();
-    assert_eq!(read.hierarchies.len(), 1);
-    assert_eq!(read.hierarchies[0].name, b"TREE");
+    let hierarchies: Vec<_> = read.hierarchies().collect();
+    let hlods: Vec<_> = read.hlods().collect();
+    assert_eq!(hierarchies.len(), 1);
+    assert_eq!(hierarchies[0].name, b"TREE");
     assert_eq!(
-        read.hierarchies[0].pivots[1],
+        hierarchies[0].pivots[1],
         Pivot {
             name: b"SPAWNPOINT01".to_vec(),
             parent: Some(0),
@@ -77,10 +79,10 @@ fn reads_a_hierarchy_and_an_hlod_skipping_other_chunks() {
             rotation: q,
         }
     );
-    assert_eq!(read.hlods[0].name, b"MODEL");
-    assert_eq!(read.hlods[0].hierarchy_name, b"TREE");
+    assert_eq!(hlods[0].name, b"MODEL");
+    assert_eq!(hlods[0].hierarchy_name, b"TREE");
     assert_eq!(
-        read.hlods[0].lods,
+        hlods[0].lods,
         vec![vec![SubObject {
             bone_index: 1,
             name: b"MODEL.MESH".to_vec()
@@ -97,10 +99,68 @@ fn adds_a_root_pivot_to_an_old_hierarchy() {
         &[pivot("A", u32::MAX, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])],
     );
     let read = w3d::read(&file).unwrap();
-    let pivots = &read.hierarchies[0].pivots;
+    let pivots = &read.hierarchies().next().unwrap().pivots;
     assert_eq!(pivots.len(), 2);
     assert_eq!(pivots[0].name, b"RootTransform");
     assert_eq!((pivots[0].parent, pivots[1].parent), (None, Some(0)));
+}
+
+/// A `W3dAnimChannelStruct` and its values.
+fn channel(first: u16, last: u16, len: u16, kind: u16, pivot: u16, values: &[f32]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in [first, last, len, kind, pivot, 0] {
+        data.extend(v.to_le_bytes());
+    }
+    for v in values {
+        data.extend(v.to_le_bytes());
+    }
+    chunk(0x202, false, &data)
+}
+
+#[test]
+fn reads_a_raw_animation_as_the_chunk_reader_does() {
+    let mut header = 0x0004_0001u32.to_le_bytes().to_vec();
+    header.extend(name("WAVE", 16));
+    header.extend(name("TREE", 16));
+    header.extend(3u32.to_le_bytes());
+    header.extend(15u32.to_le_bytes());
+    let mut anim = chunk(0x201, false, &header);
+    // Extra data an exporter left is ignored.
+    anim.extend(channel(1, 2, 1, 0, 1, &[5.0, 6.0, 7.0]));
+    let mut bits = Vec::new();
+    for v in [0u16, 2, 0, 1] {
+        bits.extend(v.to_le_bytes());
+    }
+    bits.extend([1, 0b101]);
+    anim.extend(chunk(0x203, false, &bits));
+    // Four stray bytes make a junk header whose size runs past the file:
+    // the reads end there, the channels so far kept.
+    anim.extend([0xa8, 0x71, 0xbe, 0x02, 0x02, 0x00, 0x00, 0x30]);
+    anim.extend(channel(0, 0, 4, 6, 1, &[0.0, 0.0, 0.0, 1.0]));
+    let mut file = chunk(0x200, true, &anim);
+    file.extend(chunk(0x100, true, &[]));
+    let read = w3d::read(&file).unwrap();
+    assert_eq!(read.items.len(), 1);
+    let w3d::Item::RawAnimation(anim) = &read.items[0] else {
+        panic!("not an animation");
+    };
+    assert_eq!(anim.full_name(), b"TREE.WAVE");
+    assert_eq!((anim.num_frames, anim.frame_rate), (3, 15));
+    assert_eq!(
+        anim.channels,
+        [w3d::MotionChannel {
+            first_frame: 1,
+            last_frame: 2,
+            vector_len: 1,
+            kind: 0,
+            pivot: 1,
+            data: vec![5.0, 6.0],
+        }]
+    );
+    // One short of its frames fails.
+    let mut bad = chunk(0x201, false, &header);
+    bad.extend(channel(0, 3, 4, 6, 1, &[0.0; 12]));
+    assert!(w3d::read(&chunk(0x200, true, &bad)).is_err());
 }
 
 #[test]
@@ -130,7 +190,8 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
     }
     paths.sort();
     paths.dedup();
-    let (mut files, mut hlods, mut pivots) = (0, 0, 0);
+    let (mut files, mut hlods, mut pivots, mut raw, mut other) = (0, 0, 0, 0, 0);
+    let mut raw_chunks = 0;
     let mut trees = BTreeSet::new();
     let mut wanted = BTreeSet::new();
     for path in paths {
@@ -145,14 +206,24 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
             let file =
                 w3d::read(&data).map_err(|e| io::Error::new(e.kind(), format!("{name}: {e}")))?;
             files += 1;
-            for tree in &file.hierarchies {
-                pivots += tree.pivots.len();
-                trees.insert(tree.name.to_ascii_uppercase());
-            }
-            for hlod in &file.hlods {
-                hlods += 1;
-                if !hlod.hierarchy_name.is_empty() {
-                    wanted.insert(hlod.hierarchy_name.to_ascii_uppercase());
+            raw_chunks += w3d::chunks(&data)
+                .map_while(Result::ok)
+                .filter(|c| c.id == w3d::W3D_CHUNK_ANIMATION)
+                .count();
+            for item in &file.items {
+                match item {
+                    w3d::Item::Hierarchy(tree) => {
+                        pivots += tree.pivots.len();
+                        trees.insert(tree.name.to_ascii_uppercase());
+                    }
+                    w3d::Item::HLod(hlod) => {
+                        hlods += 1;
+                        if !hlod.hierarchy_name.is_empty() {
+                            wanted.insert(hlod.hierarchy_name.to_ascii_uppercase());
+                        }
+                    }
+                    w3d::Item::RawAnimation(_) => raw += 1,
+                    w3d::Item::OtherAnimation(_) => other += 1,
                 }
             }
         }
@@ -162,9 +233,11 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
         .map(|n| String::from_utf8_lossy(n).into_owned())
         .collect();
     println!(
-        "{files} W3D files: {} hierarchies, {pivots} pivots, {hlods} HLods; missing trees {missing:?}",
+        "{files} W3D files: {} hierarchies, {pivots} pivots, {hlods} HLods, {raw} raw and \
+         {other} other animations ({raw_chunks} raw read); missing trees {missing:?}",
         trees.len()
     );
+    assert_eq!((raw_chunks, raw, other), (4117, 4117, 21));
     assert_eq!(
         (files, trees.len(), pivots, hlods),
         (9000, 6461, 136_318, 6597)

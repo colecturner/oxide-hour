@@ -2141,13 +2141,21 @@ same order.
    objects are rejected unless detected or disguised.
 8. The art's pristine bones (`crates/logic/src/art.rs`, with the W3D
    reader in `crates/formats/src/w3d.rs`), which logic reads for spawn
-   points, exits and parking places, are ported for a model state with
-   no animation: `validateCachedBones` makes the state's model (the
+   points, exits, fire points and parking places, are ported:
+   `validateCachedBones` makes the state's model (the
    asset manager loads `Art\W3D\<name>.w3d` on demand, the first
    prototype of a name winning, and its HLod's hierarchy tree likewise;
    a scaled copy only beyond its 0.01 epsilon, which scales the tree's
    translations) and poses it with `HTreeClass::Base_Update` under a
-   root transform scaled by the drawable's scale. Each pivot's base is
+   root transform scaled by the drawable's scale, or, if the state has
+   an animation, with its first one (`Get_HAnim` of `hierarchy.anim`,
+   loading `Art\W3D\<anim>.w3d` on demand; a missing one leaves the base
+   pose) at its first frame, or its last with
+   `PRISTINE_BONE_POS_IN_FINAL_FRAME` (`HTreeClass::Anim_Update`: each
+   pivot the animation covers, below its hierarchy's pivot count, then
+   translated by its x, y and z channels' values times the copy's scale
+   and turned by its quaternion channel's, each the identity outside its
+   frames; a whole frame blends nothing). Each pivot's base is
    its translation then its quaternion's rotation, chained on its
    parent with `Matrix3D::Multiply`'s x87 order of operations, which at
    the logic's 24-bit precision is single-precision arithmetic. Each
@@ -2163,11 +2171,22 @@ same order.
    upgrades), its weapon set's conditions, its body's damage and a
    transport's `LOADED`; an
    object under construction or sold is an error, and the conditions
-   other modules set are not kept. All 9,000 stock
-   W3D files read (one stock animation's last chunk runs past its end,
-   where the asset manager stops), and every HLod's tree is among
-   them. Not ported yet: a state's animations (the first one's first
-   or last frame), a name found only as a sub-object (whose transform
+   other modules set are not kept. A raw animation
+   (`HRawAnimClass::Load_W3D`) is registered by its hierarchy's and its
+   own names, the first of a name winning, with its hierarchy (loaded
+   on demand) for its pivot count; channels for pivots past it are
+   dropped, a pre-3.0 one's pivots shift by one, and the last channel
+   of a type for a pivot wins. Its chunks are read as `ChunkLoadClass`
+   reads them from the file: a sub-chunk is not bounded by its parent,
+   so five stock saboteur animations, whose first channel is followed
+   by four stray bytes, read a junk header whose size seeks past the
+   file's end, and load with the channels before it; a raw animation that
+   fails to load is an error, as are a compressed or morph animation's
+   bones (none is posed on the stock maps). All 9,000 stock W3D files
+   read (one stock animation's last chunk runs past its end, where the
+   asset manager stops), with 4,117 raw and 21 other animations, and
+   every HLod's tree is among them. Not ported yet: a name found only
+   as a sub-object (whose transform
    depends on whether the hierarchy was evaluated before), and the
    name keys each cached bone allocates.
 9. Not ported: the partition's other queries, `PlayerList::newMap` and the
@@ -2178,30 +2197,30 @@ On the stock maps, collisions, at the first partition update (which ends
 `startNewGame`) or on frame 1, stop 23 maps: idle units on top of each
 other (9), `FireWeaponCollide` (6), `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
-`MinefieldBehavior` (one). Of the others, 94 run frames 0 and 1 of their
-objects' updates; the rest first need a spawner's production exit (9), a
-spawner leaving through its contain (8), `RailroadBehavior` (6),
-`FlightDeckBehavior`, `RailedTransportAIUpdate` and a model state's
-animated pristine bones (4 each), an AI player's produced unit (3),
-`FireWeaponUpdate`, `ParticleUplinkCannonUpdate` and a unit on a water
-grid map whose locomotor is unknown (2 each), and `BattlePlanUpdate`,
-`HelixContain`, `HordeUpdate`, a hurt unit's search for a heal pad, a
-locomotor's lift toward its height over the highest layer, a spawner's
-aggregate health, firing a damaged object's continuous weapon, killing
-an object resting on the ground and regenerating a damaged base
-structure (one each). On the way, hovering and flying units lift toward
-their preferred heights, workers idle as dozers, supply trucks and
-Chinooks turn idle, stealthy units stealth, hurt computer units look for
-heal pads, bone effects start their timers, objects without AI that
-overlap are pushed apart, idle deploying units stay packed, delivery
-aircraft wait, healers with no one to heal sleep, demo traps scan,
-radars extend, floating objects ride the water, damaged objects'
-continuous weapons and Spectre deployments wait, lookouts find no enemy
-near, stealth detectors find no one, bridges stand, spawners set their
-slaves' times, Stinger sites put their soldiers on their spawn points,
-troop crawlers and listening outposts take in their riders, and empty
-tunnels, transports, assault transports and countermeasures wait. No
-repulsor is in range of any unit as the maps start. The pathfinder
+`MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
+objects' updates; the rest first need a spawner's production exit (10),
+a spawner leaving through its contain (8), `RailroadBehavior` (6),
+`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
+`FireWeaponUpdate` and an AI player's produced unit (3 each),
+`ParticleUplinkCannonUpdate` and a unit on a water grid map whose
+locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
+`HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
+toward its height over the highest layer, a spawner's aggregate health,
+firing a damaged object's continuous weapon, healing a transport's
+riders, killing an object resting on the ground and regenerating a
+damaged base structure (one each). On the way, hovering and flying units
+lift toward their preferred heights, workers idle as dozers, supply
+trucks and Chinooks turn idle, stealthy units stealth, hurt computer
+units look for heal pads, bone effects start their timers, objects
+without AI that overlap are pushed apart, idle deploying units stay
+packed, delivery aircraft wait, healers with no one to heal sleep, demo
+traps scan, radars extend, floating objects ride the water, damaged
+objects' continuous weapons and Spectre deployments wait, lookouts find
+no enemy near, stealth detectors find no one, bridges stand, spawners
+set their slaves' times, Stinger sites put their soldiers on their spawn
+points, troop crawlers and listening outposts take in their riders, and
+empty tunnels, transports, assault transports and countermeasures wait.
+No repulsor is in range of any unit as the maps start. The pathfinder
 classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,
 2,029,090 water, 709,639 obstacle, 18,300 impassable and 1,877 rubble);
 the busiest uses 28,442 of the 30,000 cell infos. Of the 11,762 AI
