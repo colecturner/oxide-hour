@@ -226,6 +226,16 @@ Object Tomahawk
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Hacker
+  Behavior = HackInternetAIUpdate ModuleTag_AI
+    UnpackTime = 1000
+    PackTime = 1000
+    CashUpdateDelay = 1000
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Nest
   Behavior = SpawnBehavior ModuleTag_Spawn
     SpawnNumber = 3
@@ -3253,6 +3263,24 @@ fn an_idle_deploying_unit_stays_ready_to_move() {
             .position(|m| matches!(m.state, ModuleState::Ai(_)))
             .unwrap();
         // Due every frame from frame 1, whatever its idle AI sleeps.
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_idle_hacker_updates_every_frame() {
+    run_frames(b"Hacker", 4, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap();
         assert_eq!(
             schedule(o, module).unwrap().0,
             frame.max(1),

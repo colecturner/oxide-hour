@@ -204,6 +204,14 @@ fn update_module(
         Some(ModuleData::DeployStyleAiUpdate(_)) => {
             ai::update_deploy_style(list, ctx, at.object, at.module)
         }
+        // HackInternetAIUpdate.cpp: an idle hacker has no pending command
+        // (nothing gives one yet), and its machine's extra states (unpack,
+        // hack, pack) are entered only by one. Then the AI update; it must
+        // not sleep.
+        Some(ModuleData::HackInternetAiUpdate(_)) => {
+            ai::update(list, ctx, at.object, at.module)?;
+            Ok(UPDATE_SLEEP_NONE)
+        }
         Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthDetectorUpdate(d)) => {

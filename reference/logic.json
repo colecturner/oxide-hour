@@ -1296,6 +1296,14 @@
     "sha256": "4112397b5106083c97d511b56b64861842e554b6103c4b7c6b1b27f76736388f"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/HackInternetAIUpdate.cpp",
+    "snapshot": "ea-HackInternetAIUpdate.cpp",
+    "sha256": "b0cf0483cd0d94a4f9cba8847e24cc48b21dc04c04bda2f7bc97faefc000bb09"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2590,5 +2598,13 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AssistedTargetingUpdate.cpp",
     "snapshot": "community-AssistedTargetingUpdate.cpp",
     "sha256": "c3007ca85066e96861b3ab9136b5c4978fd2595a8f86aea495411fee31fb67d9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/HackInternetAIUpdate.cpp",
+    "snapshot": "community-HackInternetAIUpdate.cpp",
+    "sha256": "784c5f4c513c0d0d47a3352316d2ff3e9ba7e3d659ed215a1ce18919e8cd5a1e"
   }
 ]
