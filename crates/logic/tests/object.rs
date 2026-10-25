@@ -831,6 +831,18 @@ Object Rifleman
   End
   Locomotor = SET_NORMAL Legs
 End
+Object RiderBike
+  Behavior = RiderChangeContain ModuleTag_Contain
+    Rider1 = Rifleman RIDER1 WEAPON_RIDER1 STATUS_RIDER1 BikeCommandSet SET_TAXIING
+    Slots = 1
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = Rifleman 2
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Feet
+  Locomotor = SET_TAXIING Legs
+End
 Object Carrier
   Behavior = OverlordContain ModuleTag_Contain
     Slots = 1
@@ -2120,6 +2132,70 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
     for other in [2, 3] {
         assert_eq!(list.objects[other].contained_by, None);
         assert!(list.partition.data[other].is_some());
+    }
+}
+
+#[test]
+fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
+    use iron_dunes_logic::frame::update_objects;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let bike = data.things.find_index(b"RiderBike").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        upgrades: &data.upgrades,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    let made = new_object(&mut list, &mut ctx, bike, Some(player), 0).unwrap();
+    for _ in 0..2 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // A bike ignores its slots: both riders get on.
+    let module = list.objects[made]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Transport(_)))
+        .unwrap();
+    let ModuleState::Transport(contain) = &list.objects[made].modules[module].state else {
+        unreachable!()
+    };
+    assert_eq!(contain.contained, [1, 2]);
+    assert_eq!(contain.extra_slots_in_use, 2);
+    // LOADED and RIDER1.
+    assert_eq!(contain.condition_state, 1 << 70 | 1 << 100);
+    let o = &list.objects[made];
+    assert_eq!(o.weapon_set_flags, 1 << 9);
+    assert_eq!(o.status & 1 << 30, 1 << 30);
+    let taxiing = iron_dunes_data::module::LOCOMOTOR_SET_NAMES
+        .iter()
+        .position(|&n| n == "SET_TAXIING");
+    let ai = last_ai(o);
+    assert_eq!(ai.current_locomotor_set, taxiing);
+    assert_eq!(ai.current_locomotor, Some(0));
+    for rider in [1, 2] {
+        assert_eq!(list.objects[rider].contained_by, Some(made));
     }
 }
 

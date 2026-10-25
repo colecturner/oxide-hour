@@ -535,13 +535,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 6),
-            ("a bike's or hacker's initial payload is not ported", 3),
             ("a hurt unit's search for a heal pad is not ported", 1),
             (
                 "a locomotor's lift toward its height over the highest layer is not ported",
                 1
             ),
-            ("a model state's animated pristine bones are not ported", 1),
+            ("a model state's animated pristine bones are not ported", 4),
             ("a spawner leaving through its contain is not ported", 8),
             ("a spawner's aggregate health is not ported", 1),
             ("a spawner's production exit is not ported", 9),

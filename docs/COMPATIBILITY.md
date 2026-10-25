@@ -1868,10 +1868,19 @@ same order.
    check, redeploys its riders; no door closes and no one waits to enter
    or exit. Every frame. `RiderChangeContain` (a combat bike)
    would kill a bike being scuttled once its time passes, which only a
-   rider leaving starts (not ported), then updates as a transport; the
-   stock bikes' initial riders are an error. `InternetHackContain`
+   rider leaving starts (not ported), then updates as a transport. Its
+   initial riders get on whatever its slots (`isValidContainerFor`
+   ignores its capacity), if they are like one of its rider entries
+   (`isEquivalentTo`: the same template, reskinned from one another or
+   the same one, or a build variation); before the transport's
+   `onContaining`, the entry gives the bike its weapon set flag, status
+   and locomotor set (the current locomotor chosen where it stands) and
+   the rider's veterancy level, the rider's experience then 0. The
+   entry's model condition must be its weapon set's (as stock ones are);
+   its command set is the control bar's. A rider replacing another, a
+   stealthed bike and a veteran rider are errors. `InternetHackContain`
    updates as a transport; only a rider entering, which sets it
-   hacking, differs. `DeployStyleAIUpdate`, idle, has no
+   hacking, differs (its initial payload is an error). `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2172,35 +2181,34 @@ other (9), `FireWeaponCollide` (6), `RailroadBehavior` (3),
 `MinefieldBehavior` (one). Of the others, 94 run frames 0 and 1 of their
 objects' updates; the rest first need a spawner's production exit (9), a
 spawner leaving through its contain (8), `RailroadBehavior` (6),
-`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each), a bike's or
-hacker's initial payload and an AI player's produced unit (3 each),
+`FlightDeckBehavior`, `RailedTransportAIUpdate` and a model state's
+animated pristine bones (4 each), an AI player's produced unit (3),
 `FireWeaponUpdate`, `ParticleUplinkCannonUpdate` and a unit on a water
 grid map whose locomotor is unknown (2 each), and `BattlePlanUpdate`,
 `HelixContain`, `HordeUpdate`, a hurt unit's search for a heal pad, a
-locomotor's lift toward its height over the highest layer, a model
-state's animated pristine bones, a spawner's aggregate
-health, firing a damaged object's continuous weapon, killing an object
-resting on the ground and regenerating a damaged base structure (one
-each). On the way, hovering and flying units lift toward their preferred
-heights, workers idle as dozers, supply trucks and Chinooks turn idle,
-stealthy units stealth, hurt computer units look for heal pads, bone
-effects start their timers, objects without AI that overlap are pushed
-apart, idle deploying units stay packed, delivery aircraft wait, healers
-with no one to heal sleep, demo traps scan, radars extend, floating
-objects ride the water, damaged objects' continuous weapons and Spectre
-deployments wait, lookouts find no enemy near, stealth detectors find no
-one, bridges stand, spawners set their slaves' times, Stinger sites put
-their soldiers on their spawn points, troop crawlers and listening
-outposts take in their riders, and empty tunnels, transports,
-assault transports and countermeasures wait. No repulsor is in range of
-any unit as the maps start. The pathfinder classifies the cells of 167
-maps (11,877,227 clear, 3,420,528 cliff, 2,029,090 water, 709,639
-obstacle, 18,300 impassable and 1,877 rubble); the busiest uses 28,442
-of the 30,000 cell infos. Of the 11,762 AI modules, 10,302 start with a
-current locomotor and 966 with none; the 494 on the three water grid
-maps are unknown. 71 module types are due on frame 1 across the maps,
-most often physics (11,177), the AI (10,886), the weapon status helper
-(10,673) and garrisons (8,994).
+locomotor's lift toward its height over the highest layer, a spawner's
+aggregate health, firing a damaged object's continuous weapon, killing
+an object resting on the ground and regenerating a damaged base
+structure (one each). On the way, hovering and flying units lift toward
+their preferred heights, workers idle as dozers, supply trucks and
+Chinooks turn idle, stealthy units stealth, hurt computer units look for
+heal pads, bone effects start their timers, objects without AI that
+overlap are pushed apart, idle deploying units stay packed, delivery
+aircraft wait, healers with no one to heal sleep, demo traps scan,
+radars extend, floating objects ride the water, damaged objects'
+continuous weapons and Spectre deployments wait, lookouts find no enemy
+near, stealth detectors find no one, bridges stand, spawners set their
+slaves' times, Stinger sites put their soldiers on their spawn points,
+troop crawlers and listening outposts take in their riders, and empty
+tunnels, transports, assault transports and countermeasures wait. No
+repulsor is in range of any unit as the maps start. The pathfinder
+classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,
+2,029,090 water, 709,639 obstacle, 18,300 impassable and 1,877 rubble);
+the busiest uses 28,442 of the 30,000 cell infos. Of the 11,762 AI
+modules, 10,302 start with a current locomotor and 966 with none; the
+494 on the three water grid maps are unknown. 71 module types are due on
+frame 1 across the maps, most often physics (11,177), the AI (10,886),
+the weapon status helper (10,673) and garrisons (8,994).
 
 ## Evidence and limitations
 

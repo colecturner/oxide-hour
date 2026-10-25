@@ -11,7 +11,7 @@ use crate::art::model_condition;
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::find_weapon_template_set;
+use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{new_object, set_position, set_transform_matrix, NewObjectContext, ObjectList};
 use crate::partition::{handle_partition_cell_maintenance, unregister_object};
 use crate::pathfind::{remove_goal, PATHFIND_CELL_SIZE_F};
@@ -20,7 +20,10 @@ use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::{ModuleData, OverlordContainModuleData, TransportContainModuleData};
+use iron_dunes_data::module::{
+    ModuleData, OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo,
+    TransportContainModuleData, MODEL_CONDITION_NAMES,
+};
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
@@ -91,6 +94,16 @@ pub(crate) fn relationship(
         .unwrap_or(Relationship::Neutral)
 }
 
+/// Which of the containers built on `TransportContain` a module is.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind<'a> {
+    Transport,
+    Overlord(&'a OverlordContainModuleData),
+    /// A combat bike.
+    RiderChange(&'a RiderChangeContainModuleData),
+    InternetHack,
+}
+
 /// `OverlordContain::createPayload`, from `onObjectCreated`: each payload
 /// template that exists is made on the container's team and put inside
 /// if the container can take it, with its load sounds off. A payload the
@@ -109,16 +122,9 @@ pub(crate) fn create_payload(
         };
         let team = list.objects[container].team;
         let payload = new_object(list, ctx, template, Some(team), 0)?;
-        if is_valid_container_for(list, container, module, payload, &data.transport, ctx) {
-            add_to_contain(
-                list,
-                container,
-                module,
-                payload,
-                &data.transport,
-                Some(data),
-                ctx,
-            )?;
+        let kind = Kind::Overlord(data);
+        if is_valid_container_for(list, container, module, payload, &data.transport, kind, ctx) {
+            add_to_contain(list, container, module, payload, &data.transport, kind, ctx)?;
         }
     }
     let contain = overlord(list, container, module);
@@ -129,7 +135,10 @@ pub(crate) fn create_payload(
 
 /// `isValidContainerFor` with the capacity checked, while an overlord is
 /// not redirecting (it holds nothing yet): `TransportContain`'s, then
-/// `OpenContain`'s. The rider must be of an allowed kind and none
+/// `OpenContain`'s. A bike (`RiderChangeContain`'s) ignores its capacity,
+/// as its new rider would put out the old, and takes only its riders
+/// (and those like them); it is not being scuttled, which only a rider
+/// leaving starts. The rider must be of an allowed kind and none
 /// forbidden, of a relationship the container lets in, of the same
 /// controlling player, transportable, and fit in the free slots. (A
 /// special zero-slot container stands for its first rider, and has none
@@ -140,6 +149,7 @@ fn is_valid_container_for(
     module: usize,
     rider: usize,
     data: &TransportContainModuleData,
+    kind: Kind<'_>,
     ctx: &NewObjectContext<'_>,
 ) -> bool {
     let open = &data.open;
@@ -164,12 +174,56 @@ fn is_valid_container_for(
     if slots == 0 {
         return false;
     }
+    if let Kind::RiderChange(d) = kind {
+        return rider_info(ctx, d, list.objects[rider].template).is_some();
+    }
     let (ModuleState::Overlord(contain) | ModuleState::Transport(contain)) =
         &list.objects[container].modules[module].state
     else {
         return false;
     };
     contain.extra_slots_in_use + contain.contained.len() as i32 + slots <= data.slot_capacity
+}
+
+/// `RiderChangeContain`'s first rider entry whose template exists and is
+/// like the rider's (`ThingTemplate::isEquivalentTo`).
+fn rider_info<'d>(
+    ctx: &NewObjectContext<'_>,
+    data: &'d RiderChangeContainModuleData,
+    template: usize,
+) -> Option<&'d RiderInfo> {
+    data.riders.iter().find(|info| {
+        ctx.things
+            .find_index(&info.template_name)
+            .is_some_and(|t| is_equivalent_to(ctx, t, template))
+    })
+}
+
+/// `ThingTemplate::isEquivalentTo`: the same template, one reskinned from
+/// the other or both from the same, or one a build variation of the
+/// other. (Overrides are already merged.)
+fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    let things = ctx.things;
+    let (ta, tb) = (&things.templates[a], &things.templates[b]);
+    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+        t.reskinned_from
+            .as_deref()
+            .and_then(|n| things.find_index(n))
+    };
+    let (fa, fb) = (from(ta), from(tb));
+    if fa == Some(b) || fb == Some(a) || (fa.is_some() && fa == fb) {
+        return true;
+    }
+    ta.build_variations
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(&tb.name))
+        || tb
+            .build_variations
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&ta.name))
 }
 
 /// `isEnclosingContainerFor`: an overlord's first rider rides on top,
@@ -236,7 +290,7 @@ fn add_to_contain(
     module: usize,
     rider: usize,
     data: &TransportContainModuleData,
-    overlord_data: Option<&OverlordContainModuleData>,
+    kind: Kind<'_>,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     if list.objects[rider].contained_by.is_some() {
@@ -255,6 +309,9 @@ fn add_to_contain(
         remove_obj_from_world(list, ctx, rider)?;
     }
     redeploy_occupants(list, ctx, container)?;
+    if let Kind::RiderChange(d) = kind {
+        rider_change_on_containing(list, ctx, container, module, rider, d)?;
+    }
 
     // TransportContain::onContaining: riders are held, take their extra
     // slots, and may arm the container.
@@ -267,7 +324,7 @@ fn add_to_contain(
     // OverlordContain::onContaining: a portable structure turns on the
     // redirection, and gives the container its experience. Stealth would
     // be granted to it by a stealthed container, which none is yet.
-    if let Some(overlord_data) = overlord_data {
+    if let Kind::Overlord(overlord_data) = kind {
         if is_kind_of(thing, "PORTABLE_STRUCTURE") {
             overlord(list, container, module).redirection_activated = true;
             if overlord_data.experience_sink_for_rider {
@@ -290,6 +347,70 @@ fn add_to_contain(
     object.contained_by = Some(container);
     object.contained_by_frame = frame;
     handle_partition_cell_maintenance(list, ctx, rider);
+    Ok(())
+}
+
+/// `RiderChangeContain::onContaining`, before the transport's: for its
+/// rider entry (none if the rider is like none), the bike takes the
+/// entry's weapon set flag, status and locomotor set (the current
+/// locomotor chosen for where it is), and the rider's veterancy level,
+/// whose experience is then 0. The entry's model condition is the one
+/// its weapon set flag implies (another is an error), and its command
+/// set is the control bar's. A new rider replacing an old one, a
+/// stealthed bike's detection and a veteran rider are not ported.
+fn rider_change_on_containing(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bike: usize,
+    module: usize,
+    rider: usize,
+    data: &RiderChangeContainModuleData,
+) -> io::Result<()> {
+    let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
+    if overlord(list, bike, module).payload_created {
+        return Err(unsupported("a bike's rider being replaced is not ported"));
+    }
+    let Some(info) = rider_info(ctx, data, list.objects[rider].template) else {
+        return Ok(());
+    };
+    let weapon_set = WEAPON_SET_NAMES[info.weapon_set_flag];
+    if weapon_set.strip_prefix("WEAPON_") != Some(MODEL_CONDITION_NAMES[info.model_condition]) {
+        return Err(unsupported(
+            "a bike's rider condition other than its weapon set's is not ported",
+        ));
+    }
+    let o = &mut list.objects[bike];
+    o.weapon_set_flags |= 1 << info.weapon_set_flag;
+    o.status |= 1 << info.object_status;
+    if let Some(ai) = crate::pathfind::ai_module(list, bike) {
+        let Some(ModuleData::AiUpdate(ai_data)) = module_data(list, ctx, bike, ai) else {
+            return Err(unsupported("a bike's special AI is not ported"));
+        };
+        let [x, y, _] = list.objects[bike].position;
+        let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+        let ModuleState::Ai(state) = &mut list.objects[bike].modules[ai].state else {
+            unreachable!("an AI module");
+        };
+        state.choose_locomotor_set(
+            ai_data,
+            info.locomotor_set,
+            ctx.locomotors,
+            ctx.frame,
+            ctx.random,
+            surfaces,
+        );
+    }
+    if list.objects[bike].status & OBJECT_STATUS_STEALTHED != 0 {
+        return Err(unsupported("a stealthed bike's rider is not ported"));
+    }
+    let level = list.objects[rider].veterancy_level;
+    if level != 0 || list.objects[rider].experience_sink != 0 {
+        return Err(unsupported("a veteran bike rider is not ported"));
+    }
+    set_veterancy_level(list, bike, level, ctx)?;
+    if ctx.things.templates[list.objects[rider].template].is_trainable {
+        list.objects[rider].experience = 0;
+    }
     Ok(())
 }
 
@@ -426,6 +547,7 @@ fn create_transport_payload(
     container: usize,
     module: usize,
     data: &TransportContainModuleData,
+    kind: Kind<'_>,
 ) -> io::Result<()> {
     let payload = &data.initial_payload;
     let Some(template) = ctx.things.find_index(&payload.template_name) else {
@@ -444,8 +566,8 @@ fn create_transport_payload(
     overlord(list, container, module).load_sounds_enabled = false;
     for _ in 0..payload.count {
         let rider = new_object(list, ctx, template, Some(team), 0)?;
-        if is_valid_container_for(list, container, module, rider, data, ctx) {
-            add_to_contain(list, container, module, rider, data, None, ctx)?;
+        if is_valid_container_for(list, container, module, rider, data, kind, ctx) {
+            add_to_contain(list, container, module, rider, data, kind, ctx)?;
         }
     }
     overlord(list, container, module).load_sounds_enabled = true;
@@ -454,9 +576,8 @@ fn create_transport_payload(
 
 /// `TransportContain::update`, for a transport, an overlord (whose
 /// payload is already made) and the containers built on a transport.
-/// The first update makes the initial payload, which only a plain
-/// transport does here (a bike's or a hacker's riders differ as they
-/// enter). Riders below their health would be healed (their list's end
+/// The first update makes the initial payload (a hacker's is not
+/// ported: its riders start hacking as they enter). Riders below their health would be healed (their list's end
 /// is read as a rider, taken to be none), which is not ported. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
 /// the drawable's condition changed (`monitorConditionChanges`); no door
@@ -467,17 +588,17 @@ pub(crate) fn update_transport(
     object: usize,
     module: usize,
     data: &TransportContainModuleData,
-    plain: bool,
+    kind: Kind<'_>,
 ) -> io::Result<u32> {
     if !overlord(list, object, module).payload_created {
         if data.initial_payload.count > 0 {
-            if !plain {
+            if let Kind::InternetHack = kind {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "a bike's or hacker's initial payload is not ported",
+                    "a hacker's initial payload is not ported",
                 ));
             }
-            create_transport_payload(list, ctx, object, module, data)?;
+            create_transport_payload(list, ctx, object, module, data, kind)?;
         }
         overlord(list, object, module).payload_created = true;
     }
