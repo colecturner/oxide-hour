@@ -360,6 +360,13 @@ fn update_module(
         Some(ModuleData::TransportContain(d)) => {
             contain::update_transport(list, at.object, at.module, d)
         }
+        // RiderChangeContain.cpp: a bike being scuttled is killed once its
+        // scuttle time passes, which needs a rider to have left it (not
+        // ported), so its scuttle frame is unset; then TransportContain's
+        // update.
+        Some(ModuleData::RiderChangeContain(d)) => {
+            contain::update_transport(list, at.object, at.module, &d.transport)
+        }
         Some(
             ModuleData::GarrisonContain(_)
             | ModuleData::HealContain(_)

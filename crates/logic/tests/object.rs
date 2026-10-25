@@ -397,6 +397,11 @@ Object Span
   Behavior = BridgeBehavior ModuleTag_Bridge
   End
 End
+Object Bike
+  Behavior = RiderChangeContain ModuleTag_Contain
+    Slots = 1
+  End
+End
 Object Humvee
   Behavior = TransportContain ModuleTag_Contain
     Slots = 5
@@ -3693,6 +3698,24 @@ fn a_living_bridge_waits_every_frame() {
     run_frames(b"Span", 3, |list, made, frame| {
         let o = &list.objects[made];
         let module = o.modules.len() - 1;
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_empty_bike_updates_as_a_transport() {
+    run_frames(b"Bike", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Transport(_)))
+            .unwrap();
         assert_eq!(
             schedule(o, module).unwrap().0,
             frame.max(1),

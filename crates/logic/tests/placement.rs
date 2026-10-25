@@ -457,7 +457,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 194_509, 171_784, 189_491)
+        (636_589, 195_089, 171_784, 188_911)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -507,13 +507,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
             ("RailroadBehavior", 5),
-            ("RiderChangeContain", 2),
             ("a hurt unit's search for a heal pad is not ported", 1),
             ("a spawner's aggregate health is not ported", 1),
             (
                 "a spawner's check that its slaves are stealthed is not ported",
                 2
             ),
+            ("a transport's initial payload is not ported", 2),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
