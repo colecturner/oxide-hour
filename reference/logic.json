@@ -1312,6 +1312,14 @@
     "sha256": "4a87a25067710411411eeaca4376b5f238fa2878d6094c69061c87b748f7fa14"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp",
+    "snapshot": "ea-FireOCLAfterWeaponCooldownUpdate.cpp",
+    "sha256": "059fdea9348e1b6ce1459b1bb727084f83453a5f36c7dda1d27c240432ce3eaa"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2622,5 +2630,13 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/CleanupHazardUpdate.cpp",
     "snapshot": "community-CleanupHazardUpdate.cpp",
     "sha256": "267f5af98ab198730f7d309a2bdff4d3f2dedba0ce6c17d78b2d90b6184c5334"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireOCLAfterWeaponCooldownUpdate.cpp",
+    "snapshot": "community-FireOCLAfterWeaponCooldownUpdate.cpp",
+    "sha256": "d3bc218a7e449444e1f41f73bdd7f229f62934244d4faa0f0fb83941896d1904"
   }
 ]

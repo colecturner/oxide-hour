@@ -492,7 +492,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("FireOCLAfterWeaponCooldownUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 5),
             ("FireWeaponUpdate", 2),
             ("FlightDeckBehavior", 4),
@@ -515,7 +514,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("killing an object resting on the ground is not ported", 1),
-            ("making a spawner's slaves is not ported", 21),
+            ("making a spawner's slaves is not ported", 22),
             (
                 "moving idle units off each other, through the pathfinder, is not ported",
                 8
