@@ -4,3 +4,4 @@ pub mod chunk;
 pub mod compression;
 pub mod ini;
 pub mod vfs;
+pub mod w3d;

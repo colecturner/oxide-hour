@@ -1,0 +1,66 @@
+[
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/w3d_file.h",
+    "snapshot": "ea-w3d_file.h",
+    "sha256": "2451eafdc752cd2570871249ad59b737a9f0bd7db736c891a085e9e3e50afb26"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/htree.cpp",
+    "snapshot": "ea-htree.cpp",
+    "sha256": "91bee7e6a7faa34ade4dc452e8dddffd0efb86e6796c60e24a68b0654f1e82f5"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hlod.cpp",
+    "snapshot": "ea-hlod.cpp",
+    "sha256": "65e22ac39ce8a52a92169a5f144f0bd2bbcd3f525661ca7d341de052dc9e8541"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWLib/chunkio.cpp",
+    "snapshot": "ea-chunkio.cpp",
+    "sha256": "519da911a18957a7995b34a661f6288a70764eb7527c857186a4c78b0b4f44ba"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/w3d_file.h",
+    "snapshot": "community-w3d_file.h",
+    "sha256": "bdc827c429fb126d3f71d9dfdcb9e036caaf25e476cce9f4220911bbac0d6e10"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WW3D2/htree.cpp",
+    "snapshot": "community-htree.cpp",
+    "sha256": "a6166def2a41dda30a60d9352500fa9c9974ab40fccf8f0b5e92d075f2a75bf9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hlod.cpp",
+    "snapshot": "community-hlod.cpp",
+    "sha256": "68d702c3cb0353654dab017e8a88dd719c2621d31e8ba35a0f6ba828f5140dca"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWLib/chunkio.cpp",
+    "snapshot": "community-chunkio.cpp",
+    "sha256": "cf93ef7ccca3bcf032bdb2633f660a494278f5f7d0f2bc66f2839b556e5196db"
+  }
+]

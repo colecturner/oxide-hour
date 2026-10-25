@@ -160,8 +160,8 @@ On Windows, use WSL or a compatible C++ toolchain for these generators.
   [random generator](reference/sources.json), [archives](reference/archives.json),
   [compression](reference/compression.json), [INI reader](reference/ini.json),
   [name keys](reference/name_key.json), [game data](reference/game_data.json)
-  [chunk files](reference/chunk.json), [maps](reference/map.json) and
-  [players and teams](reference/logic.json)
+  [chunk files](reference/chunk.json), [maps](reference/map.json),
+  [players and teams](reference/logic.json) and [W3D models](reference/w3d.json)
 - [Attribution and licensing](NOTICE.md) and [complete license](LICENSE.md)
 
 Next milestone: the art's bone positions (the W3D hierarchy, HLod and

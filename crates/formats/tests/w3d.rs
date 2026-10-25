@@ -1,0 +1,174 @@
+use iron_dunes_formats::big::Archive;
+use iron_dunes_formats::vfs::find_archives;
+use iron_dunes_formats::w3d::{self, Pivot, SubObject};
+use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
+
+/// A chunk: its id, its size (top bit set if `sub`), its data.
+fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+fn name(s: &str, len: usize) -> Vec<u8> {
+    let mut out = s.as_bytes().to_vec();
+    out.resize(len, 0);
+    out
+}
+
+fn floats(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn pivot(n: &str, parent: u32, t: [f32; 3], q: [f32; 4]) -> Vec<u8> {
+    let mut out = name(n, 16);
+    out.extend(parent.to_le_bytes());
+    out.extend(floats(&t));
+    out.extend(floats(&[0.0; 3]));
+    out.extend(floats(&q));
+    out
+}
+
+fn hierarchy(version: u32, pivots: &[Vec<u8>]) -> Vec<u8> {
+    let mut header = version.to_le_bytes().to_vec();
+    header.extend(name("TREE", 16));
+    header.extend((pivots.len() as u32).to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut body = chunk(0x101, false, &header);
+    body.extend(chunk(0x102, false, &pivots.concat()));
+    chunk(0x100, true, &body)
+}
+
+#[test]
+fn reads_a_hierarchy_and_an_hlod_skipping_other_chunks() {
+    let q = [0.0, 0.0, 0.5f32.sqrt(), 0.5f32.sqrt()];
+    let mut file = chunk(0x0, true, &chunk(0x1f, false, &[1, 2, 3]));
+    file.extend(hierarchy(
+        4 << 16 | 1,
+        &[
+            pivot("ROOTTRANSFORM", u32::MAX, [0.0; 3], [0.0, 0.0, 0.0, 1.0]),
+            pivot("SPAWNPOINT01", 0, [1.0, 2.0, 3.0], q),
+        ],
+    ));
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(1u32.to_le_bytes());
+    header.extend(name("MODEL", 16));
+    header.extend(name("TREE", 16));
+    let mut array = chunk(0x703, false, &[1, 0, 0, 0, 0, 0, 0x80, 0x7f]);
+    let mut sub = 1u32.to_le_bytes().to_vec();
+    sub.extend(name("MODEL.MESH", 32));
+    array.extend(chunk(0x704, false, &sub));
+    let mut hlod = chunk(0x701, false, &header);
+    hlod.extend(chunk(0x702, true, &array));
+    file.extend(chunk(0x700, true, &hlod));
+
+    let read = w3d::read(&file).unwrap();
+    assert_eq!(read.hierarchies.len(), 1);
+    assert_eq!(read.hierarchies[0].name, b"TREE");
+    assert_eq!(
+        read.hierarchies[0].pivots[1],
+        Pivot {
+            name: b"SPAWNPOINT01".to_vec(),
+            parent: Some(0),
+            translation: [1.0, 2.0, 3.0],
+            rotation: q,
+        }
+    );
+    assert_eq!(read.hlods[0].name, b"MODEL");
+    assert_eq!(read.hlods[0].hierarchy_name, b"TREE");
+    assert_eq!(
+        read.hlods[0].lods,
+        vec![vec![SubObject {
+            bone_index: 1,
+            name: b"MODEL.MESH".to_vec()
+        }]]
+    );
+}
+
+#[test]
+fn adds_a_root_pivot_to_an_old_hierarchy() {
+    // Before 3.0 the file has no root; its first pivot's parent, -1,
+    // becomes the added root.
+    let file = hierarchy(
+        2 << 16,
+        &[pivot("A", u32::MAX, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])],
+    );
+    let read = w3d::read(&file).unwrap();
+    let pivots = &read.hierarchies[0].pivots;
+    assert_eq!(pivots.len(), 2);
+    assert_eq!(pivots[0].name, b"RootTransform");
+    assert_eq!((pivots[0].parent, pivots[1].parent), (None, Some(0)));
+}
+
+#[test]
+fn ends_at_a_truncated_chunk() {
+    let mut file = hierarchy(4 << 16, &[pivot("A", u32::MAX, [0.0; 3], [0.0; 4])]);
+    file.pop();
+    // At the top level the file just ends; inside a hierarchy it is an
+    // error.
+    assert_eq!(w3d::read(&file).unwrap(), w3d::W3dFile::default());
+    assert_eq!(w3d::read(&[1, 2, 3]).unwrap(), w3d::W3dFile::default());
+    let body = &file[8..];
+    assert!(w3d::read_hierarchy(body).is_err());
+}
+
+/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Every `.w3d` in the installed archives reads, and every HLod's
+/// hierarchy is one of theirs. Reads only.
+#[test]
+fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return Ok(());
+    };
+    let mut paths = find_archives(Path::new(&game))?;
+    if let Some(base) = std::env::var_os("IRON_DUNES_BASE_INSTALL") {
+        paths.extend(find_archives(Path::new(&base))?);
+    }
+    paths.sort();
+    paths.dedup();
+    let (mut files, mut hlods, mut pivots) = (0, 0, 0);
+    let mut trees = BTreeSet::new();
+    let mut wanted = BTreeSet::new();
+    for path in paths {
+        let mut archive = Archive::open(std::fs::File::open(&path)?)?;
+        for index in 0..archive.entries().len() {
+            let name = archive.entries()[index].escaped_name();
+            if !name.to_ascii_lowercase().ends_with(".w3d") {
+                continue;
+            }
+            let mut data = Vec::new();
+            archive.copy_stored(index, &mut data)?;
+            let file =
+                w3d::read(&data).map_err(|e| io::Error::new(e.kind(), format!("{name}: {e}")))?;
+            files += 1;
+            for tree in &file.hierarchies {
+                pivots += tree.pivots.len();
+                trees.insert(tree.name.to_ascii_uppercase());
+            }
+            for hlod in &file.hlods {
+                hlods += 1;
+                if !hlod.hierarchy_name.is_empty() {
+                    wanted.insert(hlod.hierarchy_name.to_ascii_uppercase());
+                }
+            }
+        }
+    }
+    let missing: Vec<_> = wanted
+        .difference(&trees)
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect();
+    println!(
+        "{files} W3D files: {} hierarchies, {pivots} pivots, {hlods} HLods; missing trees {missing:?}",
+        trees.len()
+    );
+    assert_eq!(
+        (files, trees.len(), pivots, hlods),
+        (9000, 6461, 136_318, 6597)
+    );
+    assert!(missing.is_empty());
+    Ok(())
+}
