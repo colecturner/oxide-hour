@@ -24,7 +24,7 @@ use crate::pathfind::destination::{
 };
 use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
 use crate::pathfind::path::{Path, PointOnPath};
-use crate::pathfind::search::{find_path, is_line_passable};
+use crate::pathfind::search::{find_closest_path, find_path, is_line_passable};
 use crate::pathfind::{
     ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal,
     update_goal, PATHFIND_CELL_SIZE_F,
@@ -785,10 +785,11 @@ pub(crate) fn do_pathfind(
 /// the path exactly at the destination. The locomotor heads along the
 /// path, and allies blocking it are moved out of the way. A unit that
 /// flies, or one off the map going off it, or one going part of the way
-/// in a clear line, would take a straight path; a unit with no path
-/// would take the closest one; neither is ported, nor is a unit leaving
-/// its factory through other units. The pathfinder ignores the unit's
-/// ignored obstacle for the search.
+/// in a clear line, would take a straight path, which is not ported,
+/// nor is a unit leaving its factory through other units. A unit with
+/// no path takes the closest one, its requested destination moving to
+/// that path's end, and tries again later. The pathfinder ignores the
+/// unit's ignored obstacle for the search.
 fn compute_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -847,7 +848,20 @@ fn compute_path(
         new_path = find_path(list, ctx, object, surfaces, downhill, pos, destination)?;
     }
     if new_path.is_none() && ai(list, object, module).path.is_none() {
-        return Err(unsupported("finding a unit's closest path is not ported"));
+        // The destination is the requested one, moved to the cell
+        // nearest it the unit can reach.
+        let state = ai(list, object, module);
+        let (downhill, blocked) = (
+            state.locomotor_set.downhill_only,
+            state.is_blocked_and_stuck,
+        );
+        let mut to = destination;
+        new_path = find_closest_path(
+            list, ctx, object, surfaces, downhill, pos, &mut to, blocked, 0.0,
+        )?;
+        let state = ai_mut(list, object, module);
+        state.requested_destination = to;
+        state.retry_path = true;
     }
     list.pathfinder.ignore_obstacle = INVALID_ID;
     if let Some(mut path) = new_path {

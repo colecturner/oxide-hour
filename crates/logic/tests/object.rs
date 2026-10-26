@@ -4360,6 +4360,97 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
 }
 
 #[test]
+fn a_unit_in_a_footprint_takes_the_closest_path_out() {
+    use iron_dunes_logic::ai::moving::ai_follow_path;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let structure = data.things.find_index(b"Minelayer").unwrap();
+    let terrorist = data.things.find_index(b"Terrorist").unwrap();
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    // Placed with the map, a structure's footprint is an obstacle whose
+    // cells are in no zone until the zones are calculated again, on
+    // frame 2; a unit standing in it is told to leave, ignoring it.
+    let made = new_object(&mut list, &mut ctx, structure, player, 0).unwrap();
+    set_position(&mut list, &ctx, made, [100.0, 100.0, 0.0]).unwrap();
+    let unit = new_object(&mut list, &mut ctx, terrorist, player, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
+    pathfind::new_map(&mut list, &ctx);
+    let obstacle = list.objects[made].id;
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let to = [150.0, 150.0, 0.0];
+    ai_follow_path(
+        &mut list,
+        &ctx,
+        unit,
+        module,
+        vec![to],
+        obstacle,
+        CommandSource::Ai,
+        false,
+    )
+    .unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ai = last_ai(&list.objects[unit]);
+    // No path joins the footprint's zone to the destination's, so the
+    // closest path is taken, and is to be tried again.
+    assert!(ai.retry_path);
+    let path = ai.path.as_ref().unwrap();
+    // It reaches the destination's cell, which stays requested.
+    assert_eq!(ai.requested_destination, [155.0, 155.0, 0.0]);
+    let first = path.first().unwrap();
+    let last = path.last().unwrap();
+    assert_eq!(path.nodes[first].position, [100.0, 100.0, 0.0]);
+    assert_eq!(path.nodes[last].position, [155.0, 155.0, 0.0]);
+    assert_eq!(list.pathfinder.ignore_obstacle, 0);
+}
+
+#[test]
 fn tunnels_join_their_players_tunnel_system() {
     let Game {
         mut data,

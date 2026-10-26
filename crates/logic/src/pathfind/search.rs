@@ -354,6 +354,14 @@ fn ignored_obstacle(list: &ObjectList, object: usize) -> ObjectId {
     })
 }
 
+/// `AIUpdateInterface::canPathThroughUnits` of a unit's AI.
+fn ai_can_path_through_units(list: &ObjectList, object: usize) -> bool {
+    ai_module(list, object).is_some_and(|m| match &list.objects[object].modules[m].state {
+        crate::module::ModuleState::Ai(ai) => ai.can_path_through_units,
+        _ => false,
+    })
+}
+
 /// `Pathfinder::validMovementPosition` from one cell to another on the
 /// ground layer: the cells of the obstacle the pathfinder ignores may
 /// be crossed, and a crusher crosses fences; otherwise the cell's type
@@ -602,18 +610,217 @@ pub(crate) fn find_path(
     let player = controlling_player(list, ctx, object);
     let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
     list.pathfinder.set_all_passable(false);
-    let hierarchical = find_hierarchical_path(list, ctx, is_human, surfaces, from, raw_to, false)?;
+    let hierarchical =
+        find_hierarchical_path(list, ctx, is_human, surfaces, from, raw_to, false, false)?;
     if hierarchical.is_none() {
         list.pathfinder.set_all_passable(true);
     }
     internal_find_path(list, ctx, object, surfaces, downhill_only, from, raw_to)
 }
 
-/// `Pathfinder::internal_findHierarchicalPath`, not settling for the
-/// closest: an A* search from the start's cell to the goal's block,
-/// stepping from block to block through the cells on their edges. Its
-/// path marks the blocks it crosses passable, and those around its
-/// start.
+/// `COST_TO_DISTANCE_FACTOR` squared: a closest cell's cost so far
+/// counts as a squared distance in tenths of it.
+const COST_TO_DISTANCE_FACTOR_SQR: f32 = (1.0 / 10.0) * (1.0 / 10.0);
+
+/// `Pathfinder::findClosestPath` on the ground layer: a path to the
+/// destination, or failing that to the cell nearest it the unit can
+/// claim, which becomes the destination. A unit that cannot move from
+/// where it stands tunnels out, settling for no cell on the way; one
+/// that can marks passable the blocks of the hierarchical path to the
+/// nearest block it reaches (or all of them, without one). The search
+/// gives up on cells over twice as far as the nearest found.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn find_closest_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    downhill_only: bool,
+    from: [f32; 3],
+    raw_to: &mut [f32; 3],
+    blocked: bool,
+    path_cost_multiplier: f32,
+) -> io::Result<Option<Path>> {
+    known_zones(list)?;
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    if surfaces == 0 || !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    list.pathfinder.is_tunneling = false;
+    let can_path_through_units = ai_can_path_through_units(list, object);
+    let o = &list.objects[object];
+    let (radius, center) = radius_and_center(&o.geometry);
+    let s = Searcher {
+        object,
+        ignore: ignored_obstacle(list, object),
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human,
+        radius,
+        center,
+    };
+    let mut to = *raw_to;
+    if !center {
+        to[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        to[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    clip(list, from, to)?;
+    let (goal_xy, _) = world_to_cell(list, to);
+    let pf = &list.pathfinder;
+    let goal = pf.at(goal_xy[0], goal_xy[1]);
+    let obstacle_of = |at: usize| {
+        let cell = &list.pathfinder.cells[at];
+        cell.info.map_or(INVALID_ID, |i| i.obstacle)
+    };
+    let mut goal_on_obstacle = false;
+    if pf.ignore_obstacle != INVALID_ID {
+        if let Some(goal_obj) = list.find(pf.ignore_obstacle) {
+            let (ignore_xy, _) = world_to_cell(list, list.objects[goal_obj].position);
+            let ignore_cell = pf.at(ignore_xy[0], ignore_xy[1]);
+            let goal_obstacle = obstacle_of(goal);
+            if goal_obstacle == obstacle_of(ignore_cell) && goal_obstacle != INVALID_ID {
+                let airfield = list.find(goal_obstacle).is_some_and(|o| {
+                    is_kind_of(
+                        &ctx.things.templates[list.objects[o].template],
+                        "FS_AIRFIELD",
+                    )
+                });
+                if airfield {
+                    list.pathfinder.ignore_obstacle = goal_obstacle;
+                    goal_on_obstacle = true;
+                } else if list.pathfinder.ignore_obstacle == goal_obstacle {
+                    goal_on_obstacle = true;
+                }
+            }
+        }
+    }
+    let (start, _) = world_to_cell(list, from);
+    let parent = list.pathfinder.at(start[0], start[1]);
+    if !valid_movement_cell(
+        &list.pathfinder.cells[parent],
+        list.pathfinder.ignore_obstacle,
+        s.crusher,
+        surfaces,
+    ) {
+        list.pathfinder.is_tunneling = true;
+    }
+    let mut info = Movement::default();
+    if !check_for_movement(list, ctx, &s, start, blocked, &mut info) || info.enemy_fixed {
+        list.pathfinder.is_tunneling = true;
+    }
+    let mut got_hierarchical_path = false;
+    if list.pathfinder.is_tunneling {
+        list.pathfinder.set_all_passable(true);
+    } else {
+        list.pathfinder.set_all_passable(false);
+        let hierarchical =
+            find_hierarchical_path(list, ctx, is_human, surfaces, from, *raw_to, false, true)?;
+        if hierarchical.is_some() {
+            got_hierarchical_path = true;
+        } else {
+            list.pathfinder.set_all_passable(true);
+        }
+    }
+    let started_stuck = list.pathfinder.is_tunneling;
+    let pf = &mut list.pathfinder;
+    if !pf.allocate(goal) {
+        return Ok(None);
+    }
+    if parent != goal && !pf.allocate(parent) {
+        return Ok(None);
+    }
+    pf.start_pathfind(parent, Some(goal));
+    let mut closest = None;
+    let mut closest_distance_sqr = f32::MAX;
+    let mut closest_dist_screen_sqr = f32::MAX;
+    pf.open_list = Some(parent);
+    pf.closed_list = None;
+    let mut count = 0;
+    let mut found_goal = false;
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        let parent_xy = list.pathfinder.xy(parent);
+        if parent == goal {
+            // An unclaimable goal leaves the search to find a closer
+            // cell than the nearest so far.
+            if !goal_on_obstacle
+                && closest.is_some()
+                && !can_path_through_units
+                && !check_destination(list, ctx, object, parent_xy, radius, center)?
+            {
+                found_goal = true;
+                continue;
+            }
+            list.pathfinder.is_tunneling = false;
+            let path = build_actual_path(list, ctx, object, surfaces, from, goal, center, blocked)?;
+            let pf = &mut list.pathfinder;
+            pf.release(parent);
+            pf.release(goal);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        if !list.pathfinder.is_tunneling
+            && check_destination(list, ctx, object, parent_xy, radius, center)?
+            && (!started_stuck
+                || valid_movement_cell(
+                    &list.pathfinder.cells[parent],
+                    list.pathfinder.ignore_obstacle,
+                    s.crusher,
+                    surfaces,
+                ))
+        {
+            let mut dist_sqr = sqr_index_distance(goal_xy, parent_xy) as f32;
+            if dist_sqr < closest_dist_screen_sqr {
+                closest_dist_screen_sqr = dist_sqr;
+            }
+            let cost = list.pathfinder.info(parent).cost_so_far as f32;
+            dist_sqr += (cost * (cost * COST_TO_DISTANCE_FACTOR_SQR)) * path_cost_multiplier;
+            if dist_sqr < closest_distance_sqr {
+                closest = Some(parent);
+                closest_distance_sqr = dist_sqr;
+            }
+        }
+        let dist_sqr = sqr_index_distance(goal_xy, parent_xy) as f32;
+        if dist_sqr > closest_dist_screen_sqr * 4.0
+            && (!got_hierarchical_path
+                || count > 2000
+                || closest_dist_screen_sqr < 10.0 * 10.0 * PATHFIND_CELL_SIZE_F)
+        {
+            continue;
+        }
+        if !found_goal {
+            // checkChangeLayers: no cell of the ground layer connects to
+            // another while bridges and walls are not ported.
+            count += examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
+        }
+    }
+    if let Some(closest) = closest {
+        list.pathfinder.is_tunneling = false;
+        let [x, y] = list.pathfinder.xy(closest);
+        raw_to[0] = x as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0;
+        raw_to[1] = y as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0;
+        let path = build_actual_path(list, ctx, object, surfaces, from, closest, center, blocked)?;
+        let pf = &mut list.pathfinder;
+        pf.release(goal);
+        pf.clean_open_and_closed_lists();
+        return Ok(Some(path));
+    }
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.release(goal);
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
+/// `Pathfinder::internal_findHierarchicalPath`: an A* search from the
+/// start's cell to the goal's block, stepping from block to block
+/// through the cells on their edges. Its path marks the blocks it
+/// crosses passable, and those around its start. With `closest_ok`, a
+/// goal it cannot reach (in its zone) gives the path to the cell it
+/// searched nearest the goal.
+#[allow(clippy::too_many_arguments)]
 fn find_hierarchical_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -622,6 +829,7 @@ fn find_hierarchical_path(
     from: [f32; 3],
     raw_to: [f32; 3],
     crusher: bool,
+    closest_ok: bool,
 ) -> io::Result<Option<Path>> {
     if raw_to[0] == 0.0 && raw_to[1] == 0.0 {
         return Ok(None);
@@ -658,6 +866,8 @@ fn find_hierarchical_path(
     pf.closed_list = None;
     let goal_block_zone = pf.block_zone(surfaces, crusher, cell[0], cell[1]);
     let goal_block = [cell[0] / ZONE_BLOCK_SIZE, cell[1] / ZONE_BLOCK_SIZE];
+    let mut closest = None;
+    let mut closest_dist_sqr = 1_000_000.0f32 * 1_000_000.0;
     pf.open_list = Some(parent);
     while let Some(parent) = list.pathfinder.open_list {
         let pf = &mut list.pathfinder;
@@ -688,6 +898,11 @@ fn find_hierarchical_path(
             pf.release(parent);
             pf.clean_open_and_closed_lists();
             return Ok(Some(path));
+        }
+        let dist_sqr = (sqr_index_distance(cell, [px, py])) as f32;
+        if dist_sqr < closest_dist_sqr {
+            closest = Some(parent);
+            closest_dist_sqr = dist_sqr;
         }
         pf.put_on_closed_list(parent);
         let extent = pf.zones.block_extent;
@@ -752,11 +967,27 @@ fn find_hierarchical_path(
             }
         }
     }
+    if let (true, Some(closest)) = (closest_ok, closest) {
+        list.pathfinder.is_tunneling = false;
+        let path = build_hierarchical_path(list, ctx, from, closest);
+        let pf = &mut list.pathfinder;
+        if pf.cells[goal].info.is_some() && !pf.on_list(goal) {
+            pf.release(goal);
+        }
+        pf.clean_open_and_closed_lists();
+        return Ok(Some(path));
+    }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
     pf.release(goal);
     pf.clean_open_and_closed_lists();
     Ok(None)
+}
+
+/// The squared distance between two cells' indices.
+fn sqr_index_distance(a: [i32; 2], b: [i32; 2]) -> i32 {
+    let (dx, dy) = ((a[0] - b[0]).abs(), (a[1] - b[1]).abs());
+    dx * dx + dy * dy
 }
 
 /// `Pathfinder::processHierarchicalCell`: from an edge cell in the
@@ -992,7 +1223,7 @@ fn internal_find_path(
         list.pathfinder.remove_from_open_list(parent);
         if parent == goal {
             list.pathfinder.is_tunneling = false;
-            let path = build_actual_path(list, ctx, object, surfaces, from, goal, center)?;
+            let path = build_actual_path(list, ctx, object, surfaces, from, goal, center, false)?;
             let pf = &mut list.pathfinder;
             pf.release(parent);
             pf.clean_open_and_closed_lists();
@@ -1028,8 +1259,7 @@ fn examine_neighboring_cells(
     start: [i32; 2],
 ) -> io::Result<i32> {
     let thing = &ctx.things.templates[list.objects[s.object].template];
-    // m_canPathThroughUnits is set only for a unit leaving a factory.
-    let can_path_through_units = false;
+    let can_path_through_units = ai_can_path_through_units(list, s.object);
     if !list.pathfinder.is_tunneling && !downhill_only {
         let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
         let mut cells = Vec::new();
@@ -1243,7 +1473,8 @@ fn examine_cell_on_line(
 
 /// `Pathfinder::buildActualPath`: a pinched goal reached from a cell
 /// that is not gives way to that cell; the path is built back from it
-/// and optimized.
+/// and optimized (around moving units too, when `blocked`).
+#[allow(clippy::too_many_arguments)]
 fn build_actual_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1252,6 +1483,7 @@ fn build_actual_path(
     from: [f32; 3],
     mut goal: usize,
     center: bool,
+    blocked: bool,
 ) -> io::Result<Path> {
     let pf = &list.pathfinder;
     if let Some(parent) = pf.cells[goal].info.and_then(|i| i.path_parent) {
@@ -1261,7 +1493,7 @@ fn build_actual_path(
     }
     let mut path = Path::default();
     prepend_cells(list, ctx, &mut path, from, goal, center);
-    optimize(list, ctx, object, surfaces, &mut path, false)?;
+    optimize(list, ctx, object, surfaces, &mut path, blocked)?;
     Ok(path)
 }
 

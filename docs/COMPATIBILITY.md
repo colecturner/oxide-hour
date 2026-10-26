@@ -2293,7 +2293,27 @@ same order.
    An ultra-accurate locomotor ends the path exactly at the destination;
    the locomotor's goal becomes the path, the unit claims the path's end
    and stops waiting, and its state's update takes the path, keeping the
-   goal it is for and giving up its one more repath. Following it, the
+   goal it is for and giving up its one more repath. With no path found
+   and none kept, the unit takes the closest path (`findClosestPath`,
+   with no cost factor) and tries again later (`m_retryPath`): from
+   where it can stand and move (no enemy it cannot crush fixed around
+   it, allies moving counting when it is blocked and stuck), a
+   hierarchical search that settles for the block cell nearest the goal
+   marks the blocks passable (every block without one, or when the unit
+   starts where it cannot move, which tunnels out); the cell search then
+   keeps, among the cells it closes that the unit could claim (from a
+   stuck start, only those it can stand on), the nearest the goal by
+   squared cell distance (plus its cost so far, squared over a hundred,
+   times the factor), skips a cell over twice as far as the nearest
+   unless a hierarchical path was found, fewer than 2,001 cells were
+   opened and the nearest is at least 1,000 squared cells away (ten by
+   ten by the cell size, as the original mixes units), and, on
+   reaching a goal it cannot claim (unless the goal is the ignored
+   obstacle's, airfields' cells taking over the ignored obstacle), goes
+   on for a closer cell without opening more. The goal's path, or the
+   nearest cell's (whose middle becomes the requested destination), is
+   built and optimized as above, around moving units when it is blocked.
+   Following it, the
    state measures the distance left (`getLocomotorDistanceToGoal`: on
    the ground, along the path past its closest point, or straight to
    its end when that is longer or the path's distance is under a cell)
@@ -2338,7 +2358,7 @@ same order.
    the way in a clear line), a repath within three frames, an alert or
    aggressive computer unit's attack move, an immobile unit's failure,
    clipping a path to the map, a hierarchical path across a bridge,
-   patching a stuck unit's path, the closest path when none is found,
+   patching a stuck unit's path,
    moving allies out of a path's way, a move that found no path, finding
    a moving unit's path again (with none, blocked and stuck or for two
    seconds, or ten frames after a path when the goal has moved more than
@@ -2454,23 +2474,24 @@ cells; on 2 more the units find paths apart and walk them),
 `FireWeaponCollide` (6),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
-`MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
+`MinefieldBehavior` (one). Of the others, 96 run frames 0 and 1 of their
 objects' updates; the rest first need the zones of bridges' and walls'
 layers (8, where the tunnel networks' defenders look for a place to
 stand), a spawn an AI player's work order may be for (9),
 `RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
 `FireWeaponUpdate` (3), a worker following its exit path (2: with
-`WorkerAIUpdate`), `ParticleUplinkCannonUpdate`, a unit on a water grid
-map whose locomotor is unknown and the closest path (2 each: tunnel
-defenders on frame 1, starting in their tunnels' footprints, whose cells
-have no zone until the zones are calculated again on frame 2, find no
-path), and a Chinook following its exit path, `BattlePlanUpdate`, `HelixContain`,
+`WorkerAIUpdate`), `ParticleUplinkCannonUpdate` and a unit on a water
+grid map whose locomotor is unknown (2 each), and a Chinook following
+its exit path, `BattlePlanUpdate`, crushing by a moving object, `HelixContain`,
 `HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
 toward its height over the highest layer, a spawner's aggregate health,
 firing a damaged object's continuous weapon, healing a transport's
 riders, killing an object resting on the ground and regenerating a
-damaged base structure (one each). On the way, hovering and flying units
+damaged base structure (one each). Tunnel defenders, starting on frame
+1 in their tunnels' footprints, whose cells have no zone until the
+zones are calculated again on frame 2, find no path and take the
+closest one out. On the way, hovering and flying units
 lift toward their preferred heights, workers idle as dozers, supply
 trucks and Chinooks turn idle, stealthy units stealth, hurt computer
 units look for heal pads, bone effects start their timers, objects

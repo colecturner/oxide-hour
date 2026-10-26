@@ -132,13 +132,14 @@ empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
 preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, and tunnels' exits for
-their spawns, which follow their exit paths, with which 94 stock maps
+their spawns, which follow their exit paths (the closest path when
+none reaches the goal), with which 96 stock maps
 run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
 bridge and wall layers' zones the search for a place needs, which
-tunnel networks' defenders need too), the closest path a unit finds
-when none reaches its goal (`findClosestPath`), the supply trucks' and
+tunnel networks' defenders need too), crushing by a moving object,
+the supply trucks' and
 workers' exit paths (their forced wanting state), the AI players'
 work orders (which frame 0's `AIPlayer::update` may start), a
 tunnel's exit, the art's animated bones (the first animation

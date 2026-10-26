@@ -550,7 +550,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 95);
+    assert_eq!(updated, 96);
     assert_eq!(
         blocked,
         [
@@ -584,7 +584,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a unit with WorkerAIUpdate following a path is not ported",
                 2
             ),
-            ("finding a unit's closest path is not ported", 2),
+            ("crushing by a moving object is not ported", 1),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
