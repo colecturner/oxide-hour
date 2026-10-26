@@ -16,7 +16,7 @@ use super::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::{AiState, ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::partition::{real_to_int, real_to_int_floor};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::{PlayerType, Relationship};
@@ -132,8 +132,8 @@ pub(crate) fn can_crush_or_squish(
 /// can claim the cells around one. An aircraft that adjusts its
 /// destination minds only other aircraft's goals; others need cells on
 /// the map, passable, and not an ally's goal, nor an enemy's it stands
-/// on, unless it can crush the enemy. The AI's ignored obstacle is never
-/// set as a game starts.
+/// on, unless it can crush the enemy; the cells of the AI's ignored
+/// obstacle, and a goal that is its, do not count.
 pub fn check_destination(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -144,6 +144,7 @@ pub fn check_destination(
 ) -> io::Result<bool> {
     let above = radius + i32::from(center);
     let id = list.objects[object].id;
+    let ignore = ai(list, object).map_or(INVALID_ID, |ai| ai.ignore_obstacle);
     let check_for_aircraft =
         ai(list, object).is_some_and(|ai| is_aircraft_that_adjusts_destination(ctx, ai));
     for i in cell[0] - radius..cell[0] + above {
@@ -157,14 +158,20 @@ pub fn check_destination(
                 }
                 return Ok(false);
             }
-            if c.kind == CellType::Obstacle || is_impassable(c.kind) {
+            if c.kind == CellType::Obstacle {
+                if is_obstacle_present(c, ignore) {
+                    continue;
+                }
+                return Ok(false);
+            }
+            if is_impassable(c.kind) {
                 return Ok(false);
             }
             if c.flags == CellFlags::NoUnits {
                 continue;
             }
             let goal = c.goal_unit();
-            if goal == id || goal == INVALID_ID {
+            if goal == id || goal == ignore || goal == INVALID_ID {
                 continue;
             }
             let Some(unit) = list.find(goal) else {
@@ -181,6 +188,13 @@ pub fn check_destination(
         }
     }
     Ok(true)
+}
+
+/// `PathfindCell::isObstaclePresent`: an obstacle cell of that object.
+pub(crate) fn is_obstacle_present(cell: &PathfindCell, id: ObjectId) -> bool {
+    id != INVALID_ID
+        && cell.kind == CellType::Obstacle
+        && cell.info.is_some_and(|i| i.obstacle == id)
 }
 
 /// The zones must be known to compare them.
@@ -316,8 +330,8 @@ pub fn adjust_to_possible_destination(
 
 /// `Pathfinder::validMovementPosition` at a point on the ground layer
 /// (`REAL_TO_INT`, truncating, of the point over the cell size): a cell
-/// on the map whose type the surfaces cross. The ignored obstacle is
-/// never set as a game starts.
+/// on the map that is the obstacle the pathfinder ignores, or whose type
+/// the surfaces cross.
 pub(crate) fn valid_movement_position(
     list: &ObjectList,
     crusher: bool,
@@ -329,6 +343,9 @@ pub(crate) fn valid_movement_position(
     let Some(cell) = list.pathfinder.cell(x, y) else {
         return false;
     };
+    if is_obstacle_present(cell, list.pathfinder.ignore_obstacle) {
+        return true;
+    }
     if crusher && cell.kind == CellType::Obstacle && cell.info.is_some_and(|i| i.obstacle_is_fence)
     {
         return true;

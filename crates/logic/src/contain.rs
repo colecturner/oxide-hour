@@ -8,17 +8,20 @@
 //! container itself is still being made, and those a `TransportContain`
 //! makes at its first update; and a tunnel's exit, which its spawns
 //! leave by.
+use crate::ai::moving::ai_follow_path;
 use crate::art::{condition_bit, model_condition};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
-use crate::module::ModuleState;
+use crate::module::{CommandSource, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
 };
 use crate::partition::{handle_partition_cell_maintenance, register_object, unregister_object};
+use crate::pathfind::destination::adjust_to_possible_destination;
 use crate::pathfind::{
-    add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, PATHFIND_CELL_SIZE_F,
+    add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, update_goal,
+    PATHFIND_CELL_SIZE_F,
 };
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
@@ -38,6 +41,9 @@ use std::io;
 const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 const OBJECT_STATUS_MASKED: u128 = 1 << 22;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: u32 = 30;
 
 /// A `TransportContain`'s state, with its `OpenContain` part, and an
 /// `OverlordContain`'s redirection.
@@ -672,9 +678,15 @@ fn single_logical_bone_position(
 /// door open time, if it has one. With exit paths, the object goes to
 /// the art's `ExitStart` bone (several paths, cycled through, are not
 /// ported), facing the container's way and on its layer, and is added
-/// to the pathfinder's map; a unit's AI would follow the path to the
-/// `ExitEnd` bone, which is not ported. Without, it is only added to
-/// the pathfinder's map. Physics' fall flag ends as it was.
+/// to the pathfinder's map. A unit then ignores no obstacle, ignores
+/// collisions for a second, and heads for the `ExitEnd` bone, moved to
+/// the nearest place it can stand (`adjustToPossibleDestination`), twice
+/// over (no rally point is set as a game starts): it follows that path
+/// (`aiFollowPath`), ignoring the container, and claims its end. (A
+/// vehicle container whose AI is idle would leave the pathfinder's map
+/// first, which is not ported.) Without exit paths, the object is only
+/// added to the pathfinder's map. Physics' fall flag, off while the unit
+/// starts to follow, is never set as a game starts.
 pub(crate) fn exit_tunnel(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -703,18 +715,36 @@ pub(crate) fn exit_tunnel(
         ));
     }
     let start = single_logical_bone_position(list, ctx, container, b"ExitStart")?;
+    let mut end = single_logical_bone_position(list, ctx, container, b"ExitEnd")?;
     let angle = list.objects[container].orientation;
     set_position(list, ctx, exit, start)?;
     set_orientation(list, ctx, exit, angle)?;
     list.objects[exit].layer = list.objects[container].layer;
     add_object_to_pathfind_map(list, ctx, exit);
-    if ai_module(list, exit).is_some() {
+    let Some(ai) = ai_module(list, exit) else {
+        return Ok(());
+    };
+    let thing = &ctx.things.templates[list.objects[container].template];
+    let container_idle = ai_module(list, container).is_some_and(
+        |m| matches!(&list.objects[container].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
+    );
+    if container_idle && is_kind_of(thing, "VEHICLE") {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "a unit following its production exit's path is not ported",
+            "an idle vehicle leaving the pathfinder's map for its exits is not ported",
         ));
     }
-    Ok(())
+    let frame = ctx.frame;
+    let ModuleState::Ai(state) = &mut list.objects[exit].modules[ai].state else {
+        unreachable!("an AI module");
+    };
+    state.ignore_obstacle = crate::object::INVALID_ID;
+    state.ignore_collisions_until = frame + LOGICFRAMES_PER_SECOND;
+    adjust_to_possible_destination(list, ctx, exit, &mut end)?;
+    let id = list.objects[container].id;
+    let path = vec![end, end];
+    ai_follow_path(list, ctx, exit, ai, path, id, CommandSource::Ai, false)?;
+    update_goal(list, ctx, exit, end)
 }
 
 /// `TunnelContain::removeFromContain`'s events, which it sends before it

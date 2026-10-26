@@ -7,16 +7,18 @@
 //! unit's state machine in `AI_MOVE_TO`; the state's entry adjusts the
 //! destination, claims it and asks the pathfinder for a path, which the
 //! pathfinder's queue finds (`doPathfind`), and its update takes the
-//! path. Following a path is not ported.
+//! path. `aiFollowPath` and `aiFollowExitProductionPath` put it in
+//! `AI_FOLLOW_PATH` (or `AI_FOLLOW_EXITPRODUCTION_PATH`), which moves
+//! to each point of a list in turn the same way.
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{
-    AiStateId, CommandSource, LocomotorGoalType, ModuleKind, ModuleState, MoveToState,
-    FAST_AS_POSSIBLE,
+    AiStateId, CommandSource, FollowPathState, LocomotorGoalType, ModuleKind, ModuleState,
+    MoveToState, FAST_AS_POSSIBLE,
 };
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::{
     adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
 };
@@ -164,9 +166,180 @@ pub fn ai_move_to_position(
     Ok(())
 }
 
+/// `AIUpdateInterface::aiFollowPath` (or, with `exit_production`,
+/// `aiFollowExitProductionPath`), through `aiDoCommand` as
+/// [`ai_move_to_position`] is, then `privateFollowPath`: an immobile or
+/// disabled object stays; an idle unit's machine is cleared (the idle
+/// state has no exit), its goal set to the path's last point, the path
+/// kept as the goal path, the command's source kept, the object to
+/// ignore as an obstacle taken, and it enters the follow-path state. A
+/// busy unit, whose state would exit first, is not ported.
+#[allow(clippy::too_many_arguments)]
+pub fn ai_follow_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    path: Vec<[f32; 3]>,
+    ignore: ObjectId,
+    source: CommandSource,
+    exit_production: bool,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+        return Err(unsupported(&format!(
+            "a unit with {} following a path is not ported",
+            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+        )));
+    }
+    // Object::isMobile.
+    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    if !ai(list, object, module).is_idle() {
+        return Err(unsupported("a busy unit following a path is not ported"));
+    }
+    // AIStateMachine::clear: StateMachine::clear and internalClear, the
+    // goal path, and friend_notifyStateMachineChanged.
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_path.clear();
+    wake_up_now(list, ctx, object, module);
+    let m = machine(list, object, module);
+    if let Some(&goal) = path.last() {
+        m.goal_position = goal;
+    }
+    m.goal_path = path;
+    let state = ai_mut(list, object, module);
+    state.last_command_source = source;
+    state.ignore_obstacle = ignore;
+    enter_follow_path(list, ctx, object, module, exit_production)?;
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `StateMachine::internalSetState` with `AIFollowPathState::onEnter`:
+/// the state heads for the goal path's first point (a path with none
+/// fails, which is not ported). The exit production path lets the unit
+/// path through units and keeps its destination as it is. Then
+/// [`internal_on_enter`], with the destination adjusted as the state was
+/// made to (it is entered once: leaving it is not ported). With a next
+/// point, the unit is to go on past this one by the distance to it (and
+/// four cells more if another follows), and does not adjust its
+/// destination; at the last, it adjusts it as the path's end may be
+/// adjusted (a missile's precise height is not ported). No unit is in a
+/// formation as a game starts.
+fn enter_follow_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    exit_production: bool,
+) -> io::Result<()> {
+    machine(list, object, module).sleep_till = 0;
+    let path = machine(list, object, module).goal_path.clone();
+    let Some(&pos) = path.first() else {
+        return Err(unsupported("following an empty path is not ported"));
+    };
+    let mut adjusts = true;
+    if exit_production {
+        let state = ai_mut(list, object, module);
+        state.can_path_through_units = true;
+        state.is_blocked_and_stuck = false;
+        adjusts = false;
+    }
+    let mut move_to = new_move_to(list, object, module, pos, adjusts);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    let adjust_final = true;
+    if let Some(next) = path.get(1) {
+        let (dx, dy) = (next[0] - pos[0], next[1] - pos[1]);
+        let mut offset = (dx * dx + dy * dy).sqrt();
+        if path.get(2).is_some() {
+            offset += 4.0 * PATHFIND_CELL_SIZE_F;
+        }
+        ai_mut(list, object, module).path_extra_distance = offset;
+        move_to.adjusts_destination = false;
+    } else {
+        move_to.adjusts_destination = adjust_final;
+        ai_mut(list, object, module).path_extra_distance = 0.0;
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if is_kind_of(thing, "PROJECTILE") {
+            return Err(unsupported(
+                "a missile's precise height on its path is not ported",
+            ));
+        }
+    }
+    machine(list, object, module).state = AiStateId::FollowPath(FollowPathState {
+        move_to,
+        exit_production,
+        index: 0,
+        adjust_final,
+        retry_count: 10,
+    });
+    Ok(())
+}
+
+/// `AIFollowPathState::update`: the machine's goal is the point it heads
+/// for, and the move updates ([`update_move_to`]'s internal part); a
+/// move that ends, which would go on to the next point, is not ported.
+pub(crate) fn update_follow_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let goal = internal(list, object, module).goal_position;
+    machine(list, object, module).goal_position = goal;
+    update_internal_move_to(list, ctx, object, module)
+}
+
 /// `StateMachine::internalSetState(AI_MOVE_TO)` with
 /// `AIMoveToState::onEnter`: the state may adjust its destination (it
-/// has no goal object), heading for the machine's goal position. Then
+/// has no goal object), heading for the machine's goal position; then
+/// [`internal_on_enter`].
+fn enter_move_to(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let goal = machine(list, object, module).goal_position;
+    machine(list, object, module).sleep_till = 0;
+    let mut state = new_move_to(list, object, module, goal, true);
+    internal_on_enter(list, ctx, object, module, &mut state)?;
+    machine(list, object, module).state = AiStateId::MoveTo(state);
+    Ok(())
+}
+
+/// An `AIInternalMoveToState` heading for `goal`, as its `onEnter` starts.
+fn new_move_to(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    goal: [f32; 3],
+    adjusts_destination: bool,
+) -> MoveToState {
+    MoveToState {
+        goal_position: goal,
+        path_goal_position: [0.0; 3],
+        blocked_repath_timestamp: 0,
+        adjusts_destination,
+        waiting_for_path: ai(list, object, module).waiting_for_path,
+        try_one_more_repath: true,
+        path_timestamp: 0,
+    }
+}
+
 /// `AIInternalMoveToState::onEnter`: an immobile object fails, which is
 /// not ported; the current locomotor starts its move (the donut timer)
 /// and, if ultra-accurate, keeps the destination as it is; the AI starts
@@ -175,24 +348,14 @@ pub fn ai_move_to_position(
 /// or snaps to the nearest goal, and is claimed. The path is requested;
 /// the state stops at the path's end and goes as fast as possible. The
 /// moving and climbing model conditions are the drawable's, not kept.
-fn enter_move_to(
+fn internal_on_enter(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
+    state: &mut MoveToState,
 ) -> io::Result<()> {
     let now = ctx.frame;
-    let goal = machine(list, object, module).goal_position;
-    machine(list, object, module).sleep_till = 0;
-    let mut state = MoveToState {
-        goal_position: goal,
-        path_goal_position: [0.0; 3],
-        blocked_repath_timestamp: 0,
-        adjusts_destination: true,
-        waiting_for_path: ai(list, object, module).waiting_for_path,
-        try_one_more_repath: true,
-        path_timestamp: 0,
-    };
     let o = &list.objects[object];
     if o.status & OBJECT_STATUS_IMMOBILE != 0 {
         return Err(unsupported("an immobile unit's failed move is not ported"));
@@ -220,7 +383,6 @@ fn enter_move_to(
     let ai_state = ai_mut(list, object, module);
     ai_state.path_extra_distance = 0.0;
     ai_state.desired_speed = FAST_AS_POSSIBLE;
-    machine(list, object, module).state = AiStateId::MoveTo(state);
     Ok(())
 }
 
@@ -302,6 +464,26 @@ pub(crate) fn update_move_to(
     if is_kind_of(thing, "PROJECTILE") {
         return Err(unsupported("a missile's move is not ported"));
     }
+    update_internal_move_to(list, ctx, object, module)
+}
+
+/// The machine's `AIInternalMoveToState`, of the move-to or follow-path
+/// state.
+fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToState {
+    match &mut machine(list, object, module).state {
+        AiStateId::MoveTo(state) => state,
+        AiStateId::FollowPath(state) => &mut state.move_to,
+        AiStateId::Idle => unreachable!("a move state"),
+    }
+}
+
+/// `AIInternalMoveToState::update`: see [`update_move_to`].
+fn update_internal_move_to(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
     let now = ctx.frame;
     let (waiting, retry_path) = {
         let ai = ai(list, object, module);
@@ -311,9 +493,7 @@ pub(crate) fn update_move_to(
         .path
         .as_ref()
         .map(|p| p.nodes[p.last().expect("a node")].position);
-    let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
-        unreachable!("the move-to state");
-    };
+    let state = internal(list, object, module);
     if state.waiting_for_path {
         state.path_timestamp = now;
         if waiting {
@@ -331,9 +511,7 @@ pub(crate) fn update_move_to(
             remove_goal(list, ctx, object)?;
         }
         if !retry_path {
-            let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
-                unreachable!("the move-to state");
-            };
+            let state = internal(list, object, module);
             state.try_one_more_repath = false;
         }
     }
@@ -343,18 +521,14 @@ pub(crate) fn update_move_to(
     let mut force_recompute = !has_path;
     if state.is_blocked_and_stuck || state.blocked_frames > 2 * LOGICFRAMES_PER_SECOND {
         force_recompute = true;
-        let AiStateId::MoveTo(state) = &mut machine(list, object, module).state else {
-            unreachable!("the move-to state");
-        };
+        let state = internal(list, object, module);
         state.blocked_repath_timestamp = now;
     }
     if has_path {
         ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionOnPath;
     }
     let pos = list.objects[object].position;
-    let AiStateId::MoveTo(state) = &machine(list, object, module).state else {
-        unreachable!("the move-to state");
-    };
+    let state = internal(list, object, module);
     if (force_recompute || now.wrapping_sub(state.path_timestamp) > MIN_REPATH_TIME)
         && (force_recompute
             || !is_same_position(pos, state.path_goal_position, state.goal_position))
@@ -612,7 +786,9 @@ pub(crate) fn do_pathfind(
 /// path, and allies blocking it are moved out of the way. A unit that
 /// flies, or one off the map going off it, or one going part of the way
 /// in a clear line, would take a straight path; a unit with no path
-/// would take the closest one; neither is ported.
+/// would take the closest one; neither is ported, nor is a unit leaving
+/// its factory through other units. The pathfinder ignores the unit's
+/// ignored obstacle for the search.
 fn compute_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -638,6 +814,21 @@ fn compute_path(
         ));
     }
     let state = ai(list, object, module);
+    let exiting = matches!(
+        &state.machine.as_ref().expect("a machine").state,
+        AiStateId::FollowPath(FollowPathState {
+            exit_production: true,
+            ..
+        })
+    );
+    if exiting && state.can_path_through_units {
+        return Err(unsupported(
+            "a unit's quick path out of its factory is not ported",
+        ));
+    }
+    // Pathfinder::setIgnoreObstacleID, for this search alone.
+    list.pathfinder.ignore_obstacle = state.ignore_obstacle;
+    let state = ai(list, object, module);
     if !state.is_final_goal
         && is_line_passable(list, ctx, object, surfaces, pos, destination, false, true)?
     {
@@ -658,6 +849,7 @@ fn compute_path(
     if new_path.is_none() && ai(list, object, module).path.is_none() {
         return Err(unsupported("finding a unit's closest path is not ported"));
     }
+    list.pathfinder.ignore_obstacle = INVALID_ID;
     if let Some(mut path) = new_path {
         let state = ai(list, object, module);
         let ultra_accurate = state

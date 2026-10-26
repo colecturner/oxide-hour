@@ -358,6 +358,14 @@ pub struct AiState {
     /// `m_bumpSpeedLimit`: the speed a unit blocked on its path slows
     /// to, and picks up from.
     pub bump_speed_limit: f32,
+    /// `m_ignoreObstacleID`: the object the unit paths and collides
+    /// through, as it leaves it.
+    pub ignore_obstacle: crate::object::ObjectId,
+    /// `m_ignoreCollisionsUntil`: the frame until which its collisions
+    /// leave it alone.
+    pub ignore_collisions_until: u32,
+    /// `m_canPathThroughUnits`.
+    pub can_path_through_units: bool,
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
@@ -414,6 +422,8 @@ pub struct AiMachine {
     pub state: AiStateId,
     /// `StateMachine::m_goalPosition`.
     pub goal_position: [f32; 3],
+    /// `AIStateMachine::m_goalPath`, the points a unit follows.
+    pub goal_path: Vec<[f32; 3]>,
 }
 
 /// The AI states ported.
@@ -421,6 +431,19 @@ pub struct AiMachine {
 pub enum AiStateId {
     Idle,
     MoveTo(MoveToState),
+    FollowPath(FollowPathState),
+}
+
+/// `AIFollowPathState`, an `AIInternalMoveToState`, for `AI_FOLLOW_PATH`
+/// or `AI_FOLLOW_EXITPRODUCTION_PATH`: the point of the goal path it
+/// heads for, whether it may adjust the last, and its retries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FollowPathState {
+    pub move_to: MoveToState,
+    pub exit_production: bool,
+    pub index: i32,
+    pub adjust_final: bool,
+    pub retry_count: i32,
 }
 
 /// `AIMoveToState`, an `AIInternalMoveToState`: where it goes, whether
@@ -575,6 +598,9 @@ impl AiState {
             retry_path: false,
             locomotor_goal: LocomotorGoalType::None,
             bump_speed_limit: FAST_AS_POSSIBLE,
+            ignore_obstacle: crate::object::INVALID_ID,
+            ignore_collisions_until: 0,
+            can_path_through_units: false,
             dozer: None,
             jet: None,
             supply_truck: None,
@@ -710,6 +736,7 @@ impl Module {
                 sleep_till: 0,
                 state: AiStateId::Idle,
                 goal_position: [0.0; 3],
+                goal_path: Vec::new(),
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {

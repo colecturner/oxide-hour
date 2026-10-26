@@ -136,6 +136,9 @@ pub struct Pathfinder {
     pub open_list: Option<usize>,
     pub closed_list: Option<usize>,
     pub is_tunneling: bool,
+    /// `m_ignoreObstacleID`, which `computePath` sets to the unit's
+    /// ignored obstacle for its search.
+    pub ignore_obstacle: ObjectId,
     /// `m_cumulativeCellsAllocated`: the cells the searches gave back
     /// this frame.
     pub cumulative_cells_allocated: i32,

@@ -4272,15 +4272,91 @@ fn a_tunnel_puts_its_spawns_out_at_its_exit() {
 }
 
 #[test]
-fn a_tunnels_spawn_with_an_ai_would_follow_its_exit_path() {
-    let error = run_frames(b"GuardedBurrow", 4, |_, _, _| {}).unwrap_err();
-    assert_eq!(
-        error,
-        (
-            1,
-            "a unit following its production exit's path is not ported".to_owned()
-        )
-    );
+fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let burrow = data.things.find_index(b"GuardedBurrow").unwrap();
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let made = new_object(&mut list, &mut ctx, burrow, player, 0).unwrap();
+    set_position(&mut list, &ctx, made, [100.0, 100.0, 0.0]).unwrap();
+    // Frames 0 and 1; the first check, on frame 1, makes the guard.
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let tunnel = list.objects[made].id;
+    let guard = list
+        .objects
+        .iter()
+        .position(|o| o.producer == tunnel)
+        .unwrap();
+    let ai = last_ai(&list.objects[guard]);
+    // Without art, both exit bones are the tunnel's position, where the
+    // guard can stand.
+    let end = list.objects[made].position;
+    let machine = ai.machine.as_ref().unwrap();
+    assert_eq!(list.objects[guard].position, end);
+    assert_eq!(machine.goal_path, [end, end]);
+    let AiStateId::FollowPath(state) = &machine.state else {
+        panic!("{:?}", machine.state);
+    };
+    assert!(!state.exit_production);
+    assert_eq!((state.index, state.retry_count), (0, 10));
+    // The move's entry, adjusting the destination as the state was made
+    // to, heads for the first point's cell's center.
+    assert_eq!(state.move_to.goal_position, [105.0, 105.0, 0.0]);
+    // Another point follows the first, at no distance: it goes no
+    // further, and adjusts no more.
+    assert!(!state.move_to.adjusts_destination);
+    assert_eq!(ai.path_extra_distance, 0.0);
+    assert_eq!(ai.ignore_obstacle, tunnel);
+    assert_eq!(ai.ignore_collisions_until, 1 + 30);
+    assert_eq!(ai.last_command_source, CommandSource::Ai);
+    // Its path, asked for as the final goal, is found on frame 1.
+    assert!(ai.is_final_goal);
+    assert!(ai.path.is_some());
+    // Out of the tunnel the guard is selectable again.
+    assert_eq!(list.objects[guard].status & 1 << 4, 0);
 }
 
 #[test]

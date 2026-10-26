@@ -1925,8 +1925,11 @@ same order.
    error), joins the pathfinder's map and is held. Out of a supply
    center it stands at the create point through the spawner's transform
    (`Transform_Vector`), on the ground, facing the spawner's way, and
-   joins the pathfinder's map; its AI following the path out to the
-   natural rally point is an error. Out of a tunnel
+   joins the pathfinder's map; its AI follows the exit production path
+   to the natural rally point through the transform
+   (`aiFollowExitProductionPath`, ignoring the spawner; no rally point
+   is set as a game starts), and a supply truck's, Chinook's or
+   worker's forced wanting state is an error. Out of a tunnel
    (`OpenContain::exitObjectViaDoor`), `TunnelContain::removeFromContain`
    tells both of the removal although the tunnel system never held it:
    `onRemoving` registers it with the partition if it is not (being
@@ -1941,8 +1944,14 @@ same order.
    through, are an error) the slave goes to the art's `ExitStart` bone
    through the tunnel's transform (`getSingleLogicalBonePosition`, the
    tunnel's position without the bone), facing the tunnel's way on its
-   layer, and joins the pathfinder's map, its AI following the path to
-   `ExitEnd` an error; without, it only joins the map. A mob's aggregate
+   layer, and joins the pathfinder's map. Its AI then ignores no
+   obstacle, ignores collisions for a second, and follows the path
+   (`aiFollowPath`, ignoring the tunnel) to the art's `ExitEnd` twice
+   over, moved to the nearest place it can stand
+   (`adjustToPossibleDestination`; no rally point is set as a game
+   starts), claiming its end; a vehicle tunnel whose AI is idle, which
+   would leave the pathfinder's map, is an error. Without exit paths it
+   only joins the map. A mob's aggregate
    health is an error. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
@@ -2203,8 +2212,9 @@ same order.
    adjusts its destination (its current locomotor hovers or has wings,
    even on the ground) minds only other aircraft's goals; other units
    need the cells around the destination's cell on the map, not
-   obstacles or impassable, and not an ally's goal, nor the goal of an
-   enemy standing on it, unless it could crush the enemy (an unmanned
+   obstacles (but those of the obstacle the unit's AI ignores) or
+   impassable, and not an ally's goal, nor the goal of an
+   enemy standing on it (the ignored obstacle's goal does not count), unless it could crush the enemy (an unmanned
    or non-crusher cannot; whether a crusher can is an error). The
    nearest such place (`adjustToPossibleDestination`): a destination off
    the map fails; one the unit can claim in its zone stands; otherwise
@@ -2335,7 +2345,35 @@ same order.
    a tenth of the way), arriving, measuring in 3D, through the air or
    for a hovercraft, a locomotor other than legs or treads moving toward its
    point, a least speed toward an angle, turning around a pivot offset,
-   a deck's height and a braking missile's slide are errors. Healing searches and
+   a deck's height and a braking missile's slide are errors.
+   Following a path (`aiFollowPath` and `aiFollowExitProductionPath`,
+   through `aiDoCommand` as above, then `privateFollowPath`): an
+   immobile or disabled object stays; an idle unit's machine is cleared
+   (with its goal path), its goal set to the path's last point, the path
+   kept as its goal path, the command's source kept, and the object to
+   ignore as an obstacle taken (`ignoreObstacle`); it enters
+   `AI_FOLLOW_PATH` (or `AI_FOLLOW_EXITPRODUCTION_PATH`, which also lets
+   it path through units, no longer blocked and stuck, and keeps its
+   destination as given). The state (`AIFollowPathState::onEnter`) heads
+   for the first point through `AIInternalMoveToState::onEnter`,
+   adjusting the destination as the state was made to (it is never left
+   yet, so never entered twice); then, with a next point, the unit is to
+   go past this one by the distance to it (four cells more if another
+   follows) and adjusts no more, and at the last it adjusts as the path's
+   end may be. Its update sets the machine's goal to the point and runs
+   the internal move. Not ported: other AI modules' and a busy unit's
+   following, an empty path, a missile's precise height, and going on
+   to the next point once a move ends. While `computePath` searches, the
+   pathfinder ignores the unit's ignored obstacle
+   (`setIgnoreObstacleID`): `validMovementPosition` passes its cells,
+   and `internalFindPath` compares terrain zones when the goal is on it;
+   `checkForMovement` passes cells the obstacle stands on. A unit leaving
+   its factory through units would take a quick path, which is an
+   error. Physics' `onCollide` ignores the obstacle either object's AI
+   ignores (infantry taking over an unmanned vehicle it ignores is an
+   error), and `processCollision` leaves alone a unit ignoring
+   collisions for a while (`setIgnoreCollisionTime`) or pathing through
+   units. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
    model condition is the drawable's and is not kept.
 8. The partition's closest object query (`getClosestObjects`, with
@@ -2417,13 +2455,17 @@ cells; on 2 more the units find paths apart and walk them),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
-objects' updates; the rest first need a unit following its production
-exit's path (14: the tunnel networks' defenders on 11, supply centers'
-spawns on 3), a spawn an AI player's work order may be for (8),
+objects' updates; the rest first need the zones of bridges' and walls'
+layers (8, where the tunnel networks' defenders look for a place to
+stand), a spawn an AI player's work order may be for (9),
 `RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` (3), `ParticleUplinkCannonUpdate` and a unit on a water grid map whose
-locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
+`FireWeaponUpdate` (3), a worker following its exit path (2: with
+`WorkerAIUpdate`), `ParticleUplinkCannonUpdate`, a unit on a water grid
+map whose locomotor is unknown and the closest path (2 each: tunnel
+defenders on frame 1, starting in their tunnels' footprints, whose cells
+have no zone until the zones are calculated again on frame 2, find no
+path), and a Chinook following its exit path, `BattlePlanUpdate`, `HelixContain`,
 `HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
 toward its height over the highest layer, a spawner's aggregate health,
 firing a damaged object's continuous weapon, healing a transport's
@@ -2438,8 +2480,8 @@ traps scan, radars extend, floating objects ride the water, damaged
 objects' continuous weapons and Spectre deployments wait, lookouts find
 no enemy near, stealth detectors find no one, bridges stand, spawners
 set their slaves' times, Stinger sites put their soldiers on their spawn
-points, tunnel networks put their first defender out at their exits,
-troop crawlers and listening outposts take in their riders, and
+points, tunnel networks put their first defender out at their exits to
+follow the path away, troop crawlers and listening outposts take in their riders, and
 empty tunnels, transports, assault transports and countermeasures wait.
 No repulsor is in range of any unit as the maps start. The pathfinder
 classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,

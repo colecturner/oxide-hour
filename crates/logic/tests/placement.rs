@@ -573,13 +573,18 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                8
+                9
             ),
             ("a spawner's aggregate health is not ported", 1),
             (
-                "a unit following its production exit's path is not ported",
-                14
+                "a unit with ChinookAIUpdate following a path is not ported",
+                1
             ),
+            (
+                "a unit with WorkerAIUpdate following a path is not ported",
+                2
+            ),
+            ("finding a unit's closest path is not ported", 2),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
@@ -597,7 +602,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             (
                 "the zones of bridges' and walls' pathfinding layers are not ported",
-                6
+                14
             ),
             ("toppling an object is not ported", 2),
         ]

@@ -446,8 +446,8 @@ fn need_to_rotate(
 }
 
 /// `AIUpdateInterface::processCollision`: whether physics should push
-/// the object. Units that cannot path through others start collision
-/// checks at once; one whose fellow has no AI, or either of which is
+/// the object. A unit ignoring collisions for a while, or pathing
+/// through others, is not pushed; one whose fellow has no AI, or either of which is
 /// not moving on the ground, ignores the collision. A moving unit that
 /// is blocked marks it and, unless its fellow too moves and waits for a
 /// path, caps its speed; a vehicle would tell infantry to move out of
@@ -468,8 +468,9 @@ fn process_collision(
     let (Some(me), Some(them)) = (ai(list, object), ai(list, other)) else {
         return Ok(false);
     };
-    // As a game starts no unit ignores collisions for a while, or paths
-    // through others.
+    if me.ignore_collisions_until > ctx.frame || me.can_path_through_units {
+        return Ok(false);
+    }
     if me.machine.is_none() || them.machine.is_none() {
         return Err(unsupported("an AI without its state machine"));
     }
@@ -593,7 +594,19 @@ pub(crate) fn on_collide(
     if o.status & them.status & OBJECT_STATUS_PARACHUTING != 0 {
         return Ok(());
     }
-    // The AI modules' ignored obstacle is never set as a game starts.
+    // The obstacles the AI modules ignore, each way.
+    if ai(list, object).is_some_and(|ai| ai.ignore_obstacle == them.id) {
+        let infantry = is_kind_of(&ctx.things.templates[o.template], "INFANTRY");
+        if infantry && them.disabled_mask & DISABLED_UNMANNED != 0 {
+            return Err(unsupported(
+                "infantry piloting an unmanned vehicle it ignores is not ported",
+            ));
+        }
+        return Ok(());
+    }
+    if ai(list, other).is_some_and(|ai| ai.ignore_obstacle == o.id) {
+        return Ok(());
+    }
     let ModuleState::Physics(me) = &o.modules[module].state else {
         unreachable!("a physics module");
     };

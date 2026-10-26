@@ -7,9 +7,10 @@
 //! the exit that puts them at the art's spawn points; and `SlavedUpdate`,
 //! a slave's side.
 
+use crate::ai::moving::ai_follow_path;
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::contain::{is_equivalent_to, relationship};
-use crate::module::ModuleState;
+use crate::module::{CommandSource, ModuleState};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -309,9 +310,11 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
 /// `SupplyCenterProductionExitUpdate::exitObjectViaDoor` (its one door
 /// is always free): the new object stands at the create point, through
 /// the spawner's transform and on the ground, facing the spawner's way,
-/// and is added to the pathfinder's map. Its AI would follow the path
-/// out to the natural rally point (no rally point is set as a game
-/// starts), which is not ported.
+/// and is added to the pathfinder's map. Its AI follows the exit
+/// production path (`aiFollowExitProductionPath`) to the natural rally
+/// point through the transform (no rally point is set as a game
+/// starts), ignoring the spawner; a supply truck's forced wanting state
+/// is not ported.
 fn exit_supply_center(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -331,16 +334,29 @@ fn exit_supply_center(
         d.unit_create_point.z,
     ];
     let angle = list.objects[object].orientation;
+    let rally = [
+        d.natural_rally_point.x,
+        d.natural_rally_point.y,
+        d.natural_rally_point.z,
+    ];
     let transform = object_transform(list, ctx, object)?;
     let [x, y, _] = transform.transform_vector(create);
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     set_position(list, ctx, made, pos)?;
     set_orientation(list, ctx, made, angle)?;
     add_object_to_pathfind_map(list, ctx, made);
-    if ai_module(list, made).is_some() {
-        return Err(unsupported(
-            "a unit following its production exit's path is not ported",
-        ));
+    let Some(ai) = ai_module(list, made) else {
+        return Ok(());
+    };
+    let path = vec![transform.transform_vector(rally)];
+    let id = list.objects[object].id;
+    ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
+    if let ModuleState::Ai(state) = &list.objects[made].modules[ai].state {
+        if state.supply_truck.is_some() {
+            return Err(unsupported(
+                "forcing a supply truck to want supplies is not ported",
+            ));
+        }
     }
     Ok(())
 }

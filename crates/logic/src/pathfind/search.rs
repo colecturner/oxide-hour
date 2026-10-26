@@ -10,7 +10,8 @@
 //! units, and give them back as they end.
 use super::destination::{
     adjust_coord_to_cell, can_crush_or_squish, check_destination,
-    client_safe_quick_does_path_exist, known_zones, valid_movement_position, world_to_cell,
+    client_safe_quick_does_path_exist, is_obstacle_present, known_zones, valid_movement_position,
+    world_to_cell,
 };
 use super::path::Path;
 use super::zone::ZONE_BLOCK_SIZE;
@@ -21,7 +22,7 @@ use super::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::partition::real_to_int_floor;
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
@@ -60,6 +61,8 @@ struct Movement {
 /// What a search knows of the unit it is for.
 struct Searcher {
     object: usize,
+    /// The AI's ignored obstacle (`getIgnoredObstacleID`).
+    ignore: ObjectId,
     surfaces: u32,
     crusher: bool,
     is_human: bool,
@@ -341,10 +344,29 @@ impl Pathfinder {
     }
 }
 
+/// `AIUpdateInterface::getIgnoredObstacleID` of a unit's AI.
+fn ignored_obstacle(list: &ObjectList, object: usize) -> ObjectId {
+    ai_module(list, object).map_or(INVALID_ID, |m| {
+        match &list.objects[object].modules[m].state {
+            crate::module::ModuleState::Ai(ai) => ai.ignore_obstacle,
+            _ => INVALID_ID,
+        }
+    })
+}
+
 /// `Pathfinder::validMovementPosition` from one cell to another on the
-/// ground layer: a crusher crosses fences; otherwise the cell's type must
-/// take one of the surfaces. The ignored obstacle is never set.
-fn valid_movement_cell(cell: &PathfindCell, crusher: bool, surfaces: u32) -> bool {
+/// ground layer: the cells of the obstacle the pathfinder ignores may
+/// be crossed, and a crusher crosses fences; otherwise the cell's type
+/// must take one of the surfaces.
+fn valid_movement_cell(
+    cell: &PathfindCell,
+    ignore: ObjectId,
+    crusher: bool,
+    surfaces: u32,
+) -> bool {
+    if is_obstacle_present(cell, ignore) {
+        return true;
+    }
     if crusher && cell.info.is_some_and(|i| i.obstacle_is_fence) {
         return true;
     }
@@ -382,9 +404,13 @@ fn check_for_movement(
             if matches!(flags, CellFlags::UnitGoal | CellFlags::UnitGoalOtherMoving) {
                 out.ally_goal = true;
             }
-            // The ignored obstacle, never set, is INVALID_ID: a cell that
-            // is only a goal is passed too.
-            if flags == CellFlags::NoUnits || pos_unit == id || pos_unit == INVALID_ID {
+            // A cell that is only a goal is passed too (its other units
+            // add nothing).
+            if flags == CellFlags::NoUnits
+                || pos_unit == id
+                || pos_unit == s.ignore
+                || pos_unit == INVALID_ID
+            {
                 continue;
             }
             let mut check = false;
@@ -526,6 +552,7 @@ pub(crate) fn is_line_passable(
     let (radius, center) = radius_and_center(&o.geometry);
     let s = Searcher {
         object,
+        ignore: ignored_obstacle(list, object),
         surfaces,
         crusher: ctx.things.templates[o.template].crusher_level > 0,
         is_human: false,
@@ -547,7 +574,7 @@ pub(crate) fn is_line_passable(
         if !allow_pinched && cell.pinched {
             return Ok(1);
         }
-        if !valid_movement_cell(cell, s.crusher, s.surfaces) {
+        if !valid_movement_cell(cell, list.pathfinder.ignore_obstacle, s.crusher, s.surfaces) {
             return Ok(1);
         }
         Ok(0)
@@ -895,6 +922,7 @@ fn internal_find_path(
     let player = controlling_player(list, ctx, object);
     let s = Searcher {
         object,
+        ignore: ignored_obstacle(list, object),
         surfaces,
         crusher: ctx.things.templates[o.template].crusher_level > 0,
         is_human: ctx.players.players[player].player_type != PlayerType::Computer,
@@ -936,7 +964,8 @@ fn internal_find_path(
     let zones = &pf.zones;
     let mut zone1 = zones.effective_zone(surfaces, s.crusher, pf.cells[parent].zone);
     let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.cells[goal].zone);
-    if pf.is_tunneling {
+    // Into or out of a building, its terrain's zones.
+    if is_obstacle_present(&pf.cells[goal], pf.ignore_obstacle) || pf.is_tunneling {
         zone2 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone2));
         zone1 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone1));
     }
@@ -1054,7 +1083,7 @@ fn examine_neighboring_cells(
         }
         let mut movement_valid = true;
         let mut dozer_hack = false;
-        if !valid_movement_cell(&pf.cells[new], s.crusher, s.surfaces) {
+        if !valid_movement_cell(&pf.cells[new], pf.ignore_obstacle, s.crusher, s.surfaces) {
             movement_valid = false;
             if is_kind_of(thing, "DOZER") && pf.cells[new].kind == CellType::Obstacle {
                 let obstacle = pf.cells[new].info.map_or(INVALID_ID, |i| i.obstacle);
@@ -1124,7 +1153,9 @@ fn examine_neighboring_cells(
         if pf.cells[new].kind == CellType::Obstacle {
             new_cost += 100 * COST_ORTHOGONAL;
         }
-        if pf.is_tunneling && !valid_movement_cell(&pf.cells[new], s.crusher, s.surfaces) {
+        if pf.is_tunneling
+            && !valid_movement_cell(&pf.cells[new], pf.ignore_obstacle, s.crusher, s.surfaces)
+        {
             new_cost += 10 * COST_ORTHOGONAL;
         }
         pf.info_mut(new).cost_so_far = new_cost;
@@ -1164,7 +1195,7 @@ fn examine_cell_on_line(
     };
     let pf = &list.pathfinder;
     let (from, at) = (pf.at(from[0], from[1]), pf.at(to[0], to[1]));
-    if !valid_movement_cell(&pf.cells[at], s.crusher, s.surfaces) {
+    if !valid_movement_cell(&pf.cells[at], pf.ignore_obstacle, s.crusher, s.surfaces) {
         return 1;
     }
     if !pf.is_passable(to[0], to[1]) {

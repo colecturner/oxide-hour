@@ -426,8 +426,8 @@ fn check_for_idle_mood_target(
     next_mood_target(list, ctx, object, module)
 }
 
-/// `StateMachine::updateStateMachine`: asleep, it sleeps on (the idle
-/// and move-to states have no transitions to check); awake, the state
+/// `StateMachine::updateStateMachine`: asleep, it sleeps on (the idle,
+/// move-to and follow-path states have no transitions to check); awake, the state
 /// updates, and the idle state may sleep. Returns the frames to sleep,
 /// `None` to run next frame.
 fn update_state_machine(
@@ -444,9 +444,16 @@ fn update_state_machine(
         return Ok(Some(machine.sleep_till - now));
     }
     machine.sleep_till = 0;
-    if let AiStateId::MoveTo(_) = machine.state {
-        moving::update_move_to(list, ctx, object, module)?;
-        return Ok(None);
+    match machine.state {
+        AiStateId::MoveTo(_) => {
+            moving::update_move_to(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::FollowPath(_) => {
+            moving::update_follow_path(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::Idle => {}
     }
     let frames = idle_update(list, ctx, object, module)?;
     let machine = ai_mut(list, object, module)
