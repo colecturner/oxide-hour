@@ -1,20 +1,25 @@
-// Based on EA's OverlordContain.cpp, TransportContain.cpp, OpenContain.cpp
-// and Object.cpp; see reference/logic.json.
+// Based on EA's OverlordContain.cpp, TransportContain.cpp, OpenContain.cpp,
+// TunnelContain.cpp, Object.cpp and Thing.cpp; see reference/logic.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Containers, so far their initial payloads: the objects an
 //! `OverlordContain`'s `onObjectCreated` makes and puts inside, while the
 //! container itself is still being made, and those a `TransportContain`
-//! makes at its first update.
-use crate::art::model_condition;
+//! makes at its first update; and a tunnel's exit, which its spawns
+//! leave by.
+use crate::art::{condition_bit, model_condition};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{find_weapon_template_set, set_veterancy_level};
-use crate::object::{new_object, set_position, set_transform_matrix, NewObjectContext, ObjectList};
-use crate::partition::{handle_partition_cell_maintenance, unregister_object};
-use crate::pathfind::{remove_unit_from_pathfind_map, PATHFIND_CELL_SIZE_F};
+use crate::object::{
+    new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
+};
+use crate::partition::{handle_partition_cell_maintenance, register_object, unregister_object};
+use crate::pathfind::{
+    add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, PATHFIND_CELL_SIZE_F,
+};
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -615,4 +620,142 @@ pub(crate) fn update_transport(
         overlord(list, object, module).condition_state = condition;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+fn door_close_countdown(list: &mut ObjectList, object: usize, module: usize) -> &mut u32 {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::OpenContain {
+            door_close_countdown,
+        } => door_close_countdown,
+        _ => unreachable!("a GarrisonContain, HealContain or TunnelContain module"),
+    }
+}
+
+/// `OpenContain::update`'s door: when its countdown runs out, the door
+/// goes from `DOOR_1_OPENING` to `DOOR_1_CLOSING`.
+pub(crate) fn update_door(list: &mut ObjectList, object: usize, module: usize) {
+    let countdown = door_close_countdown(list, object, module);
+    if *countdown == 0 {
+        return;
+    }
+    *countdown -= 1;
+    if *countdown == 0 {
+        let c = &mut list.objects[object].module_conditions;
+        *c = (*c & !condition_bit("DOOR_1_OPENING")) | condition_bit("DOOR_1_CLOSING");
+    }
+}
+
+/// `Object::getSingleLogicalBonePosition`: the art's bone of that name
+/// (`Drawable::getPristineBonePositions`) through the drawable's
+/// transform (`Thing::convertBonePosToWorldPos`), else the object's
+/// position.
+fn single_logical_bone_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    name: &[u8],
+) -> io::Result<[f32; 3]> {
+    let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
+    match bones.first() {
+        Some(bone) => {
+            let transform = object_transform(list, ctx, object)?;
+            Ok(transform.transform_vector(bone.translation()))
+        }
+        None => Ok(list.objects[object].position),
+    }
+}
+
+/// `OpenContain::exitObjectViaDoor` for a tunnel, putting out an object
+/// it does not hold (a spawn; the tunnel system's riders are not
+/// ported). `TunnelContain::removeFromContain` first tells both of the
+/// removal even so ([`tunnel_on_removing`]); then the door opens for the
+/// door open time, if it has one. With exit paths, the object goes to
+/// the art's `ExitStart` bone (several paths, cycled through, are not
+/// ported), facing the container's way and on its layer, and is added
+/// to the pathfinder's map; a unit's AI would follow the path to the
+/// `ExitEnd` bone, which is not ported. Without, it is only added to
+/// the pathfinder's map. Physics' fall flag ends as it was.
+pub(crate) fn exit_tunnel(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    exit: usize,
+) -> io::Result<()> {
+    let Some(ModuleData::TunnelContain(d)) = module_data(list, ctx, container, module) else {
+        unreachable!("a TunnelContain module");
+    };
+    let (door_open_time, exits) = (d.open.door_open_time, d.open.number_of_exit_paths);
+    tunnel_on_removing(list, ctx, container, exit)?;
+    *door_close_countdown(list, container, module) = door_open_time;
+    if door_open_time != 0 {
+        let c = &mut list.objects[container].module_conditions;
+        *c = (*c & !condition_bit("DOOR_1_CLOSING")) | condition_bit("DOOR_1_OPENING");
+    }
+    if exits <= 0 {
+        add_object_to_pathfind_map(list, ctx, exit);
+        return Ok(());
+    }
+    if exits > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a container's several exit paths are not ported",
+        ));
+    }
+    let start = single_logical_bone_position(list, ctx, container, b"ExitStart")?;
+    let angle = list.objects[container].orientation;
+    set_position(list, ctx, exit, start)?;
+    set_orientation(list, ctx, exit, angle)?;
+    list.objects[exit].layer = list.objects[container].layer;
+    add_object_to_pathfind_map(list, ctx, exit);
+    if ai_module(list, exit).is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a unit following its production exit's path is not ported",
+        ));
+    }
+    Ok(())
+}
+
+/// `TunnelContain::removeFromContain`'s events, which it sends before it
+/// checks that the tunnel system holds the object:
+/// `TunnelContain::onRemoving` (after `OpenContain`'s exit sounds) lets
+/// the object go from being held (being held is not ported), registers
+/// it with the partition if it is not, puts it at the tunnel's position
+/// and sets its safe occlusion frame (the drawable is taken to exist);
+/// then `Object::onRemovedFrom` clears its masked and unselectable
+/// status and its container, and redoes its looks where it is. The
+/// controlling player must have a tunnel system (the original would
+/// crash), which holds no one yet.
+fn tunnel_on_removing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    object: usize,
+) -> io::Result<()> {
+    // Object::clearDisabled acts on a type disabled at all (NEVER is 0).
+    if list.objects[object].disabled_till_frame[DISABLED_HELD] != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "letting a held object go is not ported",
+        ));
+    }
+    register_object(list, object);
+    let pos = list.objects[container].position;
+    set_position(list, ctx, object, pos)?;
+    let delay = ctx.things.templates[list.objects[object].template].occlusion_delay;
+    list.objects[object].safe_occlusion_frame = ctx.frame.wrapping_add(delay);
+    let o = &mut list.objects[object];
+    o.status &= !(OBJECT_STATUS_MASKED | OBJECT_STATUS_UNSELECTABLE);
+    o.contained_by = None;
+    o.contained_by_frame = 0;
+    handle_partition_cell_maintenance(list, ctx, object);
+    let player = controlling_player(list, ctx, container);
+    if ctx.players.players[player].tunnel_system.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a tunnel whose player has no tunnel system is not ported",
+        ));
+    }
+    Ok(())
 }

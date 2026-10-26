@@ -106,6 +106,10 @@ pub struct Object {
     /// [`crate::art::ArtLibrary::time_and_weather`] as it is made, then
     /// the map object's own.
     pub time_and_weather: u128,
+    /// The drawable's model conditions the modules set and clear
+    /// (`clearAndSetModelConditionState`), as far as they are kept: an
+    /// open container's door.
+    pub module_conditions: u128,
     pub is_selectable: bool,
     pub is_receiving_difficulty_bonus: bool,
     /// `m_safeOcclusionFrame`.
@@ -402,6 +406,7 @@ pub fn new_object(
         weapon_set_flags: changes.weapon_set_flags,
         weapon_bonus_condition: 0,
         time_and_weather: ctx.art.map_or(0, |art| art.borrow().time_and_weather),
+        module_conditions: 0,
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
         // start of every game.

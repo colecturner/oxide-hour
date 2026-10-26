@@ -516,7 +516,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_668, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 195_899, 171_122, 188_763)
+        (636_589, 205_374, 171_122, 179_288)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -575,11 +575,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a spawn that an AI player's work order may be for is not ported",
                 8
             ),
-            ("a spawner leaving through its contain is not ported", 11),
             ("a spawner's aggregate health is not ported", 1),
             (
                 "a unit following its production exit's path is not ported",
-                3
+                14
             ),
             (
                 "firing a damaged object's continuous weapon is not ported",

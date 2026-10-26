@@ -1753,8 +1753,9 @@ same order.
    hundredth dirties the partition cells (a container with occupants is
    an error). `GarrisonContain` and `HealContain` update every frame;
    empty (an occupant, or a garrison's initial roster, is an error),
-   their `OpenContain` part has no door to close and no one waiting to
-   enter or exit, and a model condition change redeploys only occupants
+   their `OpenContain` part counts down its door (when it runs out the
+   drawable's `DOOR_1_OPENING` becomes `DOOR_1_CLOSING`), has no one
+   waiting to enter or exit, and a model condition change redeploys only occupants
    (the station points they would take come from the art's bones). The
    docks (`SupplyWarehouseDockUpdate`, `SupplyCenterDockUpdate` and
    `RepairDockUpdate`) update every frame, letting in the first docker
@@ -1901,7 +1902,8 @@ same order.
    (`SupplyCenterProductionExitUpdate`, its one door always free), or a
    spawn-point exit (`SpawnPointProductionExitUpdate`; any other exit,
    an orphan reclaimed or leaving by budding is an error) with a point
-   free: the
+   free; else through a tunnel's (`TunnelContain`'s `OpenContain`
+   exit, its one door always free; another contain's is an error). The
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
@@ -1924,7 +1926,23 @@ same order.
    center it stands at the create point through the spawner's transform
    (`Transform_Vector`), on the ground, facing the spawner's way, and
    joins the pathfinder's map; its AI following the path out to the
-   natural rally point is an error. A mob's aggregate
+   natural rally point is an error. Out of a tunnel
+   (`OpenContain::exitObjectViaDoor`), `TunnelContain::removeFromContain`
+   tells both of the removal although the tunnel system never held it:
+   `onRemoving` registers it with the partition if it is not (being
+   held, which it is not, would be let go), puts it at the tunnel's
+   position and sets its safe occlusion frame, and `onRemovedFrom`
+   clears its masked and unselectable status (so the slave is
+   selectable again) and its container and redoes its looks; a player
+   without a tunnel system, on which the original would crash, is an
+   error. The door then opens for the door open time (by default a
+   frame), the drawable going from `DOOR_1_CLOSING` to
+   `DOOR_1_OPENING`; with exit paths (by default one; more, cycled
+   through, are an error) the slave goes to the art's `ExitStart` bone
+   through the tunnel's transform (`getSingleLogicalBonePosition`, the
+   tunnel's position without the bone), facing the tunnel's way on its
+   layer, and joins the pathfinder's map, its AI following the path to
+   `ExitEnd` an error; without, it only joins the map. A mob's aggregate
    health is an error. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
@@ -2008,8 +2026,9 @@ same order.
    `TunnelContain`'s `onObjectCreated` adds the
    tunnel to its controlling player's tunnel system, which only players
    made from the map's sides have (not the neutral player or the
-   observer); its update, an empty `OpenContain`'s, heals no one in the
-   system and has no attacker to remember, every frame. `JetAIUpdate`,
+   observer); its update, an empty `OpenContain`'s (its door counting
+   down), heals no one in the system and has no attacker to remember,
+   every frame. `JetAIUpdate`,
    every frame: the first time it keeps its
    producer's location (its own without one) and, with no airfield
    parking place (an error if its producer is one), may fly, choosing
@@ -2365,10 +2384,10 @@ same order.
    The condition kept is the drawable's `NIGHT` and `SNOW` (the map's
    time of day and weather, when models follow them, then the map
    object's `objectTime` and `objectWeather`, looked up after its
-   upgrades), its weapon set's conditions, its body's damage and a
-   transport's `LOADED`; an
-   object under construction or sold is an error, and the conditions
-   other modules set are not kept. A raw animation
+   upgrades), its weapon set's conditions, its body's damage, a
+   transport's `LOADED` and an open container's door; an
+   object under construction or sold is an error, and the other
+   conditions modules set are not kept. A raw animation
    (`HRawAnimClass::Load_W3D`) is registered by its hierarchy's and its
    own names, the first of a name winning, with its hierarchy (loaded
    on demand) for its pivot count; channels for pivots past it are
@@ -2398,12 +2417,12 @@ cells; on 2 more the units find paths apart and walk them),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 95 run frames 0 and 1 of their
-objects' updates; the rest first need a spawner leaving through its
-contain (11), a spawn an AI player's work order may be for (8),
+objects' updates; the rest first need a unit following its production
+exit's path (14: the tunnel networks' defenders on 11, supply centers'
+spawns on 3), a spawn an AI player's work order may be for (8),
 `RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` and a unit following its production exit's path (3
-each), `ParticleUplinkCannonUpdate` and a unit on a water grid map whose
+`FireWeaponUpdate` (3), `ParticleUplinkCannonUpdate` and a unit on a water grid map whose
 locomotor is unknown (2 each), and `BattlePlanUpdate`, `HelixContain`,
 `HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
 toward its height over the highest layer, a spawner's aggregate health,
@@ -2419,7 +2438,8 @@ traps scan, radars extend, floating objects ride the water, damaged
 objects' continuous weapons and Spectre deployments wait, lookouts find
 no enemy near, stealth detectors find no one, bridges stand, spawners
 set their slaves' times, Stinger sites put their soldiers on their spawn
-points, troop crawlers and listening outposts take in their riders, and
+points, tunnel networks put their first defender out at their exits,
+troop crawlers and listening outposts take in their riders, and
 empty tunnels, transports, assault transports and countermeasures wait.
 No repulsor is in range of any unit as the maps start. The pathfinder
 classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,

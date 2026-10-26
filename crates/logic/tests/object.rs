@@ -285,6 +285,36 @@ Object Tunnel
     TimeForFullHeal = 5000
   End
 End
+Object Burrow
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = BURROW
+    End
+  End
+  Behavior = TunnelContain ModuleTag_Contain
+    DoorOpenTime = 3000
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 2
+    SpawnReplaceDelay = 9999
+    SpawnTemplateName = Mole
+    OneShot = Yes
+  End
+End
+Object Mole
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object GuardedBurrow
+  Behavior = TunnelContain ModuleTag_Contain
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnTemplateName = Guard
+    OneShot = Yes
+  End
+End
 Object Terrorist
   KindOf = INFANTRY
   Behavior = AIUpdateInterface ModuleTag_AI
@@ -4179,6 +4209,78 @@ fn a_spawner_puts_its_slaves_on_its_spawn_points() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn a_tunnel_puts_its_spawns_out_at_its_exit() {
+    let art = art_of(
+        "burrow",
+        w3d_model(
+            "BURROW",
+            &[("EXITSTART", [8.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0])],
+        ),
+    );
+    art.borrow_mut().standard_public_bones = vec![b"ExitStart".to_vec(), b"ExitEnd".to_vec()];
+    let bit = |name| {
+        let names = iron_dunes_data::module::MODEL_CONDITION_NAMES;
+        1u128 << names.iter().position(|&n| n == name).unwrap()
+    };
+    let (opening, closing) = (bit("DOOR_1_OPENING"), bit("DOOR_1_CLOSING"));
+    run_frames_with_art(
+        b"Burrow",
+        130,
+        |_| {},
+        Some(&art),
+        |list, made, frame| {
+            let o = &list.objects[made];
+            let module = o
+                .modules
+                .iter()
+                .position(|m| matches!(m.state, ModuleState::Spawn(_)))
+                .unwrap();
+            let ModuleState::Spawn(spawn) = &o.modules[module].state else {
+                unreachable!()
+            };
+            // Through the tunnel's one door, always free: the first slave
+            // by the first check, on frame 1, the second (whose time is
+            // its index) half a second on.
+            let made_by = match frame {
+                0..=1 => 0,
+                2..=16 => 1,
+                _ => 2,
+            };
+            assert_eq!(spawn.spawn_ids.len(), made_by, "frame {frame}");
+            for id in &spawn.spawn_ids {
+                let mole = &list.objects[list.find(*id).unwrap()];
+                assert_eq!(mole.position, [8.0, 0.0, 1.0]);
+                assert_eq!(mole.orientation, 0.0);
+                assert_eq!(mole.producer, o.id);
+                assert_eq!(mole.contained_by, None);
+            }
+            // The door opens as each leaves and closes 90 frames after
+            // the last, counting that frame (the tunnel updates after its
+            // spawner).
+            let door = match frame {
+                0..=1 => 0,
+                2..=105 => opening,
+                _ => closing,
+            };
+            assert_eq!(o.module_conditions, door, "frame {frame}");
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_tunnels_spawn_with_an_ai_would_follow_its_exit_path() {
+    let error = run_frames(b"GuardedBurrow", 4, |_, _, _| {}).unwrap_err();
+    assert_eq!(
+        error,
+        (
+            1,
+            "a unit following its production exit's path is not ported".to_owned()
+        )
+    );
 }
 
 #[test]

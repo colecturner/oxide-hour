@@ -130,6 +130,12 @@ pub enum ModuleState {
     BoneFx(crate::bonefx::BoneFx),
     Spawn(Box<crate::spawn::Spawn>),
     SpawnPointExit(Box<crate::spawn::SpawnPointExit>),
+    /// `OpenContain`'s `m_doorCloseCountdown`, for the containers whose
+    /// other state is not kept yet: garrisons, heal containers and
+    /// tunnels.
+    OpenContain {
+        door_close_countdown: u32,
+    },
     /// `SlavedUpdate`: its slaver, its guard point's offset from it, its
     /// wait, and its repair state (`REPAIRSTATE_NONE`, 0, until it
     /// repairs).
@@ -877,6 +883,11 @@ impl Module {
             ModuleData::TransportContain(_)
             | ModuleData::RiderChangeContain(_)
             | ModuleData::InternetHackContain(_) => ModuleState::Transport(Box::default()),
+            ModuleData::GarrisonContain(_)
+            | ModuleData::HealContain(_)
+            | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
+                door_close_countdown: 0,
+            },
             ModuleData::UndeadBody(d) => body(&d.body, changes),
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;

@@ -131,12 +131,14 @@ its turrets' idle state, physics' update of objects at rest, and the
 empty garrisons, docks, money deposits and base regeneration, the
 object creation timers, the partition's closest object query, the
 dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search for heal pads, the jets' first flight and the lift toward a
-preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, with which 94 stock maps
+preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, and tunnels' exits for
+their spawns, with which 94 stock maps
 run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
-bridge and wall layers' zones the search for a place needs), the
-a supply center's spawn following its exit path, the AI players'
+bridge and wall layers' zones the search for a place needs), a
+spawn following its exit's path (`aiFollowPath`: supply centers'
+spawns and tunnel networks' defenders), the AI players'
 work orders (which frame 0's `AIPlayer::update` may start), a
 tunnel's exit, the art's animated bones (the first animation
 frame, which initial transport riders and parking places need),

@@ -631,7 +631,7 @@ pub(crate) fn pristine_bone_transforms(
 }
 
 /// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.
-fn condition_bit(name: &str) -> u128 {
+pub(crate) fn condition_bit(name: &str) -> u128 {
     let index = MODEL_CONDITION_NAMES
         .iter()
         .position(|&n| n == name)
@@ -682,7 +682,8 @@ pub(crate) fn apply_object_time_and_weather(
 /// (`TheWeaponSetTypeToModelConditionTypeMap`: the veterancy, upgrade and
 /// rider sets), its body's damage (`reactToBodyDamageStateChange`) and
 /// a transport's `LOADED` (`TransportContain::onContaining` at its first
-/// rider; none leaves yet). An object under construction or sold, whose construction conditions
+/// rider; none leaves yet) and the conditions the modules set that are
+/// kept (an open container's door). An object under construction or sold, whose construction conditions
 /// are not modelled, is an error; the conditions other modules set
 /// (firing, moving, garrisoned and the like) are not kept.
 pub(crate) fn model_condition(
@@ -698,7 +699,7 @@ pub(crate) fn model_condition(
             "the model condition of an object under construction or sold is not ported",
         ));
     }
-    let mut c = o.time_and_weather;
+    let mut c = o.time_and_weather | o.module_conditions;
     for (i, name) in WEAPON_SET_NAMES.iter().enumerate() {
         if o.weapon_set_flags & (1 << i) == 0 {
             continue;

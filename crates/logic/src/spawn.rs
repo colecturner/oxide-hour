@@ -154,8 +154,9 @@ pub(crate) fn update(
 /// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a
 /// door free, the next template in its list is made on the spawner's
 /// team, its producer the spawner, enslaved to it and put out the door.
-/// Only the spawn-point exit (a Stinger site's) and the supply center's
-/// are ported; reclaiming orphans and leaving by budding are not.
+/// Only the spawn-point exit (a Stinger site's), the supply center's and
+/// a tunnel's are ported (a tunnel's exit makes its slaves selectable
+/// again); reclaiming orphans and leaving by budding are not.
 /// `Player::onUnitCreated`'s score is not kept (nor read by the logic),
 /// and a spawn an AI player's work order may be for
 /// ([`may_fill_work_order`]) is not ported.
@@ -208,6 +209,7 @@ fn create_spawn(
     match exit {
         Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made)?,
         Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made)?,
+        Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made)?,
     }
     let s = spawn(list, object, module);
     if data.is_one_shot {
@@ -226,6 +228,8 @@ fn create_spawn(
 enum Exit {
     SpawnPoint(usize),
     SupplyCenter(usize),
+    /// A `TunnelContain`'s, which always has a door free.
+    Tunnel(usize),
 }
 
 /// Whether an AI player's work order may be for a spawn
@@ -273,7 +277,7 @@ fn may_fill_work_order(
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
 /// exit, else the contain's. Only the spawn-point and supply center
-/// exits are ported.
+/// exits, and a tunnel's, are ported.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     for module in 0..list.objects[object].modules.len() {
         match module_data(list, ctx, object, module) {
@@ -290,6 +294,11 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
                 | ModuleData::QueueProductionExitUpdate(_),
             ) => return Err(unsupported("a spawner's production exit is not ported")),
             _ => {}
+        }
+    }
+    for module in 0..list.objects[object].modules.len() {
+        if let Some(ModuleData::TunnelContain(_)) = module_data(list, ctx, object, module) {
+            return Ok(Exit::Tunnel(module));
         }
     }
     Err(unsupported(
