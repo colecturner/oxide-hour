@@ -29,8 +29,8 @@ use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::{
-    ModuleData, OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo,
-    TransportContainModuleData, MODEL_CONDITION_NAMES,
+    HelixContainModuleData, ModuleData, OverlordContainModuleData, RiderChangeContainModuleData,
+    RiderInfo, TransportContainModuleData, MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -113,6 +113,7 @@ pub(crate) enum Kind<'a> {
     /// A combat bike.
     RiderChange(&'a RiderChangeContainModuleData),
     InternetHack,
+    Helix,
 }
 
 /// `OverlordContain::createPayload`, from `onObjectCreated`: each payload
@@ -503,6 +504,7 @@ pub(crate) fn redeploy_occupants(
             Some(ModuleData::TransportContain(d)) => Some((m, &d.open)),
             Some(ModuleData::RiderChangeContain(d)) => Some((m, &d.transport.open)),
             Some(ModuleData::InternetHackContain(d)) => Some((m, &d.transport.open)),
+            Some(ModuleData::HelixContain(d)) => Some((m, &d.transport.open)),
             _ => None,
         }
     }) else {
@@ -510,6 +512,16 @@ pub(crate) fn redeploy_occupants(
     };
     let riders = overlord(list, container, module).contained.clone();
     if riders.is_empty() {
+        return Ok(());
+    }
+    // HelixContain::redeployOccupants: each rider, first in first, goes
+    // 8 above the container's position.
+    if let Some(ModuleData::HelixContain(_)) = module_data(list, ctx, container, module) {
+        let mut pos = list.objects[container].position;
+        pos[2] += 8.0;
+        for &rider in &riders {
+            set_position(list, ctx, rider, pos)?;
+        }
         return Ok(());
     }
     if data.passengers_in_turret {
@@ -626,6 +638,32 @@ pub(crate) fn update_transport(
         overlord(list, object, module).condition_state = condition;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `HelixContain::onObjectCreated` (`createPayload`): each payload
+/// template would be made on the container's team and put inside, a
+/// portable structure becoming the one it carries; no stock Helix names
+/// one, and making one is not ported. The payload counts as made, so
+/// `TransportContain`'s initial payload never is.
+pub(crate) fn create_helix_payload(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    data: &HelixContainModuleData,
+) -> io::Result<()> {
+    if data
+        .payload_template_names
+        .iter()
+        .any(|name| ctx.things.find_index(name).is_some())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a Helix's payload is not ported",
+        ));
+    }
+    overlord(list, container, module).payload_created = true;
+    Ok(())
 }
 
 fn door_close_countdown(list: &mut ObjectList, object: usize, module: usize) -> &mut u32 {

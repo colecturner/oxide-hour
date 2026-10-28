@@ -909,7 +909,8 @@ impl Module {
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::TransportContain(_)
             | ModuleData::RiderChangeContain(_)
-            | ModuleData::InternetHackContain(_) => ModuleState::Transport(Box::default()),
+            | ModuleData::InternetHackContain(_)
+            | ModuleData::HelixContain(_) => ModuleState::Transport(Box::default()),
             ModuleData::GarrisonContain(_)
             | ModuleData::HealContain(_)
             | ModuleData::TunnelContain(_) => ModuleState::OpenContain {

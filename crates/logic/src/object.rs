@@ -474,6 +474,10 @@ pub fn new_object(
             create_payload(list, index, at, d, ctx)?;
             continue;
         }
+        if let ModuleData::HelixContain(d) = data {
+            crate::contain::create_helix_payload(list, ctx, index, at, d)?;
+            continue;
+        }
         if let ModuleData::DemoTrapUpdate(d) = data {
             crate::demo_trap::on_object_created(list, ctx, index, at, d);
             continue;

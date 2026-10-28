@@ -822,7 +822,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 205_593, 171_122, 179_507)
+        (637_684, 205_630, 171_122, 179_470)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -870,15 +870,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 104);
+    assert_eq!(updated, 105);
     assert_eq!(
         blocked,
         [
-            ("AnimationSteeringUpdate", 1),
+            ("AnimationSteeringUpdate", 2),
             ("BattlePlanUpdate", 1),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
-            ("HelixContain", 3),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),
@@ -911,7 +910,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
-            ("healing a transport's riders is not ported", 1),
+            ("healing a transport's riders is not ported", 2),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
             (

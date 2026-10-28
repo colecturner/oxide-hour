@@ -1569,7 +1569,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     the booby trap check (no object has one yet), stealth granted by a
     stealthed container (none is yet) and the combat bike's weapon timer.
     A `TransportContain` makes its payload at its first update (below).
-    `GarrisonContain`, `HelixContain` and `MobNexusContain`
+    A `HelixContain` counts its payload as made once created (so
+    `TransportContain`'s initial payload never is); making one of its
+    `PayloadTemplateName`s is an error, and no stock Helix names one.
+    `GarrisonContain` and `MobNexusContain`
     payloads are not ported; no stock map has one.
 19. Minefields (`GenerateMinefieldBehavior::placeMines`, its upgrade
     implementation): once, with the mine template (the upgraded one once
@@ -1932,7 +1935,11 @@ same order.
    its command set is the control bar's. A rider replacing another, a
    stealthed bike and a veteran rider are errors. `InternetHackContain`
    updates as a transport; only a rider entering, which sets it
-   hacking, differs (its initial payload is an error). `DeployStyleAIUpdate`, idle, has no
+   hacking, differs (its initial payload is an error). `HelixContain`
+   would first move the portable structure it carries to its position
+   and orientation (it carries none, as nothing enters it yet), then
+   updates as a transport; it redeploys its riders, first in first, 8
+   above its position. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2571,20 +2578,20 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `RailroadBehavior` (5), toppling an object (3),
 `MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
-collide meets its statuses. Of the others, 104 run frames 0 and 1 of their
+collide meets its statuses. Of the others, 105 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (9),
 `RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` and `HelixContain` (3 each), a worker following its
-exit path (2: with `WorkerAIUpdate`), `ParticleUplinkCannonUpdate`, a
-hurt unit's search for a heal pad, a spawner's aggregate health and a
-unit on a water grid map whose locomotor is unknown (2 each), and `AnimationSteeringUpdate`, a Chinook following
+`FireWeaponUpdate` (3), a worker following its
+exit path (2: with `WorkerAIUpdate`), `AnimationSteeringUpdate`,
+`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
+spawner's aggregate health, healing a transport's riders and a
+unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, `BattlePlanUpdate`, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
-firing a damaged object's continuous weapon, healing a transport's
-riders, killing an object resting on the ground and regenerating a
+firing a damaged object's continuous weapon, killing an object resting on the ground and regenerating a
 damaged base structure (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
@@ -2600,7 +2607,7 @@ no enemy near, stealth detectors find no one, bridges stand, spawners
 set their slaves' times, Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders,
-empty tunnels, transports, assault transports and countermeasures wait,
+empty tunnels, transports, Helixes, assault transports and countermeasures wait,
 and hordes gather (3 units are in one by frame 1, most horde modules
 first counting later in the first second).
 No repulsor is in range of any unit as the maps start. The pathfinder

@@ -459,6 +459,17 @@ fn update_module(
             &d.transport,
             contain::Kind::InternetHack,
         ),
+        // HelixContain.cpp: the portable structure it carries (none: no
+        // rider enters it yet) would follow it; then TransportContain's
+        // update.
+        Some(ModuleData::HelixContain(d)) => contain::update_transport(
+            list,
+            ctx,
+            at.object,
+            at.module,
+            &d.transport,
+            contain::Kind::Helix,
+        ),
         Some(
             ModuleData::GarrisonContain(_)
             | ModuleData::HealContain(_)
