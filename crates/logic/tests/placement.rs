@@ -858,22 +858,22 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 101);
+    assert_eq!(updated, 103);
     assert_eq!(
         blocked,
         [
             ("AnimationSteeringUpdate", 1),
             ("BattlePlanUpdate", 1),
-            ("FireWeaponCollide's onCollide is not ported", 7),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
             ("HelixContain", 2),
-            ("HordeUpdate", 1),
+            ("HordeUpdate", 2),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),
+            ("PilotFindVehicleUpdate", 1),
             ("RailedTransportAIUpdate", 4),
-            ("RailroadBehavior's onCollide is not ported", 3),
+            ("RailroadBehavior's onCollide is not ported", 5),
             ("RailroadBehavior", 8),
             ("a hurt unit's search for a heal pad is not ported", 2),
             (
@@ -915,7 +915,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
                 1
             ),
-            ("toppling an object is not ported", 2),
+            ("toppling an object is not ported", 3),
         ]
     );
     Ok(())

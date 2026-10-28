@@ -530,6 +530,18 @@ pub(crate) fn on_collide(
             crate::physics::on_collide(list, ctx, object, module, other)?;
             continue;
         }
+        // FireWeaponCollide::onCollide fires only when shouldFireWeapon
+        // passes (m_everFired is never set, so FireOnce never stops it).
+        if let ModuleData::FireWeaponCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
+            let status = list.objects[object].status;
+            if status & d.required_status != d.required_status || status & d.forbidden_status != 0 {
+                continue;
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "firing a FireWeaponCollide's weapon is not ported",
+            ));
+        }
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!(

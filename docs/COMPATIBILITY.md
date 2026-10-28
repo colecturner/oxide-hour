@@ -2168,6 +2168,9 @@ same order.
      moving toward it.
    - `ToppleUpdate`: nothing below crusher level 2; toppling is an
      error.
+   - `FireWeaponCollide`: it fires only with all its required statuses
+     and none of its forbidden ones (`m_everFired` is never set, so
+     `FireOnce` never stops it); firing is an error.
       - The crates: `CrateCollide::isValidToExecute`, after which each
      crate's own checks and effect are errors, but for the car bomb
      crate (a terrorist's): it converts only its AI's goal object,
@@ -2533,13 +2536,12 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 17 maps: idle units on top of each
+`startNewGame`) or on frame 1, stop 13 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
-walk them), `FireWeaponCollide` (7),
-`RailroadBehavior` (3),
-`MoneyCrateCollide` and toppling an object (2 each), and
-`MinefieldBehavior` (one). Of the others, 101 run frames 0 and 1 of their
+walk them), `RailroadBehavior` (5), toppling an object (3),
+`MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
+collide meets its statuses. Of the others, 103 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (9),
 `RailroadBehavior` (8),
@@ -2547,10 +2549,10 @@ may be for (9),
 `FireWeaponUpdate` (3), a worker following its exit path (2: with
 `WorkerAIUpdate`), `HelixContain`, `ParticleUplinkCannonUpdate`, a hurt
 unit's search for a heal pad, a spawner's aggregate health and a
-unit on a water grid map whose locomotor is unknown (2 each), and
-`AnimationSteeringUpdate`, a Chinook following
+unit on a water grid map whose locomotor is unknown and `HordeUpdate`
+(2 each), and `AnimationSteeringUpdate`, a Chinook following
 its exit path, `BattlePlanUpdate`, crushing by a moving object,
-`HordeUpdate`, a locomotor's lift toward its height over the highest
+`PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, healing a transport's
 riders, killing an object resting on the ground and regenerating a
