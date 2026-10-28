@@ -1186,8 +1186,8 @@ pub(crate) fn update_deliver_payload(
 /// `AI::findClosestEnemy` with no attack priorities, as far as it is
 /// ported: the partition's closest object within the range (bounding
 /// spheres across the ground) passing the first filter, a living enemy
-/// that is attackable (the off-map status is not kept, so it is not
-/// compared). The later filters (buildings, sight, attackability, fog,
+/// on the map exactly when the unit is that is attackable. The later
+/// filters (buildings, sight, attackability, fog,
 /// stealth) only reject more, so finding none is the original's answer;
 /// finding one is an error.
 pub(crate) fn find_closest_enemy(
@@ -1199,6 +1199,7 @@ pub(crate) fn find_closest_enemy(
     let found = closest_object(list, object, range, |other| {
         let o = &list.objects[other];
         Ok(!o.effectively_dead
+            && o.off_map == list.objects[object].off_map
             && relationship(list, ctx, object, other) == Relationship::Enemies
             && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE"))
     })?;

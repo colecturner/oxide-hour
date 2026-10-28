@@ -324,9 +324,9 @@ fn allowed_to_stealth(
 /// sleeps its rate. Otherwise it looks at everything within its
 /// detection range (its vision range without one), center to center
 /// across the ground, that is stealthed or a garrison holding stealthy
-/// units, an enemy or neutral, and of its extra kinds: marking a living
-/// one detected (and its feedback) is not ported, so finding one is an
-/// error; the off-map status is not kept, which can only add errors. Its
+/// units, an enemy or neutral, of its extra kinds and on the map exactly
+/// when it is: marking a living one detected (and its feedback) is not
+/// ported, so finding one is an error. Its
 /// pings and particle effects are the client's. It sleeps its rate.
 pub(crate) fn update_detector(
     list: &mut ObjectList,
@@ -378,6 +378,7 @@ pub(crate) fn update_detector(
         let kind_of = ctx.things.templates[them.template].kind_of;
         if kind_of & data.extra_detect_kind_of != data.extra_detect_kind_of
             || kind_of & data.extra_detect_kind_of_not != 0
+            || them.off_map != list.objects[object].off_map
         {
             continue;
         }

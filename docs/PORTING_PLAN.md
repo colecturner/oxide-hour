@@ -136,7 +136,9 @@ dozers', workers', supply trucks' and Chinooks' idle state, stealth, the search 
 preferred height, the bone effects' timers, the push of collisions, idle deploying units and delivery aircraft, healers with no one to heal, demo traps, radars, floating objects, continuous weapons, Spectre deployments, enemy-near and stealth detector scans, living bridges, spawners' timers, empty tunnels and transports, assault transports and countermeasures, dynamic shroud ranges, parking places, point defense lasers, hazard cleaners, idle hackers and internet hack centers, the art's pristine bones for the drawable's condition, and Stinger sites' soldiers on their spawn points, and tunnels' exits for
 their spawns, which follow their exit paths (the closest path when
 none reaches the goal), and the bridges' pathfinding layers, with their
-cells and zones, with which 103 stock maps run their first frames.
+cells and zones, and hordes with their morale bonuses (with the
+partition's range iteration and the off-map status), with which 104
+stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
 searches across bridges' layers, and the walls' and landmark

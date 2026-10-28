@@ -335,15 +335,20 @@ fn place_mine_at(
 
 /// `Thing::setPosition`: an object that sticks to the terrain's slope
 /// (`alignOnTerrain`, on the ground) is put on the ground; its tilt is
-/// not modelled.
+/// not modelled. A move sets the off-map status.
 fn set_position(list: &mut ObjectList, index: usize, pos: [f32; 3], ctx: &NewObjectContext<'_>) {
     let object = &mut list.objects[index];
+    let old = object.position;
     object.position = pos;
     if is_kind_of(
         &ctx.things.templates[object.template],
         "STICK_TO_TERRAIN_SLOPE",
     ) {
         object.position[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+    }
+    let new = list.objects[index].position;
+    if (0..3).any(|i| (old[i] - new[i]).abs() > 0.01) {
+        crate::object::set_off_map(list, ctx, index);
     }
 }
 

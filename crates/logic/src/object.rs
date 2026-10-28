@@ -30,6 +30,7 @@ use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemp
 use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_data::weapon::WeaponStore;
 use iron_dunes_map::map_object::normalize_angle;
+use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -117,6 +118,9 @@ pub struct Object {
     /// `m_safeOcclusionFrame`.
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
+    /// The `OFF_MAP` private status: the last move left the object
+    /// outside the map's extent.
+    pub off_map: bool,
     /// `m_iPos`: the integer position (x and y) the trigger areas and
     /// the pathfinder last saw.
     pub i_pos: [i32; 2],
@@ -160,6 +164,9 @@ pub struct ObjectList {
     /// once looked up (the mask of the upgrade it found, if any). The
     /// original's lasts for the process, not a game.
     pub auto_deposit_boost_upgrade: Option<Option<crate::upgrade::UpgradeMask>>,
+    /// `evaluateMoraleBonus`'s function `static`s: the nationalism and
+    /// fanaticism upgrades' masks, once looked up.
+    pub morale_upgrades: Option<[Option<crate::upgrade::UpgradeMask>; 2]>,
 }
 
 impl Default for ObjectList {
@@ -175,6 +182,7 @@ impl Default for ObjectList {
             bridges: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),
             auto_deposit_boost_upgrade: None,
+            morale_upgrades: None,
         }
     }
 }
@@ -419,6 +427,7 @@ pub fn new_object(
         is_receiving_difficulty_bonus: true,
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
+        off_map: false,
         i_pos: [0, 0],
         rotation: None,
         orientation: match changes.orientation {
@@ -624,8 +633,7 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
 }
 
 /// `Thing::setPosition`: an object that sticks to the terrain's slope is
-/// put on the ground (its tilt is not modelled). Trigger areas and the
-/// off-map status are not kept.
+/// put on the ground (its tilt is not modelled).
 pub fn set_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -711,8 +719,8 @@ pub(crate) fn set_transform(
 
 /// `Object::reactToTransformChange`: moving or turning more than a
 /// hundredth dirties the partition cells, and a container redeploys its
-/// occupants; moving then updates the trigger areas. The `OFF_MAP`
-/// status is not kept.
+/// occupants; moving then updates the trigger areas and the `OFF_MAP`
+/// status.
 fn react_to_transform_change(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -731,8 +739,24 @@ fn react_to_transform_change(
     }
     if moved {
         set_trigger_area_flags_for_change_in_position(list, ctx, index)?;
+        set_off_map(list, ctx, index);
     }
     Ok(())
+}
+
+/// The end of `reactToTransformChange` for a move: the `OFF_MAP` status
+/// is set unless the object is strictly inside the map's extent
+/// (`getExtent`: the first boundary, none without terrain).
+pub(crate) fn set_off_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>, index: usize) {
+    let hi = ctx
+        .terrain
+        .and_then(|t| t.height_map.boundaries.first())
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        });
+    let o = &mut list.objects[index];
+    let [x, y, _] = o.position;
+    o.off_map = !(0.0 < x && x < hi[0] && 0.0 < y && y < hi[1]);
 }
 
 /// `Object::setTriggerAreaFlagsForChangeInPosition`: not for projectiles

@@ -643,7 +643,7 @@ fn center_position(o: &Object) -> [f32; 3] {
 }
 
 /// `getBoundingSphereRadius`, which `calcBoundingStuff` keeps.
-fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
+pub(crate) fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
     let (major, minor, half) = (
         geometry.major_radius,
         geometry.minor_radius,

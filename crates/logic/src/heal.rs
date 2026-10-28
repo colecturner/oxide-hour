@@ -124,11 +124,10 @@ fn health(list: &ObjectList, object: usize) -> (f32, f32) {
 /// no radius it heals only itself if hurt, sleeping its delay, and
 /// otherwise sleeps forever until damaged; with a radius it finds such
 /// living allies within it across the ground, then sleeps its delay, or
-/// forever if it heals in a single burst. Healing (with the body's
-/// damage state and the damage modules told) is not ported, so any
-/// object to heal is an error; the off-map status is not kept, so off
-/// the map nothing is skipped that the original skips, which only adds
-/// errors.
+/// forever if it heals in a single burst; either way only objects on the
+/// map exactly when it is. Healing (with the body's damage state and the
+/// damage modules told) is not ported, so any object to heal is an
+/// error.
 pub(crate) fn update_auto_heal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -152,6 +151,7 @@ pub(crate) fn update_auto_heal(
         let kind_of = ctx.things.templates[o.template].kind_of;
         let (health, max_health) = health(list, other);
         !o.effectively_dead
+            && o.off_map == list.objects[object].off_map
             && !(data.skip_self_for_healing && other == object)
             && kind_of & data.kind_of != 0
             && kind_of & data.forbidden_kind_of == 0

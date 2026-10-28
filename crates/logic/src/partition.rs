@@ -19,6 +19,7 @@ use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use crate::physics::bounding_sphere_radius;
 use crate::player::{Relationship, MAX_PLAYER_COUNT};
 use crate::terrain::{ground_height, Terrain};
 use crate::upgrade::controlling_player;
@@ -1072,22 +1073,70 @@ fn boundary_distance_2d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32
     (dist_sqr < max_dist_sqr, dist_sqr)
 }
 
-/// `getClosestObject` from an object, measured `FROM_BOUNDINGSPHERE_2D`
-/// (the only measure ported): the cells are searched radius by radius
-/// from the object's, each cell's objects front first and each object
-/// once, and an object the filters allow that is nearer than the best so
-/// far (at first the range) becomes the best. Once one is found, the
-/// search ends with its radius.
-pub(crate) fn closest_object(
+/// `distCalcProc_BoundaryAndBoundary_3D`: the squared distance between
+/// the objects' bounding spheres (each centered its `getZDeltaToCenterPosition`
+/// above its position), 0 if they overlap, and whether it is below the
+/// limit.
+fn boundary_distance_3d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32) -> (bool, f32) {
+    let (oa, ob) = (&list.objects[a], &list.objects[b]);
+    let z_delta = |o: &crate::object::Object| {
+        if GEOMETRY_NAMES[o.geometry.geometry_type] == "SPHERE" {
+            0.0
+        } else {
+            o.geometry.height * 0.5
+        }
+    };
+    let dx = ob.position[0] - oa.position[0];
+    let dy = ob.position[1] - oa.position[1];
+    let dz = (ob.position[2] + z_delta(ob)) - (oa.position[2] + z_delta(oa));
+    let actual = dx * dx + dy * dy + dz * dz;
+    let total = bounding_sphere_radius(&oa.geometry) + bounding_sphere_radius(&ob.geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    (dist_sqr < max_dist_sqr, dist_sqr)
+}
+
+/// `distCalcProc_CenterAndCenter_2D`'s squared distance, as
+/// `getDistanceSquared` measures it with no limit.
+pub(crate) fn center_distance_sqr_2d(list: &ObjectList, a: usize, b: usize) -> f32 {
+    let (pa, pb) = (list.objects[a].position, list.objects[b].position);
+    let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+    dx * dx + dy * dy
+}
+
+/// `DistanceCalculationType`, as far as the queries below measure.
+#[derive(Clone, Copy)]
+pub(crate) enum DistanceCalc {
+    BoundingSphere2d,
+    BoundingSphere3d,
+}
+
+/// `getClosestObjects` from an object: the cells are searched radius by
+/// radius from the object's, each cell's objects front first and each
+/// object once, and an object within range the filters allow is taken.
+/// Into an iterator (`all`) every such object goes, in the order found;
+/// otherwise one nearer than the best so far (at first the range)
+/// becomes the best, and once one is found the search ends with its
+/// radius, so the last one taken is the closest.
+fn closest_objects(
     list: &ObjectList,
     object: usize,
     max_dist: f32,
+    dc: DistanceCalc,
+    all: bool,
     mut allow: impl FnMut(usize) -> io::Result<bool>,
-) -> io::Result<Option<usize>> {
+) -> io::Result<Vec<usize>> {
     let pm = &list.partition;
     let pos = list.objects[object].position;
     let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
-    let mut closest = None;
+    let mut found = Vec::new();
     let mut closest_dist_sqr = max_dist * max_dist;
     let mut max_radius = pm.max_gco_radius;
     if max_dist < HUGE_DIST {
@@ -1105,19 +1154,58 @@ pub(crate) fn closest_object(
                 if other == object || !done.insert(other) {
                     continue;
                 }
-                let (within, dist_sqr) =
-                    boundary_distance_2d(list, object, other, closest_dist_sqr);
+                let (within, dist_sqr) = match dc {
+                    DistanceCalc::BoundingSphere2d => {
+                        boundary_distance_2d(list, object, other, closest_dist_sqr)
+                    }
+                    DistanceCalc::BoundingSphere3d => {
+                        boundary_distance_3d(list, object, other, closest_dist_sqr)
+                    }
+                };
                 if !within || !allow(other)? {
                     continue;
                 }
-                if closest.is_none() {
-                    limit = radius;
+                if !all {
+                    if found.is_empty() {
+                        limit = radius;
+                    }
+                    closest_dist_sqr = dist_sqr;
                 }
-                closest = Some(other);
-                closest_dist_sqr = dist_sqr;
+                found.push(other);
             }
         }
         radius += 1;
     }
-    Ok(closest)
+    Ok(found)
+}
+
+/// `getClosestObject` from an object, measured `FROM_BOUNDINGSPHERE_2D`.
+pub(crate) fn closest_object(
+    list: &ObjectList,
+    object: usize,
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects(
+        list,
+        object,
+        max_dist,
+        DistanceCalc::BoundingSphere2d,
+        false,
+        allow,
+    )?;
+    Ok(found.last().copied())
+}
+
+/// `iterateObjectsInRange` from an object: the objects within range the
+/// filters allow, in the order the search finds them (the callers here
+/// do not depend on the iterator's sort).
+pub(crate) fn objects_in_range(
+    list: &ObjectList,
+    object: usize,
+    max_dist: f32,
+    dc: DistanceCalc,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    closest_objects(list, object, max_dist, dc, true, allow)
 }

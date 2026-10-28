@@ -577,6 +577,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut layer_cells, mut connected) = (BTreeMap::new(), 0);
     let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
+    let (mut off_map, mut hordes) = (0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -762,6 +763,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 }
                 Err(e) => panic!("{name}: {e}"),
             }
+            off_map += list.objects.iter().filter(|o| o.off_map).count();
+            // WEAPONBONUSCONDITION_HORDE.
+            hordes += list
+                .objects
+                .iter()
+                .filter(|o| o.weapon_bonus_condition & 1 << 1 != 0)
+                .count();
             data.name_keys = std::mem::take(&mut map.name_keys);
             for placement in &placements {
                 let kind = match placement {
@@ -802,6 +810,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     eprintln!(
         "{zoned} maps zoned, {zones} zones, at most {max_zones}; zones unknown on {unknown_zones:?}"
     );
+    eprintln!("{off_map} objects off the map, {hordes} in a horde");
     eprintln!("{updated} maps run frames 0 and 1; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
@@ -853,12 +862,15 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         [("the water grid's height is not ported".to_owned(), 3)]
     );
     assert_eq!(current_locomotors, [10_302, 966, 494]);
+    // After the frames: the objects off the map, and the units in a
+    // horde (with its weapon bonus).
+    assert_eq!((off_map, hordes), (7_510, 3));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 103);
+    assert_eq!(updated, 104);
     assert_eq!(
         blocked,
         [
@@ -866,8 +878,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("BattlePlanUpdate", 1),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
-            ("HelixContain", 2),
-            ("HordeUpdate", 2),
+            ("HelixContain", 3),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),

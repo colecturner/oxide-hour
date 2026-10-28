@@ -1887,8 +1887,28 @@ same order.
    itself) and sleeps its delay; with no radius, at full health it
    sleeps forever; with a radius it looks for such allies within it
    across the ground, sleeping its delay, or forever after a single
-   burst. Healing is not ported, so any object to heal is an error (the
-   off-map status is not kept, which can only add errors).
+   burst; either way only objects on the map exactly when it is. Healing
+   is not ported, so any object to heal is an error.
+   `HordeUpdate` (whose constructor's wake is its first random draw up
+   to the update rate) counts its horde every update for infantry, and
+   otherwise once the update rate has passed since it last did, waking
+   every frame (for the terrain decal, which is the client's) and
+   infantry sleeping the update rate. The partition finds the other
+   units within `Radius` between bounding spheres in 3D that have a
+   horde module (`getHUI`, the first), the exact template if it must
+   match, all its `KindOf`, are allies if it must have them, and are on
+   the map exactly when it is (the `PartitionFilterHordeMember` of
+   retail, which does not skip dead units). With at least `Count` - 1
+   the unit is a true horde member; otherwise it is in the horde only
+   with a true member (by its first module) within the rub-off radius,
+   center to center across the ground. A unit with an AI then evaluates
+   its morale (`evaluateMoraleBonus`, without `ALLOW_DEMORALIZE`): the
+   horde weapon bonus while any horde module has it in a horde, and
+   nationalism, with fanaticism, while its controlling player has
+   `Upgrade_Nationalism` (and `Upgrade_Fanaticism`), unless a horde
+   module it is in disallows nationalism. The upgrades are looked up
+   once, as the original's function statics are. A changed bonus would
+   restart a reloading weapon's delay, but no weapon has fired.
    `TransportContain` (and `OverlordContain`, whose payload is already
    made) makes its initial payload on its first update
    (`createPayload`): the template, that many times, on the controlling
@@ -1994,7 +2014,8 @@ same order.
    its vision range (`AI::findClosestEnemy`), its result setting the
    drawable's condition. That search is ported as far as its first
    filter: the partition's closest living, attackable enemy within the
-   range (bounding spheres across the ground); the later filters only
+   range (bounding spheres across the ground) on the map exactly when
+   the unit is; the later filters only
    reject more, so finding none is the original's answer and finding
    one an error. `BridgeBehavior` waits every frame while living; only a
    dead bridge (its death frame set by `onDie`, not ported) launches
@@ -2003,7 +2024,8 @@ same order.
    not detect it sleeps its rate; otherwise it looks within its
    detection range (its vision range without one), center to center
    across the ground, for stealthed objects or garrisons holding
-   stealthy units, enemy or neutral and of its extra kinds; marking one
+   stealthy units, enemy or neutral, of its extra kinds and on the map
+   exactly when it is; marking one
    detected is not ported, so finding a living one is an error. Its
    pings and particle effects are the client's; it sleeps its rate.
    `SpectreGunshipDeploymentUpdate`, sold, being
@@ -2271,7 +2293,10 @@ same order.
    (`UNIT_PRESENT_FIXED`); a unit cannot stand on a cell another fixed
    there, and a cell keeps its info while anyone stands on it. Before
    the map is ready nothing is marked, though the integer position is
-   kept. The trigger areas entered and exited are not kept.
+   kept. The trigger areas entered and exited are not kept. A move
+   (placement included) sets the `OFF_MAP` status unless the object is
+   strictly inside the map's extent (the first boundary); on the stock
+   maps 7,510 objects are off the map after frame 1.
    Where a unit may end a move (`checkDestination`): an aircraft that
    adjusts its destination (its current locomotor hovers or has wings,
    even on the ground) minds only other aircraft's goals; other units
@@ -2462,7 +2487,12 @@ same order.
    model condition is the drawable's and is not kept.
 8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
-   circles across the ground (`FROM_BOUNDINGSPHERE_2D`). `init` files
+   circles across the ground (`FROM_BOUNDINGSPHERE_2D`) and between
+   bounding spheres (`FROM_BOUNDINGSPHERE_3D`, each centered its
+   `getZDeltaToCenterPosition` above its position), and with it
+   `iterateObjectsInRange` from an object, which takes every object
+   within range the filters allow (its callers so far do not depend
+   on the iterator's sort). `init` files
    every cell offset across the grid, row by row, under the least
    distance in whole cells between points of the two cells (from their
    corners, in double precision through a single precision square root,
@@ -2541,16 +2571,15 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `RailroadBehavior` (5), toppling an object (3),
 `MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
-collide meets its statuses. Of the others, 103 run frames 0 and 1 of their
+collide meets its statuses. Of the others, 104 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (9),
 `RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` (3), a worker following its exit path (2: with
-`WorkerAIUpdate`), `HelixContain`, `ParticleUplinkCannonUpdate`, a hurt
-unit's search for a heal pad, a spawner's aggregate health and a
-unit on a water grid map whose locomotor is unknown and `HordeUpdate`
-(2 each), and `AnimationSteeringUpdate`, a Chinook following
+`FireWeaponUpdate` and `HelixContain` (3 each), a worker following its
+exit path (2: with `WorkerAIUpdate`), `ParticleUplinkCannonUpdate`, a
+hurt unit's search for a heal pad, a spawner's aggregate health and a
+unit on a water grid map whose locomotor is unknown (2 each), and `AnimationSteeringUpdate`, a Chinook following
 its exit path, `BattlePlanUpdate`, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
@@ -2570,8 +2599,10 @@ objects' continuous weapons and Spectre deployments wait, lookouts find
 no enemy near, stealth detectors find no one, bridges stand, spawners
 set their slaves' times, Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
-follow the path away, troop crawlers and listening outposts take in their riders, and
-empty tunnels, transports, assault transports and countermeasures wait.
+follow the path away, troop crawlers and listening outposts take in their riders,
+empty tunnels, transports, assault transports and countermeasures wait,
+and hordes gather (3 units are in one by frame 1, most horde modules
+first counting later in the first second).
 No repulsor is in range of any unit as the maps start. The pathfinder
 classifies the cells of 167 maps (11,859,132 clear, 3,409,041 cliff,
 2,027,262 water, 709,495 obstacle, 31,494 blocked by a bridge, 18,360
