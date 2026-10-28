@@ -14,6 +14,7 @@
 //! updates, and stand on the cells around their positions.
 pub mod destination;
 pub mod follow;
+pub mod layer;
 pub mod path;
 pub mod search;
 pub mod zone;
@@ -25,7 +26,7 @@ use crate::module::{AiState, ModuleState};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
-use crate::terrain::{ground_height, Terrain};
+use crate::terrain::{ground_height, Bridge, Terrain};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
@@ -99,6 +100,9 @@ pub struct PathfindCell {
     pub aircraft_goal: bool,
     /// `m_zone`.
     pub zone: u16,
+    /// `m_connectsToLayer`: the layer a cell at a bridge's end leads to
+    /// (`LAYER_INVALID` for none).
+    pub connect_layer: u8,
     /// The cell's info, from the pool.
     pub info: Option<CellInfo>,
 }
@@ -142,6 +146,8 @@ pub struct Pathfinder {
     /// `m_cumulativeCellsAllocated`: the cells the searches gave back
     /// this frame.
     pub cumulative_cells_allocated: i32,
+    /// `m_layers`, by `PathfindLayerEnum`.
+    pub layers: [layer::PathfindLayer; layer::LAYER_LAST + 1],
 }
 
 /// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
@@ -433,9 +439,9 @@ impl Pathfinder {
     }
 
     /// `classifyMap`: each cell from the terrain, then cliffs grow by a
-    /// cell and get a border of pinched cells. The layers' cells and the
-    /// zones are not ported.
-    fn classify_map(&mut self, terrain: &Terrain<'_>) -> io::Result<()> {
+    /// cell and get a border of pinched cells; then the bridges' layers'
+    /// cells, and the zones. The walls' layer is not ported.
+    fn classify_map(&mut self, terrain: &Terrain<'_>, bridges: &[Bridge]) -> io::Result<()> {
         let [hx, hy] = self.extent_hi;
         for j in 0..=hy {
             for i in 0..=hx {
@@ -452,6 +458,7 @@ impl Pathfinder {
             }
         }
         self.pinch_around_cliffs();
+        self.classify_layers(bridges, terrain)?;
         self.calculate_zones();
         Ok(())
     }
@@ -629,33 +636,40 @@ impl Pathfinder {
 }
 
 /// `Pathfinder::newMap` for a new game: the cells the terrain's largest
-/// boundary covers (`getMaximumPathfindExtent`), classified and zoned,
-/// then the footprints of the objects already made, newest first as the
-/// object list holds them. On a map whose cells cannot be classified,
-/// the reason is kept and the cells stay unknown; a map with bridges or
-/// walls (the objects of the first pass) leaves the zones unknown.
+/// boundary covers (`getMaximumPathfindExtent`), and the cells of the
+/// layers the terrain's bridges took, classified and zoned, then the
+/// footprints of the objects already made, newest first as the object
+/// list holds them. On a map whose cells cannot be classified, the
+/// reason is kept and the cells stay unknown; a map with landmark
+/// bridges or walls (the objects of the first pass), whose layers are
+/// not ported, leaves the zones unknown.
 pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     let extent = maximum_pathfind_extent(ctx);
     let hi = extent.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
-    let layers = ctx.terrain.is_some_and(|t| !t.bridges.is_empty())
-        || list.registered.iter().any(|&o| {
-            let thing = &ctx.things.templates[list.objects[o].template];
-            thing.is_bridge || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
-        });
+    let layers = list.registered.iter().any(|&o| {
+        let thing = &ctx.things.templates[list.objects[o].template];
+        thing.is_bridge || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
+    });
     let pathfinder = &mut list.pathfinder;
+    // The layers keep the bridges the terrain logic gave them.
+    let kept = std::mem::take(&mut pathfinder.layers);
     *pathfinder = Pathfinder {
         extent_hi: hi,
         cells: vec![PathfindCell::default(); ((hi[0] + 1).max(0) * (hi[1] + 1).max(0)) as usize],
+        layers: kept,
         ..Pathfinder::default()
     };
+    pathfinder.allocate_layers(&list.bridges);
     if layers {
-        pathfinder.zones.unknown =
-            Some("the zones of bridges' and walls' pathfinding layers are not ported".to_owned());
+        pathfinder.zones.unknown = Some(
+            "the zones of landmark bridges' and walls' pathfinding layers are not ported"
+                .to_owned(),
+        );
     }
     match ctx.terrain {
         None => pathfinder.calculate_zones(),
         Some(terrain) => {
-            if let Err(e) = pathfinder.classify_map(terrain) {
+            if let Err(e) = pathfinder.classify_map(terrain, &list.bridges) {
                 *pathfinder = Pathfinder {
                     unknown: Some(e.to_string()),
                     ..Pathfinder::default()

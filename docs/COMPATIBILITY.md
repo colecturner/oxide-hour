@@ -2226,9 +2226,37 @@ same order.
    (later, within 300 frames), when the pathfinder's update calculates
    them instead of finding paths. A fence's bounds have no high corner
    set; it is taken to lie past the map, the stack's value the
-   community's retail-compatible build finds off the destroy list. On
-   maps with bridges or walls the zones are unknown, as are more zones
-   than the original's 24,000. Units' positions share the infos too
+   community's retail-compatible build finds off the destroy list. The
+   terrain's bridges each have a layer of their own cells
+   (`PathfindLayer`), allocated as the map's are over the bridge's
+   bounds in whole cells (the original's margin, `PATHFIND_CELL_SIZE/100`,
+   is 0 in integers), a cell more each way, within the map and short of
+   its high edge (where `REAL_TO_INT_CEIL` adds one more to a whole
+   number). After the ground's cliffs are pinched, each layer cell is
+   classified (`classifyLayerMapCell`): clear with all four corners on
+   the bridge (within its bounds and either triangle of its corners,
+   `Point_In_Triangle_2D`); otherwise impassable, or blocking the bridge
+   if some corner is on it; a cell a side crosses (`LineInRegion`, each
+   side pushed out by 0.51 of a cell, then by twice that) blocks it;
+   else a cell an end crosses (pulled in by a cell) is clear, and one an
+   entry line crosses (pushed half a cell off the end) is clear and
+   connects to the ground cell, which connects back. Where a
+   non-impassable layer cell that is not an entry has the bridge's
+   plane (`PlaneClass`, normalized with `Inv_Sqrt`) less than 10 above
+   the ground at its middle, the ground cell blocks the bridge (unless
+   an obstacle). The ground
+   cells just off the ends (0.7 of a cell along the bridge) are its
+   start and end. Each layer takes the next zone after the ground's
+   (unused ones too), which its cells take; the blocks of a used layer's
+   start and end cells (by truncating division, so -1 is the first), and
+   of every ground cell leading onto a layer, interact with bridges, and
+   a clear ground cell leading onto a layer joins its zone
+   hierarchically. A footprint's `updateZonesForModify` clears the flag
+   of the blocks it touches. A search reaching a cell that leads onto a
+   layer (`checkChangeLayers`), or a hierarchical search through a
+   block that interacts with bridges, is an error. On maps with
+   landmark bridges or walls, whose layers are not ported, the zones
+   are unknown, as are more zones than the original's 24,000. Units' positions share the infos too
    (`updatePos`): whenever an object with an AI moves to a new integer
    position (`REAL_TO_INT`, truncating, of x and y, which
    `setTriggerAreaFlagsForChangeInPosition` keeps for every object but
@@ -2505,25 +2533,25 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 21 maps: idle units on top of each
-other (7: on 6 the zones of bridges or walls are unknown, on one the
-cells; on 2 more the units find paths apart and walk them),
-`FireWeaponCollide` (6),
+`startNewGame`) or on frame 1, stop 17 maps: idle units on top of each
+other (2: on one the zones of a landmark bridge's or walls' layers are
+unknown, on one the cells; on the others the units find paths apart and
+walk them), `FireWeaponCollide` (7),
 `RailroadBehavior` (3),
 `MoneyCrateCollide` and toppling an object (2 each), and
-`MinefieldBehavior` (one). Of the others, 96 run frames 0 and 1 of their
-objects' updates; the rest first need the zones of bridges' and walls'
-layers (7, where the tunnel networks' defenders look for a place to
-stand), a spawn an AI player's work order may be for (8),
-`RailroadBehavior` (7),
+`MinefieldBehavior` (one). Of the others, 101 run frames 0 and 1 of their
+objects' updates; the rest first need a spawn an AI player's work order
+may be for (9),
+`RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
 `FireWeaponUpdate` (3), a worker following its exit path (2: with
-`WorkerAIUpdate`), `HelixContain`, `ParticleUplinkCannonUpdate` and a
+`WorkerAIUpdate`), `HelixContain`, `ParticleUplinkCannonUpdate`, a hurt
+unit's search for a heal pad, a spawner's aggregate health and a
 unit on a water grid map whose locomotor is unknown (2 each), and
 `AnimationSteeringUpdate`, a Chinook following
 its exit path, `BattlePlanUpdate`, crushing by a moving object,
-`HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
-toward its height over the highest layer, a spawner's aggregate health,
+`HordeUpdate`, a locomotor's lift toward its height over the highest
+layer, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, healing a transport's
 riders, killing an object resting on the ground and regenerating a
 damaged base structure (one each). Tunnel defenders, starting on frame
@@ -2543,8 +2571,11 @@ points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders, and
 empty tunnels, transports, assault transports and countermeasures wait.
 No repulsor is in range of any unit as the maps start. The pathfinder
-classifies the cells of 167 maps (11,877,210 clear, 3,420,528 cliff,
-2,029,090 water, 709,642 obstacle, 18,314 impassable and 1,877 rubble);
+classifies the cells of 167 maps (11,859,132 clear, 3,409,041 cliff,
+2,027,262 water, 709,495 obstacle, 31,494 blocked by a bridge, 18,360
+impassable and 1,877 rubble), and the 219 bridges' layers (80,798 clear,
+30,947 blocking the bridge, 107,534 off it), with 6,045 ground cells
+leading onto them; it zones 151 maps;
 the busiest uses 29,515 of the 30,000 cell infos. Of the 11,762 AI
 modules, 10,302 start with a current locomotor and 966 with none; the
 494 on the three water grid maps are unknown. 71 module types are due on

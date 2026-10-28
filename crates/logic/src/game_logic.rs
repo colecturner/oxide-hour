@@ -8,7 +8,7 @@ use crate::body::{damage_state, BODY_RUBBLE};
 use crate::dict::ascii;
 use crate::object::{
     new_object, set_orientation, set_position, set_trigger_area_flags_for_change_in_position,
-    NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL,
+    NewObjectContext, ObjectList,
 };
 use crate::pathfind;
 use crate::properties::update_obj_values_from_map_properties;
@@ -220,12 +220,7 @@ fn add_bridge_to_logic(
         ]);
         set_orientation(list, ctx, created, angle)?;
     }
-    let layer = LAYER_GROUND + 1 + list.bridges.len() as u8;
-    logic.layer = if layer <= LAYER_WALL {
-        layer
-    } else {
-        LAYER_GROUND
-    };
+    logic.layer = list.pathfinder.add_bridge(list.bridges.len());
     list.bridges.push(logic);
     Ok(())
 }

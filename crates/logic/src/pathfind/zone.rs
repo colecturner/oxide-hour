@@ -10,8 +10,10 @@
 //! each footprint clears the zones of the cells it changes and fills
 //! them back from their neighbors, and the whole calculation runs again
 //! at the pathfinder's next update after the zones' frame.
+use super::layer::LAYER_LAST;
 use super::{CellType, PathfindCell, Pathfinder};
 use crate::locomotor::surface;
+use crate::object::LAYER_GROUND;
 use std::io;
 
 /// `ZONE_BLOCK_SIZE`.
@@ -30,11 +32,8 @@ const INITIAL_ZONES: usize = 256;
 /// The zones `calculateZones`'s equivalency array, on the stack, holds.
 const MAX_ZONES: usize = 24_000;
 
-/// `LAYER_LAST`: the layers, bridges and walls, each take a zone.
-const LAYER_LAST: usize = 15;
-
 /// A cell's `m_zone` bitfield.
-const ZONE_BITS: u16 = 0x3FFF;
+pub(super) const ZONE_BITS: u16 = 0x3FFF;
 
 /// `ZoneBlock`: a block's zones, `first_zone` on, and their equivalency
 /// across the surfaces within the block. A block of one zone has no
@@ -348,12 +347,15 @@ impl Pathfinder {
         block
     }
 
-    /// `PathfindZoneManager::calculateZones` for the ground layer: each
-    /// block's cells joined to their left and upper neighbors of the same
-    /// type, the zones renumbered in order, a zone for each layer, the
+    /// `PathfindZoneManager::calculateZones`: each block's cells joined to
+    /// their left and upper neighbors of the same type (a block with a
+    /// cell leading onto a bridge interacts with bridges), the zones
+    /// renumbered in order, a zone for each layer, which its cells take
+    /// (the blocks of a bridge's end cells interact with bridges), the
     /// blocks' tables, then the map's tables from the neighbors across
-    /// blocks and types. Bridges and walls, whose layers are not ported,
-    /// leave the zones unknown, as do more zones than the original holds.
+    /// blocks and types, a clear cell leading onto a bridge joining the
+    /// bridge's zone. The walls' layer, which is not ported, leaves the
+    /// zones unknown, as do more zones than the original holds.
     pub(super) fn calculate_zones(&mut self) {
         if self.zones.unknown.is_some() {
             return;
@@ -375,11 +377,18 @@ impl Pathfinder {
 
         let mut equivalency: Vec<u16> = (0..MAX_ZONES as u16).collect();
         let mut max_zone = 1;
+        for layer in &mut self.layers {
+            layer.zone = 0;
+        }
         for x_block in 0..count[0] {
             for y_block in 0..count[1] {
                 let (lo, hi) = self.block_bounds(x_block, y_block);
                 for j in lo[1]..=hi[1] {
                     for i in lo[0]..=hi[0] {
+                        if self.cells[self.at(i, j)].connect_layer > LAYER_GROUND {
+                            let block = (x_block * count[1] + y_block) as usize;
+                            self.zones.blocks[block].interacts_with_bridge = true;
+                        }
                         self.set_zone(i, j, 0);
                         if i > lo[0] && self.kind(i, j) == self.kind(i - 1, j) {
                             self.apply_zone((i, j), (i - 1, j), &mut equivalency, max_zone);
@@ -418,8 +427,22 @@ impl Pathfinder {
         for cell in &mut self.cells {
             cell.zone = collapsed[cell.zone as usize] & ZONE_BITS;
         }
-        // Each layer, unused, takes the next zone.
-        max_zone += LAYER_LAST + 1;
+        // Each layer takes the next zone, its zone (0) having none.
+        for index in 0..=LAYER_LAST {
+            let layer = &mut self.layers[index];
+            let mut zone = collapsed[layer.zone as usize];
+            if zone == 0 {
+                zone = max_zone as u16;
+                max_zone += 1;
+            }
+            layer.zone = zone;
+            layer.apply_zone();
+            if !layer.is_unused() && !layer.destroyed {
+                let (start, end) = (layer.start_cell, layer.end_cell);
+                self.set_bridge(start);
+                self.set_bridge(end);
+            }
+        }
         self.zones.max_zone = max_zone;
 
         let mut allocated = INITIAL_ZONES;
@@ -429,8 +452,12 @@ impl Pathfinder {
         for x_block in 0..count[0] {
             for y_block in 0..count[1] {
                 let (lo, hi) = self.block_bounds(x_block, y_block);
-                self.zones.blocks[(x_block * count[1] + y_block) as usize] =
-                    self.block_calculate_zones(lo, hi);
+                let at = (x_block * count[1] + y_block) as usize;
+                let interacts = self.zones.blocks[at].interacts_with_bridge;
+                self.zones.blocks[at] = ZoneBlock {
+                    interacts_with_bridge: interacts,
+                    ..self.block_calculate_zones(lo, hi)
+                };
             }
         }
 
@@ -443,6 +470,11 @@ impl Pathfinder {
         let mut ground_cliff = identity;
         for j in 0..=hy {
             for i in 0..=hx {
+                let cell = &self.cells[self.at(i, j)];
+                if cell.connect_layer > LAYER_GROUND && cell.kind == CellType::Clear {
+                    let layer_zone = self.layers[cell.connect_layer as usize].zone;
+                    resolve_zones(cell.zone, layer_zone, &mut hierarchical, max_zone);
+                }
                 let neighbors = [(i > 0, (i - 1, j), true), (j > 0, (i, j - 1), false)];
                 for (inside, (k, l), left) in neighbors {
                     if !inside || self.zone(i, j) == self.zone(k, l) {
@@ -497,6 +529,17 @@ impl Pathfinder {
         zones.hierarchical = hierarchical;
         zones.next_frame_to_calculate = u32::MAX;
         Ok(())
+    }
+
+    /// `setBridge`: the block holding the cell (by truncating division,
+    /// so -1 is in the first) interacts with bridges, if on the map.
+    fn set_bridge(&mut self, [x, y]: [i32; 2]) {
+        let [bx, by] = [x / ZONE_BLOCK_SIZE, y / ZONE_BLOCK_SIZE];
+        let [ex, ey] = self.zones.block_extent;
+        if bx < 0 || bx >= ex || by < 0 || by >= ey {
+            return;
+        }
+        self.zones.blocks[(bx * ey + by) as usize].interacts_with_bridge = true;
     }
 
     /// `updateZonesForModify`: within each block the bounds (a cell wider

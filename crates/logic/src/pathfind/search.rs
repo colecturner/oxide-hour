@@ -13,6 +13,7 @@ use super::destination::{
     client_safe_quick_does_path_exist, is_obstacle_present, known_zones, valid_movement_position,
     world_to_cell,
 };
+use super::layer::LAYER_INVALID;
 use super::path::Path;
 use super::zone::ZONE_BLOCK_SIZE;
 use super::{
@@ -791,8 +792,7 @@ pub(crate) fn find_closest_path(
             continue;
         }
         if !found_goal {
-            // checkChangeLayers: no cell of the ground layer connects to
-            // another while bridges and walls are not ported.
+            check_change_layers(&list.pathfinder, parent)?;
             count += examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
         }
     }
@@ -1079,6 +1079,15 @@ fn build_hierarchical_path(
     path
 }
 
+/// `Pathfinder::checkChangeLayers`: a ground cell leading onto a
+/// bridge's layer would open the layer's cell, which is not ported.
+fn check_change_layers(pf: &Pathfinder, parent: usize) -> io::Result<()> {
+    if pf.cells[parent].connect_layer != LAYER_INVALID {
+        return Err(unsupported("a search onto a bridge's layer is not ported"));
+    }
+    Ok(())
+}
+
 /// `Pathfinder::prependCells` on the ground layer: from the goal back
 /// to the start, a node in each cell (its middle or corner) whose
 /// block is marked passable; a step onto or off a cliff cannot be
@@ -1230,8 +1239,7 @@ fn internal_find_path(
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
-        // checkChangeLayers: no cell of the ground layer connects to
-        // another while bridges and walls are not ported.
+        check_change_layers(&list.pathfinder, parent)?;
         examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
     }
     let pf = &mut list.pathfinder;

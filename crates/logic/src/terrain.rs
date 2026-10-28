@@ -95,6 +95,266 @@ impl Bridge {
     }
 }
 
+impl Bridge {
+    /// `isPointOnBridge`: within the bounds, and in either triangle of
+    /// the corners (from left, from right, to left; from right, to left,
+    /// to right) in the 2D.
+    pub fn is_point_on_bridge(&self, x: f32, y: f32) -> bool {
+        let [lo, hi] = self.bounds;
+        if x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] {
+            return false;
+        }
+        let i = &self.info;
+        let p = [x, y];
+        point_in_triangle_2d(i.from_left, i.from_right, i.to_left, p)
+            || point_in_triangle_2d(i.from_right, i.to_left, i.to_right, p)
+    }
+
+    /// The from end's direction, from left to right, normalized
+    /// (`Coord3D::normalize`) and scaled, in the 2D.
+    fn end_vector(&self, scale: f32) -> [f32; 2] {
+        let i = &self.info;
+        let v = normalize([
+            i.from_right[0] - i.from_left[0],
+            i.from_right[1] - i.from_left[1],
+            i.from_right[2] - i.from_left[2],
+        ]);
+        [v[0] * scale, v[1] * scale]
+    }
+
+    /// `isCellOnEnd`: the cell crosses a bridge end's line, the corners
+    /// pulled in by a cell along it.
+    pub fn is_cell_on_end(&self, cell: [[f32; 2]; 2]) -> bool {
+        let e = self.end_vector(10.0);
+        let i = &self.info;
+        let from_left = [i.from_left[0] + e[0], i.from_left[1] + e[1]];
+        let from_right = [i.from_right[0] - e[0], i.from_right[1] - e[1]];
+        let to_left = [i.to_left[0] + e[0], i.to_left[1] + e[1]];
+        let to_right = [i.to_right[0] - e[0], i.to_right[1] - e[1]];
+        line_in_region(from_left, from_right, cell) || line_in_region(to_left, to_right, cell)
+    }
+
+    /// `isCellOnSide`: the cell crosses a side's line, the corners pushed
+    /// out by 0.51 of a cell across the bridge, or by twice that.
+    pub fn is_cell_on_side(&self, cell: [[f32; 2]; 2]) -> bool {
+        let e = self.end_vector(10.0 * 0.51);
+        let i = &self.info;
+        let mut from_left = [i.from_left[0] - e[0], i.from_left[1] - e[1]];
+        let mut from_right = [i.from_right[0] + e[0], i.from_right[1] + e[1]];
+        let mut to_left = [i.to_left[0] - e[0], i.to_left[1] - e[1]];
+        let mut to_right = [i.to_right[0] + e[0], i.to_right[1] + e[1]];
+        if line_in_region(from_left, to_left, cell) || line_in_region(from_right, to_right, cell) {
+            return true;
+        }
+        for k in 0..2 {
+            from_left[k] -= e[k];
+            from_right[k] += e[k];
+            to_left[k] -= e[k];
+            to_right[k] += e[k];
+        }
+        line_in_region(from_left, to_left, cell) || line_in_region(from_right, to_right, cell)
+    }
+
+    /// `isCellEntryPoint`: the cell crosses an end's line, pushed half a
+    /// cell off the bridge and pulled in by a cell along the end.
+    pub fn is_cell_entry_point(&self, cell: [[f32; 2]; 2]) -> bool {
+        let e = self.end_vector(10.0);
+        let i = &self.info;
+        let b = normalize([
+            i.to[0] - i.from[0],
+            i.to[1] - i.from[1],
+            i.to[2] - i.from[2],
+        ]);
+        let b = [b[0] * 5.0, b[1] * 5.0];
+        let from_left = [i.from_left[0] - b[0] + e[0], i.from_left[1] - b[1] + e[1]];
+        let from_right = [i.from_right[0] - b[0] - e[0], i.from_right[1] - b[1] - e[1]];
+        let to_left = [i.to_left[0] + b[0] + e[0], i.to_left[1] + b[1] + e[1]];
+        let to_right = [i.to_right[0] + b[0] - e[0], i.to_right[1] + b[1] - e[1]];
+        line_in_region(from_left, from_right, cell) || line_in_region(to_left, to_right, cell)
+    }
+
+    /// `getBridgeHeight`: where a vertical line from 0 to 1000 meets the
+    /// plane of the from left, from right and to left corners
+    /// (`PlaneClass`, its normal normalized with `WWMath::Inv_Sqrt`). A
+    /// vertical plane, which the original meets nowhere, is an error.
+    pub fn bridge_height(&self, x: f32, y: f32) -> io::Result<f32> {
+        let i = &self.info;
+        let (p1, p2, p3) = (i.from_left, i.from_right, i.to_left);
+        let a = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+        let b = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
+        let mut n = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        let d;
+        if n != [0.0; 3] {
+            let len2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            if len2 != 0.0 {
+                let oolen = inv_sqrt(len2);
+                n = n.map(|c| c * oolen);
+            }
+            d = n[0] * p1[0] + n[1] * p1[1] + n[2] * p1[2];
+        } else {
+            n = [0.0, 0.0, 1.0];
+            d = 0.0;
+        }
+        const FACTOR: f32 = 1000.0;
+        let den = n[0] * 0.0 + n[1] * 0.0 + n[2] * FACTOR;
+        if den == 0.0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the height of a vertical bridge is not ported",
+            ));
+        }
+        let num = -((n[0] * x + n[1] * y + n[2] * 0.0) - d);
+        Ok(num / den * FACTOR)
+    }
+}
+
+/// `Coord3D::normalize`: each part over the length, unless it is 0.
+pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len != 0.0 {
+        v.map(|c| c / len)
+    } else {
+        v
+    }
+}
+
+/// `Vector2::Perp_Dot_Product`.
+fn perp_dot(a: [f32; 2], b: [f32; 2]) -> f32 {
+    a[0] * -b[1] + a[1] * b[0]
+}
+
+/// `Point_In_Triangle_2D` on the x and y axes: the point is on the same
+/// side of each edge as the third corner (or on it). A degenerate
+/// triangle is its longest side (as the original measures them, the
+/// third side taking the second's length), or its single point.
+fn point_in_triangle_2d(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], t: [f32; 2]) -> bool {
+    let p0p1 = [p1[0] - p0[0], p1[1] - p0[1]];
+    let p1p2 = [p2[0] - p1[0], p2[1] - p1[1]];
+    let p2p0 = [p0[0] - p2[0], p0[1] - p2[1]];
+    let p0p2 = [p2[0] - p0[0], p2[1] - p0[1]];
+    let p0p1p2 = perp_dot(p0p1, p0p2);
+    if p0p1p2 != 0.0 {
+        let side = if p0p1p2 > 0.0 { 1.0 } else { -1.0 };
+        let sides = [(p0p1, p0), (p1p2, p1), (p2p0, p2)];
+        return sides.iter().all(|&(edge, from)| {
+            let factor = perp_dot(edge, [t[0] - from[0], t[1] - from[1]]);
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            let inside = !(factor * side < 0.0);
+            inside
+        });
+    }
+    let len2 = |v: [f32; 2]| v[0] * v[0] + v[1] * v[1];
+    let (d01, d12) = (len2(p0p1), len2(p1p2));
+    let d20 = d12;
+    let (end, start, max) = if d01 > d12 {
+        if d01 > d20 {
+            (p0p1, p0, d01)
+        } else {
+            (p2p0, p2, d20)
+        }
+    } else if d12 > d20 {
+        (p1p2, p1, d12)
+    } else {
+        (p2p0, p2, d20)
+    };
+    let st = [t[0] - start[0], t[1] - start[1]];
+    if max != 0.0 {
+        if perp_dot(end, st) != 0.0 {
+            return false;
+        }
+        let et = [st[0] - end[0], st[1] - end[1]];
+        len2(st) <= max && len2(et) <= max
+    } else {
+        len2(st) == 0.0
+    }
+}
+
+/// `LineInRegion`: whether the segment, clipped (Cohen-Sutherland, as
+/// the original steps it) to the region, lies within it.
+fn line_in_region(p1: [f32; 2], p2: [f32; 2], region: [[f32; 2]; 2]) -> bool {
+    const LEFT: u8 = 1;
+    const RIGHT: u8 = 2;
+    const BOTTOM: u8 = 4;
+    const TOP: u8 = 8;
+    let [[left, top], [right, bottom]] = region;
+    let [mut x1, mut y1] = p1;
+    let [mut x2, mut y2] = p2;
+    let code = |x: f32, y: f32| {
+        let mut c = if x < left {
+            LEFT
+        } else if x > right {
+            RIGHT
+        } else {
+            0
+        };
+        if y < top {
+            c |= TOP;
+        } else if y > bottom {
+            c |= BOTTOM;
+        }
+        c
+    };
+    let (code1, code2) = (code(x1, y1), code(x2, y2));
+    if code1 | code2 == 0 {
+        return true;
+    }
+    if code1 & code2 != 0 {
+        return false;
+    }
+    if code1 != 0 {
+        if code1 & (TOP | BOTTOM) != 0 {
+            let edge = if code1 & TOP != 0 { top } else { bottom };
+            let diff = y2 - y1;
+            if diff == 0.0 {
+                return false;
+            }
+            x1 += (x2 - x1) * (edge - y1) / diff;
+            y1 = edge;
+        }
+        if x1 > right || x1 < left {
+            let edge = if x1 > right { right } else { left };
+            let diff = x2 - x1;
+            if diff == 0.0 {
+                return false;
+            }
+            y1 += (y2 - y1) * (edge - x1) / diff;
+            x1 = edge;
+        }
+    }
+    if code2 != 0 {
+        if code2 & (TOP | BOTTOM) != 0 {
+            let edge = if code2 & TOP != 0 { top } else { bottom };
+            let diff = y2 - y1;
+            if diff == 0.0 {
+                return false;
+            }
+            x2 += (x2 - x1) * (edge - y2) / diff;
+            y2 = edge;
+        }
+        if x2 > right || x2 < left {
+            let edge = if x2 > right { right } else { left };
+            let diff = x2 - x1;
+            if diff == 0.0 {
+                return false;
+            }
+            y2 += (y2 - y1) * (edge - x2) / diff;
+            x2 = edge;
+        }
+    }
+    x1 >= left
+        && x1 <= right
+        && y1 >= top
+        && y1 <= bottom
+        && x2 >= left
+        && x2 <= right
+        && y2 >= top
+        && y2 <= bottom
+}
+
 /// `MAX_BRIDGES`, the bridge buffer's size.
 const MAX_BRIDGES: usize = 200;
 

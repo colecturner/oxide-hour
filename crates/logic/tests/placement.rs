@@ -16,6 +16,7 @@ use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::partition;
+use iron_dunes_logic::pathfind::CellType;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::{BridgeInfo, Terrain};
@@ -354,7 +355,7 @@ End
         point("NoModel", FLAG_BRIDGE_POINT1, 0.0),
         point("NoModel", FLAG_BRIDGE_POINT2, 10.0),
         point("TestBridge", FLAG_BRIDGE_POINT1, 20.0),
-        point("TestBridge", FLAG_BRIDGE_POINT2, 40.0),
+        point("TestBridge", FLAG_BRIDGE_POINT2, 140.0),
         // A first point without its second makes nothing.
         point("TestBridge", FLAG_BRIDGE_POINT1, 0.0),
     ];
@@ -384,9 +385,10 @@ End
     };
     players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
     let height_map = WorldHeightMap {
-        width: 6,
-        height: 6,
-        data: vec![16; 36],
+        width: 20,
+        height: 20,
+        data: vec![16; 400],
+        boundaries: vec![(19, 19)],
         ..WorldHeightMap::default()
     };
     let mut terrain = Terrain::new(&height_map, &[], false);
@@ -403,7 +405,7 @@ End
     // from -1 to 7 on its bone, twice that at the bridge's scale, along
     // the left normal.
     let z = 16.0 * MAP_HEIGHT_SCALE + 0.25;
-    let n = 20.0 * inv_sqrt(400.0);
+    let n = 120.0 * inv_sqrt(14_400.0);
     let (left, right) = (20.0 + n * 7.0 * 2.0, 20.0 - n * 2.0);
     assert_eq!(terrain.bridges.len(), 1);
     assert_eq!(terrain.bridges[0].map_object, 2);
@@ -411,12 +413,12 @@ End
         terrain.bridges[0].info,
         BridgeInfo {
             from: [20.0, 20.0, z],
-            to: [40.0, 20.0, z],
+            to: [140.0, 20.0, z],
             bridge_width: 16.0,
             from_left: [20.0, left, z],
             from_right: [20.0, right, z],
-            to_left: [40.0, left, z],
-            to_right: [40.0, right, z],
+            to_left: [140.0, left, z],
+            to_right: [140.0, right, z],
         }
     );
 
@@ -455,7 +457,7 @@ End
     assert_eq!(list.bridges.len(), 1);
     let bridge = &list.bridges[0];
     assert_eq!((bridge.object, bridge.layer), (Some(1), 2));
-    assert_eq!(bridge.bounds, [[20.0, right], [40.0, left]]);
+    assert_eq!(bridge.bounds, [[20.0, right], [140.0, left]]);
     let object = &list.objects[0];
     assert_eq!(
         object.template,
@@ -464,8 +466,55 @@ End
     assert_eq!(Some(object.team), ctx.players.players[0].default_team);
     assert_eq!(
         (object.position, object.orientation),
-        ([30.0, (left + right) / 2.0, z], 0.0)
+        ([80.0, (left + right) / 2.0, z], 0.0)
     );
+    // The bridge's layer: a cell more than its bounds each way (the
+    // high edge's whole number rounding up once more), a clear deck with
+    // an entry cell at each end leading to and from the ground, its sides
+    // and the cells its pushed-out sides cross blocking it, and the cells
+    // past it off it. The ground under the low deck is blocked.
+    let pf = &list.pathfinder;
+    let layer = &pf.layers[2];
+    assert_eq!((layer.bridge, layer.layer), (Some(0), 2));
+    assert_eq!((layer.origin, layer.size), ([1, 0], [15, 5]));
+    assert_eq!((layer.start_cell, layer.end_cell), ([1, 2], [14, 2]));
+    let mut kinds = BTreeMap::new();
+    for i in 0..15 {
+        for j in 0..5 {
+            let cell = &layer.cells[(i * 5 + j) as usize];
+            let ground = pf.cell(i + 1, j).unwrap();
+            let entry = j == 2 && (i == 0 || i == 13);
+            let expected = match (i, j) {
+                (14, _) => CellType::Impassable,
+                (_, 2) => CellType::Clear,
+                _ => CellType::BridgeImpassable,
+            };
+            assert_eq!(cell.kind, expected, "{i}, {j}");
+            assert_eq!(cell.zone, layer.zone);
+            assert_eq!(cell.connect_layer, if entry { 1 } else { 0 });
+            assert_eq!(ground.connect_layer, if entry { 2 } else { 0 });
+            *kinds.entry(ground.kind).or_insert(0) += 1;
+            if entry {
+                assert_eq!(ground.kind, CellType::Clear);
+                // The ground's zone joins the bridge's.
+                let h = &pf.zones.hierarchical;
+                assert_eq!(h[ground.zone as usize], h[layer.zone as usize]);
+            }
+        }
+    }
+    assert_eq!(
+        kinds.into_iter().collect::<Vec<_>>(),
+        [(CellType::Clear, 7), (CellType::BridgeImpassable, 68)]
+    );
+    // The blocks of the end cells interact with bridges, but the bridge
+    // object's footprint, marked after, clears the first block's flag
+    // until the zones are calculated again.
+    let [_, by] = pf.zones.block_extent;
+    let interacts: Vec<_> = (0..pf.zones.blocks.len() as i32)
+        .filter(|&b| pf.zones.blocks[b as usize].interacts_with_bridge)
+        .map(|b| [b / by, b % by])
+        .collect();
+    assert_eq!(interacts, [[1, 0]]);
 }
 
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
@@ -525,6 +574,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut named, mut disabled, mut dead, mut contained) = (0, 0, 0, 0);
     let (mut bridge_points, mut terrain_bridges, mut bridge_objects) = (0, 0, 0);
     let (mut cells, mut unknown_cells, mut max_infos) = (BTreeMap::new(), BTreeMap::new(), 0);
+    let (mut layer_cells, mut connected) = (BTreeMap::new(), 0);
     let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
     for path in paths {
@@ -647,6 +697,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let pathfinder = &list.pathfinder;
             for cell in &pathfinder.cells {
                 *cells.entry(cell.kind).or_insert(0usize) += 1;
+                connected += usize::from(cell.connect_layer != 0);
+            }
+            for cell in pathfinder.layers.iter().flat_map(|l| &l.cells) {
+                *layer_cells.entry(cell.kind).or_insert(0usize) += 1;
             }
             if let Some(reason) = &pathfinder.unknown {
                 *unknown_cells.entry(reason.clone()).or_insert(0usize) += 1;
@@ -744,6 +798,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         "pathfinder cells {cells:?}, at most {max_infos} cell infos; unknown on {unknown_cells:?}; \
          current locomotors (some, none, unknown) {current_locomotors:?}"
     );
+    eprintln!("bridge layer cells {layer_cells:?}; {connected} ground cells lead onto bridges");
     eprintln!(
         "{zoned} maps zoned, {zones} zones, at most {max_zones}; zones unknown on {unknown_zones:?}"
     );
@@ -767,20 +822,31 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
     // The zones of the maps without bridges or walls.
-    assert_eq!((zoned, zones, max_zones), (85, 117_397, 3_894));
-    assert_eq!(unknown_zones.values().sum::<usize>(), 82);
+    assert_eq!((zoned, zones, max_zones), (151, 229_135, 3_894));
+    assert_eq!(unknown_zones.values().sum::<usize>(), 16);
     use iron_dunes_logic::pathfind::CellType;
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 11_877_210),
-            (CellType::Water, 2_029_090),
-            (CellType::Cliff, 3_420_528),
+            (CellType::Clear, 11_859_132),
+            (CellType::Water, 2_027_262),
+            (CellType::Cliff, 3_409_041),
             (CellType::Rubble, 1_877),
-            (CellType::Obstacle, 709_642),
-            (CellType::Impassable, 18_314),
+            (CellType::Obstacle, 709_495),
+            (CellType::BridgeImpassable, 31_494),
+            (CellType::Impassable, 18_360),
         ]
     );
+    // The bridges' layers, and the ground cells leading onto them.
+    assert_eq!(
+        layer_cells.into_iter().collect::<Vec<_>>(),
+        [
+            (CellType::Clear, 80_798),
+            (CellType::BridgeImpassable, 30_947),
+            (CellType::Impassable, 107_534),
+        ]
+    );
+    assert_eq!(connected, 6_045);
     assert_eq!(max_infos, 29_515);
     assert_eq!(
         unknown_cells.into_iter().collect::<Vec<_>>(),
@@ -792,13 +858,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 96);
+    assert_eq!(updated, 101);
     assert_eq!(
         blocked,
         [
             ("AnimationSteeringUpdate", 1),
             ("BattlePlanUpdate", 1),
-            ("FireWeaponCollide's onCollide is not ported", 6),
+            ("FireWeaponCollide's onCollide is not ported", 7),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
             ("HelixContain", 2),
@@ -808,17 +874,18 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("ParticleUplinkCannonUpdate", 2),
             ("RailedTransportAIUpdate", 4),
             ("RailroadBehavior's onCollide is not ported", 3),
-            ("RailroadBehavior", 7),
-            ("a hurt unit's search for a heal pad is not ported", 1),
+            ("RailroadBehavior", 8),
+            ("a hurt unit's search for a heal pad is not ported", 2),
             (
                 "a locomotor's lift toward its height over the highest layer is not ported",
                 1
             ),
+            ("a move reaching the end of its path is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                8
+                9
             ),
-            ("a spawner's aggregate health is not ported", 1),
+            ("a spawner's aggregate health is not ported", 2),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1
@@ -827,6 +894,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a unit with WorkerAIUpdate following a path is not ported",
                 2
             ),
+            ("clipping a path to the map is not ported", 1),
             ("crushing by a moving object is not ported", 1),
             (
                 "firing a damaged object's continuous weapon is not ported",
@@ -844,8 +912,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             (
-                "the zones of bridges' and walls' pathfinding layers are not ported",
-                13
+                "the zones of landmark bridges' and walls' pathfinding layers are not ported",
+                1
             ),
             ("toppling an object is not ported", 2),
         ]
