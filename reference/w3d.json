@@ -254,5 +254,69 @@
     "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/hanimmgr.cpp",
     "snapshot": "community-hanimmgr.cpp",
     "sha256": "98fecb7ac706aa74a4d08d56dc9f6e00314cc434a05d455b6e3d1792d50e10df"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/meshmdlio.cpp",
+    "snapshot": "ea-meshmdlio.cpp",
+    "sha256": "96e2ef170438e0063dcd6ed1f3c70904ff02cc8bcd95fad234d7fb7ac76dbbe2"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/meshgeometry.cpp",
+    "snapshot": "ea-meshgeometry.cpp",
+    "sha256": "affa04c18874e877432647f8c2efba1c68825ddd546d9538d5a72b4b578eb317"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWMath/wwmath.h",
+    "snapshot": "ea-wwmath.h",
+    "sha256": "255334fe157908152e4528eecee4d87b445854983b989bafedaf4c395a6e6466"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WWMath/vector3.h",
+    "snapshot": "ea-vector3.h",
+    "sha256": "133483ec4dc2d5fc3a8785986f60b143daab7f8b27d9631b085e936c4f290ca6"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/meshmdlio.cpp",
+    "snapshot": "community-meshmdlio.cpp",
+    "sha256": "249d40df7cf5c12fc096e701a62606cd17c1129c36dbd3135eda6f6976c3df68"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/meshgeometry.cpp",
+    "snapshot": "community-meshgeometry.cpp",
+    "sha256": "0b94033e24ecf6b2f730d1cf6fa64aca55c0ad7add8102b4f0435e1918906d0d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWMath/wwmath.h",
+    "snapshot": "community-wwmath.h",
+    "sha256": "62d55dc1128aaf3807658704a63505075db66934d9271db4d56a5afd1886e2c5"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/Libraries/Source/WWVegas/WWMath/vector3.h",
+    "snapshot": "community-vector3.h",
+    "sha256": "ef8e416d021962b4aa30dc3a50013114281eeb915e574325fade29eb90bf81d8"
   }
 ]

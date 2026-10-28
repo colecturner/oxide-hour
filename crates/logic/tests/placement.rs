@@ -1,4 +1,5 @@
 use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::fast_math::inv_sqrt;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
@@ -17,10 +18,12 @@ use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_logic::terrain::{BridgeInfo, Terrain};
 use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::map_object::{MapObject, FLAG_BRIDGE_POINT1, FLAG_DRAWS_IN_MIRROR};
+use iron_dunes_map::map_object::{
+    MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
+};
 use iron_dunes_map::script::ScriptTemplateKeys;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 use iron_dunes_map::terrain_logic::TerrainLogic;
@@ -133,7 +136,7 @@ fn placement_follows_the_original() {
         data: vec![16; 36],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&terrain, &[], false, &objects);
+    let terrain = Terrain::new(&terrain, &[], false);
     let options = PlacementOptions {
         use_trees: false,
         force_fluff_to_prop: true,
@@ -245,6 +248,226 @@ fn placement_follows_the_original() {
     assert!(teams.teams[0].active);
 }
 
+fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+fn w3d_name(s: &str, len: usize) -> Vec<u8> {
+    let mut out = s.as_bytes().to_vec();
+    out.resize(len, 0);
+    out
+}
+
+fn floats(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// A bridge model: a hierarchy whose bones 1 and 2 lie 2 and 100 up y,
+/// an HLod with its left pieces on them, and the pieces' meshes.
+fn bridge_model() -> Vec<u8> {
+    let pivot = |n: &str, parent: u32, t: [f32; 3]| {
+        let mut out = w3d_name(n, 16);
+        out.extend(parent.to_le_bytes());
+        out.extend(floats(&t));
+        out.extend(floats(&[0.0; 3]));
+        out.extend(floats(&[0.0, 0.0, 0.0, 1.0]));
+        out
+    };
+    let mut header = (4u32 << 16).to_le_bytes().to_vec();
+    header.extend(w3d_name("BRG", 16));
+    header.extend(3u32.to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut tree = chunk(0x101, false, &header);
+    let pivots = [
+        pivot("ROOTTRANSFORM", u32::MAX, [0.0; 3]),
+        pivot("LEFT", 0, [0.0, 2.0, 0.0]),
+        pivot("OTHER", 0, [0.0, 100.0, 0.0]),
+    ];
+    tree.extend(chunk(0x102, false, &pivots.concat()));
+    let mut file = chunk(0x100, true, &tree);
+    let mesh = |name: &str, vertices: &[f32]| {
+        let mut header = vec![0; 8];
+        header.extend(w3d_name(name, 16));
+        header.extend(w3d_name("BRG", 16));
+        header.extend(0u32.to_le_bytes());
+        header.extend((vertices.len() as u32 / 3).to_le_bytes());
+        header.resize(116, 0);
+        let mut mesh = chunk(0x1f, false, &header);
+        mesh.extend(chunk(0x2, false, &floats(vertices)));
+        chunk(0x0, true, &mesh)
+    };
+    file.extend(mesh("BRIDGE_LEFT01", &[0.0, -3.0, 0.0, 9.0, 5.0, 1.0]));
+    file.extend(mesh("BRIDGE_LEFT02", &[0.0, 50.0, 0.0]));
+    // The second piece's name does not begin with the first's, which
+    // the search then looks for, so the first is kept.
+    let mut array = chunk(0x703, false, &[2, 0, 0, 0, 0, 0, 0x80, 0x7f]);
+    for (bone, name) in [(1u32, "BRG.BRIDGE_LEFT01"), (2, "BRG.BRIDGE_LEFT02")] {
+        let mut sub = bone.to_le_bytes().to_vec();
+        sub.extend(w3d_name(name, 32));
+        array.extend(chunk(0x704, false, &sub));
+    }
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(1u32.to_le_bytes());
+    header.extend(w3d_name("BRG", 16));
+    header.extend(w3d_name("BRG", 16));
+    let mut hlod = chunk(0x701, false, &header);
+    hlod.extend(chunk(0x702, true, &array));
+    file.extend(chunk(0x700, true, &hlod));
+    file
+}
+
+#[test]
+fn terrain_bridges_take_their_models_width_and_an_object() {
+    let mut data = GameData::default();
+    let ini = "\
+PlayerTemplate FactionAmerica
+  Side = America
+End
+Object GenericBridge
+  KindOf = STRUCTURE IMMOBILE BRIDGE
+  Geometry = BOX
+  GeometryMajorRadius = 1.0
+  GeometryMinorRadius = 1.0
+End
+Bridge TestBridge
+  BridgeScale = 2.0
+  BridgeModelName = BRG
+End
+Bridge NoModel
+  BridgeModelName = Missing
+End
+";
+    data.load_ini(ini.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let point = |name: &str, flags: i32, x: f32| MapObject {
+        location: [x, 20.0, 0.0],
+        name: name.into(),
+        angle: 0.0,
+        flags,
+        properties: Dict::default(),
+        runtime_flags: 0,
+    };
+    let mut objects = vec![
+        point("NoModel", FLAG_BRIDGE_POINT1, 0.0),
+        point("NoModel", FLAG_BRIDGE_POINT2, 10.0),
+        point("TestBridge", FLAG_BRIDGE_POINT1, 20.0),
+        point("TestBridge", FLAG_BRIDGE_POINT2, 40.0),
+        // A first point without its second makes nothing.
+        point("TestBridge", FLAG_BRIDGE_POINT1, 0.0),
+    ];
+    let mut sides = SidesList::default();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut dict = Dict::default();
+    dict.set(
+        keys.name_to_key(b"playerName"),
+        DictValue::AsciiString(Vec::new()),
+    );
+    sides.sides.push(SidesInfo {
+        dict,
+        ..SidesInfo::default()
+    });
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut ctx = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+    let height_map = WorldHeightMap {
+        width: 6,
+        height: 6,
+        data: vec![16; 36],
+        ..WorldHeightMap::default()
+    };
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    let model = bridge_model();
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(b"Art\\W3D\\BRG.w3d")
+            .then(|| model.clone()))
+    }));
+    terrain
+        .load_bridges(&objects, &data.roads, &mut art.borrow_mut())
+        .unwrap();
+    // The ends float a quarter above the ground; the left piece's y runs
+    // from -1 to 7 on its bone, twice that at the bridge's scale, along
+    // the left normal.
+    let z = 16.0 * MAP_HEIGHT_SCALE + 0.25;
+    let n = 20.0 * inv_sqrt(400.0);
+    let (left, right) = (20.0 + n * 7.0 * 2.0, 20.0 - n * 2.0);
+    assert_eq!(terrain.bridges.len(), 1);
+    assert_eq!(terrain.bridges[0].map_object, 2);
+    assert_eq!(
+        terrain.bridges[0].info,
+        BridgeInfo {
+            from: [20.0, 20.0, z],
+            to: [40.0, 20.0, z],
+            bridge_width: 16.0,
+            from_left: [20.0, left, z],
+            from_right: [20.0, right, z],
+            to_left: [40.0, left, z],
+            to_right: [40.0, right, z],
+        }
+    );
+
+    let things = &data.things;
+    let mut list = ObjectList::default();
+    let mut random = Random::new(0);
+    let mut ctx = NewObjectContext {
+        things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        weapons: &data.weapons,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: Some(&art),
+    };
+    let options = PlacementOptions {
+        use_trees: false,
+        force_fluff_to_prop: true,
+    };
+    let placements = place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
+    assert!(placements.is_empty());
+    // The terrain logic's bridge, on the first layer above the ground,
+    // and its object, with no team (so the neutral player's default), at
+    // the middle of its corners, facing from the from side to the to side.
+    assert_eq!(list.bridges.len(), 1);
+    let bridge = &list.bridges[0];
+    assert_eq!((bridge.object, bridge.layer), (Some(1), 2));
+    assert_eq!(bridge.bounds, [[20.0, right], [40.0, left]]);
+    let object = &list.objects[0];
+    assert_eq!(
+        object.template,
+        things.find_index(b"GenericBridge").unwrap()
+    );
+    assert_eq!(Some(object.team), ctx.players.players[0].default_team);
+    assert_eq!(
+        (object.position, object.orientation),
+        ([30.0, (left + right) / 2.0, z], 0.0)
+    );
+}
+
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
 /// Loads every INI file the engine loads at startup, then starts a new
 /// game on every stock map and plans its objects. Reads only.
@@ -300,6 +523,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut locomotors, mut turrets, mut idle) = (0, 0, 0);
     let (mut upgraded, mut veterans) = (0, [0usize; 4]);
     let (mut named, mut disabled, mut dead, mut contained) = (0, 0, 0, 0);
+    let (mut bridge_points, mut terrain_bridges, mut bridge_objects) = (0, 0, 0);
     let (mut cells, mut unknown_cells, mut max_infos) = (BTreeMap::new(), BTreeMap::new(), 0);
     let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
@@ -357,12 +581,20 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 data.global_data.force_models_to_follow_weather,
             );
             logic.new_map(&terrain);
-            let terrain = Terrain::new(
+            let mut terrain = Terrain::new(
                 &terrain,
                 &map.polygon_triggers.triggers,
                 logic.water_grid_enabled,
-                &map.objects,
             );
+            terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+            bridge_points += map
+                .objects
+                .windows(2)
+                .filter(|w| {
+                    w[0].flags & FLAG_BRIDGE_POINT1 != 0 && w[1].flags & FLAG_BRIDGE_POINT2 != 0
+                })
+                .count();
+            terrain_bridges += terrain.bridges.len();
             let options = PlacementOptions {
                 use_trees: data.global_data.use_trees,
                 force_fluff_to_prop: false,
@@ -399,6 +631,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             };
             let placements = place_map_objects(&mut map.objects, &mut list, &mut ctx, options)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
+            bridge_objects += list.bridges.iter().filter(|b| b.object.is_some()).count();
             variations += placements
                 .iter()
                 .filter(|p| match p {
@@ -504,6 +737,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         counts[0], counts[1], counts[2], counts[3], counts[4]
     );
     eprintln!(
+        "{bridge_points} pairs of bridge points: {terrain_bridges} terrain bridges, \
+         {bridge_objects} with an object"
+    );
+    eprintln!(
         "pathfinder cells {cells:?}, at most {max_infos} cell infos; unknown on {unknown_cells:?}; \
          current locomotors (some, none, unknown) {current_locomotors:?}"
     );
@@ -513,15 +750,20 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     eprintln!("{updated} maps run frames 0 and 1; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
-    assert_eq!((created, variations), (91_668, 139));
+    // The terrain's bridges, each with its object for the damage system.
+    assert_eq!(
+        (bridge_points, terrain_bridges, bridge_objects),
+        (219, 219, 219)
+    );
+    assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (636_589, 205_374, 171_122, 179_288)
+        (637_684, 205_593, 171_122, 179_507)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
-    assert_eq!(veterans, [91_514, 66, 36, 52]);
-    assert_eq!((named, disabled, dead, contained), (6_173, 239, 20_601, 42));
+    assert_eq!(veterans, [91_733, 66, 36, 52]);
+    assert_eq!((named, disabled, dead, contained), (6_182, 239, 20_601, 42));
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
     // The zones of the maps without bridges or walls.
@@ -531,12 +773,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 11_877_227),
+            (CellType::Clear, 11_877_210),
             (CellType::Water, 2_029_090),
             (CellType::Cliff, 3_420_528),
             (CellType::Rubble, 1_877),
-            (CellType::Obstacle, 709_639),
-            (CellType::Impassable, 18_300),
+            (CellType::Obstacle, 709_642),
+            (CellType::Impassable, 18_314),
         ]
     );
     assert_eq!(max_infos, 29_515);
@@ -554,11 +796,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
+            ("AnimationSteeringUpdate", 1),
             ("BattlePlanUpdate", 1),
             ("FireWeaponCollide's onCollide is not ported", 6),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
-            ("HelixContain", 1),
+            ("HelixContain", 2),
             ("HordeUpdate", 1),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
@@ -573,7 +816,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                9
+                8
             ),
             ("a spawner's aggregate health is not ported", 1),
             (
@@ -602,7 +845,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             (
                 "the zones of bridges' and walls' pathfinding layers are not ported",
-                14
+                13
             ),
             ("toppling an object is not ported", 2),
         ]

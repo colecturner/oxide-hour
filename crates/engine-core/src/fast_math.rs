@@ -1,5 +1,6 @@
-// Based on EA's BaseType.h and the community's BaseFunctions.h; see
-// reference/game_data.json and reference/map.json.
+// Based on EA's BaseType.h and wwmath.h and the community's
+// BaseFunctions.h; see reference/game_data.json, reference/map.json and
+// reference/w3d.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -58,6 +59,26 @@ pub fn fast_float2long_round(f: f32) -> i32 {
     }
 }
 
+/// `WWMath::Inv_Sqrt` of the retail build (`Vector3::Normalize` uses
+/// it): a first guess from the bits (`0xbe6eb508` less the value's bits,
+/// halved), then three Newton steps on the x87 unit, with `y` the value
+/// halved by its exponent: `x *= r`, `y *= r * r` for `r = 1.5 - y`,
+/// starting from `y = x * x * y`. At the 24-bit precision the game sets
+/// each operation rounds to single precision, as here. The community's
+/// other builds use `1 / sqrt(a)`.
+pub fn inv_sqrt(a: f32) -> f32 {
+    let r0 = f32::from_bits(0xbe6e_b508u32.wrapping_sub(a.to_bits()) >> 1);
+    let y0 = f32::from_bits(a.to_bits().wrapping_sub(0x80_0000));
+    let (mut x, mut y) = (r0, r0 * r0 * y0);
+    let r = 1.5 - y;
+    y = y * r * r;
+    x *= r;
+    let r = 1.5 - y;
+    y = y * r * r;
+    x *= r;
+    x * (1.5 - y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +105,9 @@ mod tests {
         assert_eq!(fast_float2long_round(-7.0), -7);
         assert_eq!(fast_float2long_round(3e9), i32::MIN);
         assert_eq!(fast_float2long_round(f32::NAN), i32::MIN);
+        for a in [1.0f32, 2.0, 4.0, 0.3, 12_345.0, 1e-3] {
+            let exact = 1.0 / (a as f64).sqrt();
+            assert!(((inv_sqrt(a) as f64 - exact) / exact).abs() < 1e-6, "{a}");
+        }
     }
 }

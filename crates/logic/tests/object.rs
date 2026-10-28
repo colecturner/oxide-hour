@@ -2536,7 +2536,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     // 200 units at 40 a cell is 5 cells, which the original's ceiling
     // makes 6.
@@ -2688,7 +2688,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     let player = players.players[1].default_team;
     let mut random = Random::new(1);
@@ -2827,7 +2827,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -2944,7 +2944,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -3019,7 +3019,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -3176,7 +3176,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -3506,7 +3506,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             boundaries: vec![(40, 40)],
             ..WorldHeightMap::default()
         };
-        let terrain = Terrain::new(&height_map, &[], false, &[]);
+        let terrain = Terrain::new(&height_map, &[], false);
         let mut list = ObjectList::default();
         list.partition.init(&data.global_data, Some(&terrain));
         let player = players.players[1].default_team;
@@ -4292,7 +4292,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -4382,7 +4382,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -4533,7 +4533,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;
@@ -4965,7 +4965,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = Terrain::new(&height_map, &[], false, &[]);
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let player = players.players[1].default_team;

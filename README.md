@@ -45,6 +45,8 @@ included. The eventual engine will load assets from a user's own installation.
   relationships, the local player, the observer every game adds, and the
   team factory's prototypes,
   singleton teams and default teams, set up on all 170 stock maps; then
+  the terrain's bridges, measured from their W3D models, with the objects
+  the terrain logic makes for them, and
   which map objects become bridges, trees, props and logic objects, with
   their teams, positions and angles; then the first part of making them
   (`ThingFactory::newObject`): build variations picked with the logic

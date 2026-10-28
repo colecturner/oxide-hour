@@ -48,6 +48,8 @@ pub const OBJECT_STATUS_UNDER_CONSTRUCTION: u128 = 1 << 3;
 
 /// `LAYER_GROUND`, the `PathfindLayerEnum` every object starts on.
 pub const LAYER_GROUND: u8 = 1;
+/// `LAYER_WALL`, the last layer, which walls' tops use.
+pub const LAYER_WALL: u8 = 15;
 /// `DISABLED_COUNT`, the number of `DisabledType`s.
 pub const DISABLED_COUNT: usize = 13;
 
@@ -149,6 +151,9 @@ pub struct ObjectList {
     pub partition: PartitionManager,
     /// The pathfinder's ground cells, made by [`pathfind::new_map`].
     pub pathfinder: Pathfinder,
+    /// The terrain logic's bridges, in the order they were added: the
+    /// original's list is this reversed, as each joins its front.
+    pub bridges: Vec<crate::terrain::Bridge>,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
     /// `AutoDepositUpdate::getUpgradedSupplyBoost`'s function `static`
@@ -167,6 +172,7 @@ impl Default for ObjectList {
             registered: Vec::new(),
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
+            bridges: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),
             auto_deposit_boost_upgrade: None,
         }

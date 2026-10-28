@@ -191,7 +191,7 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
     paths.sort();
     paths.dedup();
     let (mut files, mut hlods, mut pivots, mut raw, mut other) = (0, 0, 0, 0, 0);
-    let mut raw_chunks = 0;
+    let (mut raw_chunks, mut meshes, mut vertices) = (0, 0, 0);
     let mut trees = BTreeSet::new();
     let mut wanted = BTreeSet::new();
     for path in paths {
@@ -224,6 +224,10 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
                     }
                     w3d::Item::RawAnimation(_) => raw += 1,
                     w3d::Item::OtherAnimation(_) => other += 1,
+                    w3d::Item::Mesh(mesh) => {
+                        meshes += 1;
+                        vertices += mesh.vertices.len();
+                    }
                 }
             }
         }
@@ -234,7 +238,8 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
         .collect();
     println!(
         "{files} W3D files: {} hierarchies, {pivots} pivots, {hlods} HLods, {raw} raw and \
-         {other} other animations ({raw_chunks} raw read); missing trees {missing:?}",
+         {other} other animations ({raw_chunks} raw read), {meshes} meshes with {vertices} \
+         vertices; missing trees {missing:?}",
         trees.len()
     );
     assert_eq!((raw_chunks, raw, other), (4117, 4117, 21));
@@ -242,6 +247,54 @@ fn reads_every_w3d_file_in_a_local_installation() -> io::Result<()> {
         (files, trees.len(), pivots, hlods),
         (9000, 6461, 136_318, 6597)
     );
+    assert_eq!((meshes, vertices), (71_487, 3_653_899));
     assert!(missing.is_empty());
     Ok(())
+}
+
+#[test]
+fn reads_meshes_names_and_vertices() {
+    let header = |mesh: &str, container: &str, vertices: u32| {
+        let mut out = vec![0; 8];
+        out.extend(name(mesh, 16));
+        out.extend(name(container, 16));
+        out.extend(2u32.to_le_bytes());
+        out.extend(vertices.to_le_bytes());
+        out.resize(116, 0);
+        out
+    };
+    let mut file = Vec::new();
+    let mut mesh = chunk(0x1f, false, &header("BRIDGE_LEFT", "MODEL", 2));
+    mesh.extend(chunk(0x2, false, &floats(&[1.0, 2.0, 3.0, -4.0, 5.0, 6.5])));
+    file.extend(chunk(0x0, true, &mesh));
+    // No container: the mesh's own name. No vertices: none.
+    file.extend(chunk(
+        0x0,
+        true,
+        &chunk(0x1f, false, &header("SOLO", "", 0)),
+    ));
+    // Short vertices, or no header, fail to load.
+    let mut short = chunk(0x1f, false, &header("SHORT", "", 2));
+    short.extend(chunk(0x2, false, &floats(&[1.0, 2.0, 3.0])));
+    file.extend(chunk(0x0, true, &short));
+    file.extend(chunk(
+        0x0,
+        true,
+        &chunk(0x2, false, &floats(&[1.0, 2.0, 3.0])),
+    ));
+
+    let read = w3d::read(&file).unwrap();
+    assert_eq!(
+        read.items,
+        [
+            w3d::Item::Mesh(w3d::Mesh {
+                name: b"MODEL.BRIDGE_LEFT".to_vec(),
+                vertices: vec![[1.0, 2.0, 3.0], [-4.0, 5.0, 6.5]],
+            }),
+            w3d::Item::Mesh(w3d::Mesh {
+                name: b"SOLO".to_vec(),
+                vertices: vec![],
+            }),
+        ]
+    );
 }

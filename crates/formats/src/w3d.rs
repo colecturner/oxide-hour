@@ -1,20 +1,24 @@
 // Based on EA's w3d_file.h, chunkio.cpp, htree.cpp, hlod.cpp, hrawanim.cpp,
-// motchan.cpp and hanimmgr.cpp; see
+// motchan.cpp, hanimmgr.cpp, meshmdlio.cpp and meshgeometry.cpp; see
 // reference/w3d.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! W3D model files: the parts game logic reads, hierarchy trees, HLods and
-//! raw animations.
+//! W3D model files: the parts game logic reads, hierarchy trees, HLods,
+//! raw animations and meshes' names and vertices.
 //!
 //! A W3D file is a run of chunks, each an id, a size whose top bit marks
 //! a chunk of further chunks (`ChunkLoadClass`), and that many bytes.
-//! Everything is little-endian. Meshes, textures and the other render
-//! data are skipped.
+//! Everything is little-endian. Meshes' other data, textures and the
+//! other render data are skipped.
 use std::io;
 
 /// `W3D_NAME_LEN`.
 pub const W3D_NAME_LEN: usize = 16;
+
+pub const W3D_CHUNK_MESH: u32 = 0x0;
+pub const W3D_CHUNK_VERTICES: u32 = 0x2;
+pub const W3D_CHUNK_MESH_HEADER3: u32 = 0x1f;
 
 pub const W3D_CHUNK_HIERARCHY: u32 = 0x100;
 pub const W3D_CHUNK_HIERARCHY_HEADER: u32 = 0x101;
@@ -280,6 +284,68 @@ pub fn read_hlod(data: &[u8]) -> io::Result<HLod> {
     })
 }
 
+/// A `MeshModelClass` as loaded, of what game logic reads: its name
+/// (`Container.Mesh`, or the mesh's own without a container) and its
+/// vertices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mesh {
+    pub name: Vec<u8>,
+    pub vertices: Vec<[f32; 3]>,
+}
+
+/// `MeshModelClass::Load_W3D` from a mesh chunk's sub-chunks: the
+/// `W3dMeshHeader3Struct` first, then `read_vertices`, as many
+/// `W3dVectorStruct`s as the header counts. A mesh without a header, or
+/// whose vertices are short, fails to load (`None`); one without a
+/// vertex chunk has none.
+pub fn read_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
+    let mut chunks = chunks(data);
+    let Some(header) = chunks.next().transpose()? else {
+        return Ok(None);
+    };
+    if header.id != W3D_CHUNK_MESH_HEADER3 {
+        return Ok(None);
+    }
+    // Version and attributes, the names, the triangle and vertex counts,
+    // then the rest of the struct's 116 bytes.
+    let header = (|| {
+        let mut r = Reader { data: header.data };
+        r.bytes(8)?;
+        let mesh_name = r.name(W3D_NAME_LEN)?;
+        let container = r.name(W3D_NAME_LEN)?;
+        r.u32()?;
+        let count = r.u32()?;
+        r.bytes(116 - 48)?;
+        Ok::<_, io::Error>((mesh_name, container, count))
+    })();
+    let Ok((mesh_name, container, count)) = header else {
+        return Ok(None);
+    };
+    let mut name = Vec::new();
+    if !container.is_empty() {
+        name.extend(&container);
+        name.push(b'.');
+    }
+    name.extend(&mesh_name);
+    let mut vertices = Vec::new();
+    for chunk in chunks {
+        let chunk = chunk?;
+        if chunk.id != W3D_CHUNK_VERTICES {
+            continue;
+        }
+        let mut r = Reader { data: chunk.data };
+        let mut read = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let Ok(v) = r.vector() else {
+                return Ok(None);
+            };
+            read.push(v);
+        }
+        vertices = read;
+    }
+    Ok(Some(Mesh { name, vertices }))
+}
+
 /// `ANIM_CHANNEL_Q`: a quaternion channel; `ANIM_CHANNEL_X` (0) to
 /// `ANIM_CHANNEL_Z` (2) translate.
 pub const ANIM_CHANNEL_Q: u16 = 6;
@@ -479,6 +545,7 @@ pub enum Item {
     RawAnimation(RawAnimation),
     /// A compressed or morph animation's name.
     OtherAnimation(Vec<u8>),
+    Mesh(Mesh),
 }
 
 /// The hierarchies, HLods and animations of one W3D file, in file order.
@@ -504,7 +571,7 @@ impl W3dFile {
 }
 
 /// Reads the top-level chunks of a W3D file, keeping its hierarchies,
-/// HLods and animations. The asset manager skips chunks it does not
+/// HLods, animations and meshes. The asset manager skips chunks it does not
 /// know, so a file whose last chunk runs past its end (one stock
 /// animation does) ends there; a hierarchy or HLod that is short is an
 /// error. A raw animation is read as the chunk reader reads it from the
@@ -534,6 +601,10 @@ pub fn read(data: &[u8]) -> io::Result<W3dFile> {
         let item = match id {
             W3D_CHUNK_HIERARCHY => Item::Hierarchy(read_hierarchy(chunk)?),
             W3D_CHUNK_HLOD => Item::HLod(read_hlod(chunk)?),
+            W3D_CHUNK_MESH => match read_mesh(chunk)? {
+                Some(mesh) => Item::Mesh(mesh),
+                None => continue,
+            },
             W3D_CHUNK_COMPRESSED_ANIMATION | W3D_CHUNK_MORPH_ANIMATION => {
                 let header = if id == W3D_CHUNK_COMPRESSED_ANIMATION {
                     W3D_CHUNK_COMPRESSED_ANIMATION_HEADER

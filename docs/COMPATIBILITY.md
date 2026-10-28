@@ -305,8 +305,29 @@ Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
     floors negative whole numbers one lower (-2 gives -3), and
     `fast_float2long_round`, an x87 `fistp` giving `i32::MIN` out of
     range. Both trees agree; the community's non-MSVC builds use portable
-    versions that agree for whole numbers in range. Roads and
-    bridges, which W3D's `newMap` loads first, are not ported yet.
+    versions that agree for whole numbers in range. Roads, which only
+    the client draws, are not ported.
+19. Bridges (`Terrain::load_bridges`): W3D's `newMap` loads them before
+    the terrain logic's (`W3DBridgeBuffer::loadBridges`). Each map
+    object with the first bridge point flag and the next, if it has the
+    second, are a bridge's ends (a first point that is last ends the
+    search; one followed by another object is skipped), each 0.25 above
+    the ground there. A bridge is made, up to 200, only if its template
+    (the first point's name) and that template's pristine model load:
+    the model's sub-objects (each level of detail's, then the
+    aggregates', those whose prototypes exist) whose names begin with
+    `<model>.BRIDGE_LEFT`, ignoring case, are matched in turn, a match
+    becoming the name later ones must begin with, so the last match
+    gives the left piece and its bone's base-pose transform (without a
+    match, the name as is, untransformed); the left mesh's vertices,
+    transformed, give the lowest and highest y. The corners lie off
+    each end along the left normal of the bridge's direction, by those
+    times the template's scale; the normal is normalized with the
+    retail `WWMath::Inv_Sqrt`, an x87 guess refined by three Newton
+    steps, which at the game's 24-bit precision is single-precision
+    arithmetic (the community's other builds use `1 / sqrt`). The
+    pieces' other meshes only draw the bridge. All 219 pairs of bridge
+    points on the stock maps make a bridge.
 
 ## Findings on INI block parsing
 
@@ -1207,10 +1228,19 @@ interface are not.
    Bridges and logic objects are made as each is reached (so their name
    keys interleave with `validateTeam`'s), take the angle and then the
    position, and the team asked for is activated after its object is
-   made. The map properties objects read, their pathfinding layer (all
-   stay on the ground, including any on a bridge), `onBuildComplete`,
-   and registering bridges and wall pieces with the terrain and the
-   pathfinder are not ported yet.
+   made. Before the first pass, the terrain logic's `newMap` adds the
+   terrain's bridges (`addBridgeToLogic`): each `Bridge` takes its
+   corners' bounds and makes a `GenericBridge` object (with no team, so
+   the neutral player's default), put at the middle of its first left
+   and last right corners, given the first point's map properties, and
+   turned toward the to side (its left edge's `Coord2D::toAngle`, an
+   arc cosine); its towers are not made. The pathfinder gives each the
+   first unused layer above the ground (`addBridge`; the ground once 14
+   are taken). The bridges then take their objects' damage states
+   (`updateBridgeDamageStates`); one made rubble is an error. The
+   pathfinding layer of objects (all stay on the ground, including any
+   on a bridge), and registering landmark bridges and wall pieces with
+   the terrain and the pathfinder are not ported yet.
 9. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
@@ -1224,6 +1254,7 @@ team. With every startup INI file loaded and fluff left as objects, placement ma
 92,594 trees, 73 props and 91,351 logic objects, every one with a team:
 9,323 of them on the neutral player's default team. 139 of the 91,580
 objects made are a build variation of the template the map names.
+Before them the terrain's 219 bridges each make a `GenericBridge`.
 
 ## Findings on making objects
 
@@ -2152,7 +2183,9 @@ same order.
    the clear cells around those are pinched. The objects already made
    then mark their footprints, newest first, and each object of the
    second pass marks its own once built (`addObjectToPathfindMap`).
-   Mines, projectiles and bridge towers mark nothing; a fence that is
+   Mines, projectiles and bridge towers mark nothing (a terrain
+   bridge's `GenericBridge`, a small box at its middle, marks like any
+   structure where the middle is near the ground); a fence that is
    not a defensive wall marks a line a tenth of a cell wide; otherwise
    only an immobile (or disabled), not small structure at most a cell
    above the ground, or a blast crater, marks cells: a box in half-cell
@@ -2459,7 +2492,11 @@ same order.
    bones (none is posed on the stock maps). All 9,000 stock W3D files
    read (one stock animation's last chunk runs past its end, where the
    asset manager stops), with 4,117 raw and 21 other animations, and
-   every HLod's tree is among them. Not ported yet: a name found only
+   every HLod's tree is among them. Meshes keep their names
+   (`Container.Mesh`, or the mesh's own) and vertices
+   (`MeshGeometryClass::read_vertices`); a mesh without its header, or
+   whose vertices are short, does not load: all 71,487 stock meshes do,
+   with 3,653,899 vertices. Not ported yet: a name found only
    as a sub-object (whose transform
    depends on whether the hierarchy was evaluated before), and the
    name keys each cached bone allocates.
@@ -2476,14 +2513,15 @@ cells; on 2 more the units find paths apart and walk them),
 `MoneyCrateCollide` and toppling an object (2 each), and
 `MinefieldBehavior` (one). Of the others, 96 run frames 0 and 1 of their
 objects' updates; the rest first need the zones of bridges' and walls'
-layers (8, where the tunnel networks' defenders look for a place to
-stand), a spawn an AI player's work order may be for (9),
+layers (7, where the tunnel networks' defenders look for a place to
+stand), a spawn an AI player's work order may be for (8),
 `RailroadBehavior` (7),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
 `FireWeaponUpdate` (3), a worker following its exit path (2: with
-`WorkerAIUpdate`), `ParticleUplinkCannonUpdate` and a unit on a water
-grid map whose locomotor is unknown (2 each), and a Chinook following
-its exit path, `BattlePlanUpdate`, crushing by a moving object, `HelixContain`,
+`WorkerAIUpdate`), `HelixContain`, `ParticleUplinkCannonUpdate` and a
+unit on a water grid map whose locomotor is unknown (2 each), and
+`AnimationSteeringUpdate`, a Chinook following
+its exit path, `BattlePlanUpdate`, crushing by a moving object,
 `HordeUpdate`, a hurt unit's search for a heal pad, a locomotor's lift
 toward its height over the highest layer, a spawner's aggregate health,
 firing a damaged object's continuous weapon, healing a transport's
@@ -2505,8 +2543,8 @@ points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders, and
 empty tunnels, transports, assault transports and countermeasures wait.
 No repulsor is in range of any unit as the maps start. The pathfinder
-classifies the cells of 167 maps (11,877,227 clear, 3,420,528 cliff,
-2,029,090 water, 709,639 obstacle, 18,300 impassable and 1,877 rubble);
+classifies the cells of 167 maps (11,877,210 clear, 3,420,528 cliff,
+2,029,090 water, 709,642 obstacle, 18,314 impassable and 1,877 rubble);
 the busiest uses 29,515 of the 30,000 cell infos. Of the 11,762 AI
 modules, 10,302 start with a current locomotor and 966 with none; the
 494 on the three water grid maps are unknown. 71 module types are due on

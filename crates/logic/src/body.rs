@@ -21,6 +21,17 @@ pub const BODY_DAMAGED: u8 = 1;
 pub const BODY_REALLYDAMAGED: u8 = 2;
 pub const BODY_RUBBLE: u8 = 3;
 
+/// The body's damage state (`BODY_PRISTINE` without a body).
+pub(crate) fn damage_state(list: &crate::object::ObjectList, object: usize) -> u8 {
+    let o = &list.objects[object];
+    o.body
+        .and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body.damage_state),
+            _ => None,
+        })
+        .unwrap_or(BODY_PRISTINE)
+}
+
 /// `OBJECT_STATUS_NO_COLLISIONS`.
 const OBJECT_STATUS_NO_COLLISIONS: u128 = 1 << 5;
 

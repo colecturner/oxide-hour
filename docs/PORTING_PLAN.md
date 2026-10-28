@@ -119,7 +119,9 @@ upgrade implementations that run on stock maps, starting veterancy
 health, the map objects' properties, the overlords' initial payloads,
 and `GenerateMinefieldBehavior`'s mines, with the terrain's water and
 cliff queries (the partition holds nothing in its cells while a new
-game makes its map objects). The frame loop has started: the sleepy
+game makes its map objects), and the terrain's bridges, each measured
+from its W3D model's left piece and given its `GenericBridge` object
+and a pathfinding layer number. The frame loop has started: the sleepy
 update loop with the disabled filter and two module updates, and the
 partition manager's cells, dirty list and sight, shroud, threat and
 value, with the stock maps reporting what each needs next. The partition's
@@ -137,8 +139,9 @@ none reaches the goal), with which 96 stock maps
 run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
-bridge and wall layers' zones the search for a place needs, which
-tunnel networks' defenders need too), crushing by a moving object,
+bridge and wall layers' cells and zones the search for a place needs,
+which tunnel networks' defenders need too: the bridges' layers now
+have their corners to classify from), crushing by a moving object,
 the supply trucks' and
 workers' exit paths (their forced wanting state), the AI players'
 work orders (which frame 0's `AIPlayer::update` may start), a

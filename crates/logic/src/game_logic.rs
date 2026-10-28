@@ -4,13 +4,15 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
+use crate::body::{damage_state, BODY_RUBBLE};
 use crate::dict::ascii;
 use crate::object::{
-    new_object, set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
+    new_object, set_orientation, set_position, set_trigger_area_flags_for_change_in_position,
+    NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL,
 };
 use crate::pathfind;
 use crate::properties::update_obj_values_from_map_properties;
-use crate::terrain::ground_height;
+use crate::terrain::{ground_height, to_angle, Bridge, TerrainBridge};
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -190,16 +192,79 @@ fn handle_name_change(object: &mut MapObject) {
     }
 }
 
+/// `TerrainLogic::addBridgeToLogic`: the `Bridge` constructor makes a
+/// `GenericBridge` object for the damage system, with no team, at the
+/// middle of the bridge's first left and last right corners, takes the
+/// map object's properties, and turns it from the from side to the to
+/// side (the angle of its left edge). Then the pathfinder gives it the
+/// first unused layer above the ground (`addBridge`), the ground once
+/// the 14 others are taken. The bridge's towers are not made in the
+/// original.
+fn add_bridge_to_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bridge: &TerrainBridge,
+    object: &MapObject,
+) -> io::Result<()> {
+    let info = bridge.info;
+    let mut logic = Bridge::new(object.name.clone(), info);
+    if let Some(template) = ctx.things.find_index(b"GenericBridge") {
+        let created = new_object(list, ctx, template, None, 0)?;
+        let center = [0, 1, 2].map(|i| (info.from_left[i] + info.to_right[i]) / 2.0);
+        set_position(list, ctx, created, center)?;
+        logic.object = Some(list.objects[created].id);
+        update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
+        let angle = to_angle([
+            info.to_left[0] - info.from_left[0],
+            info.to_left[1] - info.from_left[1],
+        ]);
+        set_orientation(list, ctx, created, angle)?;
+    }
+    let layer = LAYER_GROUND + 1 + list.bridges.len() as u8;
+    logic.layer = if layer <= LAYER_WALL {
+        layer
+    } else {
+        LAYER_GROUND
+    };
+    list.bridges.push(logic);
+    Ok(())
+}
+
+/// `TerrainLogic::updateBridgeDamageStates`: each bridge takes its
+/// object's damage state. A bridge made rubble, or no longer rubble,
+/// changes its layer and what stands on it, which is not ported.
+fn update_bridge_damage_states(list: &mut ObjectList) -> io::Result<()> {
+    for at in (0..list.bridges.len()).rev() {
+        let Some(id) = list.bridges[at].object else {
+            continue;
+        };
+        let object = list.find(id).expect("a bridge's object");
+        let state = damage_state(list, object);
+        let bridge = &mut list.bridges[at];
+        if state != bridge.cur_damage_state {
+            if state == BODY_RUBBLE || bridge.cur_damage_state == BODY_RUBBLE {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a bridge made rubble, or repaired, is not ported",
+                ));
+            }
+            bridge.cur_damage_state = state;
+        }
+    }
+    Ok(())
+}
+
 /// `startNewGame`'s two passes over the map objects for a new game (not
-/// a saved one), after the terrain logic's `newMap`: bridge-like objects
+/// a saved one), after the terrain logic's `newMap`, which adds the
+/// terrain's bridges ([`add_bridge_to_logic`]): bridge-like objects
 /// first, then the rest, made with [`new_object`] as each is reached.
 /// Objects with road or bridge point flags, or without a template, are
 /// skipped. A map object's template is the one its name finds
 /// (case-sensitive); the original looks it up as the map loads, against
 /// the same templates. Not ported yet: the map properties the objects
 /// read, their pathfinding layer (all stay on the ground, including any
-/// on a bridge), and registering bridges and wall pieces with the
-/// terrain and the pathfinder. Between the passes the pathfinder's
+/// on a bridge), and registering landmark bridges and wall pieces with
+/// the terrain and the pathfinder. Between the passes the pathfinder's
 /// cells are classified ([`pathfind::new_map`]); objects of the second
 /// pass then run `onBuildComplete`, as if built, and mark their
 /// footprints on the cells.
@@ -217,6 +282,15 @@ pub fn place_map_objects(
         let position = [x, y, z + ground_height(terrain, x, y)];
         Ok((position, normalize_angle(object.angle)?))
     };
+    // The terrain logic's newMap, through the client's bridge buffer,
+    // adds the bridges the terrain loaded.
+    if let Some(terrain) = terrain {
+        for bridge in &terrain.bridges {
+            add_bridge_to_logic(list, ctx, bridge, &objects[bridge.map_object])?;
+        }
+        update_bridge_damage_states(list)?;
+    }
+
     let mut templates: Vec<_> = objects.iter().map(|o| things.find_index(&o.name)).collect();
     for (index, object) in objects.iter().enumerate() {
         let Some(template) = templates[index] else {

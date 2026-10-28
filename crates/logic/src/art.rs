@@ -1,12 +1,13 @@
 // Based on EA's W3DModelDraw.cpp, W3DAssetManager.cpp, assetmgr.cpp,
-// htree.cpp, hlod.cpp, animobj.cpp, rendobj.cpp, matrix3d.cpp and .h and
-// quat.h; see reference/w3d.json.
+// htree.cpp, hlod.cpp, animobj.cpp, rendobj.cpp, matrix3d.cpp and .h,
+// quat.h and W3DBridgeBuffer.cpp; see reference/w3d.json and
+// reference/logic.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The art's pristine bones: where a model's named bones sit in its base
 //! pose, which game logic reads for spawn points, exits, parking places
-//! and riders.
+//! and riders; and the width of bridges' models.
 //!
 //! The original computes them with the x87 unit at 24-bit precision
 //! (`setFPMode`), so each operation rounds to single precision and the
@@ -282,6 +283,8 @@ pub struct ArtLibrary {
     tried: HashMap<Vec<u8>, ()>,
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
+    /// Meshes' vertices by their upper-case full names.
+    meshes: HashMap<Vec<u8>, Vec<[f32; 3]>>,
     /// Each model's pristine bones by its upper-case name, scale and
     /// public bone names.
     bones: HashMap<BonesKey, PristineBones>,
@@ -306,6 +309,7 @@ impl ArtLibrary {
             tried: HashMap::new(),
             hlods: HashMap::new(),
             trees: HashMap::new(),
+            meshes: HashMap::new(),
             bones: HashMap::new(),
         }
     }
@@ -384,6 +388,11 @@ impl ArtLibrary {
                 Item::OtherAnimation(name) => {
                     self.anims.entry(name.to_ascii_uppercase()).or_insert(None);
                 }
+                Item::Mesh(mesh) => {
+                    self.meshes
+                        .entry(mesh.name.to_ascii_uppercase())
+                        .or_insert(mesh.vertices);
+                }
             }
         }
         Ok(())
@@ -417,6 +426,79 @@ impl ArtLibrary {
             self.load_file(name)?;
         }
         Ok(self.trees.get(&key))
+    }
+
+    /// Whether `Create_Render_Obj` finds a prototype of the name, an HLod
+    /// or a mesh, loading its file on demand.
+    fn has_render_obj(&mut self, name: &[u8]) -> io::Result<bool> {
+        let key = name.to_ascii_uppercase();
+        if !self.hlods.contains_key(&key) && !self.meshes.contains_key(&key) {
+            self.load_file(name)?;
+        }
+        Ok(self.hlods.contains_key(&key) || self.meshes.contains_key(&key))
+    }
+
+    /// `W3DBridge::load`'s width of a bridge's model, its lowest and
+    /// highest y: the model's sub-objects (each level of detail's, then
+    /// the aggregates', those that are made) whose names begin with
+    /// `<model>.BRIDGE_LEFT`, ignoring case, are matched in turn, each
+    /// match then the name to begin with, and the last gives the left
+    /// mesh's name and its bone's transform in the base pose; without
+    /// one the name is used as is, untransformed. The left mesh's
+    /// vertices, transformed, give the extent. `None` if the model or
+    /// its left mesh is missing, as the original then has no bridge.
+    pub fn bridge_width(&mut self, model: &[u8]) -> io::Result<Option<[f32; 2]>> {
+        if !self.has_render_obj(model)? {
+            return Ok(None);
+        }
+        let mut left = model.to_vec();
+        left.extend(b".BRIDGE_LEFT");
+        let mut transform = Matrix3D::IDENTITY;
+        if let Some(hlod) = self.hlods.get(&model.to_ascii_uppercase()).cloned() {
+            let tree = match hlod.hierarchy_name.is_empty() {
+                true => None,
+                false => self.tree(&hlod.hierarchy_name)?.cloned(),
+            };
+            let Some(tree) = tree else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a bridge model without a hierarchy is not ported",
+                ));
+            };
+            let pose = base_pose(&tree, &Matrix3D::IDENTITY, None)?;
+            for sub in hlod.lods.iter().flatten().chain(&hlod.aggregates) {
+                if !self.has_render_obj(&sub.name)? {
+                    continue;
+                }
+                let prefix = sub.name.get(..left.len());
+                if prefix.is_some_and(|p| p.eq_ignore_ascii_case(&left)) {
+                    transform = *pose.get(sub.bone_index as usize).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "a sub-object past the bones")
+                    })?;
+                    left = sub.name.clone();
+                }
+            }
+        }
+        if !self.has_render_obj(&left)? {
+            return Ok(None);
+        }
+        let Some(vertices) = self.meshes.get(&left.to_ascii_uppercase()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a bridge's left piece that is not a mesh is not ported",
+            ));
+        };
+        let (mut min_y, mut max_y) = (f32::MAX, -f32::MAX);
+        for &v in vertices {
+            let y = transform.transform_vector(v)[1];
+            if min_y > y {
+                min_y = y;
+            }
+            if y > max_y {
+                max_y = y;
+            }
+        }
+        Ok(Some([min_y, max_y]))
     }
 
     /// `ModelConditionInfo::validateCachedBones` for a state with no

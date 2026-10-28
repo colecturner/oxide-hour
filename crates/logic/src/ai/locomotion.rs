@@ -8,6 +8,7 @@
 //! and pushes it with motive forces, which physics then integrates. Only
 //! legs are ported.
 use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template, unsupported};
+use crate::body::damage_state;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, Locomotor, IS_BRAKING, MAINTAIN_POS_IS_VALID, NO_SLOW_DOWN_AS_APPROACHING_DEST,
@@ -43,17 +44,6 @@ const TURN_POSITIVE: i8 = 1;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
-
-/// The body's damage state (`BODY_PRISTINE` without a body).
-fn damage_state(list: &ObjectList, object: usize) -> u8 {
-    let o = &list.objects[object];
-    o.body
-        .and_then(|b| match &o.modules[b].state {
-            ModuleState::ActiveBody(body) => Some(body.damage_state),
-            _ => None,
-        })
-        .unwrap_or(0)
-}
 
 /// `IS_CONDITION_BETTER` against `m_movementPenaltyDamageState`.
 fn is_condition_better(ctx: &NewObjectContext<'_>, damage: u8) -> bool {
