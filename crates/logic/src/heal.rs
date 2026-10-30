@@ -4,10 +4,12 @@
 //! missiles, `PointDefenseLaserUpdate`, a laser shooting them down, and
 //! `CleanupHazardUpdate`, a unit cleaning up toxins and radiation.
 
+use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::partition::{center_distance_sqr_2d, objects_in_range_of_position};
 use crate::player::PlayerType;
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -16,7 +18,12 @@ use iron_dunes_data::module::{
     AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, CleanupHazardUpdateModuleData,
     PointDefenseLaserUpdateModuleData,
 };
+use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND};
 use std::io;
+
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 
 /// `AutoFindHealingUpdate::update`, every frame: nothing for a human
 /// player's unit; otherwise it waits its scan frames between scans. A
@@ -194,17 +201,181 @@ pub(crate) fn update_auto_heal(
     )
 }
 
+/// The laser's state: its tracked target, whether it is in range, and
+/// its scan and shot counts.
+struct Laser {
+    best_target: ObjectId,
+    in_range: bool,
+    next_scan_frames: i32,
+    next_shot_available_in_frames: i32,
+}
+
+fn laser(list: &ObjectList, object: usize, module: usize) -> Laser {
+    let ModuleState::PointDefenseLaser {
+        best_target,
+        in_range,
+        next_scan_frames,
+        next_shot_available_in_frames,
+    } = list.objects[object].modules[module].state
+    else {
+        unreachable!("a PointDefenseLaserUpdate");
+    };
+    Laser {
+        best_target,
+        in_range,
+        next_scan_frames,
+        next_shot_available_in_frames,
+    }
+}
+
+fn set_laser(list: &mut ObjectList, object: usize, module: usize, l: &Laser) {
+    list.objects[object].modules[module].state = ModuleState::PointDefenseLaser {
+        best_target: l.best_target,
+        in_range: l.in_range,
+        next_scan_frames: l.next_scan_frames,
+        next_shot_available_in_frames: l.next_shot_available_in_frames,
+    };
+}
+
+/// `WeaponTemplate::getAttackRange` with no bonus
+/// (`RATIONALIZE_ATTACK_RANGE`): a quarter cell short, at least 0.
+fn attack_range(weapon: &WeaponTemplate) -> f32 {
+    (weapon.attack_range - 10.0 * 0.25).max(0.0)
+}
+
+fn center_distance_2d(list: &ObjectList, a: usize, b: usize) -> f32 {
+    f64::from(center_distance_sqr_2d(list, a, b)).sqrt() as f32
+}
+
+/// `PointDefenseLaserUpdate::scanClosestTarget`: of the objects whose
+/// centres are in its scan range, those of its primary (else secondary)
+/// target kinds, airborne unless its weapon hits the ground, its enemies
+/// and not hidden by stealth; the closest of the primary ones in firing
+/// range, else of the secondary ones, else the closest out of range
+/// (its velocity prediction measures the same distance again). The
+/// first found wins a tie.
+fn scan_closest_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    data: &PointDefenseLaserUpdateModuleData,
+    weapon: &WeaponTemplate,
+    l: &mut Laser,
+) -> io::Result<Option<usize>> {
+    let fire_range = attack_range(weapon);
+    let mut in_range: [Option<(usize, f32)>; 2] = [None, None];
+    let mut out_of_range: [Option<(usize, f32)>; 2] = [None, None];
+    let pos = list.objects[object].position;
+    for other in objects_in_range_of_position(list, pos, data.scan_range)? {
+        let them = &list.objects[other];
+        let kind_of = ctx.things.templates[them.template].kind_of;
+        let index = if kind_of & data.primary_target_kind_of != 0 {
+            0
+        } else if kind_of & data.secondary_target_kind_of != 0 {
+            1
+        } else {
+            continue;
+        };
+        if them.status & OBJECT_STATUS_AIRBORNE_TARGET == 0
+            && weapon.anti_mask & WEAPON_ANTI_GROUND == 0
+        {
+            continue;
+        }
+        if relationship(list, ctx, object, other) != Relationship::Enemies {
+            continue;
+        }
+        let seen = OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED;
+        if them.status & OBJECT_STATUS_STEALTHED != 0 && them.status & seen == 0 {
+            continue;
+        }
+        let dist = center_distance_2d(list, object, other);
+        if dist <= fire_range {
+            if in_range[index].is_none_or(|(_, d)| dist < d) {
+                in_range[index] = Some((other, dist));
+            }
+        } else if in_range[index].is_none() && out_of_range[index].is_none_or(|(_, d)| dist < d) {
+            out_of_range[index] = Some((other, dist));
+        }
+    }
+    let best = [
+        (in_range[0], true),
+        (in_range[1], true),
+        (out_of_range[0], false),
+        (out_of_range[1], false),
+    ]
+    .into_iter()
+    .find_map(|(best, is_in_range)| best.map(|(o, _)| (o, is_in_range)));
+    match best {
+        Some((target, is_in_range)) => {
+            l.best_target = list.objects[target].id;
+            l.in_range = is_in_range;
+            Ok(Some(target))
+        }
+        None => {
+            l.best_target = INVALID_ID;
+            l.in_range = false;
+            Ok(None)
+        }
+    }
+}
+
+/// `PointDefenseLaserUpdate::fireWhenReady`: a tracked target out of
+/// firing range that was in range is dropped, scanning again after a
+/// random 0 to 3 frames (at once on 0, then not shooting this frame).
+/// Then, its shot timer run down, it would fire at a live target in
+/// range, which is not ported; a dead one is dropped the same way.
+fn fire_when_ready(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &PointDefenseLaserUpdateModuleData,
+    weapon: &WeaponTemplate,
+    l: &mut Laser,
+) -> io::Result<()> {
+    let mut target = list.find(l.best_target);
+    if let Some(t) = target {
+        if center_distance_2d(list, object, t) < attack_range(weapon) {
+            l.in_range = true;
+        } else if l.in_range {
+            l.next_scan_frames = ctx.random.inclusive_i32(0, 3);
+            l.best_target = INVALID_ID;
+            if l.next_scan_frames == 0 {
+                scan_closest_target(list, ctx, object, data, weapon, l)?;
+                l.next_scan_frames = data.scan_frames as i32;
+                target = None;
+            }
+        } else {
+            l.in_range = false;
+        }
+    }
+    if l.next_shot_available_in_frames > 0 {
+        l.next_shot_available_in_frames -= 1;
+        return Ok(());
+    }
+    if let (Some(t), true) = (target, l.in_range) {
+        if !list.objects[t].effectively_dead {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a point defense laser's firing is not ported",
+            ));
+        }
+        l.next_scan_frames = ctx.random.inclusive_i32(0, 3);
+        l.best_target = INVALID_ID;
+        if l.next_scan_frames == 0 {
+            scan_closest_target(list, ctx, object, data, weapon, l)?;
+            l.next_scan_frames = data.scan_frames as i32;
+        }
+    }
+    Ok(())
+}
+
 /// `PointDefenseLaserUpdate::update`: a dead laser sleeps forever. While
 /// its scan count runs down it fires at its tracked target when ready
-/// (it tracks none, so its shot timer only runs down); then it scans
-/// again, for the closest enemy of its primary, else secondary, target
-/// kinds in its scan range. That scan's other filters (an airborne
-/// target for an anti-air laser, seen through stealth) and the firing
-/// are not ported: any enemy of those kinds whose centre is about in
-/// range is an error. It updates every frame.
+/// ([`fire_when_ready`]); then it scans again ([`scan_closest_target`]),
+/// firing at once at what it finds. It updates every frame.
 pub(crate) fn update_point_defense_laser(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &PointDefenseLaserUpdateModuleData,
@@ -212,43 +383,26 @@ pub(crate) fn update_point_defense_laser(
     if list.objects[object].effectively_dead {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
-    let ModuleState::PointDefenseLaser {
-        next_scan_frames,
-        next_shot_available_in_frames,
-    } = &mut list.objects[object].modules[module].state
-    else {
-        unreachable!("a PointDefenseLaserUpdate");
-    };
-    if *next_scan_frames > 0 {
-        *next_scan_frames -= 1;
-        if *next_shot_available_in_frames > 0 {
-            *next_shot_available_in_frames -= 1;
-        }
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    *next_scan_frames = data.scan_frames as i32;
-    let kinds = data.primary_target_kind_of | data.secondary_target_kind_of;
-    let [x, y, _] = list.objects[object].position;
-    // A little more than the range, for the cells' rounding.
-    let range = data.scan_range + 1.0;
-    for other in 0..list.objects.len() {
-        if !list.partition.data.get(other).is_some_and(Option::is_some) {
-            continue;
-        }
-        let them = &list.objects[other];
-        let [ox, oy, _] = them.position;
-        if (ox - x) * (ox - x) + (oy - y) * (oy - y) > range * range
-            || ctx.things.templates[them.template].kind_of & kinds == 0
-        {
-            continue;
-        }
-        if relationship(list, ctx, object, other) == Relationship::Enemies {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a point defense laser's target is not ported",
-            ));
+    let weapon = data
+        .weapon
+        .and_then(|w| ctx.weapons.get(w))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a point defense laser without its weapon",
+            )
+        })?;
+    let mut l = laser(list, object, module);
+    if l.next_scan_frames > 0 {
+        l.next_scan_frames -= 1;
+        fire_when_ready(list, ctx, object, data, weapon, &mut l)?;
+    } else {
+        l.next_scan_frames = data.scan_frames as i32;
+        if scan_closest_target(list, ctx, object, data, weapon, &mut l)?.is_some() {
+            fire_when_ready(list, ctx, object, data, weapon, &mut l)?;
         }
     }
+    set_laser(list, object, module, &l);
     Ok(UPDATE_SLEEP_NONE)
 }
 

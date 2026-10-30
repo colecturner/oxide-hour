@@ -197,8 +197,10 @@ pub enum ModuleState {
         spaces: u32,
         runways: u32,
     },
-    /// `PointDefenseLaserUpdate`, with no target tracked.
+    /// `PointDefenseLaserUpdate`.
     PointDefenseLaser {
+        best_target: crate::object::ObjectId,
+        in_range: bool,
         next_scan_frames: i32,
         next_shot_available_in_frames: i32,
     },
@@ -1268,6 +1270,8 @@ impl Module {
             ModuleData::PointDefenseLaserUpdate(_) => {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::PointDefenseLaser {
+                    best_target: crate::object::INVALID_ID,
+                    in_range: false,
                     next_scan_frames: 0,
                     next_shot_available_in_frames: 0,
                 }

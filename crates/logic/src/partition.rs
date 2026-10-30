@@ -1150,8 +1150,12 @@ fn closest_objects_from(
     mut allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
     let pm = &list.partition;
-    let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
     let mut found = Vec::new();
+    // A partition not yet initialized has no cells to search.
+    if pm.radius_vec.is_empty() {
+        return Ok(found);
+    }
+    let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
     let mut closest_dist_sqr = max_dist * max_dist;
     let mut max_radius = pm.max_gco_radius;
     if max_dist < HUGE_DIST {
@@ -1249,4 +1253,23 @@ pub(crate) fn objects_in_range(
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
     closest_objects(list, object, max_dist, dc, true, allow)
+}
+
+/// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`,
+/// with no filters: the objects within range, in the order the search
+/// finds them (`ITER_FASTEST`).
+pub(crate) fn objects_in_range_of_position(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+) -> io::Result<Vec<usize>> {
+    closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::Center2d,
+        true,
+        |_| Ok(true),
+    )
 }

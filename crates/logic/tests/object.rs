@@ -447,6 +447,7 @@ Object Airfield
 End
 Object Laser
   Behavior = PointDefenseLaserUpdate ModuleTag_Laser
+    WeaponTemplate = Gun
     PrimaryTargetTypes = SMALL_MISSILE
     SecondaryTargetTypes = BALLISTIC_MISSILE
     ScanRate = 100
@@ -4867,6 +4868,8 @@ fn a_point_defense_laser_scans_every_so_often() {
         assert_eq!(
             state,
             ModuleState::PointDefenseLaser {
+                best_target: iron_dunes_logic::object::INVALID_ID,
+                in_range: false,
                 next_scan_frames: scan,
                 next_shot_available_in_frames: 0,
             },

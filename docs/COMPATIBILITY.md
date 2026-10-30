@@ -2742,7 +2742,7 @@ objects' updates; the rest first need a spawn an AI player's work order
 may be for (18: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FireWeaponUpdate` (4), a point defense laser's target (3), a hurt unit's search for a heal pad and a
+`FireWeaponUpdate` (4), a point defense laser's firing (3), a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a
 Chinook following its exit path,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
