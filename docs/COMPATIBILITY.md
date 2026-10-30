@@ -2737,15 +2737,14 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 127 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 129 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (18: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FireWeaponUpdate` (4), a point defense laser's firing and a hurt unit's search for a heal pad (3
-each), a unit on a water grid map whose locomotor is unknown (2), and a
+`FireWeaponUpdate` (4), a point defense laser's firing (3), a unit on a water grid map whose locomotor is unknown (2), and a
 Chinook following its exit path,
-`PilotFindVehicleUpdate`, killing a mob member without its mob, a move reaching the end of its path, clipping a path to the map,
+`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

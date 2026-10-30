@@ -29,10 +29,10 @@ const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 /// player's unit; otherwise it waits its scan frames between scans. A
 /// scan needs an AI and is over unless the body (an inactive one has no
 /// health) is at most the never heal fraction of its maximum; then the
-/// unit, if idle, looks for the closest heal pad
-/// in its scan range. Finding one and being told to get healed is not
-/// ported, so any heal pad on the map is an error: without one, the
-/// search finds nothing whatever order the partition visits objects in.
+/// unit, if idle, looks for the closest heal pad whose centre is in its
+/// scan range. Being told to get healed at one is not ported, so finding
+/// any is an error: without one, the search finds nothing whatever order
+/// the partition visits objects in.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -71,14 +71,20 @@ pub(crate) fn update(
     if health > max_health * data.never_heal || !idle {
         return Ok(UPDATE_SLEEP_NONE);
     }
-    let heal_pad = list
-        .objects
-        .iter()
-        .any(|other| is_kind_of(&ctx.things.templates[other.template], "HEAL_PAD"));
+    // scanClosestTarget: the closest heal pad whose centre is in range.
+    let pos = list.objects[object].position;
+    let heal_pad = objects_in_range_of_position(list, pos, data.scan_range)?
+        .into_iter()
+        .any(|other| {
+            is_kind_of(
+                &ctx.things.templates[list.objects[other].template],
+                "HEAL_PAD",
+            )
+        });
     if heal_pad {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "a hurt unit's search for a heal pad is not ported",
+            "a hurt unit getting healed at a heal pad is not ported",
         ));
     }
     Ok(UPDATE_SLEEP_NONE)

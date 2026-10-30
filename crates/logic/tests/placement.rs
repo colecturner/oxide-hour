@@ -877,7 +877,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 127);
+    assert_eq!(updated, 129);
     assert_eq!(
         blocked,
         [
@@ -885,7 +885,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
-            ("a hurt unit's search for a heal pad is not ported", 3),
+            ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a move reaching the end of its path is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             (
