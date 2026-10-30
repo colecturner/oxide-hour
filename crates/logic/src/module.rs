@@ -146,6 +146,8 @@ pub enum ModuleState {
     SpecialPower(crate::special_power::SpecialPowerTimer),
     /// `ParticleUplinkCannonUpdate`.
     Uplink(crate::special_power::Uplink),
+    /// `PropagandaTowerBehavior`.
+    PropagandaTower(crate::propaganda::PropagandaTower),
     /// `QueueProductionExitUpdate`: the frames until it is free to exit
     /// again, and the units still to burst out without a delay. No rally
     /// point is set as a game starts.
@@ -278,11 +280,10 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 7] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 6] = [
     b"BunkerBusterBehavior",
     b"GrantStealthBehavior",
     b"PilotFindVehicleUpdate",
-    b"PropagandaTowerBehavior",
     b"SmartBombTargetHomingUpdate",
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
@@ -1021,6 +1022,11 @@ impl Module {
             }
             ModuleData::ParticleUplinkCannonUpdate(_) => {
                 ModuleState::Uplink(crate::special_power::Uplink::default())
+            }
+            // PropagandaTowerBehavior.cpp: no scan yet, waking next frame.
+            ModuleData::PropagandaTowerBehavior(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::PropagandaTower(crate::propaganda::PropagandaTower::default())
             }
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;

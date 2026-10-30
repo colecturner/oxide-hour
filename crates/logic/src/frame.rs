@@ -461,6 +461,9 @@ fn update_module(
         Some(ModuleData::MobMemberSlavedUpdate(_)) => {
             spawn::update_mob_member(list, at.object, at.module)
         }
+        Some(ModuleData::PropagandaTowerBehavior(d)) => {
+            crate::propaganda::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::ParticleUplinkCannonUpdate(d)) => {
             crate::special_power::update_uplink(list, ctx, at.object, at.module, d)
         }

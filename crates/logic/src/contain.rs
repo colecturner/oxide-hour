@@ -474,7 +474,7 @@ fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
 
 /// `Weapon::isDamageWeapon`: deploying and disarming count, hacking does
 /// not, and others by their damage.
-fn is_damage_weapon(weapon: &WeaponTemplate) -> bool {
+pub(crate) fn is_damage_weapon(weapon: &WeaponTemplate) -> bool {
     match DAMAGE_TYPE_NAMES[weapon.damage_type] {
         "DEPLOY" | "DISARM" => true,
         "HACK" => false,

@@ -132,6 +132,11 @@ pub struct Object {
     pub rotation: Option<[[f32; 3]; 3]>,
     /// `m_objectUpgradesCompleted`.
     pub upgrades_completed: UpgradeMask,
+    /// `m_soleHealingBenefactorID` and
+    /// `m_soleHealingBenefactorExpirationFrame`: the one object whose
+    /// healing that does not stack it takes, until that frame.
+    pub sole_healing_benefactor: ObjectId,
+    pub sole_healing_benefactor_expiration_frame: u32,
     /// `m_commandSetStringOverride`.
     pub command_set_override: Vec<u8>,
     /// Where the object last looked, shrouded, and added its value and
@@ -442,6 +447,8 @@ pub fn new_object(
             None => 0.0,
         },
         upgrades_completed: 0,
+        sole_healing_benefactor: INVALID_ID,
+        sole_healing_benefactor_expiration_frame: 0,
         command_set_override: Vec::new(),
         sightings: Sightings::default(),
     });

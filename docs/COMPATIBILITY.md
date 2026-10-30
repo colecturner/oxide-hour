@@ -1811,7 +1811,22 @@ same order.
    process). The deposit sound, the academy's income record (user
    interface advice) and the floating text are not modelled.
    `BaseRegenerateUpdate` waits out construction and sleeps forever once
-   sold or at full health; healing a damaged structure is an error. The
+   sold or at full health; a damaged structure heals three frames' share
+   of `GameData`'s regeneration percent of its maximum health every three
+   frames. `PropagandaTowerBehavior` waits out construction, sleeps
+   forever sold (removing its influence) or effectively dead, and
+   removes its influence while disabled other than held or riding in
+   something that rides in something. Once its delay has passed since
+   its last scan (from frame 0, so not as a game starts), a tower that
+   rides in nothing, or rides on an Overlord, scans its allies in range
+   (alive, on or off the map as it is, not structures, itself only if it
+   affects itself), and those it no longer finds lose their enthusiastic
+   and subliminal bonuses. Every frame each object it found that counts
+   for the score is made enthusiastic (subliminal too with the tower's
+   player's upgrade) if it has a damage weapon, and healed its share of
+   the heal percent from the tower as its sole benefactor for the scan
+   delay. Its pulse effects are the client's; its influence on death,
+   capture or deletion is not ported. The
    weapon status helper sets the drawable's firing conditions every
    frame (client state); reading a weapon's clip for the drawable also
    refreshes its status, left for the weapons' port. `OCLUpdate`
@@ -2737,14 +2752,14 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 130 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 131 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (18: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
 `FireWeaponUpdate` (4), a point defense laser's firing (3), a unit on a water grid map whose locomotor is unknown (2), and a
 Chinook following its exit path,
-`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob, `PropagandaTowerBehavior`,
+`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob,
 firing a damaged object's continuous weapon, killing an object resting on the ground and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

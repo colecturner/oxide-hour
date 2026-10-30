@@ -73,7 +73,7 @@ pub(crate) fn update(
     }
     // scanClosestTarget: the closest heal pad whose centre is in range.
     let pos = list.objects[object].position;
-    let heal_pad = objects_in_range_of_position(list, pos, data.scan_range)?
+    let heal_pad = objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))?
         .into_iter()
         .any(|other| {
             is_kind_of(
@@ -272,7 +272,7 @@ fn scan_closest_target(
     let mut in_range: [Option<(usize, f32)>; 2] = [None, None];
     let mut out_of_range: [Option<(usize, f32)>; 2] = [None, None];
     let pos = list.objects[object].position;
-    for other in objects_in_range_of_position(list, pos, data.scan_range)? {
+    for other in objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))? {
         let them = &list.objects[other];
         let kind_of = ctx.things.templates[them.template].kind_of;
         let index = if kind_of & data.primary_target_kind_of != 0 {

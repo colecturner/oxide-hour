@@ -1255,13 +1255,14 @@ pub(crate) fn objects_in_range(
     closest_objects(list, object, max_dist, dc, true, allow)
 }
 
-/// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`,
-/// with no filters: the objects within range, in the order the search
+/// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`:
+/// the objects within range the filters allow, in the order the search
 /// finds them (`ITER_FASTEST`).
 pub(crate) fn objects_in_range_of_position(
     list: &ObjectList,
     pos: [f32; 3],
     max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
     closest_objects_from(
         list,
@@ -1270,6 +1271,6 @@ pub(crate) fn objects_in_range_of_position(
         max_dist,
         DistanceCalc::Center2d,
         true,
-        |_| Ok(true),
+        allow,
     )
 }

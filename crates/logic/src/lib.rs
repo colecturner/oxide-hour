@@ -27,6 +27,7 @@ pub mod partition;
 pub mod pathfind;
 pub mod physics;
 pub mod player;
+pub mod propaganda;
 pub mod properties;
 pub mod railroad;
 pub mod shroud_range;
