@@ -390,6 +390,8 @@ pub struct AiState {
     pub dozer: Option<DozerIdle>,
     /// A jet's own state.
     pub jet: Option<Jet>,
+    /// A railed transport's own state.
+    pub railed: Option<RailedTransport>,
     /// The supply truck machine of a supply truck, Chinook or worker.
     pub supply_truck: Option<SupplyTruckState>,
     /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
@@ -451,6 +453,33 @@ pub enum AiStateId {
     Idle,
     MoveTo(MoveToState),
     FollowPath(FollowPathState),
+    FollowWaypointPath(FollowWaypointPathState),
+}
+
+/// `AIFollowWaypointPathState`, an `AIInternalMoveToState`, for
+/// `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`: the waypoint it heads for
+/// and the one before (indexes into the terrain's waypoints), and its
+/// frames asleep. Moving as individuals, it has no group offset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FollowWaypointPathState {
+    pub move_to: MoveToState,
+    pub current_waypoint: Option<usize>,
+    pub prior_waypoint: Option<usize>,
+    pub frames_sleeping: i32,
+}
+
+/// `RailedTransportAIUpdate`'s own state: its waypoint paths (start and
+/// end waypoint IDs, 0 for none, in `MAX_WAYPOINT_PATHS` slots), how many
+/// were found, the current one (-1 for none) and whether it is in
+/// transit. The dock it opens and closes is not kept (only docking, which
+/// nothing does yet, reads it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RailedTransport {
+    pub in_transit: bool,
+    pub paths: [(u32, u32); 32],
+    pub num_paths: i32,
+    pub current_path: i32,
+    pub waypoint_data_loaded: bool,
 }
 
 /// `AIFollowPathState`, an `AIInternalMoveToState`, for `AI_FOLLOW_PATH`
@@ -622,6 +651,7 @@ impl AiState {
             can_path_through_units: false,
             dozer: None,
             jet: None,
+            railed: None,
             supply_truck: None,
             chinook: None,
             assault_transport: None,
@@ -1015,6 +1045,15 @@ impl Module {
                         has_producer_location: false,
                         producer_location: [0.0; 3],
                         return_to_base_frame: 0,
+                    });
+                }
+                if let ModuleData::RailedTransportAiUpdate(_) = data {
+                    state.railed = Some(RailedTransport {
+                        in_transit: false,
+                        paths: [(0, 0); 32],
+                        num_paths: 0,
+                        current_path: -1,
+                        waypoint_data_loaded: false,
                     });
                 }
                 if let ModuleData::SupplyTruckAiUpdate(_)

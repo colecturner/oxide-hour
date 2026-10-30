@@ -18,8 +18,8 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, AiStateId, ChinookFlightStatus, LocomotorGoalType, ModuleKind, ModuleState,
-    SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    AiState, AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType, ModuleKind,
+    ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
     LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
@@ -36,7 +36,8 @@ use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
 use iron_dunes_data::module::{
-    DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData, WorkerAiUpdateModuleData,
+    DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData, RailedTransportAiUpdateModuleData,
+    WorkerAiUpdateModuleData,
 };
 use iron_dunes_map::map_object::normalize_angle;
 use std::io;
@@ -451,6 +452,10 @@ fn update_state_machine(
         }
         AiStateId::FollowPath(_) => {
             moving::update_follow_path(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::FollowWaypointPath(_) => {
+            moving::update_follow_waypoint_path(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Idle => {}
@@ -1302,5 +1307,113 @@ pub(crate) fn update_jet(
         }
     }
     update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `TerrainLogic::getWaypointByID`, as an index into the terrain's
+/// waypoints.
+fn waypoint_by_id(ctx: &NewObjectContext<'_>, id: u32) -> Option<usize> {
+    let ways = ctx.terrain.map_or(&[][..], |t| t.waypoints);
+    ways.iter().position(|w| w.id == id)
+}
+
+/// `RailedTransportAIUpdate::update`: its paths are found the first time
+/// (`loadWaypointData`: for each of 32 slots, the waypoints named the
+/// prefix with `Start` and `End` and the slot's two-digit number, the
+/// first of each name, found by `getWaypointByName`). Then the AI update,
+/// and its current locomotor is ultra accurate. With no path yet, it
+/// follows the path to the end closest to it (`pickAndMoveToInitialLocation`,
+/// over the first slots, as many as were found) and is in transit; in
+/// transit, within 5 of that end or idle, it no longer is. It does not
+/// sleep. The dock it opens and closes is not kept.
+pub(crate) fn update_railed_transport(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &RailedTransportAiUpdateModuleData,
+) -> io::Result<u32> {
+    let railed = ai(list, object, module)
+        .railed
+        .as_ref()
+        .expect("a railed transport's state");
+    if !railed.waypoint_data_loaded {
+        let ways = ctx.terrain.map_or(&[][..], |t| t.waypoints);
+        let find = |name: Vec<u8>| ways.iter().find(|w| w.name == name).map(|w| w.id);
+        let mut paths = [(0, 0); 32];
+        let mut num_paths = 0;
+        for (i, path) in paths.iter_mut().enumerate() {
+            let name = |end: &str| {
+                let mut n = data.path_prefix_name.clone();
+                n.extend_from_slice(format!("{end}{:02}", i + 1).as_bytes());
+                n
+            };
+            if let (Some(start), Some(end)) = (find(name("Start")), find(name("End"))) {
+                *path = (start, end);
+                num_paths += 1;
+            }
+        }
+        let railed = ai_mut(list, object, module)
+            .railed
+            .as_mut()
+            .expect("a railed transport's state");
+        railed.paths = paths;
+        railed.num_paths = num_paths;
+        railed.waypoint_data_loaded = true;
+    }
+    update(list, ctx, object, module)?;
+    let state = ai_mut(list, object, module);
+    if let Some(i) = state.current_locomotor {
+        state.locomotor_set.locomotors[i].flags |= ULTRA_ACCURATE;
+    }
+    let railed = state.railed.clone().expect("a railed transport's state");
+    if railed.current_path == -1 && railed.num_paths > 0 {
+        let position = list.objects[object].position;
+        let ways = ctx.terrain.map_or(&[][..], |t| t.waypoints);
+        let mut closest = None;
+        let mut closest_dist = 99_999_999.9_f32;
+        for (i, &(_, end)) in railed.paths[..railed.num_paths as usize].iter().enumerate() {
+            if let Some(w) = waypoint_by_id(ctx, end) {
+                let l = ways[w].location;
+                let v = [l[0] - position[0], l[1] - position[1], l[2] - position[2]];
+                let dist = f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() as f32;
+                if dist < closest_dist {
+                    closest_dist = dist;
+                    closest = Some((i, w));
+                }
+            }
+        }
+        let Some((path, waypoint)) = closest else {
+            return Err(unsupported(
+                "a railed transport with no path's end to follow is not ported",
+            ));
+        };
+        moving::ai_follow_waypoint_path(list, ctx, object, module, waypoint, CommandSource::Ai)?;
+        let railed = ai_mut(list, object, module)
+            .railed
+            .as_mut()
+            .expect("a railed transport's state");
+        railed.current_path = path as i32;
+        railed.in_transit = true;
+    }
+    let railed = ai(list, object, module)
+        .railed
+        .clone()
+        .expect("a railed transport's state");
+    if railed.in_transit {
+        let end = railed.paths[railed.current_path as usize].1;
+        let w = waypoint_by_id(ctx, end).expect("a railed transport's end waypoint");
+        let l = ctx.terrain.map_or(&[][..], |t| t.waypoints)[w].location;
+        let p = list.objects[object].position;
+        let v = [l[0] - p[0], l[1] - p[1], l[2] - p[2]];
+        let dist = f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() as f32;
+        if dist <= 5.0 || ai(list, object, module).is_idle() {
+            ai_mut(list, object, module)
+                .railed
+                .as_mut()
+                .expect("a railed transport's state")
+                .in_transit = false;
+        }
+    }
     Ok(UPDATE_SLEEP_NONE)
 }

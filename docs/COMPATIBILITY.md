@@ -2572,6 +2572,29 @@ same order.
    units. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
    model condition is the drawable's and is not kept.
+   Following a waypoint path (`aiFollowWaypointPath`, then
+   `privateFollowWaypointPath`, as above) enters
+   `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`: its update sets the
+   machine's goal to the waypoint and runs the internal move. On
+   entering (`AIFollowWaypointPathState::onEnter` and `computeGoal`),
+   the goal is the waypoint on the ground, the path extra distance a
+   tenth of a cell and the ground lengths of up to five first links
+   ahead (`calcExtraPathDistance`), and the destination adjusted (by a
+   unit moving on the ground) only at the path's last waypoint (no link
+   that does not lead back, `hasNextWaypoint`). Not ported: a map with
+   wall pieces (whose layer a waypoint may be on), a goal off the map, a
+   missile's precise height, a move turned into an attack move, an end
+   that cannot be reached, and going on to the next waypoint.
+   `RailedTransportAIUpdate`, every frame, finds its paths first
+   (`loadWaypointData`: in each of 32 slots, the first waypoints named
+   its prefix with `Start` and `End` and the slot's two-digit number),
+   runs the AI update and makes its current locomotor ultra accurate.
+   With no path yet it follows the one whose end is closest to it
+   (`pickAndMoveToInitialLocation`, over as many first slots as paths
+   were found) and is in transit; within 5 of that end, or idle, it no
+   longer is. The dock it opens as it arrives is not kept: only docking
+   reads it, and a `RailedTransportDockUpdate` with no one docking or
+   unloading does nothing.
 8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
    circles across the ground (`FROM_BOUNDINGSPHERE_2D`) and between
@@ -2663,16 +2686,17 @@ objects' updates; the rest first need a spawn an AI player's work order
 may be for (12: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`RailedTransportAIUpdate` (6), `FlightDeckBehavior` (5),
-`FireWeaponUpdate` and healing a transport's riders (4 each), a worker following its
-exit path (3: with `WorkerAIUpdate`),
+`FlightDeckBehavior` (7), a worker following its
+exit path (5: with `WorkerAIUpdate`),
+`FireWeaponUpdate` and healing a transport's riders (4 each),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
-damaged base structure and stealth by a rider (one each). Tunnel defenders, starting on frame
+damaged base structure, stealth by a rider, `HijackerUpdate` and a railed transport's path
+across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
 closest one out. On the way, hovering and flying units
@@ -2688,7 +2712,7 @@ set their slaves' times, angry mobs bud their first members (who move
 off where they stand), Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, trains find their tracks and hitch their
-carriages and start off, troop crawlers and listening outposts take in their riders,
+carriages and start off, railed transports head for their paths' closest ends, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
 animation-steered units take their turns' conditions, strategy centers
 wait with no battle plan,

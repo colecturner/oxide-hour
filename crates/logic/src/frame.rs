@@ -183,12 +183,18 @@ fn update_module(
         // DockUpdate.cpp (SupplyCenterDockUpdate adds only a debug
         // check): a dock with no active docker, and not crippled, lets in
         // the first docker to reach its approach position. Docking and
-        // crippling are not ported, so no dock has either yet.
+        // crippling are not ported, so no dock has either yet; a railed
+        // transport's dock (RailedTransportDockUpdate.cpp) unloads only
+        // once told to, which nothing does yet.
         Some(
             ModuleData::SupplyWarehouseDockUpdate(_)
             | ModuleData::SupplyCenterDockUpdate(_)
-            | ModuleData::RepairDockUpdate(_),
+            | ModuleData::RepairDockUpdate(_)
+            | ModuleData::RailedTransportDockUpdate(_),
         ) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::RailedTransportAiUpdate(d)) => {
+            ai::update_railed_transport(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::JetAiUpdate(d)) => ai::update_jet(list, ctx, at.object, at.module, d),
         Some(ModuleData::DozerAiUpdate(d)) => ai::update_dozer(list, ctx, at.object, at.module, d),
         Some(ModuleData::WorkerAiUpdate(d)) => {

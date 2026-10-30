@@ -15,8 +15,8 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{
-    AiStateId, CommandSource, FollowPathState, LocomotorGoalType, ModuleKind, ModuleState,
-    MoveToState, FAST_AS_POSSIBLE,
+    AiStateId, CommandSource, FollowPathState, FollowWaypointPathState, LocomotorGoalType,
+    ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE,
 };
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::{
@@ -467,12 +467,234 @@ pub(crate) fn update_move_to(
     update_internal_move_to(list, ctx, object, module)
 }
 
+/// Whether a move would become an attack move
+/// (`getMoodMatrixActionAdjustment(MM_Action_Move)`'s
+/// `MAA_Action_To_AttackMove`): a computer player's alert or aggressive
+/// unit, but a mob member.
+fn move_becomes_attack_move(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let mob_member = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI");
+    let attitude = ai(list, object, module).attitude;
+    !mob_member
+        && is_computer_controlled(list, ctx, object)
+        && (attitude == AI_ALERT || attitude == AI_AGGRESSIVE)
+}
+
+/// `aiFollowWaypointPath`, through `aiDoCommand` as [`ai_follow_path`]
+/// is, then `privateFollowWaypointPath`: an immobile or disabled object
+/// stays; an idle unit's machine is cleared, the waypoint (an index into
+/// the terrain's) is its goal waypoint, the command's source kept, and it
+/// enters `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`. A busy unit, whose
+/// state would exit first, is not ported.
+pub fn ai_follow_waypoint_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    waypoint: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    let name = thing.behavior_modules[i].name.as_slice();
+    if !MOVING_AI_MODULES.contains(&name) && name != b"RailedTransportAIUpdate" {
+        return Err(unsupported(&format!(
+            "a unit with {} following a waypoint path is not ported",
+            String::from_utf8_lossy(name)
+        )));
+    }
+    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    if !ai(list, object, module).is_idle() {
+        return Err(unsupported(
+            "a busy unit following a waypoint path is not ported",
+        ));
+    }
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_path.clear();
+    wake_up_now(list, ctx, object, module);
+    ai_mut(list, object, module).last_command_source = source;
+    enter_follow_waypoint_path(list, ctx, object, module, waypoint)?;
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+fn waypoints<'a>(ctx: &NewObjectContext<'a>) -> &'a [iron_dunes_map::terrain_logic::Waypoint] {
+    ctx.terrain.map_or(&[][..], |t| t.waypoints)
+}
+
+/// `AIFollowWaypointPathState::hasNextWaypoint`: a link that does not
+/// lead straight back to the prior waypoint.
+fn has_next_waypoint(ctx: &NewObjectContext<'_>, current: usize, prior: Option<usize>) -> bool {
+    let links = &waypoints(ctx)[current].links;
+    match (links.len(), prior) {
+        (0, _) => false,
+        (_, None) => true,
+        (n, _) if n > 1 => true,
+        (_, Some(prior)) => links[0] != prior,
+    }
+}
+
+/// `AIFollowWaypointPathState::calcExtraPathDistance`: a tenth of a cell,
+/// and the lengths across the ground of up to five first links ahead.
+fn calc_extra_path_distance(ctx: &NewObjectContext<'_>, current: usize) -> f32 {
+    let ways = waypoints(ctx);
+    let mut extra = PATHFIND_CELL_SIZE_F / 10.0;
+    let mut cur = current;
+    for _ in 0..5 {
+        let Some(&next) = ways[cur].links.first() else {
+            return extra;
+        };
+        let (a, b) = (ways[cur].location, ways[next].location);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        extra += f64::from(dx * dx + dy * dy).sqrt() as f32;
+        cur = next;
+    }
+    extra
+}
+
+/// `AIFollowWaypointPathState::computeGoal`, moving as an individual:
+/// the waypoint's position on the ground (on a map with walls, whose
+/// layer is not ported, an error), the extra path distance, and whether
+/// the state adjusts its destination: only at the path's last waypoint
+/// (a missile's precise height there is not ported). A goal off the map
+/// is an error.
+fn compute_waypoint_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    prior: Option<usize>,
+) -> io::Result<([f32; 3], bool)> {
+    let wall_pieces = list
+        .objects
+        .iter()
+        .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"));
+    if wall_pieces {
+        return Err(unsupported(
+            "a waypoint path on a map with walls is not ported",
+        ));
+    }
+    let dest = waypoints(ctx)[current].location;
+    ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, current);
+    let adjusts = !has_next_waypoint(ctx, current, prior);
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if adjusts && is_kind_of(thing, "PROJECTILE") {
+        return Err(unsupported(
+            "a missile's precise height on its waypoint path is not ported",
+        ));
+    }
+    let goal = [
+        dest[0],
+        dest[1],
+        ground_height(ctx.terrain, dest[0], dest[1]),
+    ];
+    let hi = maximum_pathfind_extent(ctx);
+    if !(0.0 < goal[0] && goal[0] < hi[0] && 0.0 < goal[1] && goal[1] < hi[1]) {
+        return Err(unsupported("a waypoint path off the map is not ported"));
+    }
+    Ok((goal, adjusts))
+}
+
+/// `StateMachine::internalSetState` with
+/// `AIFollowWaypointPathState::onEnter`: the machine's goal is the
+/// waypoint, the goal computed ([`compute_waypoint_goal`]), then
+/// [`internal_on_enter`]; it goes as fast as possible with the extra
+/// distance again. With a next waypoint it does not adjust its
+/// destination; at the last, a unit moving on the ground does, to the
+/// nearest place it can reach (failing, which is not ported, otherwise),
+/// and claims it.
+fn enter_follow_waypoint_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    waypoint: usize,
+) -> io::Result<()> {
+    let m = machine(list, object, module);
+    m.sleep_till = 0;
+    m.goal_position = waypoints(ctx)[waypoint].location;
+    let (goal, adjusts) = compute_waypoint_goal(list, ctx, object, module, waypoint, None)?;
+    let mut move_to = new_move_to(list, object, module, goal, adjusts);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    let state = ai_mut(list, object, module);
+    state.desired_speed = FAST_AS_POSSIBLE;
+    state.path_extra_distance = calc_extra_path_distance(ctx, waypoint);
+    if has_next_waypoint(ctx, waypoint, None) {
+        move_to.adjusts_destination = false;
+    } else {
+        move_to.adjusts_destination =
+            is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
+        if move_to.adjusts_destination {
+            if !adjust_destination(list, ctx, object, &mut move_to.goal_position)? {
+                return Err(unsupported(
+                    "a waypoint path whose end cannot be reached is not ported",
+                ));
+            }
+            update_goal(list, ctx, object, move_to.goal_position)?;
+        }
+    }
+    machine(list, object, module).state = AiStateId::FollowWaypointPath(FollowWaypointPathState {
+        move_to,
+        current_waypoint: Some(waypoint),
+        prior_waypoint: None,
+        frames_sleeping: 0,
+    });
+    Ok(())
+}
+
+/// `AIFollowWaypointPathState::update`: asleep, it counts down. The
+/// machine's goal is its waypoint; a move that would become an attack
+/// move is not ported. Then the move updates ([`update_move_to`]'s
+/// internal part); a move that ends, which would go on to the next
+/// waypoint, is not ported.
+pub(crate) fn update_follow_waypoint_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
+        unreachable!("a follow waypoint path state");
+    };
+    if state.frames_sleeping > 0 {
+        state.frames_sleeping -= 1;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let current = state.current_waypoint.expect("a waypoint");
+    machine(list, object, module).goal_position = waypoints(ctx)[current].location;
+    if move_becomes_attack_move(list, ctx, object, module) {
+        return Err(unsupported(
+            "a waypoint path turned into an attack move is not ported",
+        ));
+    }
+    update_internal_move_to(list, ctx, object, module)
+}
+
 /// The machine's `AIInternalMoveToState`, of the move-to or follow-path
 /// state.
 fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToState {
     match &mut machine(list, object, module).state {
         AiStateId::MoveTo(state) => state,
         AiStateId::FollowPath(state) => &mut state.move_to,
+        AiStateId::FollowWaypointPath(state) => &mut state.move_to,
         AiStateId::Idle => unreachable!("a move state"),
     }
 }
