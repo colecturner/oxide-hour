@@ -9,7 +9,7 @@
 //! a slave's side.
 
 use crate::ai::moving::ai_follow_path;
-use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::art::{condition_bit, object_transform, pristine_bone_transforms, Matrix3D};
 use crate::body;
 use crate::contain::{is_equivalent_to, relationship};
 use crate::module::{CommandSource, ModuleState};
@@ -853,4 +853,51 @@ pub(crate) fn update_slaved(
         return Err(unsupported("a slave's guarding is not ported"));
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `MobMemberSlavedUpdate::update`, every frame: a member whose mob is
+/// gone stops its slaved effects and is killed, which is not ported.
+/// With both AIs (and drawables, which every member has), a member with
+/// the player upgrade weapon set drops its weapon A model conditions;
+/// then it waits 16 frames between its tasks: catching up with a mob it
+/// is too far from, wandering with it, or attacking with it, which are
+/// not ported.
+pub(crate) fn update_mob_member(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let ModuleState::MobMemberSlaved { slaver, .. } = list.objects[object].modules[module].state
+    else {
+        unreachable!("a MobMemberSlavedUpdate module");
+    };
+    let Some(master) = list.find(slaver) else {
+        return Err(unsupported(
+            "killing a mob member without its mob is not ported",
+        ));
+    };
+    if ai_module(list, object).is_none() || ai_module(list, master).is_none() {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let o = &mut list.objects[object];
+    if o.module_conditions & condition_bit("WEAPONSET_PLAYER_UPGRADE") != 0 {
+        o.module_conditions &= ![
+            "RELOADING_A",
+            "BETWEEN_FIRING_SHOTS_A",
+            "PREATTACK_A",
+            "FIRING_A",
+            "USING_WEAPON_A",
+        ]
+        .into_iter()
+        .fold(0, |mask, name| mask | condition_bit(name));
+    }
+    let ModuleState::MobMemberSlaved { frames_to_wait, .. } = &mut o.modules[module].state else {
+        unreachable!("a MobMemberSlavedUpdate module");
+    };
+    *frames_to_wait += 1;
+    if *frames_to_wait < 16 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    *frames_to_wait = 0;
+    Err(unsupported("a mob member's tasks are not ported"))
 }

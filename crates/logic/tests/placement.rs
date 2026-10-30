@@ -880,7 +880,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         [
             ("FireWeaponUpdate", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
-            ("MobMemberSlavedUpdate", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit's search for a heal pad is not ported", 2),
@@ -899,6 +898,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
+            ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
             (
