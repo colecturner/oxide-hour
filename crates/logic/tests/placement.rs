@@ -871,7 +871,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 116);
+    assert_eq!(updated, 119);
     assert_eq!(
         blocked,
         [
@@ -890,19 +890,18 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a point defense laser's target is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                16
+                17
             ),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1
             ),
             ("clipping a path to the map is not ported", 1),
-            ("crushing by a moving object is not ported", 5),
+            ("crushing by a moving object is not ported", 6),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
-            ("healing a transport's riders is not ported", 5),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
             (

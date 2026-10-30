@@ -2737,12 +2737,12 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 116 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 119 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (16: the supply centers' and stashes' first trucks and
+may be for (17: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-crushing by a moving object and healing a transport's riders (5 each),
+crushing by a moving object (6),
 `FireWeaponUpdate` (4), `HijackerUpdate` (3),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a

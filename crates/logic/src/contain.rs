@@ -600,8 +600,11 @@ fn create_transport_payload(
 /// `TransportContain::update`, for a transport, an overlord (whose
 /// payload is already made) and the containers built on a transport.
 /// The first update makes the initial payload (a hacker's is not
-/// ported: its riders start hacking as they enter). Riders below their health would be healed (their list's end
-/// is read as a rider, taken to be none), which is not ported. Then
+/// ported: its riders start hacking as they enter). With a health regen,
+/// each rider in the list (its end is read as a rider, taken to be
+/// none) below its maximum health would heal a share of it this frame
+/// (`attemptHealing`), which is not ported; riders at full health are
+/// left alone. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
 /// the drawable's condition changed (`monitorConditionChanges`); no door
 /// closes and none wait to enter or exit. It updates every frame.
@@ -625,11 +628,17 @@ pub(crate) fn update_transport(
         }
         overlord(list, object, module).payload_created = true;
     }
-    if data.health_regen != 0.0 && !overlord(list, object, module).contained.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "healing a transport's riders is not ported",
-        ));
+    if data.health_regen != 0.0 {
+        let riders = overlord(list, object, module).contained.clone();
+        for rider in riders {
+            let o = &list.objects[rider];
+            if crate::body::health(o) < crate::body::max_health(o) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "healing a transport's hurt rider is not ported",
+                ));
+            }
+        }
     }
     overlord(list, object, module).player_entered_mask = 0;
     let condition = model_condition(list, ctx, object)?;
