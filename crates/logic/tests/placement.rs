@@ -877,7 +877,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 129);
+    assert_eq!(updated, 130);
     assert_eq!(
         blocked,
         [
@@ -896,7 +896,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1
             ),
-            ("clipping a path to the map is not ported", 1),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1

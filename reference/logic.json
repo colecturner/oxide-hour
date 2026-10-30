@@ -2720,6 +2720,22 @@
     "sha256": "583b7efd2b1e0bb795b05462389fca3b2895d34387874d28c08491536b9ae836"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameClient/Line2D.cpp",
+    "snapshot": "ea-Line2D.cpp",
+    "sha256": "b1aa22e79d03d23b7ab7c2b49ef3bcb7f20ffce137e155dd622521d7cb3ed68f"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameClient/Line2D.h",
+    "snapshot": "ea-Line2D.h",
+    "sha256": "42b02f8e35b99961aa6d3cc2f575f004ce8066dc8850120f3a1a738957731152"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2758,5 +2774,21 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailroadGuideAIUpdate.h",
     "snapshot": "community-RailroadGuideAIUpdate.h",
     "sha256": "61191840a449b3ceccfd242e10c7f28065561dec1d38cc70cc4de2cd93991a5d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/GameClient/Line2D.cpp",
+    "snapshot": "community-Line2D.cpp",
+    "sha256": "2fd3e4b3d55f9f8641ca5c77127faa8f6dc531008bdf513cc54f63e371155806"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Include/GameClient/Line2D.h",
+    "snapshot": "community-Line2D.h",
+    "sha256": "6574f5a61acc9a8d9aeb3dc6e06037ecde6edcacdb2d90f8b1d8bf623374b268"
   }
 ]

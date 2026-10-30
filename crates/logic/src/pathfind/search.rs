@@ -466,17 +466,123 @@ fn check_for_movement(
     true
 }
 
-/// `Pathfinder::clip`: the ends of a line within the map stay; clipping
-/// a line that leaves it is not ported.
-fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Result<()> {
-    let hi = list.pathfinder.extent_hi;
-    for pos in [from, to] {
-        let cell = [0, 1].map(|a| real_to_int_floor(pos[a] / PATHFIND_CELL_SIZE_F));
-        if cell[0] < 0 || cell[1] < 0 || cell[0] > hi[0] || cell[1] > hi[1] {
-            return Err(unsupported("clipping a path to the map is not ported"));
+/// `ClipLine2D` (Line2D.cpp): the line from `p1` to `p2` clipped to the
+/// inclusive region, each end outside it moved along the line (integer
+/// steps) to the top or bottom edge, then the right or left; none when
+/// both ends are outside on the same side or a needed step is along a
+/// zero difference. The line is visible when both clipped ends are in
+/// the region.
+fn clip_line_2d(
+    p1: [i32; 2],
+    p2: [i32; 2],
+    lo: [i32; 2],
+    hi: [i32; 2],
+) -> Option<([i32; 2], [i32; 2], bool)> {
+    const LEFT: u32 = 1;
+    const RIGHT: u32 = 2;
+    const BOTTOM: u32 = 4;
+    const TOP: u32 = 8;
+    let code = |[x, y]: [i32; 2]| {
+        let mut c = if x < lo[0] {
+            LEFT
+        } else if x > hi[0] {
+            RIGHT
+        } else {
+            0
+        };
+        if y < lo[1] {
+            c |= TOP;
+        } else if y > hi[1] {
+            c |= BOTTOM;
+        }
+        c
+    };
+    let (c1, c2) = (code(p1), code(p2));
+    if c1 | c2 == 0 {
+        return Some((p1, p2, true));
+    }
+    if c1 & c2 != 0 {
+        return None;
+    }
+    let [mut x1, mut y1] = p1;
+    let [mut x2, mut y2] = p2;
+    if c1 != 0 {
+        if c1 & (TOP | BOTTOM) != 0 {
+            let edge = if c1 & TOP != 0 { lo[1] } else { hi[1] };
+            let diff = y2 - y1;
+            if diff == 0 {
+                return None;
+            }
+            x1 += (x2 - x1) * (edge - y1) / diff;
+            y1 = edge;
+        }
+        if x1 > hi[0] || x1 < lo[0] {
+            let edge = if x1 > hi[0] { hi[0] } else { lo[0] };
+            let diff = x2 - x1;
+            if diff == 0 {
+                return None;
+            }
+            y1 += (y2 - y1) * (edge - x1) / diff;
+            x1 = edge;
         }
     }
-    Ok(())
+    if c2 != 0 {
+        if c2 & (TOP | BOTTOM) != 0 {
+            let edge = if c2 & TOP != 0 { lo[1] } else { hi[1] };
+            let diff = y2 - y1;
+            if diff == 0 {
+                return None;
+            }
+            x2 += (x2 - x1) * (edge - y2) / diff;
+            y2 = edge;
+        }
+        if x2 > hi[0] || x2 < lo[0] {
+            let edge = if x2 > hi[0] { hi[0] } else { lo[0] };
+            let diff = x2 - x1;
+            if diff == 0 {
+                return None;
+            }
+            y2 += (y2 - y1) * (edge - x2) / diff;
+            x2 = edge;
+        }
+    }
+    let inside = |x: i32, y: i32| x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1];
+    Some(([x1, y1], [x2, y2], inside(x1, y1) && inside(x2, y2)))
+}
+
+/// `Pathfinder::clip`: the line's cells clipped to the map's extent
+/// ([`clip_line_2d`]; even an invisible clipped line moves its ends); a
+/// moved end goes to its new cell's corner, 0.05 in. Returns the
+/// clipped start and destination.
+fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let hi = list.pathfinder.extent_hi;
+    let cell = |pos: [f32; 3]| [0, 1].map(|a| real_to_int_floor(pos[a] / PATHFIND_CELL_SIZE_F));
+    let (from_cell, to_cell) = (cell(from), cell(to));
+    let (mut from, mut to) = (from, to);
+    if let Some((clip_from, clip_to, _)) = clip_line_2d(from_cell, to_cell, [0, 0], hi) {
+        for (pos, was, now) in [
+            (&mut from, from_cell, clip_from),
+            (&mut to, to_cell, clip_to),
+        ] {
+            if was != now {
+                pos[0] = now[0] as f32 * PATHFIND_CELL_SIZE_F + 0.05;
+                pos[1] = now[1] as f32 * PATHFIND_CELL_SIZE_F + 0.05;
+            }
+        }
+    }
+    (from, to)
+}
+
+/// [`clip`] for the searches that use the start both clipped and not:
+/// a start moved onto the map is not ported there.
+fn clip_destination(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Result<[f32; 3]> {
+    let (clip_from, to) = clip(list, from, to);
+    if clip_from != from {
+        return Err(unsupported(
+            "clipping a path's start to the map is not ported",
+        ));
+    }
+    Ok(to)
 }
 
 /// `Pathfinder::iterateCellsAlongLine` from one world position to
@@ -688,7 +794,7 @@ pub(crate) fn find_closest_path(
         to[0] += PATHFIND_CELL_SIZE_F / 2.0;
         to[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
-    clip(list, from, to)?;
+    let to = clip_destination(list, from, to)?;
     let (goal_xy, _) = world_to_cell(list, to);
     let pf = &list.pathfinder;
     let goal = pf.at(goal_xy[0], goal_xy[1]);
@@ -859,10 +965,12 @@ fn find_hierarchical_path(
     if !list.pathfinder.map_ready {
         return Ok(None);
     }
-    clip(list, from, raw_to)?;
+    // The start cell is the clipped start's; the path is built from the
+    // start as given.
+    let (clip_from, raw_to) = clip(list, from, raw_to);
     list.pathfinder.is_tunneling = false;
     let (cell, _) = world_to_cell(list, raw_to);
-    let (start, _) = world_to_cell(list, from);
+    let (start, _) = world_to_cell(list, clip_from);
     let pf = &mut list.pathfinder;
     let goal = pf.at(cell[0], cell[1]);
     if !pf.allocate(goal) {
@@ -1197,8 +1305,9 @@ fn internal_find_path(
     if !list.pathfinder.map_ready {
         return Ok(None);
     }
-    let mut to = raw_to;
-    clip(list, from, to)?;
+    // The start cell is the clipped start's; the start's validity and
+    // the path are the start as given.
+    let (clip_from, mut to) = clip(list, from, raw_to);
     if !center {
         to[0] += PATHFIND_CELL_SIZE_F / 2.0;
         to[1] += PATHFIND_CELL_SIZE_F / 2.0;
@@ -1211,7 +1320,7 @@ fn internal_find_path(
     if !check_destination(list, ctx, object, cell, radius, center)? {
         return Ok(None);
     }
-    let (start, _) = world_to_cell(list, from);
+    let (start, _) = world_to_cell(list, clip_from);
     let pf = &mut list.pathfinder;
     let goal = pf.at(cell[0], cell[1]);
     let parent = pf.at(start[0], start[1]);
