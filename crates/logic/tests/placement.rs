@@ -822,7 +822,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 205_630, 171_122, 179_470)
+        (637_684, 206_210, 171_122, 178_890)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -874,8 +874,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("AnimationSteeringUpdate", 2),
-            ("BattlePlanUpdate", 1),
+            ("BattlePlanUpdate", 2),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
@@ -913,6 +912,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("healing a transport's riders is not ported", 2),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
+            ("stealth by a rider is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2

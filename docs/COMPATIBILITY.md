@@ -1939,7 +1939,14 @@ same order.
    would first move the portable structure it carries to its position
    and orientation (it carries none, as nothing enters it yet), then
    updates as a transport; it redeploys its riders, first in first, 8
-   above its position. `DeployStyleAIUpdate`, idle, has no
+   above its position. `AnimationSteeringUpdate`, once its transition
+   frame has come, follows physics' turning: going straight, a turn
+   sets `CENTER_TO_RIGHT` (negative) or `CENTER_TO_LEFT` (positive)
+   for `MinTransitionTime`; a turn that stops or reverses swaps it for
+   `RIGHT_TO_CENTER` or `LEFT_TO_CENTER` for as long; back at center
+   with no turn, both clear, ready to turn again at once. The
+   conditions are kept with the drawable's (an object without physics
+   does nothing). Every frame. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2584,15 +2591,15 @@ may be for (9),
 `RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
 `FireWeaponUpdate` (3), a worker following its
-exit path (2: with `WorkerAIUpdate`), `AnimationSteeringUpdate`,
+exit path (2: with `WorkerAIUpdate`), `BattlePlanUpdate`,
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
 spawner's aggregate health, healing a transport's riders and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
-its exit path, `BattlePlanUpdate`, crushing by a moving object,
+its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
-firing a damaged object's continuous weapon, killing an object resting on the ground and regenerating a
-damaged base structure (one each). Tunnel defenders, starting on frame
+firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
+damaged base structure and stealth by a rider (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
 closest one out. On the way, hovering and flying units
@@ -2608,6 +2615,7 @@ set their slaves' times, Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
+animation-steered units take their turns' conditions,
 and hordes gather (3 units are in one by frame 1, most horde modules
 first counting later in the first second).
 No repulsor is in range of any unit as the maps start. The pathfinder

@@ -111,7 +111,7 @@ pub struct Object {
     pub time_and_weather: u128,
     /// The drawable's model conditions the modules set and clear
     /// (`clearAndSetModelConditionState`), as far as they are kept: an
-    /// open container's door.
+    /// open container's door and an animation-steered turn.
     pub module_conditions: u128,
     pub is_selectable: bool,
     pub is_receiving_difficulty_bonus: bool,

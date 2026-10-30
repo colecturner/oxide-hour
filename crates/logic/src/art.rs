@@ -765,7 +765,7 @@ pub(crate) fn apply_object_time_and_weather(
 /// rider sets), its body's damage (`reactToBodyDamageStateChange`) and
 /// a transport's `LOADED` (`TransportContain::onContaining` at its first
 /// rider; none leaves yet) and the conditions the modules set that are
-/// kept (an open container's door). An object under construction or sold, whose construction conditions
+/// kept (an open container's door and an animation-steered turn). An object under construction or sold, whose construction conditions
 /// are not modelled, is an error; the conditions other modules set
 /// (firing, moving, garrisoned and the like) are not kept.
 pub(crate) fn model_condition(

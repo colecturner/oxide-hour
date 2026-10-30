@@ -39,8 +39,8 @@ const PI: f32 = std::f32::consts::PI;
 
 /// `PhysicsTurningType`.
 pub const TURN_NONE: i8 = 0;
-const TURN_NEGATIVE: i8 = -1;
-const TURN_POSITIVE: i8 = 1;
+pub const TURN_NEGATIVE: i8 = -1;
+pub const TURN_POSITIVE: i8 = 1;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;

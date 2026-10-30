@@ -426,6 +426,9 @@ fn update_module(
             heal::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::HordeUpdate(d)) => horde::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::AnimationSteeringUpdate(d)) => {
+            update_animation_steering(list, ctx, at, d.transition_frames)
+        }
         // ProductionUpdate.cpp: its doors and construction complete state
         // change only as it produces, so with an empty queue (nothing
         // queues production yet) it does nothing, every frame.
@@ -493,6 +496,69 @@ fn update_module(
             module_name(list, ctx, at)
         ))),
     }
+}
+
+/// `AnimationSteeringUpdate::update`: once its transition frame has
+/// come, a straight object starting to turn (physics' turning) takes the
+/// center-to-right or center-to-left condition for the minimum
+/// transition time; a turn that stops (or reverses) goes back to center,
+/// and back at center with no turn the conditions clear, at once ready
+/// to turn again. The object always has a drawable. Every frame.
+fn update_animation_steering(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    at: UpdateRef,
+    transition_frames: u32,
+) -> io::Result<u32> {
+    use crate::ai::locomotion::{TURN_NEGATIVE, TURN_NONE, TURN_POSITIVE};
+    use crate::art::condition_bit;
+    let now = ctx.frame;
+    let Some(turn) = physics::physics(list, ctx, at.object).map(|p| p.turning) else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    let ModuleState::AnimationSteering {
+        current_turn_anim,
+        next_transition_frame,
+    } = list.objects[at.object].modules[at.module].state
+    else {
+        unreachable!("an AnimationSteeringUpdate");
+    };
+    if now < next_transition_frame {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let [center_to_right, center_to_left, right_to_center, left_to_center] = [
+        "CENTER_TO_RIGHT",
+        "CENTER_TO_LEFT",
+        "RIGHT_TO_CENTER",
+        "LEFT_TO_CENTER",
+    ]
+    .map(condition_bit);
+    // The conditions cleared and set, and the next turn's state.
+    let (clear, set, next) = match current_turn_anim {
+        0 if turn == TURN_NEGATIVE => (0, center_to_right, Some(center_to_right)),
+        0 if turn == TURN_POSITIVE => (0, center_to_left, Some(center_to_left)),
+        c if c == center_to_right && turn != TURN_NEGATIVE => {
+            (center_to_right, right_to_center, Some(right_to_center))
+        }
+        c if c == center_to_left && turn != TURN_POSITIVE => {
+            (center_to_left, left_to_center, Some(left_to_center))
+        }
+        c if (c == left_to_center || c == right_to_center) && turn == TURN_NONE => {
+            (left_to_center | right_to_center, 0, None)
+        }
+        _ => return Ok(UPDATE_SLEEP_NONE),
+    };
+    let o = &mut list.objects[at.object];
+    o.module_conditions = (o.module_conditions & !clear) | set;
+    o.modules[at.module].state = ModuleState::AnimationSteering {
+        current_turn_anim: next.unwrap_or(0),
+        next_transition_frame: if next.is_some() {
+            now + transition_frames
+        } else {
+            now
+        },
+    };
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `BaseRegenerateUpdate::update`: waits out construction, then sleeps

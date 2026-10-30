@@ -97,6 +97,13 @@ pub enum ModuleState {
     StealthDetector {
         enabled: bool,
     },
+    /// `AnimationSteeringUpdate`: the turn's model condition as a bit
+    /// (none for `MODELCONDITION_INVALID`, going straight), and the
+    /// frame it may next change.
+    AnimationSteering {
+        current_turn_anim: u128,
+        next_transition_frame: u32,
+    },
     EnemyNear {
         enemy_near: bool,
         enemy_scan_delay: u32,
@@ -956,6 +963,12 @@ impl Module {
                 }
                 ModuleState::StealthDetector { enabled }
             }
+            // AnimationSteeringUpdate.cpp: going straight, and no wake
+            // frame.
+            ModuleData::AnimationSteeringUpdate(_) => ModuleState::AnimationSteering {
+                current_turn_anim: 0,
+                next_transition_frame: 0,
+            },
             // EnemyNearUpdate.cpp and CheckpointUpdate.cpp: a random scan
             // delay, and no wake frame.
             ModuleData::EnemyNearUpdate(d) => ModuleState::EnemyNear {
