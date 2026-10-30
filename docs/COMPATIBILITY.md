@@ -1778,7 +1778,12 @@ same order.
    gravity, friction (an error while moving), integrating velocity (a
    magnitude below 0.001 is zero) and position, then the ground: below
    it, the object is put on it and its fall speed taken back, never
-   upward. Landing from the air, sticking to the slope, a deck height,
+   upward. A jet on a carrier's deck (with its deck height status)
+   stands on the deck: its ground is the producer's landing deck height
+   offset higher (`getCarrierDeckHeight`, from its first parking place
+   behavior), and taxiing there it has friction as on the ground. The
+   locomotor takes the same offset off its height above the surface.
+   Landing from the air, sticking to the slope,
    stunning, pitch, roll and yaw, other layers, pushing bounces, killing
    at rest and freefall are errors. It sleeps forever with no velocity,
    motive force, rotation or overlap on the ground. The transform is
@@ -2045,7 +2050,21 @@ same order.
    a stock mob's immortal body keeps a hit point), and it is masked. The
    selection the mob shares and its health box offset are the
    client's. `QueueProductionExitUpdate`, every frame: free to exit,
-   its delay is over; otherwise it counts down. `RailroadBehavior`
+   its delay is over; otherwise it counts down. `FlightDeckBehavior`,
+   an aircraft carrier's AI (the base AI update never runs), every
+   frame: once built and not sold, its spaces are made, by row then
+   runway, at each runway's space bones with their angles, and in each
+   a jet of its payload template (if found) joins the controlling
+   player's default team, produced by the carrier, with the deck height
+   status, placed and turned to its space (`buildInfo`). Its dead jets
+   leave their spaces (`purgeDead`). Each cleanup period, a space whose
+   jet is gone or airborne takes the idle jet of its runway behind it,
+   which is not ported (nor is a busy jet on the deck). A carrier with
+   an empty space and a production queue would queue a replacement (not
+   ported); with no jets it may not attack. No order has designated a
+   launch, so no ramp is raised; the catapult's steam is a particle
+   effect. The runways, the healing of docked jets and orders are not
+   kept. `RailroadBehavior`
    (`RailroadGuideAIUpdate.cpp`), every frame, replaces its
    `PhysicsBehavior` part's update (a railroad is not the object's
    physics, which only a module named `PhysicsBehavior` is). A
@@ -2540,8 +2559,8 @@ same order.
    seconds, or ten frames after a path when the goal has moved more than
    a tenth of the way), arriving, measuring in 3D, through the air or
    for a hovercraft, a locomotor other than legs or treads moving toward its
-   point, a least speed toward an angle, turning around a pivot offset,
-   a deck's height and a braking missile's slide are errors.
+   point, a least speed toward an angle, turning around a pivot offset
+   and a braking missile's slide are errors.
    Following a path (`aiFollowPath` and `aiFollowExitProductionPath`,
    through `aiDoCommand` as above, then `privateFollowPath`): an
    immobile or disabled object stays; an idle unit's machine is cleared
@@ -2681,21 +2700,22 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), toppling an object (5), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 110 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 111 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (12: the supply centers' and stashes' first trucks and
+may be for (15: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FlightDeckBehavior` (7), a worker following its
+a worker following its
 exit path (5: with `WorkerAIUpdate`),
 `FireWeaponUpdate` and healing a transport's riders (4 each),
+stealth by a rider (3), `HijackerUpdate`,
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
-damaged base structure, stealth by a rider, `HijackerUpdate` and a railed transport's path
+damaged base structure and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
@@ -2712,7 +2732,7 @@ set their slaves' times, angry mobs bud their first members (who move
 off where they stand), Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, trains find their tracks and hitch their
-carriages and start off, railed transports head for their paths' closest ends, troop crawlers and listening outposts take in their riders,
+carriages and start off, railed transports head for their paths' closest ends, carriers park their jets on their decks, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
 animation-steered units take their turns' conditions, strategy centers
 wait with no battle plan,

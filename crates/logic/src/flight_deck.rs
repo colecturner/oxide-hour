@@ -1,0 +1,245 @@
+//! `FlightDeckBehavior` (FlightDeckBehavior.cpp), an aircraft carrier's
+//! AI module: its first update parks its jets on the deck's spaces, and
+//! every update keeps its spaces free of the dead, moves idle jets up to
+//! empty front spaces, replaces lost jets and launches them on orders.
+//! Its own AI is a stump: the base AI update never runs.
+
+use crate::ai::{ai, ai_mut, OBJECT_STATUS_AIRBORNE_TARGET};
+use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::module::{FlightDeck, FlightDeckSpace};
+use crate::object::{
+    new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::pathfind::ai_module;
+use crate::update::UPDATE_SLEEP_NONE;
+use crate::upgrade::controlling_player;
+use iron_dunes_data::module::{FlightDeckBehaviorModuleData, ModuleData};
+use std::io;
+
+const OBJECT_STATUS_NO_ATTACK: u128 = 1 << 6;
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+fn deck(list: &mut ObjectList, object: usize, module: usize) -> &mut FlightDeck {
+    ai_mut(list, object, module)
+        .flight_deck
+        .as_mut()
+        .expect("a flight deck's state")
+}
+
+/// `Object::getSingleLogicalBonePosition` with its transform's
+/// `Get_Z_Rotation`: the art's bone of that name through the object's
+/// transform, else the object's position and transform.
+fn bone_position_and_angle(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    name: &[u8],
+) -> io::Result<([f32; 3], f32)> {
+    let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
+    let transform = object_transform(list, ctx, object)?;
+    Ok(match bones.first() {
+        Some(bone) => {
+            let world = Matrix3D::multiply(&transform, bone);
+            (world.translation(), world.z_rotation())
+        }
+        None => (list.objects[object].position, transform.z_rotation()),
+    })
+}
+
+/// `FlightDeckBehavior::buildInfo`, making its jets: none while the
+/// carrier is under construction or sold. Its spaces go by row, then
+/// runway (runway 1 space 1, runway 2 space 1, runway 1 space 2...),
+/// each at its runway's space bone of that row (the original's loop
+/// stops at the row whatever the bones listed, so a runway with fewer
+/// spaces is not ported), with the bone's angle. For each space, if the
+/// payload's template exists, a jet joins the controlling player's
+/// default team, produced by the carrier, with its deck height status,
+/// placed and turned to the space, and the space is its. The runways'
+/// bones (for takeoff, landing, taxiing and creation) are only read by
+/// launches, landings and replacements.
+fn build_info(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &FlightDeckBehaviorModuleData,
+) -> io::Result<()> {
+    if deck(list, object, module).got_info {
+        return Ok(());
+    }
+    let payload = ctx.things.find_index(&data.thing_template_name);
+    deck(list, object, module).has_payload = payload.is_some();
+    let status = list.objects[object].status;
+    if status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0 {
+        return Ok(());
+    }
+    let mut spaces = Vec::new();
+    for row in 0..data.num_rows.max(0) as usize {
+        for col in 0..data.num_cols.max(0) as usize {
+            let Some(bone) = data.runway_info[col].spaces_bone_names.get(row) else {
+                return Err(unsupported(
+                    "a flight deck runway with fewer spaces than its rows is not ported",
+                ));
+            };
+            let (prep, orientation) = bone_position_and_angle(list, ctx, object, bone)?;
+            let mut space = FlightDeckSpace {
+                prep,
+                orientation,
+                runway: col,
+                object_in_space: INVALID_ID,
+            };
+            if let Some(template) = payload {
+                let player = controlling_player(list, ctx, object);
+                let Some(team) = ctx.players.players[player].default_team else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a flight deck's player has no default team",
+                    ));
+                };
+                let jet = new_object(list, ctx, template, Some(team), 0)?;
+                list.objects[jet].producer = list.objects[object].id;
+                list.objects[jet].status |= OBJECT_STATUS_DECK_HEIGHT_OFFSET;
+                set_position(list, ctx, jet, prep)?;
+                set_orientation(list, ctx, jet, orientation)?;
+                space.object_in_space = list.objects[jet].id;
+            }
+            spaces.push(space);
+        }
+    }
+    let deck = deck(list, object, module);
+    deck.spaces = spaces;
+    deck.got_info = true;
+    Ok(())
+}
+
+/// A live jet's index, or none for no jet, a missing or an effectively
+/// dead one.
+fn live(list: &ObjectList, id: crate::object::ObjectId) -> Option<usize> {
+    if id == INVALID_ID {
+        return None;
+    }
+    list.find(id).filter(|&j| !list.objects[j].effectively_dead)
+}
+
+/// `FlightDeckBehavior::isAbleToGiveUpParkingSpace`: a missing or
+/// airborne jet can; an idle one cannot. A busy jet on the deck (taxiing
+/// to its space, landing, or waiting to take off) is not ported.
+fn is_able_to_give_up_parking_space(list: &ObjectList, jet: Option<usize>) -> io::Result<bool> {
+    let Some(jet) = jet else {
+        return Ok(true);
+    };
+    if list.objects[jet].status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
+        return Ok(true);
+    }
+    match ai_module(list, jet) {
+        Some(m) if !ai(list, jet, m).is_idle() => {
+            Err(unsupported("a busy jet on a flight deck is not ported"))
+        }
+        _ => Ok(false),
+    }
+}
+
+/// `FlightDeckBehavior::isAbleToMoveForward`: an idle jet on the deck. A
+/// busy one, which may be reloading, is not ported.
+fn is_able_to_move_forward(list: &ObjectList, jet: usize) -> io::Result<bool> {
+    let Some(m) = ai_module(list, jet) else {
+        return Ok(false);
+    };
+    if list.objects[jet].status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
+        return Ok(false);
+    }
+    if ai(list, jet, m).is_idle() {
+        return Ok(true);
+    }
+    Err(unsupported(
+        "a busy jet moving up a flight deck is not ported",
+    ))
+}
+
+/// `FlightDeckBehavior::update`, every frame: the spaces are built
+/// ([`build_info`]) and their dead jets purged (`purgeDead`; no runway
+/// is reserved and no one is healed yet, so their lists stay empty and
+/// the next heal frame never comes). Each cleanup period, a space whose
+/// jet is gone or can give it up takes the first jet of its runway
+/// behind it that can move forward (`isAbleToMoveForward`), which taxis
+/// there; moving a jet up is not ported. A carrier with an empty space
+/// and a production queue, not producing and past its delay, would queue
+/// a replacement, which is not ported. With no jet it may not attack.
+/// No order to take off has been given (only a player's or script's
+/// command designates one), so no wave is launched and no ramp raised;
+/// the catapult's steam is a particle effect.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &FlightDeckBehaviorModuleData,
+) -> io::Result<u32> {
+    build_info(list, ctx, object, module, data)?;
+    let mut spaces = deck(list, object, module).spaces.clone();
+    for space in &mut spaces {
+        if space.object_in_space != INVALID_ID && live(list, space.object_in_space).is_none() {
+            space.object_in_space = INVALID_ID;
+        }
+    }
+    let now = ctx.frame;
+    if now >= deck(list, object, module).next_cleanup_frame {
+        deck(list, object, module).next_cleanup_frame = now + data.cleanup_frames;
+        let cols = data.num_cols.max(0) as usize;
+        // No runway completes a move up (which is not ported), so none is
+        // skipped for having done so.
+        for i in 0..spaces.len() {
+            let jet = live(list, spaces[i].object_in_space);
+            if !is_able_to_give_up_parking_space(list, jet)? {
+                continue;
+            }
+            if let Some(behind) = spaces.get(i + cols) {
+                if let Some(parked) = live(list, behind.object_in_space) {
+                    if is_able_to_move_forward(list, parked)? {
+                        return Err(unsupported("a jet moving up a flight deck is not ported"));
+                    }
+                }
+            }
+        }
+    }
+    if deck(list, object, module).next_allowed_production_frame <= now {
+        deck(list, object, module).started_production_frame = crate::update::UPDATE_SLEEP_FOREVER;
+    }
+    if spaces.iter().any(|s| s.object_in_space == INVALID_ID) {
+        let production = list.objects[object]
+            .modules
+            .iter()
+            .enumerate()
+            .any(|(m, _)| {
+                matches!(
+                    crate::upgrade::module_data(list, ctx, object, m),
+                    Some(ModuleData::ProductionUpdate(_))
+                )
+            });
+        let d = deck(list, object, module);
+        if production && now >= d.next_allowed_production_frame && d.has_payload {
+            return Err(unsupported("a flight deck's replacement jet is not ported"));
+        }
+    }
+    let has_aircraft = spaces.iter().any(|s| s.object_in_space != INVALID_ID);
+    let o = &mut list.objects[object];
+    if has_aircraft {
+        o.status &= !OBJECT_STATUS_NO_ATTACK;
+    } else {
+        o.status |= OBJECT_STATUS_NO_ATTACK;
+    }
+    for space in spaces.iter().take(data.num_cols.max(0) as usize) {
+        let jet = live(list, space.object_in_space);
+        if jet.is_some() {
+            is_able_to_give_up_parking_space(list, jet)?;
+        }
+    }
+    deck(list, object, module).spaces = spaces;
+    Ok(UPDATE_SLEEP_NONE)
+}

@@ -13,6 +13,7 @@ pub mod contain;
 pub mod demo_trap;
 pub mod deposit;
 pub mod dict;
+pub mod flight_deck;
 pub mod frame;
 pub mod game_logic;
 pub mod heal;

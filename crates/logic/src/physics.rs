@@ -12,7 +12,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::CommandSource;
-use crate::module::{AiState, ModuleKind, ModuleState};
+use crate::module::{AiState, ModuleKind, ModuleState, LOCOMOTORSET_TAXIING};
 use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     OBJECT_STATUS_DESTROYED,
@@ -813,6 +813,27 @@ fn apply_ypr_damping(p: &mut Physics, factor: f32) {
     }
 }
 
+/// `Object::getCarrierDeckHeight`: the landing deck height offset of the
+/// producer's first parking place behavior (a flight deck or a parking
+/// place), else 0.
+pub(crate) fn carrier_deck_height(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> f32 {
+    let Some(producer) = list.find(list.objects[object].producer) else {
+        return 0.0;
+    };
+    for m in 0..list.objects[producer].modules.len() {
+        match module_data(list, ctx, producer, m) {
+            Some(ModuleData::FlightDeckBehavior(d)) => return d.landing_deck_height_offset,
+            Some(ModuleData::ParkingPlaceBehavior(d)) => return d.landing_deck_height_offset,
+            _ => {}
+        }
+    }
+    0.0
+}
+
 /// `PhysicsBehavior::update` for an object not spinning, pushed or
 /// moving across the ground: gravity pulls it, the ground stops it (or
 /// keeps it, if it sticks to the ground), and the transform, its
@@ -821,8 +842,10 @@ fn apply_ypr_damping(p: &mut Physics, factor: f32) {
 /// It sleeps forever once at rest on the ground. Friction on a moving
 /// object, spinning, a bounce that pushes back, landing, falling
 /// damage, freefall and killing objects resting on the ground are not
-/// ported, nor are a carrier deck's height and an object tilted to the
-/// terrain's slope.
+/// ported, nor is an object tilted to the terrain's slope. A jet on a
+/// carrier's deck (with its deck height status) stands on the deck, the
+/// carrier's deck height above the ground, and taxiing there it has
+/// friction as on the ground.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -845,6 +868,18 @@ pub(crate) fn update(
         .rotation
         .unwrap_or_else(|| crate::art::orientation_rotation(o.orientation));
     let stick_to_slope = is_kind_of(thing, "STICK_TO_TERRAIN_SLOPE");
+    // applyFrictionalForces: taxiing on a deck with a height offset.
+    let on_deck = status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0;
+    let deck_taxiing = on_deck
+        && ai_module(list, object).is_some_and(|m| match &list.objects[object].modules[m].state {
+            ModuleState::Ai(ai) => ai.current_locomotor_set == Some(LOCOMOTORSET_TAXIING),
+            _ => false,
+        });
+    let deck_height = if on_deck {
+        carrier_deck_height(list, ctx, object)
+    } else {
+        0.0
+    };
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
@@ -860,11 +895,7 @@ pub(crate) fn update(
             ));
         }
         p.accel[2] += globals.gravity;
-        // applyFrictionalForces: the deck height offset never applies yet.
-        if status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0 {
-            return Err(unsupported("a carrier deck's height is not ported"));
-        }
-        if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above {
+        if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above || deck_taxiing {
             apply_ypr_damping(p, 1.0 - DEFAULT_LATERAL_FRICTION);
             if p.vel[0] != 0.0 || p.vel[1] != 0.0 {
                 return Err(unsupported("friction on a moving object is not ported"));
@@ -899,7 +930,7 @@ pub(crate) fn update(
         if layer != LAYER_GROUND {
             return Err(unsupported("physics on a bridge layer is not ported"));
         }
-        let ground_z = ground_height(ctx.terrain, new_pos[0], new_pos[1]);
+        let ground_z = ground_height(ctx.terrain, new_pos[0], new_pos[1]) + deck_height;
         // handleBounce: the angles it sets are replaced by the transform
         // below unless the bounce pushes back.
         if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {

@@ -871,13 +871,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 110);
+    assert_eq!(updated, 111);
     assert_eq!(
         blocked,
         [
             ("FireWeaponUpdate", 4),
-            ("FlightDeckBehavior", 7),
-            ("HijackerUpdate", 1),
+            ("HijackerUpdate", 2),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),
@@ -890,7 +889,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a move reaching the end of its path is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                12
+                15
             ),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
@@ -909,7 +908,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("healing a transport's riders is not ported", 4),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
-            ("stealth by a rider is not ported", 1),
+            ("stealth by a rider is not ported", 3),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2

@@ -392,6 +392,8 @@ pub struct AiState {
     pub jet: Option<Jet>,
     /// A railed transport's own state.
     pub railed: Option<RailedTransport>,
+    /// A flight deck's own state.
+    pub flight_deck: Option<FlightDeck>,
     /// The supply truck machine of a supply truck, Chinook or worker.
     pub supply_truck: Option<SupplyTruckState>,
     /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
@@ -466,6 +468,31 @@ pub struct FollowWaypointPathState {
     pub current_waypoint: Option<usize>,
     pub prior_waypoint: Option<usize>,
     pub frames_sleeping: i32,
+}
+
+/// A `FlightDeckBehavior`'s space: where its jet parks (the bone's
+/// position and angle), its runway, and the jet in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightDeckSpace {
+    pub prep: [f32; 3],
+    pub orientation: f32,
+    pub runway: usize,
+    pub object_in_space: crate::object::ObjectId,
+}
+
+/// `FlightDeckBehavior`'s own state: whether its spaces are built and
+/// its payload's template found, the spaces, and its cleanup and
+/// production frames. Its runways, healing list, launch timers and
+/// designated command are not kept: nothing reserves a runway, docks to
+/// be healed or orders a launch yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightDeck {
+    pub got_info: bool,
+    pub has_payload: bool,
+    pub spaces: Vec<FlightDeckSpace>,
+    pub next_cleanup_frame: u32,
+    pub started_production_frame: u32,
+    pub next_allowed_production_frame: u32,
 }
 
 /// `RailedTransportAIUpdate`'s own state: its waypoint paths (start and
@@ -560,7 +587,7 @@ pub enum TurretState {
 /// `LOCOMOTORSET_TAXIING`.
 pub(crate) const LOCOMOTORSET_NORMAL: usize = 0;
 const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
-const LOCOMOTORSET_TAXIING: usize = 5;
+pub(crate) const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
 pub(crate) const IDLE_COUNTDOWN_DELAY: i32 = 60;
@@ -652,6 +679,7 @@ impl AiState {
             dozer: None,
             jet: None,
             railed: None,
+            flight_deck: None,
             supply_truck: None,
             chinook: None,
             assault_transport: None,
@@ -1045,6 +1073,16 @@ impl Module {
                         has_producer_location: false,
                         producer_location: [0.0; 3],
                         return_to_base_frame: 0,
+                    });
+                }
+                if let ModuleData::FlightDeckBehavior(_) = data {
+                    state.flight_deck = Some(FlightDeck {
+                        got_info: false,
+                        has_payload: false,
+                        spaces: Vec::new(),
+                        next_cleanup_frame: 0,
+                        started_production_frame: UPDATE_SLEEP_FOREVER,
+                        next_allowed_production_frame: 0,
                     });
                 }
                 if let ModuleData::RailedTransportAiUpdate(_) = data {

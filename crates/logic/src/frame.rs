@@ -192,6 +192,9 @@ fn update_module(
             | ModuleData::RepairDockUpdate(_)
             | ModuleData::RailedTransportDockUpdate(_),
         ) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::FlightDeckBehavior(d)) => {
+            crate::flight_deck::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)
         }

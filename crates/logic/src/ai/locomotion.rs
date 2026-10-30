@@ -380,12 +380,10 @@ pub(crate) fn move_towards_position(
         }
         on_path_dist_to_goal = dist;
     }
+    let mut height_above_surface = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
     if list.objects[object].status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0 {
-        return Err(unsupported(
-            "a unit's height over a carrier's deck is not ported",
-        ));
+        height_above_surface -= crate::physics::carrier_deck_height(list, ctx, object);
     }
-    let height_above_surface = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
     let treat_as_airborne = height_above_surface > -(3.0 * 3.0) * ctx.minefield.gravity;
     apply_motive_force(list, ctx, object, p, [0.0; 3]);
     if *blocked {
