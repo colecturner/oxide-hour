@@ -145,7 +145,7 @@ their tracks, hitching their carriages, starting off and shoving what
 they meet, and railed transports following their waypoint paths to
 their closest ends, carriers parking their jets on their decks, and
 workers and supply trucks following their exit paths out of supply
-centers, with which 111
+centers (straight out, as from a factory), with which 113
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the

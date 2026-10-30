@@ -1025,8 +1025,9 @@ pub(crate) fn do_pathfind(
 /// the path exactly at the destination. The locomotor heads along the
 /// path, and allies blocking it are moved out of the way. A unit that
 /// flies, or one off the map going off it, or one going part of the way
-/// in a clear line, would take a straight path, which is not ported,
-/// nor is a unit leaving its factory through other units. A unit with
+/// in a clear line, would take a straight path, which is not ported; a
+/// unit leaving its factory through other units takes one
+/// ([`compute_quick_path`]), moving allies away along it. A unit with
 /// no path takes the closest one, its requested destination moving to
 /// that path's end, and tries again later. The pathfinder ignores the
 /// unit's ignored obstacle for the search.
@@ -1063,9 +1064,14 @@ fn compute_path(
         })
     );
     if exiting && state.can_path_through_units {
-        return Err(unsupported(
-            "a unit's quick path out of its factory is not ported",
-        ));
+        // The special case of exiting a factory: a quick path, the allies
+        // on its line moved away, no more pathing through units, and the
+        // goal set to the destination (from the AI, as given).
+        compute_quick_path(list, ctx, object, module, destination)?;
+        move_allies_away_from_destination(list, ctx, object, module, destination)?;
+        ai_mut(list, object, module).can_path_through_units = false;
+        machine(list, object, module).goal_position = destination;
+        return Ok(());
     }
     // Pathfinder::setIgnoreObstacleID, for this search alone.
     list.pathfinder.ignore_obstacle = state.ignore_obstacle;
@@ -1127,6 +1133,110 @@ fn compute_path(
     state.blocked_frames = 0;
     state.is_blocked_and_stuck = false;
     Ok(())
+}
+
+/// `AIUpdateInterface::computeQuickPath`: a path already ending within
+/// half a unit of the destination (only a blocked and stuck unit keeps
+/// one) stays; otherwise the unit goes straight there, from where it
+/// stands at the destination's height (on its layer) to the destination
+/// on the ground layer (an aircraft's path is not ported). The path's
+/// time is now, and the unit is no longer blocked.
+fn compute_quick_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    destination: [f32; 3],
+) -> io::Result<()> {
+    if let Some(path) = &ai(list, object, module).path {
+        if let Some(last) = path.last() {
+            let node = &path.nodes[last];
+            if node.next_optimized.is_none() {
+                let d = [0, 1, 2].map(|i| destination[i] - node.position[i]);
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.25 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    ai_mut(list, object, module).path = None;
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "PROJECTILE") {
+        return Err(unsupported("an aircraft's path is not ported"));
+    }
+    let mut path = Path {
+        cpop_countdown: crate::pathfind::path::MAX_CPOP,
+        ..Path::default()
+    };
+    path.prepend_node(destination, crate::object::LAYER_GROUND);
+    let pos = [o.position[0], o.position[1], destination[2]];
+    path.prepend_node(pos, o.layer);
+    let first = path.first().expect("a node");
+    let next = path.nodes[first].next;
+    path.set_next_optimized(first, next);
+    let state = ai_mut(list, object, module);
+    state.path = Some(path);
+    state.path_timestamp = ctx.frame;
+    state.blocked_frames = 0;
+    state.is_blocked_and_stuck = false;
+    Ok(())
+}
+
+/// `Pathfinder::moveAlliesAwayFromDestination`: along the line of cells
+/// from the unit to the destination (on the ground; another layer is not
+/// ported), an idle ally standing there, other than the unit and the one
+/// it ignores, not busy nor using an ability, would move away from the
+/// unit (`aiMoveAwayFromUnit`), which is not ported.
+fn move_allies_away_from_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    destination: [f32; 3],
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    // TerrainLogic::getLayerForDestination: a bridge or wall may be
+    // nearer the destination's height than the ground.
+    let off_ground = list
+        .bridges
+        .iter()
+        .any(|b| b.is_point_on_bridge(destination[0], destination[1]))
+        || list
+            .objects
+            .iter()
+            .any(|w| is_kind_of(&ctx.things.templates[w.template], "WALK_ON_TOP_OF_WALL"));
+    if o.layer != crate::object::LAYER_GROUND || off_ground {
+        return Err(unsupported(
+            "moving allies away along a line off the ground layer is not ported",
+        ));
+    }
+    let ignore = ai(list, object, module).ignore_obstacle;
+    crate::pathfind::search::cells_along_line(list, o.position, destination, |cell| {
+        let pos_unit = cell.info.map_or(INVALID_ID, |info| info.pos_unit);
+        if pos_unit == INVALID_ID || pos_unit == o.id || pos_unit == ignore {
+            return Ok(());
+        }
+        let Some(other) = list.find(pos_unit) else {
+            return Ok(());
+        };
+        if relationship(list, ctx, object, other) != Relationship::Allies {
+            return Ok(());
+        }
+        let Some(m) = ai_module(list, other) else {
+            return Ok(());
+        };
+        if ai(list, other, m).is_moving() {
+            return Ok(());
+        }
+        // isBusy: no busy state is ported.
+        if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+            return Ok(());
+        }
+        Err(unsupported(
+            "moving an ally away from a unit leaving its factory is not ported",
+        ))
+    })
 }
 
 /// `Pathfinder::moveAllies`: only for a path blocked by allies (or any

@@ -2592,8 +2592,13 @@ same order.
    (`setIgnoreObstacleID`): `validMovementPosition` passes its cells,
    and `internalFindPath` compares terrain zones when the goal is on it;
    `checkForMovement` passes cells the obstacle stands on. A unit leaving
-   its factory through units would take a quick path, which is an
-   error. Physics' `onCollide` ignores the obstacle either object's AI
+   its factory through units takes a quick path
+   (`computeQuickPath`: straight from where it stands, at the
+   destination's height, to the destination on the ground; an
+   aircraft's is an error), and paths through units no more, its goal
+   the destination; idle allies standing on the cells along the line
+   (`moveAlliesAwayFromDestination`) would move away from it, an error,
+   as is a line off the ground layer. Physics' `onCollide` ignores the obstacle either object's AI
    ignores (infantry taking over an unmanned vehicle it ignores is an
    error), and `processCollision` leaves alone a unit ignoring
    collisions for a while (`setIgnoreCollisionTime`) or pathing through
@@ -2709,17 +2714,16 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), toppling an object (5), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 111 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 113 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (15: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
 `FireWeaponUpdate` and healing a transport's riders (4 each),
-stealth by a rider, `HijackerUpdate` and a unit's quick path out of its
-factory (3 each),
+stealth by a rider and `HijackerUpdate` (3 each),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
-unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
-its exit path, crushing by a moving object,
+unit on a water grid map whose locomotor is unknown, and crushing by a
+moving object (2 each), and a Chinook following its exit path,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, a point defense laser's
 target, clipping a path to the map,

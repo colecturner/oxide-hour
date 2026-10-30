@@ -479,6 +479,28 @@ fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Result<()> {
     Ok(())
 }
 
+/// `Pathfinder::iterateCellsAlongLine` from one world position to
+/// another on the ground layer, calling `proc` with each cell on the
+/// line (a callback that never stops it).
+pub(crate) fn cells_along_line<F>(
+    list: &ObjectList,
+    start: [f32; 3],
+    end: [f32; 3],
+    mut proc: F,
+) -> io::Result<()>
+where
+    F: FnMut(&PathfindCell) -> io::Result<()>,
+{
+    let (start, _) = world_to_cell(list, start);
+    let (end, _) = world_to_cell(list, end);
+    let pathfinder = &list.pathfinder;
+    iterate_cells_along_line(pathfinder, start, end, |_, to| {
+        proc(pathfinder.cell(to[0], to[1]).expect("a cell on the line"))?;
+        Ok(0)
+    })?;
+    Ok(())
+}
+
 /// `Pathfinder::iterateCellsAlongLine` on the ground layer: Bresenham's
 /// line from one cell to another, calling `proc` with each cell and the
 /// one before it (none for the first), until it returns non-zero or the
