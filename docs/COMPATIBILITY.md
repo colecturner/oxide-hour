@@ -2742,13 +2742,12 @@ objects' updates; the rest first need a spawn an AI player's work order
 may be for (17: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FireWeaponUpdate` (4), `HijackerUpdate` (3),
-`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
+`FireWeaponUpdate` (4), `ParticleUplinkCannonUpdate` and a point
+defense laser's target (3 each), a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a
 Chinook following its exit path,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
-layer, a move reaching the end of its path, a point defense laser's
-target, clipping a path to the map,
+layer, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
 damaged base structure and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame

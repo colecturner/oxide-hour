@@ -454,6 +454,10 @@ fn update_module(
         // change only as it produces, so with an empty queue (nothing
         // queues production yet) it does nothing, every frame.
         Some(ModuleData::ProductionUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
+        // HijackerUpdate.cpp: only hijacking a vehicle (a crate collide,
+        // which is not ported) flags it for updating, so until then it
+        // does nothing, every frame.
+        Some(ModuleData::HijackerUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::AutoDepositUpdate(d)) => {
             Ok(deposit::update(list, ctx, at.object, at.module, d))
         }
