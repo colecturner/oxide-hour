@@ -426,6 +426,9 @@ fn update_module(
             heal::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::HordeUpdate(d)) => horde::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::QueueProductionExitUpdate(_)) => {
+            Ok(spawn::update_queue_exit(list, at.object, at.module))
+        }
         Some(ModuleData::BattlePlanUpdate(_)) => {
             crate::battle_plan::update(list, ctx, at.object, at.module)
         }

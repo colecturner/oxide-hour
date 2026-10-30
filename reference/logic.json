@@ -1344,6 +1344,14 @@
     "sha256": "94bc9239be45ba44b49ef804f1837fd0f794ecf05ada602c446a933a0d7a6957"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp",
+    "snapshot": "ea-QueueProductionExitUpdate.cpp",
+    "sha256": "7d0e0fa237babd108a55dde890f19d0d22ee88f957a8636b484a7928cb641e86"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2710,5 +2718,13 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp",
     "snapshot": "community-BattlePlanUpdate.cpp",
     "sha256": "599c62e3783b5b196d6fe3bde0a4ba610ca04083db297030bb7a84abb78af2a9"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp",
+    "snapshot": "community-QueueProductionExitUpdate.cpp",
+    "sha256": "713472ec6fda1281a2729b93f59f79574e40a3f4fe9540532bfff274b366fc07"
   }
 ]

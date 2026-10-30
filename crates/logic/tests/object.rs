@@ -1497,7 +1497,9 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         object.modules[first].state,
         ModuleState::MobMemberSlaved {
             frames_to_wait: wait,
-            personal_color: color
+            personal_color: color,
+            is_self_tasking: false,
+            slaver: iron_dunes_logic::object::INVALID_ID,
         }
     );
     assert_eq!(

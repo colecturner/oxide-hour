@@ -164,6 +164,14 @@ pub fn health(object: &Object) -> f32 {
     }
 }
 
+/// `getMaxHealth`, 0 without an active body.
+pub fn max_health(object: &Object) -> f32 {
+    match object.body.map(|m| &object.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => body.max_health,
+        _ => 0.0,
+    }
+}
+
 /// `internalChangeHealth`: capped to the body's range (an immortal body
 /// keeps one hit point), then `setCorrectDamageState` and the effectively
 /// dead flag. The visual damage state and the radar are client and

@@ -120,6 +120,9 @@ pub enum ModuleState {
         frames_to_wait: i32,
         /// Red, green and blue, each from 0.2 to 0.4.
         personal_color: [f32; 3],
+        is_self_tasking: bool,
+        /// `m_slaver`, set as it is enslaved.
+        slaver: crate::object::ObjectId,
     },
     /// `ParachuteContain`'s own state; its `OpenContain` part is not
     /// ported.
@@ -136,6 +139,13 @@ pub enum ModuleState {
     },
     BoneFx(crate::bonefx::BoneFx),
     BattlePlan(crate::battle_plan::BattlePlan),
+    /// `QueueProductionExitUpdate`: the frames until it is free to exit
+    /// again, and the units still to burst out without a delay. No rally
+    /// point is set as a game starts.
+    QueueExit {
+        current_delay: u32,
+        current_burst_count: u32,
+    },
     Spawn(Box<crate::spawn::Spawn>),
     SpawnPointExit(Box<crate::spawn::SpawnPointExit>),
     /// `OpenContain`'s `m_doorCloseCountdown`, for the containers whose
@@ -1054,6 +1064,8 @@ impl Module {
                 ModuleState::MobMemberSlaved {
                     frames_to_wait,
                     personal_color,
+                    is_self_tasking: false,
+                    slaver: crate::object::INVALID_ID,
                 }
             }
             // ParachuteContain.cpp: random pitch and roll rates, and the
@@ -1229,6 +1241,12 @@ impl Module {
                     d, now, native,
                 )))
             }
+            // QueueProductionExitUpdate.cpp: its initial burst to come,
+            // and no wake frame.
+            ModuleData::QueueProductionExitUpdate(d) => ModuleState::QueueExit {
+                current_delay: 0,
+                current_burst_count: d.initial_burst,
+            },
             // BattlePlanUpdate.cpp: idle with no plan, and no wake frame.
             ModuleData::BattlePlanUpdate(_) => ModuleState::BattlePlan(Default::default()),
             // DemoTrapUpdate.cpp: its mode is set in onObjectCreated.

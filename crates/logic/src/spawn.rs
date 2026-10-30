@@ -1,4 +1,5 @@
-// Based on EA's SpawnBehavior.cpp and .h; see reference/logic.json.
+// Based on EA's SpawnBehavior.cpp and .h, QueueProductionExitUpdate.cpp and
+// MobMemberSlavedUpdate.cpp; see reference/logic.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -9,11 +10,12 @@
 
 use crate::ai::moving::ai_follow_path;
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::body;
 use crate::contain::{is_equivalent_to, relationship};
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{
-    new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
+    ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::{add_object_to_pathfind_map, ai_module};
 use crate::physics::DISABLED_UNMANNED;
@@ -37,6 +39,9 @@ fn unsupported(message: &str) -> io::Error {
 /// `OBJECT_STATUS_UNSELECTABLE` and `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+
+/// `OBJECT_STATUS_MASKED`.
+const OBJECT_STATUS_MASKED: u128 = 1 << 22;
 
 /// `MAX_SPAWN_POINTS`.
 const MAX_SPAWN_POINTS: usize = 10;
@@ -67,6 +72,8 @@ pub struct Spawn {
     pub template_index: usize,
     /// `m_spawnIDs`: the slaves made, in order.
     pub spawn_ids: Vec<ObjectId>,
+    /// `m_selfTaskingSpawnCount`, counted by the aggregate states.
+    pub self_tasking_spawn_count: u32,
 }
 
 impl Spawn {
@@ -86,6 +93,7 @@ impl Spawn {
             spawn_count: NONE_SPAWNED_YET,
             template_index: 0,
             spawn_ids: Vec::new(),
+            self_tasking_spawn_count: 0,
         }
     }
 }
@@ -97,9 +105,8 @@ fn spawn(list: &mut ObjectList, object: usize, module: usize) -> &mut Spawn {
     }
 }
 
-/// `SpawnBehavior::update`, every frame. A mob's aggregate health, which
-/// would take its members' health, veterancy and selection, is not
-/// ported. The first update sets each slave's replacement time: with an
+/// `SpawnBehavior::update`, every frame. A mob first takes its members'
+/// aggregate states ([`compute_aggregate_states`]). The first update sets each slave's replacement time: with an
 /// initial burst, whether the spawner was produced (a map object was
 /// not, so 0), as the original pushes that rather than the birth frame
 /// it computes; otherwise the slave's index. Then every half second, if
@@ -115,7 +122,7 @@ pub(crate) fn update(
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<u32> {
     if data.aggregate_health {
-        return Err(unsupported("a spawner's aggregate health is not ported"));
+        compute_aggregate_states(list, ctx, object, module, data)?;
     }
     let s = spawn(list, object, module);
     if !s.initial_burst_times_inited {
@@ -152,12 +159,73 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `SpawnBehavior::computeAggregateStates`: of its slaves still there,
+/// the self-tasking mob members are counted; whichever of a slave and the
+/// spawner has the lower veterancy level (the spawner's as it starts)
+/// takes the other's; and the spawner's health becomes the slaves'
+/// share of what as many as it spawns would have at their average
+/// maximum health (`setInitialHealth`'s whole percent), none without
+/// slaves, as on its first update, before it makes them (a stock mob's
+/// immortal body keeps a hit point). It is masked,
+/// so no enemy shoots at it. The selection the mob shares (no drawable
+/// is selected as a game starts) and the health box offset, the slaves'
+/// average position, are the client's.
+fn compute_aggregate_states(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpawnBehaviorModuleData,
+) -> io::Result<()> {
+    let level = list.objects[object].veterancy_level;
+    let (mut count, mut self_tasking) = (0, 0);
+    let (mut health, mut max_health) = (0.0f32, 0.0f32);
+    for id in spawn(list, object, module).spawn_ids.clone() {
+        let Some(slave) = list.find(id) else {
+            continue;
+        };
+        let tasking = list.objects[slave]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::MobMemberSlaved {
+                    is_self_tasking, ..
+                } => Some(is_self_tasking),
+                ModuleState::Slaved { .. } => Some(false),
+                _ => None,
+            });
+        self_tasking += u32::from(tasking == Some(true));
+        let slave_level = list.objects[slave].veterancy_level;
+        if slave_level > level {
+            set_veterancy_level(list, object, slave_level, ctx)?;
+        } else if slave_level < level {
+            set_veterancy_level(list, slave, level, ctx)?;
+        }
+        health += body::health(&list.objects[slave]);
+        max_health += body::max_health(&list.objects[slave]);
+        count += 1;
+    }
+    spawn(list, object, module).self_tasking_spawn_count = self_tasking;
+    let percent = if count > 0 {
+        let perfect_total_health = max_health / count as f32 * data.spawn_number as f32;
+        (100.0 * (health / perfect_total_health)) as i32
+    } else {
+        0
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let o = &mut list.objects[object];
+    body::set_initial_health(o, thing, &ctx.body, percent);
+    o.status |= OBJECT_STATUS_MASKED;
+    Ok(())
+}
+
 /// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a
 /// door free, the next template in its list is made on the spawner's
 /// team, its producer the spawner, enslaved to it and put out the door.
 /// Only the spawn-point exit (a Stinger site's), the supply center's and
-/// a tunnel's are ported (a tunnel's exit makes its slaves selectable
-/// again); reclaiming orphans and leaving by budding are not.
+/// a tunnel's doors are ported (a tunnel's exit makes its slaves
+/// selectable again), and leaving by budding ([`exit_by_budding`], a
+/// mob's); reclaiming orphans is not.
 /// `Player::onUnitCreated`'s score is not kept (nor read by the logic),
 /// and a spawn an AI player's work order may be for
 /// ([`may_fill_work_order`]) is not ported.
@@ -169,10 +237,13 @@ fn create_spawn(
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<bool> {
     let exit = object_exit(list, ctx, object)?;
-    if let Exit::SpawnPoint(exit) = exit {
-        if !reserve_door(list, ctx, object, exit)? {
-            return Ok(false);
-        }
+    let free = match exit {
+        Exit::SpawnPoint(exit) => reserve_door(list, ctx, object, exit)?,
+        Exit::Queue(exit) => is_free_to_exit(list, object, exit),
+        Exit::SupplyCenter(_) | Exit::Tunnel(_) => true,
+    };
+    if !free {
+        return Ok(false);
     }
     if data.can_reclaim_orphans && !data.is_one_shot {
         return Err(unsupported("reclaiming a spawner's orphans is not ported"));
@@ -205,12 +276,9 @@ fn create_spawn(
     let id = list.objects[made].id;
     spawn(list, object, module).spawn_ids.push(id);
     if data.exit_by_budding {
-        return Err(unsupported("a slave leaving by budding is not ported"));
-    }
-    match exit {
-        Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made)?,
-        Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made)?,
-        Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made)?,
+        exit_by_budding(list, ctx, object, module, exit, made)?;
+    } else {
+        exit_via(list, ctx, object, exit, made)?;
     }
     let s = spawn(list, object, module);
     if data.is_one_shot {
@@ -224,6 +292,143 @@ fn create_spawn(
     Ok(true)
 }
 
+/// The exit's `exitObjectViaDoor`.
+fn exit_via(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    exit: Exit,
+    made: usize,
+) -> io::Result<()> {
+    match exit {
+        Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made),
+        Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made),
+        Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made),
+        Exit::Queue(_) => Err(unsupported("a queue production exit's door is not ported")),
+    }
+}
+
+/// `createSpawn` leaving by budding. While its initial burst lasts, a
+/// spawner a structure produced would put the slave out of that
+/// structure's exit, which is not ported (a map object has no
+/// producer). Otherwise the slave buds from the other slave closest to
+/// the spawner (by their centers across the ground, closer than
+/// 999,999.9), or from none: only a queue exit does anything
+/// ([`exit_queue_by_budding`]); the others' `exitObjectByBudding` is
+/// empty.
+fn exit_by_budding(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    exit: Exit,
+    made: usize,
+) -> io::Result<()> {
+    if spawn(list, object, module).initial_burst_countdown > 0 {
+        let barracks = list.find(list.objects[object].producer);
+        if barracks.is_some_and(|b| {
+            crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[b].template],
+                "STRUCTURE",
+            )
+        }) {
+            return Err(unsupported(
+                "a slave leaving through its spawner's producer's exit is not ported",
+            ));
+        }
+    }
+    let mut host = None;
+    let mut closest = 999_999.9f32;
+    for id in spawn(list, object, module).spawn_ids.clone() {
+        let Some(slave) = list.find(id) else {
+            continue;
+        };
+        if slave == made {
+            continue;
+        }
+        let distance = crate::partition::center_distance_sqr_2d(list, slave, object);
+        if distance < closest {
+            closest = distance;
+            host = Some(slave);
+        }
+    }
+    if let Exit::Queue(exit) = exit {
+        exit_queue_by_budding(list, ctx, object, exit, made, host)?;
+    }
+    Ok(())
+}
+
+/// `QueueProductionExitUpdate::isFreeToExit`: while it bursts, or once
+/// its delay is over.
+fn is_free_to_exit(list: &ObjectList, object: usize, module: usize) -> bool {
+    let ModuleState::QueueExit {
+        current_delay,
+        current_burst_count,
+    } = list.objects[object].modules[module].state
+    else {
+        unreachable!("a QueueProductionExitUpdate");
+    };
+    current_burst_count > 0 || current_delay == 0
+}
+
+/// `QueueProductionExitUpdate::update`, every frame: free to exit, its
+/// delay is over; otherwise it counts down.
+pub(crate) fn update_queue_exit(list: &mut ObjectList, object: usize, module: usize) -> u32 {
+    let free = is_free_to_exit(list, object, module);
+    let ModuleState::QueueExit { current_delay, .. } =
+        &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a QueueProductionExitUpdate");
+    };
+    if free {
+        *current_delay = 0;
+    } else {
+        *current_delay -= 1;
+    }
+    UPDATE_SLEEP_NONE
+}
+
+/// `QueueProductionExitUpdate::exitObjectByBudding`: the new object
+/// takes the host's position, orientation and layer, or without one the
+/// exit's own position and orientation; its AI moves to where it stands
+/// (so it moves off anyone there). The exit's delay starts, and one
+/// fewer unit is left to burst.
+fn exit_queue_by_budding(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+    host: Option<usize>,
+) -> io::Result<()> {
+    let from = host.unwrap_or(object);
+    let (pos, angle) = (list.objects[from].position, list.objects[from].orientation);
+    set_position(list, ctx, made, pos)?;
+    set_orientation(list, ctx, made, angle)?;
+    if let Some(host) = host {
+        list.objects[made].layer = list.objects[host].layer;
+    }
+    if let Some(ai) = ai_module(list, made) {
+        let pos = list.objects[made].position;
+        crate::ai::moving::ai_move_to_position(list, ctx, made, ai, pos, CommandSource::Ai)?;
+    }
+    let Some(ModuleData::QueueProductionExitUpdate(d)) = module_data(list, ctx, object, module)
+    else {
+        unreachable!("a QueueProductionExitUpdate module");
+    };
+    let exit_delay = d.exit_delay;
+    let ModuleState::QueueExit {
+        current_delay,
+        current_burst_count,
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a QueueProductionExitUpdate");
+    };
+    *current_delay = exit_delay;
+    *current_burst_count = current_burst_count.saturating_sub(1);
+    Ok(())
+}
+
 /// An object's exit: the module that puts its new objects out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Exit {
@@ -231,6 +436,7 @@ enum Exit {
     SupplyCenter(usize),
     /// A `TunnelContain`'s, which always has a door free.
     Tunnel(usize),
+    Queue(usize),
 }
 
 /// Whether an AI player's work order may be for a spawn
@@ -278,7 +484,7 @@ fn may_fill_work_order(
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
 /// exit, else the contain's. Only the spawn-point and supply center
-/// exits, and a tunnel's, are ported.
+/// exits, the queue exit and a tunnel's are ported.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     for module in 0..list.objects[object].modules.len() {
         match module_data(list, ctx, object, module) {
@@ -291,9 +497,9 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
             Some(
                 ModuleData::DefaultProductionExitUpdate(_)
                 | ModuleData::FlightDeckBehavior(_)
-                | ModuleData::ParkingPlaceBehavior(_)
-                | ModuleData::QueueProductionExitUpdate(_),
+                | ModuleData::ParkingPlaceBehavior(_),
             ) => return Err(unsupported("a spawner's production exit is not ported")),
+            Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Exit::Queue(module)),
             _ => {}
         }
     }
@@ -509,7 +715,13 @@ fn enslave(
                 return Ok(());
             }
             Some(ModuleData::MobMemberSlavedUpdate(_)) => {
-                return Err(unsupported("a mob member's slaver is not ported"));
+                let ModuleState::MobMemberSlaved { slaver, .. } =
+                    &mut list.objects[slave].modules[module].state
+                else {
+                    unreachable!("a MobMemberSlavedUpdate module");
+                };
+                *slaver = slaver_id;
+                return Ok(());
             }
             _ => {}
         }

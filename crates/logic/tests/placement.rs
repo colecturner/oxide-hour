@@ -822,7 +822,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 206_238, 171_122, 178_862)
+        (637_684, 206_274, 171_122, 178_826)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -864,13 +864,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_302, 966, 494]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7_510, 3));
+    assert_eq!((off_map, hordes), (7_519, 4));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 105);
+    assert_eq!(updated, 106);
     assert_eq!(
         blocked,
         [
@@ -891,16 +891,15 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a move reaching the end of its path is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                10
+                11
             ),
-            ("a spawner's aggregate health is not ported", 3),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1
             ),
             (
                 "a unit with WorkerAIUpdate following a path is not ported",
-                2
+                3
             ),
             ("clipping a path to the map is not ported", 1),
             ("crushing by a moving object is not ported", 1),

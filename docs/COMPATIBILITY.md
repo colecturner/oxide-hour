@@ -1973,9 +1973,10 @@ same order.
    time has passed, dropping its time if it was made. A slave is made
    only through the first exit among the behaviors: a supply center's
    (`SupplyCenterProductionExitUpdate`, its one door always free), or a
-   spawn-point exit (`SpawnPointProductionExitUpdate`; any other exit,
-   an orphan reclaimed or leaving by budding is an error) with a point
-   free; else through a tunnel's (`TunnelContain`'s `OpenContain`
+   spawn-point exit (`SpawnPointProductionExitUpdate`) with a point
+   free, or a queue exit (`QueueProductionExitUpdate`) while it bursts
+   or once its delay is over (any other exit, or an orphan reclaimed,
+   is an error); else through a tunnel's (`TunnelContain`'s `OpenContain`
    exit, its one door always free; another contain's is an error). The
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
@@ -1992,8 +1993,17 @@ same order.
    unset, the building timers). The score is not kept. Its first slaved update is enslaved:
    `SlavedUpdate` takes the slaver, a guard point offset by its guard
    range in a logic random whole number of radians 0 to 6, and makes it
-   unselectable (a stealthed slaver's grant is an error); a mob
-   member's is an error. It takes the first free point, on the ground
+   unselectable (a stealthed slaver's grant is an error);
+   `MobMemberSlavedUpdate` takes the slaver. Leaving by budding (a
+   mob's), while the initial burst lasts a spawner a structure produced
+   would leave through that structure's exit (an error; a map object
+   has no producer); otherwise the slave buds from the other slave
+   closest to the spawner (their centers across the ground, closer than
+   999,999.9), or none: only the queue exit does anything, putting it
+   at the host's position, orientation and layer, or at its own
+   position and orientation, its AI moving to where it stands
+   (`aiMoveToPosition`), and starting its exit delay, one fewer left to
+   burst. Through a door, a slave out of a spawn-point exit takes the first free point, on the ground
    there, facing the bone's way on the spawner's layer (a bridge is an
    error), joins the pathfinder's map and is held. Out of a supply
    center it stands at the create point through the spawner's transform
@@ -2024,8 +2034,18 @@ same order.
    (`adjustToPossibleDestination`; no rally point is set as a game
    starts), claiming its end; a vehicle tunnel whose AI is idle, which
    would leave the pathfinder's map, is an error. Without exit paths it
-   only joins the map. A mob's aggregate
-   health is an error. `SlavedUpdate`, every frame, acts every seventh
+   only joins the map; a queue exit's door is an error. A mob first
+   takes its slaves' aggregate states (`computeAggregateStates`): of
+   the slaves still there, it counts the self-tasking mob members;
+   whichever of a slave and the spawner has the lower veterancy level
+   (the spawner's as the update starts) takes the other's; its health
+   becomes the slaves' share of what as many as it spawns would have at
+   their average maximum health (`setInitialHealth`'s whole percent),
+   none without slaves (as on its first update, before it makes them;
+   a stock mob's immortal body keeps a hit point), and it is masked. The
+   selection the mob shares and its health box offset are the
+   client's. `QueueProductionExitUpdate`, every frame: free to exit,
+   its delay is over; otherwise it counts down. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
    should and its guard point's height; a master gone, dead, unmanned
@@ -2593,13 +2613,13 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `RailroadBehavior` (5), toppling an object (3),
 `MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
-collide meets its statuses. Of the others, 105 run frames 0 and 1 of their
+collide meets its statuses. Of the others, 106 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (10),
+may be for (11),
 `RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` and a spawner's aggregate health (3 each), a worker following its
-exit path (2: with `WorkerAIUpdate`),
+`FireWeaponUpdate` and a worker following its
+exit path (3 each: with `WorkerAIUpdate`),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad,
 healing a transport's riders and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
@@ -2619,7 +2639,8 @@ packed, delivery aircraft wait, healers with no one to heal sleep, demo
 traps scan, radars extend, floating objects ride the water, damaged
 objects' continuous weapons and Spectre deployments wait, lookouts find
 no enemy near, stealth detectors find no one, bridges stand, spawners
-set their slaves' times, Stinger sites put their soldiers on their spawn
+set their slaves' times, angry mobs bud their first members (who move
+off where they stand), Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
