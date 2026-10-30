@@ -1056,8 +1056,9 @@ pub(crate) fn update_dozer(
 }
 
 /// `WorkerAIUpdate::update`: the AI update, then the worker machine, which
-/// stays acting as a dozer (only a forced supply run or docking makes it
-/// a supply truck), with no task to check, so its dozer machine updates.
+/// stays acting as a dozer (docking makes it a supply truck, and so would
+/// a forced supply run, which is not ported), with no task to check, so
+/// its dozer machine updates.
 /// Unlike a dozer, it sets no weapon set flag first.
 pub(crate) fn update_worker(
     list: &mut ObjectList,
@@ -1070,16 +1071,21 @@ pub(crate) fn update_worker(
     if list.objects[object].effectively_dead {
         return Ok(UPDATE_SLEEP_NONE);
     }
+    if ai(list, object, module).force_wanting {
+        return Err(unsupported(
+            "a worker forced to want supplies is not ported",
+        ));
+    }
     dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
     Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `SupplyTruckAIUpdate::update`: the supply truck machine, then the AI
 /// update, sleeping the least of the two, which is never longer than
-/// the next frame. With the AI idle (the only state ported), the busy
-/// machine turns idle, whose entry (telling only a worker) and
-/// transitions (forced busy or wanting, docking, or neither idle nor
-/// docking) leave it there.
+/// the next frame. Busy, it turns idle once the AI is (and not while the
+/// AI does anything else; nothing docks yet); idle, a truck forced to
+/// want supplies would start wanting them (not ported), and one whose AI
+/// is busy turns busy. The idle state's entry tells only a worker.
 pub(crate) fn update_supply_truck(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1087,8 +1093,21 @@ pub(crate) fn update_supply_truck(
     module: usize,
 ) -> io::Result<u32> {
     let state = ai_mut(list, object, module);
+    let (ai_idle, forced) = (state.is_idle(), state.force_wanting);
     let machine = state.supply_truck.as_mut().expect("a supply truck machine");
-    *machine = SupplyTruckState::Idle;
+    if *machine == SupplyTruckState::Busy && ai_idle {
+        *machine = SupplyTruckState::Idle;
+    }
+    if *machine == SupplyTruckState::Idle {
+        if forced {
+            return Err(unsupported(
+                "a supply truck forced to want supplies is not ported",
+            ));
+        }
+        if !ai_idle {
+            *machine = SupplyTruckState::Busy;
+        }
+    }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
 }
@@ -1216,9 +1235,10 @@ pub(crate) fn find_closest_enemy(
     Ok(None)
 }
 
-/// `DozerPrimaryIdleState::update`, with the AI idle, the only state
-/// ported, and no task pending: listed as an idle worker once, and bored
-/// after the bored time, which is an error.
+/// `DozerPrimaryIdleState::update`, with no task pending: with the AI
+/// idle, listed as an idle worker once; busy, taken off the list, its
+/// idle time starting again. Bored after the bored time, which is an
+/// error.
 fn dozer_primary_idle(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1232,11 +1252,19 @@ fn dozer_primary_idle(
     let ModuleState::Ai(ai) = &mut o.modules[module].state else {
         unreachable!("an AI module");
     };
+    let ai_idle = ai.is_idle();
     let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
-    if !idle.is_marked_as_idle {
+    if ai_idle && !idle.is_marked_as_idle {
         idle.idle_player_number = player;
         idle.is_marked_as_idle = true;
         o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    }
+    if idle.is_marked_as_idle && !ai_idle {
+        idle.idle_player_number = -1;
+        idle.is_marked_as_idle = false;
+    }
+    if !ai_idle {
+        idle.idle_too_long_timestamp = now;
     }
     if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > bored_time {
         idle.idle_too_long_timestamp = now;

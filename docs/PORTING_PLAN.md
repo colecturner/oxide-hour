@@ -143,8 +143,9 @@ waiting with no battle plan, and angry mobs budding their members out
 of their queue exits with their aggregate health, and trains finding
 their tracks, hitching their carriages, starting off and shoving what
 they meet, and railed transports following their waypoint paths to
-their closest ends, and carriers parking their jets on their decks,
-with which 111
+their closest ends, carriers parking their jets on their decks, and
+workers and supply trucks following their exit paths out of supply
+centers, with which 111
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the

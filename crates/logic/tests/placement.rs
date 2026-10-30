@@ -876,7 +876,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         blocked,
         [
             ("FireWeaponUpdate", 4),
-            ("HijackerUpdate", 2),
+            ("HijackerUpdate", 3),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),
@@ -887,6 +887,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 1
             ),
             ("a move reaching the end of its path is not ported", 1),
+            ("a point defense laser's target is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
                 15
@@ -895,10 +896,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1
             ),
-            (
-                "a unit with WorkerAIUpdate following a path is not ported",
-                5
-            ),
+            ("a unit's quick path out of its factory is not ported", 3),
             ("clipping a path to the map is not ported", 1),
             ("crushing by a moving object is not ported", 1),
             (

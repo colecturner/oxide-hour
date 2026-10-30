@@ -557,11 +557,10 @@ fn exit_supply_center(
     let path = vec![transform.transform_vector(rally)];
     let id = list.objects[object].id;
     ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
-    if let ModuleState::Ai(state) = &list.objects[made].modules[ai].state {
+    // setForceWantingState, on a supply truck or worker.
+    if let ModuleState::Ai(state) = &mut list.objects[made].modules[ai].state {
         if state.supply_truck.is_some() {
-            return Err(unsupported(
-                "forcing a supply truck to want supplies is not ported",
-            ));
+            state.force_wanting = true;
         }
     }
     Ok(())

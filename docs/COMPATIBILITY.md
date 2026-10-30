@@ -1831,14 +1831,22 @@ same order.
    clearing weapon set flag and runs its primary machine's idle state:
    it is listed as an idle worker (setting the flag again; the list is
    the user interface's), and idle longer than its `BoredTime` it looks
-   for something to repair or a mine to clear (an error). Setting the
+   for something to repair or a mine to clear (an error). With the AI
+   busy, it is taken off the idle list and its idle time starts again.
+   Setting the
    flag picks a new weapon set; the weapons are not modelled. Every
    frame. `WorkerAIUpdate` is the same without setting the flag first:
-   its worker machine stays acting as a dozer (neither forced to supply
-   nor docking), with no task to check. `SupplyTruckAIUpdate` runs its
-   supply truck machine, then the AI update, every frame: with the AI
-   idle, busy turns idle and stays (nothing forces it busy or wanting,
-   and it is not docking). `ChinookAIUpdate`, flying with no airfield
+   its worker machine stays acting as a dozer (not docking; forced to
+   supply, it would act as a supply truck, which is an error), with no
+   task to check. Any command to a worker stops its `ACTIVELY_CONSTRUCTING`
+   condition; one not from a player (a player's is an error) and neither
+   repairing nor resuming construction goes to the base AI, and it
+   carries no boxes to drop for clearing mines. `SupplyTruckAIUpdate`
+   runs its supply truck machine, then the AI update, every frame: busy,
+   it turns idle once the AI is; idle, it turns busy while the AI is
+   not, and forced to want supplies it would start wanting them (an
+   error; nothing forces it busy, and it is not docking). Its commands
+   are the base AI's. `ChinookAIUpdate`, flying with no airfield
    for healing, pending command, objects waiting to enter or exit or
    victim, neither lands nor takes off, makes no rotor wash (only near
    the ground), and then is the supply truck update. `StealthUpdate`
@@ -2016,8 +2024,8 @@ same order.
    joins the pathfinder's map; its AI follows the exit production path
    to the natural rally point through the transform
    (`aiFollowExitProductionPath`, ignoring the spawner; no rally point
-   is set as a game starts), and a supply truck's, Chinook's or
-   worker's forced wanting state is an error. Out of a tunnel
+   is set as a game starts), and a supply truck, Chinook or worker is
+   forced to want supplies (`setForceWantingState`). Out of a tunnel
    (`OpenContain::exitObjectViaDoor`), `TunnelContain::removeFromContain`
    tells both of the removal although the tunnel system never held it:
    `onRemoving` registers it with the partition if it is not (being
@@ -2576,7 +2584,8 @@ same order.
    go past this one by the distance to it (four cells more if another
    follows) and adjusts no more, and at the last it adjusts as the path's
    end may be. Its update sets the machine's goal to the point and runs
-   the internal move. Not ported: other AI modules' and a busy unit's
+   the internal move. Not ported: other AI modules' (a worker's and a
+   supply truck's are) and a busy unit's
    following, an empty path, a missile's precise height, and going on
    to the next point once a move ends. While `computePath` searches, the
    pathfinder ignores the unit's ignored obstacle
@@ -2705,15 +2714,15 @@ objects' updates; the rest first need a spawn an AI player's work order
 may be for (15: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-a worker following its
-exit path (5: with `WorkerAIUpdate`),
 `FireWeaponUpdate` and healing a transport's riders (4 each),
-stealth by a rider (3), `HijackerUpdate`,
+stealth by a rider, `HijackerUpdate` and a unit's quick path out of its
+factory (3 each),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
-layer, a move reaching the end of its path, clipping a path to the map,
+layer, a move reaching the end of its path, a point defense laser's
+target, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
 damaged base structure and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame

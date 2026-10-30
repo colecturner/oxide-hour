@@ -58,8 +58,13 @@ const AI_ALERT: i32 = 1;
 const AI_AGGRESSIVE: i32 = 2;
 
 /// The AI modules whose moves are ported: the base module, and the
+/// supply truck's (whose commands are the base's but docking) and the
 /// transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 2] = [b"AIUpdateInterface", b"TransportAIUpdate"];
+const MOVING_AI_MODULES: [&[u8]; 3] = [
+    b"AIUpdateInterface",
+    b"SupplyTruckAIUpdate",
+    b"TransportAIUpdate",
+];
 
 /// The machine of an AI module with one.
 fn machine(list: &mut ObjectList, object: usize, module: usize) -> &mut crate::module::AiMachine {
@@ -196,12 +201,25 @@ pub fn ai_follow_path(
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+    let name = thing.behavior_modules[i].name.as_slice();
+    if name == b"WorkerAIUpdate" {
+        // WorkerAIUpdate::aiDoCommand: any command stops showing it
+        // building; its machines exist, and a command not from a player
+        // (cancelling its task and resetting its dozer machine) and
+        // neither repairing nor resuming construction goes to the base.
+        // It carries no boxes to drop for clearing mines.
+        list.objects[object].module_conditions &=
+            !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
+        if source == CommandSource::Player {
+            return Err(unsupported("a player's command to a worker is not ported"));
+        }
+    } else if !MOVING_AI_MODULES.contains(&name) {
         return Err(unsupported(&format!(
             "a unit with {} following a path is not ported",
-            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+            String::from_utf8_lossy(name)
         )));
     }
+    let o = &list.objects[object];
     // Object::isMobile.
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());

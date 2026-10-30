@@ -396,6 +396,9 @@ pub struct AiState {
     pub flight_deck: Option<FlightDeck>,
     /// The supply truck machine of a supply truck, Chinook or worker.
     pub supply_truck: Option<SupplyTruckState>,
+    /// A supply truck's or worker's `m_forcePending`
+    /// (`setForceWantingState`): set as a supply center puts it out.
+    pub force_wanting: bool,
     /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
     /// as made, the only status ported; it has no pending command nor
     /// airfield for healing.
@@ -406,8 +409,8 @@ pub struct AiState {
 }
 
 /// `SupplyTruckStateMachine`'s current state, of those ported: busy, its
-/// default, then idle once the AI is. Nothing forces it busy or into
-/// wanting supplies, and it carries no boxes.
+/// default, then idle once the AI is. Nothing forces it busy, wanting
+/// supplies is not ported, and it carries no boxes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupplyTruckState {
     Busy,
@@ -681,6 +684,7 @@ impl AiState {
             railed: None,
             flight_deck: None,
             supply_truck: None,
+            force_wanting: false,
             chinook: None,
             assault_transport: None,
         };
