@@ -138,7 +138,8 @@ their spawns, which follow their exit paths (the closest path when
 none reaches the goal), and the bridges' pathfinding layers, with their
 cells and zones, and hordes with their morale bonuses (with the
 partition's range iteration and the off-map status), Helixes as
-transports, and animation steering's turn conditions, with which 105
+transports, animation steering's turn conditions and strategy centers
+waiting with no battle plan, with which 105
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the

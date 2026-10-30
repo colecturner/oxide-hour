@@ -135,6 +135,7 @@ pub enum ModuleState {
         die_frame: u32,
     },
     BoneFx(crate::bonefx::BoneFx),
+    BattlePlan(crate::battle_plan::BattlePlan),
     Spawn(Box<crate::spawn::Spawn>),
     SpawnPointExit(Box<crate::spawn::SpawnPointExit>),
     /// `OpenContain`'s `m_doorCloseCountdown`, for the containers whose
@@ -1228,6 +1229,8 @@ impl Module {
                     d, now, native,
                 )))
             }
+            // BattlePlanUpdate.cpp: idle with no plan, and no wake frame.
+            ModuleData::BattlePlanUpdate(_) => ModuleState::BattlePlan(Default::default()),
             // DemoTrapUpdate.cpp: its mode is set in onObjectCreated.
             ModuleData::DemoTrapUpdate(_) => ModuleState::DemoTrap(Default::default()),
             ModuleData::SpawnBehavior(d) => {

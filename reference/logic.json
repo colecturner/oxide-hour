@@ -1328,6 +1328,22 @@
     "sha256": "5e59224d2dad0e08d3a9f1e959bb87d918298bf51776f4badf2bdd4d40175be7"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AnimationSteeringUpdate.cpp",
+    "snapshot": "ea-AnimationSteeringUpdate.cpp",
+    "sha256": "ccd5d7692d09e0d40fc38804de49a9e5e9780e7827967d6362dd08932b2f17ce"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp",
+    "snapshot": "ea-BattlePlanUpdate.cpp",
+    "sha256": "94bc9239be45ba44b49ef804f1837fd0f794ecf05ada602c446a933a0d7a6957"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2678,5 +2694,21 @@
     "path": "GeneralsMD/Code/GameEngine/Source/Common/System/BuildAssistant.cpp",
     "snapshot": "ea-BuildAssistant.cpp",
     "sha256": "583b7efd2b1e0bb795b05462389fca3b2895d34387874d28c08491536b9ae836"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AnimationSteeringUpdate.cpp",
+    "snapshot": "community-AnimationSteeringUpdate.cpp",
+    "sha256": "748a9f756f30801e2200952823d6dedf2e5438d9f8a055d835d26be91791123b"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/BattlePlanUpdate.cpp",
+    "snapshot": "community-BattlePlanUpdate.cpp",
+    "sha256": "599c62e3783b5b196d6fe3bde0a4ba610ca04083db297030bb7a84abb78af2a9"
   }
 ]

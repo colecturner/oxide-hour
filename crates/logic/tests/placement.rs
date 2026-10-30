@@ -822,7 +822,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 206_210, 171_122, 178_890)
+        (637_684, 206_238, 171_122, 178_862)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -874,7 +874,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("BattlePlanUpdate", 2),
             ("FireWeaponUpdate", 3),
             ("FlightDeckBehavior", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
@@ -892,9 +891,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a move reaching the end of its path is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                9
+                10
             ),
-            ("a spawner's aggregate health is not ported", 2),
+            ("a spawner's aggregate health is not ported", 3),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
                 1

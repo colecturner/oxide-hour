@@ -426,6 +426,9 @@ fn update_module(
             heal::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::HordeUpdate(d)) => horde::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::BattlePlanUpdate(_)) => {
+            crate::battle_plan::update(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::AnimationSteeringUpdate(d)) => {
             update_animation_steering(list, ctx, at, d.transition_frames)
         }

@@ -1946,7 +1946,15 @@ same order.
    `RIGHT_TO_CENTER` or `LEFT_TO_CENTER` for as long; back at center
    with no turn, both clear, ready to turn again at once. The
    conditions are kept with the drawable's (an object without physics
-   does nothing). Every frame. `DeployStyleAIUpdate`, idle, has no
+   does nothing). Every frame. `BattlePlanUpdate`'s `onObjectCreated`
+   marks its settings invalid without a special power template;
+   otherwise it sets the veteran weapon set flag, and with an AI (the
+   primary weapon locked until empty, as the unmodelled weapons would
+   be) turns off the turret of the current weapon, the primary one if
+   the set has it. Its update, with valid settings and ready, idle with
+   no plan picked (only the special power's command picks one), waits;
+   unpacking, activating and packing a plan are not ported. Every
+   frame. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2587,13 +2595,13 @@ walk them), `RailroadBehavior` (5), toppling an object (3),
 `MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
 collide meets its statuses. Of the others, 105 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (9),
+may be for (10),
 `RailroadBehavior` (8),
 `FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` (3), a worker following its
-exit path (2: with `WorkerAIUpdate`), `BattlePlanUpdate`,
-`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad, a
-spawner's aggregate health, healing a transport's riders and a
+`FireWeaponUpdate` and a spawner's aggregate health (3 each), a worker following its
+exit path (2: with `WorkerAIUpdate`),
+`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad,
+healing a transport's riders and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
@@ -2615,7 +2623,8 @@ set their slaves' times, Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
 follow the path away, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
-animation-steered units take their turns' conditions,
+animation-steered units take their turns' conditions, strategy centers
+wait with no battle plan,
 and hordes gather (3 units are in one by frame 1, most horde modules
 first counting later in the first second).
 No repulsor is in range of any unit as the maps start. The pathfinder

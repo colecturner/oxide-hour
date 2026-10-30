@@ -482,6 +482,10 @@ pub fn new_object(
             crate::demo_trap::on_object_created(list, ctx, index, at, d);
             continue;
         }
+        if let ModuleData::BattlePlanUpdate(d) = data {
+            crate::battle_plan::on_object_created(list, ctx, index, at, ai_module, d);
+            continue;
+        }
         // CleanupHazardUpdate::onObjectCreated: the veteran weapon set
         // flag, then its weapon slot's template, which the object's
         // weapons, not yet modelled, would hold.
