@@ -141,7 +141,8 @@ partition's range iteration and the off-map status), Helixes as
 transports, animation steering's turn conditions, strategy centers
 waiting with no battle plan, and angry mobs budding their members out
 of their queue exits with their aggregate health, and trains finding
-their tracks, hitching their carriages and starting off, with which 109
+their tracks, hitching their carriages, starting off and shoving what
+they meet, with which 110
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the

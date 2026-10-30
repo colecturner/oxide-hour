@@ -15,7 +15,7 @@ use crate::object::{
     INVALID_ID,
 };
 use crate::partition::{closest_object_to_position, handle_partition_cell_maintenance};
-use crate::physics::{unit_direction_2d, Physics};
+use crate::physics::{physics, unit_direction_2d, Physics};
 use crate::player::Relationship;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
@@ -750,4 +750,105 @@ fn find_pos_by_path_distance(r: &mut Railroad, dist: f32, set_state: bool) -> io
         return Ok([0, 1, 2].map(|k| this.position[k] + delta[k] * difference));
     }
     Ok(pos)
+}
+
+/// `RailroadBehavior::isRailroad`: a car on its track (out of the wings,
+/// before the end of its line) at one of the train's ends.
+fn is_railroad(r: &Railroad) -> bool {
+    r.track.is_some()
+        && !r.waiting_in_wings
+        && !r.end_of_line
+        && (r.is_lead_carriage || r.trailer_id == INVALID_ID)
+}
+
+/// `RailroadBehavior::onCollide`. A car in the wings or past the end of
+/// its line minds nothing. Against a train's end, a locomotive or a
+/// lead car would kill (an error); other cars let it be. A faction or
+/// rebuild-hole structure, or a demo trap, would be killed (an error);
+/// other structures, and objects without physics, are let be, as are
+/// the car's riders (and, at a station, those boarding, which no one
+/// is as a game starts). The car's whistle is a sound. Anything else but
+/// infantry is shoved out of it, a quarter of the overlap of their
+/// major radii (plus 1) along the line between their positions; a
+/// waiting or slowly coasting locomotive, or a carriage, lets it be
+/// then. Running it over (its damage or death, the heft and spin) is
+/// not ported.
+pub(crate) fn on_collide(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: usize,
+) -> io::Result<()> {
+    let ModuleState::Railroad(r) = &list.objects[object].modules[module].state else {
+        unreachable!("a RailroadBehavior module");
+    };
+    if r.waiting_in_wings || r.end_of_line {
+        return Ok(());
+    }
+    let (is_locomotive, is_lead) = (r.is_locomotive, r.is_lead_carriage);
+    let (state, speed) = (r.conductor_state, r.pull.speed);
+    let them_railroad = list.objects[other].modules.iter().any(|m| match &m.state {
+        ModuleState::Railroad(rb) => is_railroad(rb),
+        _ => false,
+    });
+    if them_railroad {
+        if is_locomotive || is_lead {
+            return Err(unsupported(
+                "a train running into another train is not ported",
+            ));
+        }
+        return Ok(());
+    }
+    let them = &ctx.things.templates[list.objects[other].template];
+    if is_kind_of(them, "STRUCTURE") {
+        let faction = [
+            "FS_POWER",
+            "FS_FACTORY",
+            "FS_BASE_DEFENSE",
+            "FS_TECHNOLOGY",
+            "REBUILD_HOLE",
+        ]
+        .iter()
+        .any(|k| is_kind_of(them, k));
+        let demo_trap = list.objects[other]
+            .modules
+            .iter()
+            .any(|m| matches!(m.state, ModuleState::DemoTrap(_)));
+        if faction || demo_trap {
+            return Err(unsupported(
+                "a train running into a structure is not ported",
+            ));
+        }
+    }
+    if physics(list, ctx, other).is_none() {
+        return Ok(());
+    }
+    let d = data(list, ctx, object, module);
+    if state == ConductorState::WaitAtStation && speed < d.running_garrison_speed_max {
+        return Err(unsupported("a train waiting at a station is not ported"));
+    }
+    if list.objects[other].contained_by == Some(object) {
+        return Ok(());
+    }
+    let infantry = is_kind_of(them, "INFANTRY");
+    let (o, t) = (&list.objects[object], &list.objects[other]);
+    let (my_loc, their_loc) = (o.position, t.position);
+    let mut dlt = [0, 1, 2].map(|k| their_loc[k] - my_loc[k]);
+    let dist = (dlt[0] * dlt[0] + dlt[1] * dlt[1] + dlt[2] * dlt[2]).sqrt();
+    let overlap = (o.geometry.major_radius + t.geometry.major_radius - dist) + 1.0;
+    let len = length(dlt);
+    if len != 0.0 {
+        dlt = dlt.map(|v| v / len);
+    }
+    if !infantry {
+        let overlap = overlap / 4.0;
+        let new_pos = [0, 1, 2].map(|k| their_loc[k] + dlt[k] * overlap);
+        set_position(list, ctx, other, new_pos)?;
+    }
+    let coasting = state == ConductorState::Coast && speed < d.running_garrison_speed_max;
+    if state == ConductorState::WaitAtStation || coasting || !is_locomotive {
+        return Ok(());
+    }
+    Err(unsupported("a train running over an object is not ported"))
 }

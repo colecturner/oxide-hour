@@ -526,6 +526,10 @@ pub(crate) fn on_collide(
             squish_collide(list, ctx, object, other)?;
             continue;
         }
+        if name == b"RailroadBehavior" {
+            crate::railroad::on_collide(list, ctx, object, module, other)?;
+            continue;
+        }
         if name == b"PhysicsBehavior" {
             crate::physics::on_collide(list, ctx, object, module, other)?;
             continue;

@@ -2078,7 +2078,19 @@ same order.
    ground's height out of a tunnel and keeps its partition cells up.
    With no trailer it is the caboose (destroying one at the end of its
    line is an error). Its drawable is `OVER_WATER` more than 3 below
-   the ground. `SlavedUpdate`, every frame, acts every seventh
+   the ground. Its `onCollide` replaces physics' too: in the wings
+   (every car at the first partition update) or past the end of its
+   line it minds nothing. Against another train's end (`isRailroad`: on
+   its track, leading or the caboose) a locomotive or lead car would
+   kill (an error) and other cars let it be; a faction or rebuild-hole
+   structure or a demo trap would be killed (an error); other
+   structures, objects without physics and its own riders are let be
+   (boarding at a station is an error). Anything else but infantry is
+   shoved out by a quarter of the overlap of their major radii plus 1,
+   along the line between their positions; a carriage, or a locomotive
+   waiting or coasting below `RunningGarrisonSpeedMax`, then lets it be,
+   and running it over (damage, death, heft and spin) is an error. The
+   whistle and impacts are sounds. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
    should and its guard point's height; a master gone, dead, unmanned
@@ -2641,18 +2653,18 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 14 maps: idle units on top of each
+`startNewGame`) or on frame 1, stop 10 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
-walk them), `RailroadBehavior` (6), toppling an object (3),
-`MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
-collide meets its statuses. Of the others, 109 run frames 0 and 1 of their
+walk them), toppling an object (5), `MoneyCrateCollide` (2) and
+`MinefieldBehavior` (one); no weapon collide meets its statuses, and
+trains only shove what they meet. Of the others, 110 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (12: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FireWeaponUpdate`, `FlightDeckBehavior`, `RailedTransportAIUpdate`
-and healing a transport's riders (4 each), a worker following its
+`RailedTransportAIUpdate` (6), `FlightDeckBehavior` (5),
+`FireWeaponUpdate` and healing a transport's riders (4 each), a worker following its
 exit path (3: with `WorkerAIUpdate`),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
