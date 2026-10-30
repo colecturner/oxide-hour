@@ -111,6 +111,26 @@ pub(crate) fn can_crush_or_squish(
     object: usize,
     other: usize,
 ) -> bool {
+    can_crush_or_squish_test(list, ctx, object, other, true)
+}
+
+/// `Object::canCrushOrSquish` with `TEST_CRUSH_ONLY`: squishing aside.
+pub(crate) fn can_crush(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    can_crush_or_squish_test(list, ctx, object, other, false)
+}
+
+fn can_crush_or_squish_test(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    squish: bool,
+) -> bool {
     let o = &list.objects[object];
     let crusher = ctx.things.templates[o.template].crusher_level;
     if o.disabled_mask & DISABLED_UNMANNED != 0
@@ -121,10 +141,11 @@ pub(crate) fn can_crush_or_squish(
     }
     let them = &list.objects[other];
     let thing = &ctx.things.templates[them.template];
-    let squishable = them.modules.iter().any(|m| match m.kind {
-        ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"SquishCollide",
-        _ => false,
-    });
+    let squishable = squish
+        && them.modules.iter().any(|m| match m.kind {
+            ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"SquishCollide",
+            _ => false,
+        });
     squishable || crusher > thing.crushable_level
 }
 

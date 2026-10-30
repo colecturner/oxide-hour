@@ -147,12 +147,13 @@ their closest ends, carriers parking their jets on their decks, and
 workers and supply trucks following their exit paths out of supply
 centers (straight out, as from a factory), and crushers toppling trees
 and sandbags, and containers stealthed by their riders' rules, and transports
-leaving full-health riders unhealed, with which 119
+leaving full-health riders unhealed, and moving crushers
+overlapping what they can crush, with which 125
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
 searches across bridges' layers, and the walls' and landmark
-bridges' layers), crushing by a moving object,
+bridges' layers), crushing an object to death,
 the supply trucks' and
 workers' forced wanting state, the AI players'
 work orders (which frame 0's `AIPlayer::update` may start), a

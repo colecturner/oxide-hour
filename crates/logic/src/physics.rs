@@ -18,7 +18,9 @@ use crate::object::{
     OBJECT_STATUS_DESTROYED,
 };
 use crate::pathfind::ai_module;
-use crate::pathfind::destination::{adjust_to_possible_destination, can_crush_or_squish};
+use crate::pathfind::destination::{
+    adjust_to_possible_destination, can_crush, can_crush_or_squish,
+};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
@@ -28,6 +30,7 @@ use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
+const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
 /// `Locomotor`'s `MOVING_BACKWARDS` flag.
 const MOVING_BACKWARDS: u32 = 1 << 7;
 /// `LOGICFRAMES_PER_SECOND`.
@@ -562,7 +565,8 @@ fn process_collision(
 /// either ignores; none with an object without physics unless it is
 /// immobile; and an AI object leaves it to its AI unless dead or
 /// parachuting into something immobile. Projectiles handle their own,
-/// which is not ported, nor is crushing a moving object does. Then the
+/// which is not ported. An object overlapping the other as a crusher or
+/// crushee ([`check_for_overlap_collision`]) goes no further. Then the
 /// force: between the geometries' centers (in 3D above the terrain,
 /// with bounding spheres, else in 2D with bounding circles), overlapping
 /// objects push apart by the overlap (at most 5), or, against something
@@ -619,10 +623,10 @@ pub(crate) fn on_collide(
         None if !other_immobile => return Ok(()),
         _ => {}
     }
-    // checkForOverlapCollision: nothing at rest crushes anything.
-    if me.vel.iter().any(|v| v.abs() >= 0.01) {
-        return Err(unsupported("crushing by a moving object is not ported"));
+    if check_for_overlap_collision(list, ctx, object, module, other)? {
+        return Ok(());
     }
+    let o = &list.objects[object];
     if ai(list, object).is_some() {
         let falling = o.effectively_dead || o.status & OBJECT_STATUS_PARACHUTING != 0;
         if !(falling && other_immobile) && !process_collision(list, ctx, object, other)? {
@@ -630,6 +634,169 @@ pub(crate) fn on_collide(
         }
     }
     collide_force(list, ctx, object, module, other, other_immobile)
+}
+
+/// `perpsLogicallyEqual`: equal within 0.15.
+fn perps_logically_equal(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.15
+}
+
+/// `Coord3D::length` of a 2D vector.
+fn length_2d(v: [f32; 2]) -> f32 {
+    f64::from(v[0] * v[0] + v[1] * v[1]).sqrt() as f32
+}
+
+/// Which of a crushee's points a crusher goes for (`CrushEnum`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CrushTarget {
+    Total,
+    FrontEnd,
+    BackEnd,
+}
+
+/// `PhysicsBehavior::checkForOverlapCollision`: whether the object
+/// overlaps the other rather than bouncing off it. Nothing at rest does.
+/// One being crushed by the other overlaps passively; one crushing the
+/// other (an impossible both-ways crush does neither) overlaps it, at
+/// first touch hitting it for no crush damage. Then, unless both its ends
+/// are crushed (which only a crush death does), the crusher picks the
+/// crushee's point (front, center or back, half its major radius along
+/// its facing) closest to its own facing's ray, the ties by the closer
+/// point; past that point (behind the crusher) and within 1.5 times that
+/// offset, the crushee is crushed to death, which is not ported.
+fn check_for_overlap_collision(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: usize,
+) -> io::Result<bool> {
+    let ModuleState::Physics(me) = &list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    if me.vel.iter().all(|v| v.abs() < 0.01) {
+        return Ok(false);
+    }
+    let crushing = can_crush(list, ctx, object, other);
+    let being_crushed = can_crush(list, ctx, other, object);
+    if crushing && being_crushed {
+        return Ok(false);
+    }
+    if being_crushed {
+        return Ok(true);
+    }
+    if !crushing {
+        return Ok(false);
+    }
+    let other_id = list.objects[other].id;
+    let ModuleState::Physics(me) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    if me.current_overlap != other_id {
+        me.current_overlap = other_id;
+    }
+    if me.previous_overlap != other_id {
+        attempt_no_crush_damage(list, ctx, other)?;
+    }
+
+    // Neither end is crushed while no crush death is ported.
+    let (crusher_pos, crushee_pos) = (list.objects[object].position, list.objects[other].position);
+    let dir = unit_direction_2d(&list.objects[object]);
+    let crushee_dir = unit_direction_2d(&list.objects[other]);
+    let offset_distance = list.objects[other].geometry.major_radius / 2.0;
+    let offset = [
+        crushee_dir[0] * offset_distance,
+        crushee_dir[1] * offset_distance,
+    ];
+    let to_point = |sign: f32| {
+        [
+            crushee_pos[0] + sign * offset[0] - crusher_pos[0],
+            crushee_pos[1] + sign * offset[1] - crusher_pos[1],
+        ]
+    };
+    let perp = |v: [f32; 2]| {
+        let ray = v[0] * dir[0] + v[1] * dir[1];
+        length_2d([ray * dir[0] - v[0], ray * dir[1] - v[1]])
+    };
+    let (front, back, center) = (to_point(1.0), to_point(-1.0), to_point(0.0));
+    let (front_perp, back_perp, center_perp) = (perp(front), perp(back), perp(center));
+    let closer = |a: [f32; 2], b: [f32; 2], ta: CrushTarget, tb: CrushTarget| {
+        if length_2d(a) < length_2d(b) {
+            ta
+        } else {
+            tb
+        }
+    };
+    use CrushTarget::{BackEnd, FrontEnd, Total};
+    let target = if front_perp <= center_perp && front_perp <= back_perp {
+        if perps_logically_equal(front_perp, center_perp) {
+            closer(front, center, FrontEnd, Total)
+        } else if perps_logically_equal(front_perp, back_perp) {
+            closer(front, back, FrontEnd, BackEnd)
+        } else {
+            FrontEnd
+        }
+    } else if back_perp <= center_perp && back_perp <= front_perp {
+        if perps_logically_equal(back_perp, center_perp) {
+            closer(back, center, BackEnd, Total)
+        } else if perps_logically_equal(back_perp, front_perp) {
+            closer(back, front, BackEnd, FrontEnd)
+        } else {
+            BackEnd
+        }
+    } else if perps_logically_equal(center_perp, front_perp) {
+        closer(center, front, Total, FrontEnd)
+    } else if perps_logically_equal(center_perp, back_perp) {
+        closer(center, back, Total, BackEnd)
+    } else {
+        Total
+    };
+    let too_far_sqr = 2.25 * offset_distance * offset_distance;
+    let [dx, dy] = match target {
+        Total => center,
+        FrontEnd => front,
+        BackEnd => back,
+    };
+    let dot = dir[0] * dx + dir[1] * dy;
+    if dot < 0.0 && dx * dx + dy * dy < too_far_sqr {
+        return Err(unsupported("crushing an object to death is not ported"));
+    }
+    Ok(true)
+}
+
+/// `attemptDamage` of crush damage with no amount, which only triggers
+/// the minor damage effects: an inactive body, an indestructible or
+/// effectively dead one take none. Otherwise armor leaves it nothing, so
+/// no health changes, and a repulsable object (when repulsors are on)
+/// becomes a repulsor. The damage effects are the client's, and no
+/// player retaliates (only a human one with retaliation on, which a
+/// message from the client turns on after the game starts). A hive
+/// structure passing it to its slaves is not ported.
+fn attempt_no_crush_damage(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let Some(body) = o.body else {
+        return Ok(());
+    };
+    let ModuleState::ActiveBody(state) = &o.modules[body].state else {
+        return Ok(());
+    };
+    if let ModuleKind::Behavior(i) = o.modules[body].kind {
+        let name = &ctx.things.templates[o.template].behavior_modules[i].name;
+        if name == b"HiveStructureBody" {
+            return Err(unsupported("crushing a hive structure is not ported"));
+        }
+    }
+    if state.indestructible || o.effectively_dead {
+        return Ok(());
+    }
+    if ctx.enable_repulsors && is_kind_of(&ctx.things.templates[o.template], "CAN_BE_REPULSED") {
+        list.objects[object].status |= OBJECT_STATUS_REPULSOR;
+    }
+    Ok(())
 }
 
 /// `GeometryInfo::getCenterPosition`: a sphere's center is its position,
