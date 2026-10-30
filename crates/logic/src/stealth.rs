@@ -45,7 +45,8 @@ fn unsupported(what: &str) -> io::Error {
 /// `StealthUpdate::update`, for an object with no saved disguise to
 /// restore, no disguise transition, no victim (none attacks yet) and no
 /// granted frames: a disabled one sleeps forever. Its own rules apply
-/// (stealth by a rider is not ported); allowed, it stealths once its
+/// (or, with `UseRiderStealth`, its first rider's, [`stealth_owner`]);
+/// allowed, it stealths once its
 /// allowed frame comes, otherwise it waits its delay from now and
 /// unstealths. It is detected until its detection expires (a spawner
 /// whose slaves cannot all stealth marks them). The drawable's opacity, pulse phase and stealth look,
@@ -66,12 +67,19 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     let has_riders = list.objects.iter().any(|o| o.contained_by == Some(object));
-    if data.use_rider_stealth && has_riders {
-        return Err(unsupported("stealth by a rider is not ported"));
+    let owner = stealth_owner(list, object, data)?;
+    let mut stealth_delay = data.stealth_delay;
+    if owner != object {
+        let Some((_, rider)) = stealth_of(list, ctx, owner) else {
+            return Err(unsupported(
+                "stealth by a rider without stealth, whose delay is not set, is not ported",
+            ));
+        };
+        stealth_delay = rider.stealth_delay;
     }
     // A reveal distance from the target needs the AI's current victim:
     // none attacks yet.
-    let allowed = allowed_to_stealth(list, ctx, object, module, data, has_riders)?;
+    let allowed = allowed_to_stealth(list, ctx, object, module, data, has_riders, owner)?;
     let o = &mut list.objects[object];
     let ModuleState::Stealth {
         stealth_allowed_frame,
@@ -87,7 +95,7 @@ pub(crate) fn update(
         }
         o.status |= OBJECT_STATUS_STEALTHED;
     } else {
-        *stealth_allowed_frame = now.wrapping_add(data.stealth_delay);
+        *stealth_allowed_frame = now.wrapping_add(stealth_delay);
         o.status &= !OBJECT_STATUS_STEALTHED;
     }
     let detected = *detection_expires_frame > now;
@@ -103,6 +111,36 @@ pub(crate) fn update(
         ));
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `StealthUpdate::calcStealthOwner`: with `UseRiderStealth`, the first
+/// rider in the object's container list, whose rules and delay decide
+/// whether the container stealths (its effects stay the container's);
+/// otherwise, or with no rider, the object itself. A container other
+/// than a transport's holding riders is not ported.
+fn stealth_owner(
+    list: &ObjectList,
+    object: usize,
+    data: &StealthUpdateModuleData,
+) -> io::Result<usize> {
+    if !data.use_rider_stealth {
+        return Ok(object);
+    }
+    let first = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(c) => Some(c.contained.first().copied()),
+            ModuleState::Overlord(c) => Some(c.contained.first().copied()),
+            _ => None,
+        });
+    match first {
+        Some(rider) => Ok(rider.unwrap_or(object)),
+        None if list.objects.iter().any(|o| o.contained_by == Some(object)) => Err(unsupported(
+            "stealth by a rider of another container is not ported",
+        )),
+        None => Ok(object),
+    }
 }
 
 /// `Object::getStealth`: the object's `StealthUpdate` module and data.
@@ -132,7 +170,7 @@ fn are_all_slaves_stealthed(
             return Ok(false);
         };
         let has_riders = list.objects.iter().any(|o| o.contained_by == Some(slave));
-        if !allowed_to_stealth(list, ctx, slave, module, data, has_riders)? {
+        if !allowed_to_stealth(list, ctx, slave, module, data, has_riders, slave)? {
             return Ok(false);
         }
     }
@@ -211,8 +249,9 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
     }
 }
 
-/// `StealthUpdate::allowedToStealth`, with the object its own stealth
-/// owner. The black market check, when due, draws a delay from the logic
+/// `StealthUpdate::allowedToStealth`: the stealth owner's stealth level
+/// (a rider's, if it has a stealth module) and its `CAN_STEALTH`
+/// status decide, the rest are the object's own. The black market check, when due, draws a delay from the logic
 /// random stream before looking for a living, finished, unsold black
 /// market of the controlling player. No object has taken damage yet,
 /// so the damage rule never applies, and none has fired, so the firing
@@ -224,9 +263,15 @@ fn allowed_to_stealth(
     module: usize,
     data: &StealthUpdateModuleData,
     has_riders: bool,
+    owner: usize,
 ) -> io::Result<bool> {
     let now = ctx.frame;
-    let flags = data.stealth_level;
+    let mut flags = data.stealth_level;
+    if owner != object {
+        if let Some((_, rider)) = stealth_of(list, ctx, owner) {
+            flags = rider.stealth_level;
+        }
+    }
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     // Slaves that are the weapons stealth all together or not at all.
@@ -274,7 +319,7 @@ fn allowed_to_stealth(
         }
     }
     let o = &list.objects[object];
-    if status & OBJECT_STATUS_CAN_STEALTH == 0 {
+    if list.objects[owner].status & OBJECT_STATUS_CAN_STEALTH == 0 {
         return Ok(false);
     }
     if data.required_status != 0 && status & data.required_status != data.required_status {

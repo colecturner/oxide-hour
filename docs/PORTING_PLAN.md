@@ -146,7 +146,8 @@ they meet, and railed transports following their waypoint paths to
 their closest ends, carriers parking their jets on their decks, and
 workers and supply trucks following their exit paths out of supply
 centers (straight out, as from a factory), and crushers toppling trees
-and sandbags, with which 115
+and sandbags, and containers stealthed by their riders' rules, with
+which 116
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
@@ -160,7 +161,7 @@ frame, which initial transport riders and parking places need),
 physics for moving objects, the mood target
 search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
-them (stealth by a rider, healing a transport's riders,
+them (healing a transport's riders,
 `FireWeaponUpdate`, `HijackerUpdate`), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the

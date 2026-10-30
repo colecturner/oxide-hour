@@ -1851,7 +1851,11 @@ same order.
    victim, neither lands nor takes off, makes no rotor wash (only near
    the ground), and then is the supply truck update. `StealthUpdate`
    sleeps forever while disabled and otherwise runs every frame: with
-   its own rules (a rider's are an error), no victim to be revealed
+   its own rules (with `UseRiderStealth`, `calcStealthOwner` makes the
+   first rider in a transport's list the owner: its stealth level,
+   delay and `CAN_STEALTH` status decide; a rider without stealth, whose
+   delay the original leaves unset, or another container's, is an
+   error), no victim to be revealed
    near and no granted frames, an object allowed to stealth does so
    once its allowed frame comes, and one not allowed waits its delay
    from now and unstealths. It is not allowed while firing if it may
@@ -2733,16 +2737,16 @@ other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 115 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 116 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (15: the supply centers' and stashes' first trucks and
+may be for (16: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-stealth by a rider and healing a transport's riders (5 each),
+crushing by a moving object and healing a transport's riders (5 each),
 `FireWeaponUpdate` (4), `HijackerUpdate` (3),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
-unit on a water grid map whose locomotor is unknown, and crushing by a
-moving object (2 each), and a Chinook following its exit path,
+unit on a water grid map whose locomotor is unknown (2 each), and a
+Chinook following its exit path,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
 layer, a move reaching the end of its path, a point defense laser's
 target, clipping a path to the map,
