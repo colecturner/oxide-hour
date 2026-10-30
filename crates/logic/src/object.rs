@@ -232,6 +232,8 @@ pub struct NewObjectContext<'a> {
     pub weapons: &'a WeaponStore,
     /// `TheSpecialPowerStore`.
     pub special_powers: &'a SpecialPowerStore,
+    /// `TheArmorStore`.
+    pub armors: &'a iron_dunes_data::armor::ArmorStore,
     pub player_templates: &'a PlayerTemplateStore,
     pub body: BodyGlobals,
     pub minefield: MinefieldGlobals,

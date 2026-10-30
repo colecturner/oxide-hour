@@ -10,10 +10,12 @@
 //! subdual and the damage FX are not ported yet.
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ObjectChanges};
-use crate::object::Object;
+use crate::object::{NewObjectContext, Object, ObjectList};
+use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::module::ActiveBodyModuleData;
-use iron_dunes_data::thing::{GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
+use iron_dunes_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
+use std::io;
 
 /// `BodyDamageType`.
 pub const BODY_PRISTINE: u8 = 0;
@@ -73,6 +75,12 @@ pub struct ActiveBody {
     pub armor_set_flags: u32,
     /// `ImmortalBody`.
     pub immortal: bool,
+    /// The frames it was last damaged and healed, `0xffffffff` before.
+    pub last_damage_timestamp: u32,
+    pub last_healing_timestamp: u32,
+    /// The last damage's source and type.
+    pub last_damage_source: crate::object::ObjectId,
+    pub last_damage_type: usize,
 }
 
 /// `MaxHealthChangeType`.
@@ -138,6 +146,10 @@ impl ActiveBody {
             indestructible: false,
             armor_set_flags: 0,
             immortal,
+            last_damage_timestamp: 0xffff_ffff,
+            last_healing_timestamp: 0xffff_ffff,
+            last_damage_source: crate::object::INVALID_ID,
+            last_damage_type: 0,
         };
         if body.damage_state == BODY_RUBBLE && is_kind_of(thing, "STRUCTURE") {
             changes.max_height_above_position = Some(rubble_height(thing, globals));
@@ -297,4 +309,137 @@ pub(crate) fn on_veterancy_level_changed(
     if level > 0 {
         body.armor_set_flags |= ARMORSET_VETERANCY[level - 1];
     }
+}
+
+/// `ThingTemplate::findArmorTemplateSet`, the sparse match finder's best
+/// set for the flags: the most of their bits, then the fewest other bits
+/// (the first of equals).
+fn find_armor_template_set(thing: &ThingTemplate, flags: u32) -> Option<&ArmorTemplateSet> {
+    let flags = u128::from(flags);
+    let mut result = None;
+    let (mut best_match, mut best_extraneous) = (0, 999);
+    for set in &thing.armor_sets {
+        let matched = (flags & set.conditions).count_ones();
+        let extraneous = (!flags & set.conditions).count_ones();
+        if matched > best_match || (matched >= best_match && extraneous < best_extraneous) {
+            result = Some(set);
+            best_match = matched;
+            best_extraneous = extraneous;
+        }
+    }
+    result
+}
+
+/// `ActiveBody::validateArmorAndDamageFX` then `Armor::adjustDamage`:
+/// the armor of the set the body's flags pick scales the amount by the
+/// damage type's coefficient (unresistable types are not scaled), at
+/// least 0; no armor leaves it as is.
+fn adjust_damage(
+    thing: &ThingTemplate,
+    armors: &ArmorStore,
+    flags: u32,
+    damage_type: usize,
+    amount: f32,
+) -> f32 {
+    let armor = find_armor_template_set(thing, flags)
+        .and_then(|set| set.armor)
+        .and_then(|key| armors.templates.get(&key));
+    let Some(armor) = armor else {
+        return amount;
+    };
+    if matches!(
+        DAMAGE_TYPE_NAMES[damage_type],
+        "UNRESISTABLE" | "SUBDUAL_UNRESISTABLE"
+    ) {
+        return amount;
+    }
+    (amount * armor.damage_coefficient[damage_type]).max(0.0)
+}
+
+/// Damage modules whose healing callback does something, which is not
+/// ported.
+const ON_HEALING_MODULES: [&[u8]; 4] = [
+    b"PoisonedBehavior",
+    b"BridgeTowerBehavior",
+    b"BridgeBehavior",
+    b"MinefieldBehavior",
+];
+
+/// Damage modules whose damage state callback does something, which is
+/// not ported.
+const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
+    b"BridgeTowerBehavior",
+    b"BridgeBehavior",
+    b"SupplyWarehouseCripplingBehavior",
+    b"HelixContain",
+    b"GarrisonContain",
+    b"OverlordContain",
+    b"BoneFXDamage",
+    b"TransitionDamageFX",
+];
+
+/// `Object::attemptHealing` with `ActiveBody::attemptHealing`: healing
+/// from the source; an inactive body takes none, nor does an
+/// effectively dead object other than a bridge or its towers. The armor
+/// scales it ([`adjust_damage`]); a positive amount raises the health
+/// ([`internal_change_health`]) and is the last damage, at this frame,
+/// as is the last healing. Damage modules hear of the health rising and
+/// of a new damage state, which their callbacks act on only for the
+/// modules listed above, which are not ported. The damage effects are
+/// the client's.
+pub(crate) fn attempt_healing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    amount: f32,
+    source: Option<usize>,
+) -> io::Result<()> {
+    let source_id = source.map_or(crate::object::INVALID_ID, |s| list.objects[s].id);
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
+        return Ok(());
+    };
+    let bridge = is_kind_of(thing, "BRIDGE") || is_kind_of(thing, "BRIDGE_TOWER");
+    if !bridge && o.effectively_dead {
+        return Ok(());
+    }
+    let healing = DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == "HEALING")
+        .expect("the healing damage type");
+    let amount = adjust_damage(thing, ctx.armors, body.armor_set_flags, healing, amount);
+    if amount <= 0.0 {
+        return Ok(());
+    }
+    let old_state = body.damage_state;
+    let names: Vec<&[u8]> = thing
+        .behavior_modules
+        .iter()
+        .map(|m| m.name.as_slice())
+        .collect();
+    let o = &mut list.objects[object];
+    internal_change_health(o, thing, &ctx.body, amount);
+    let body = active_body(o).expect("an active body");
+    body.last_damage_source = source_id;
+    body.last_damage_type = healing;
+    body.last_damage_timestamp = ctx.frame;
+    body.last_healing_timestamp = ctx.frame;
+    let (raised, changed) = (
+        body.current_health > body.prev_health,
+        body.damage_state != old_state,
+    );
+    if raised && names.iter().any(|n| ON_HEALING_MODULES.contains(n)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a damage module's healing callback is not ported",
+        ));
+    }
+    if changed && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a damage module's damage state callback is not ported",
+        ));
+    }
+    Ok(())
 }

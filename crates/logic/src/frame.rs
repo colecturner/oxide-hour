@@ -123,7 +123,7 @@ fn update_module(
             return ai::update(list, ctx, at.object, at.module)
         }
         "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
-        "BaseRegenerateUpdate" => return base_regenerate(list, at),
+        "BaseRegenerateUpdate" => return base_regenerate(list, ctx, at),
         // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
         // sets the drawable's firing conditions (client state), every
         // frame. Its weapons are not modelled; the drawable's clip status
@@ -593,9 +593,14 @@ fn update_animation_steering(
 }
 
 /// `BaseRegenerateUpdate::update`: waits out construction, then sleeps
-/// forever once sold or at full health (until damaged); healing 3
-/// frames' worth every 3 frames is not ported.
-fn base_regenerate(list: &ObjectList, at: UpdateRef) -> io::Result<u32> {
+/// forever once sold or at full health (until damaged); otherwise it
+/// heals itself 3 frames' worth of the base regeneration rate every 3
+/// frames.
+fn base_regenerate(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    at: UpdateRef,
+) -> io::Result<u32> {
     let object = &list.objects[at.object];
     if object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         return Ok(UPDATE_SLEEP_NONE);
@@ -610,9 +615,10 @@ fn base_regenerate(list: &ObjectList, at: UpdateRef) -> io::Result<u32> {
     if health == max {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
-    Err(unsupported(
-        "regenerating a damaged base structure is not ported".to_owned(),
-    ))
+    const HEAL_RATE: u32 = 3;
+    let amount = HEAL_RATE as f32 * (max * ctx.base_regen_health_percent_per_second) / 30.0;
+    crate::body::attempt_healing(list, ctx, at.object, amount, Some(at.object))?;
+    Ok(HEAL_RATE)
 }
 
 /// The sleepy update loop of `GameLogic::update`: while the soonest

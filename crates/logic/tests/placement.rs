@@ -160,6 +160,7 @@ fn placement_follows_the_original() {
         commands: &data.commands,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
+        armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -441,6 +442,7 @@ End
         commands: &data.commands,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
+        armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -678,6 +680,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 commands: &data.commands,
                 weapons: &data.weapons,
                 special_powers: &data.special_powers,
+                armors: &data.armor,
                 player_templates: &data.player_templates,
                 body: BodyGlobals::new(&data.global_data),
                 minefield: MinefieldGlobals::new(&data.global_data),
@@ -882,7 +885,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
-            ("a hurt unit's search for a heal pad is not ported", 2),
+            ("a hurt unit's search for a heal pad is not ported", 3),
             ("a move reaching the end of its path is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             (
@@ -900,7 +903,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
-            ("regenerating a damaged base structure is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
