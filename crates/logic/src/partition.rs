@@ -1116,6 +1116,8 @@ pub(crate) fn center_distance_sqr_2d(list: &ObjectList, a: usize, b: usize) -> f
 pub(crate) enum DistanceCalc {
     BoundingSphere2d,
     BoundingSphere3d,
+    /// `FROM_CENTER_2D`, from a position.
+    Center2d,
 }
 
 /// `getClosestObjects` from an object: the cells are searched radius by
@@ -1131,10 +1133,23 @@ fn closest_objects(
     max_dist: f32,
     dc: DistanceCalc,
     all: bool,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    let pos = list.objects[object].position;
+    closest_objects_from(list, Some(object), pos, max_dist, dc, all, allow)
+}
+
+/// [`closest_objects`] from an object or (with none) a position.
+fn closest_objects_from(
+    list: &ObjectList,
+    object: Option<usize>,
+    pos: [f32; 3],
+    max_dist: f32,
+    dc: DistanceCalc,
+    all: bool,
     mut allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
     let pm = &list.partition;
-    let pos = list.objects[object].position;
     let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
     let mut found = Vec::new();
     let mut closest_dist_sqr = max_dist * max_dist;
@@ -1151,16 +1166,23 @@ fn closest_objects(
                 continue;
             };
             for &other in pm.cells[cell].cois.iter().rev() {
-                if other == object || !done.insert(other) {
+                if Some(other) == object || !done.insert(other) {
                     continue;
                 }
-                let (within, dist_sqr) = match dc {
-                    DistanceCalc::BoundingSphere2d => {
+                let (within, dist_sqr) = match (dc, object) {
+                    (DistanceCalc::BoundingSphere2d, Some(object)) => {
                         boundary_distance_2d(list, object, other, closest_dist_sqr)
                     }
-                    DistanceCalc::BoundingSphere3d => {
+                    (DistanceCalc::BoundingSphere3d, Some(object)) => {
                         boundary_distance_3d(list, object, other, closest_dist_sqr)
                     }
+                    (DistanceCalc::Center2d, _) => {
+                        let o = list.objects[other].position;
+                        let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
+                        let dist_sqr = dx * dx + dy * dy;
+                        (dist_sqr < closest_dist_sqr, dist_sqr)
+                    }
+                    (_, None) => unreachable!("a boundary distance from a position"),
                 };
                 if !within || !allow(other)? {
                     continue;
@@ -1191,6 +1213,25 @@ pub(crate) fn closest_object(
         object,
         max_dist,
         DistanceCalc::BoundingSphere2d,
+        false,
+        allow,
+    )?;
+    Ok(found.last().copied())
+}
+
+/// `getClosestObject` from a position, measured `FROM_CENTER_2D`.
+pub(crate) fn closest_object_to_position(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::Center2d,
         false,
         allow,
     )?;

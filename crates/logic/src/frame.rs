@@ -426,6 +426,9 @@ fn update_module(
             heal::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::HordeUpdate(d)) => horde::update(list, ctx, at.object, at.module, d),
+        Some(ModuleData::RailroadBehavior(_)) => {
+            crate::railroad::update(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::QueueProductionExitUpdate(_)) => {
             Ok(spawn::update_queue_exit(list, at.object, at.module))
         }

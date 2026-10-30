@@ -1352,6 +1352,22 @@
     "sha256": "7d0e0fa237babd108a55dde890f19d0d22ee88f957a8636b484a7928cb641e86"
   },
   {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp",
+    "snapshot": "ea-RailroadGuideAIUpdate.cpp",
+    "sha256": "9d5c12155802de7ae4ed6b1743d22fc9f7dac24685de9a608847f613dba04830"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailroadGuideAIUpdate.h",
+    "snapshot": "ea-RailroadGuideAIUpdate.h",
+    "sha256": "9b401b6a3db037a10b3cb18d6642b9cd255b3e7c7e1cb4f1d08bb23a484c723b"
+  },
+  {
     "name": "community",
     "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
     "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
@@ -2726,5 +2742,21 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/ProductionExitUpdate/QueueProductionExitUpdate.cpp",
     "snapshot": "community-QueueProductionExitUpdate.cpp",
     "sha256": "713472ec6fda1281a2729b93f59f79574e40a3f4fe9540532bfff274b366fc07"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/RailroadGuideAIUpdate.cpp",
+    "snapshot": "community-RailroadGuideAIUpdate.cpp",
+    "sha256": "4f0d05b71e1bfdaed2ef8f7c935cf4c7c334c6d106b1f28154c06a5da2df1a0c"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/RailroadGuideAIUpdate.h",
+    "snapshot": "community-RailroadGuideAIUpdate.h",
+    "sha256": "61191840a449b3ceccfd242e10c7f28065561dec1d38cc70cc4de2cd93991a5d"
   }
 ]

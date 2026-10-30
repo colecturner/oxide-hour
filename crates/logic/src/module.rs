@@ -139,6 +139,7 @@ pub enum ModuleState {
     },
     BoneFx(crate::bonefx::BoneFx),
     BattlePlan(crate::battle_plan::BattlePlan),
+    Railroad(Box<crate::railroad::Railroad>),
     /// `QueueProductionExitUpdate`: the frames until it is free to exit
     /// again, and the units still to burst out without a delay. No rally
     /// point is set as a game starts.
@@ -1201,6 +1202,9 @@ impl Module {
             }
             // PhysicsUpdate.cpp; RailroadBehavior derives from it.
             ModuleData::PhysicsBehavior(d) => ModuleState::Physics(Box::new(Physics::new(d))),
+            ModuleData::RailroadBehavior(d) => {
+                ModuleState::Railroad(Box::new(crate::railroad::Railroad::new(d)))
+            }
             // GenerateMinefieldBehavior.cpp: no wake frame.
             ModuleData::GenerateMinefieldBehavior(_) => {
                 ModuleState::GenerateMinefield(Box::default())

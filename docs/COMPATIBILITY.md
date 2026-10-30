@@ -2045,7 +2045,40 @@ same order.
    a stock mob's immortal body keeps a hit point), and it is masked. The
    selection the mob shares and its health box offset are the
    client's. `QueueProductionExitUpdate`, every frame: free to exit,
-   its delay is over; otherwise it counts down. `SlavedUpdate`, every frame, acts every seventh
+   its delay is over; otherwise it counts down. `RailroadBehavior`
+   (`RailroadGuideAIUpdate.cpp`), every frame, replaces its
+   `PhysicsBehavior` part's update (a railroad is not the object's
+   physics, which only a module named `PhysicsBehavior` is). A
+   locomotive first, once, loads its track: from the waypoint nearest it
+   (the first of equals, within 99,999.9), each waypoint's first link
+   in turn, measured as it goes, to a waypoint without links or back to
+   the anchor (a looping track; a cycle away from it, on which the
+   original never stops, is an error), names ending in `Tunnel`,
+   `Station`, `Disembark` and `PingPong` marking the points. With a
+   track it makes its carriages: if its first `CarriageTemplateName`
+   exists, the first is the closest unhitched allied railroad within
+   twice its major radius of its back (`FROM_CENTER_2D` from that
+   point), which hitches the next the same way, or else that template
+   made on its team, which makes the next template's, each produced by
+   the locomotive. A locomotive accelerates (0.02 times its direction,
+   then times `Acceleration`, within `SpeedMax`) or brakes for a
+   station (stopping, a wall on the pathfinder, waiting and leaving
+   are errors). A car unpulled for more than 2 frames leads; the lead
+   coasts by `Friction` unless the locomotive, advances, wrapping a
+   looping track, finds its hitch and is pulled to it, then pulls its
+   trailer, each car taking its puller's speed two major radii behind:
+   `FindPosByPathDistance` clamps a line's distance (waiting in the
+   wings before it, at its end after it) and takes the point that far
+   along the segment the distance falls strictly within (else the last
+   point before it, or the origin), and crossing onto a new segment's
+   station, disembark or ping-pong point (that last turning it back)
+   makes the locomotive brake; the car turns about its back toward the
+   puller's hitch (`In_Place_Pre_Rotate_Z` of the relative angle,
+   between translations to the track, before its transform), takes the
+   ground's height out of a tunnel and keeps its partition cells up.
+   With no trailer it is the caboose (destroying one at the end of its
+   line is an error). Its drawable is `OVER_WATER` more than 3 below
+   the ground. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
    should and its guard point's height; a master gone, dead, unmanned
@@ -2608,20 +2641,20 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 13 maps: idle units on top of each
+`startNewGame`) or on frame 1, stop 14 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
-walk them), `RailroadBehavior` (5), toppling an object (3),
+walk them), `RailroadBehavior` (6), toppling an object (3),
 `MoneyCrateCollide` (2) and `MinefieldBehavior` (one); no weapon
-collide meets its statuses. Of the others, 106 run frames 0 and 1 of their
+collide meets its statuses. Of the others, 109 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (11),
-`RailroadBehavior` (8),
-`FlightDeckBehavior` and `RailedTransportAIUpdate` (4 each),
-`FireWeaponUpdate` and a worker following its
-exit path (3 each: with `WorkerAIUpdate`),
-`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad,
-healing a transport's riders and a
+may be for (12: the supply centers' and stashes' first trucks and
+workers, which frame 0's scripts or the AI players' update may have
+ordered),
+`FireWeaponUpdate`, `FlightDeckBehavior`, `RailedTransportAIUpdate`
+and healing a transport's riders (4 each), a worker following its
+exit path (3: with `WorkerAIUpdate`),
+`ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a Chinook following
 its exit path, crushing by a moving object,
 `PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
@@ -2642,7 +2675,8 @@ no enemy near, stealth detectors find no one, bridges stand, spawners
 set their slaves' times, angry mobs bud their first members (who move
 off where they stand), Stinger sites put their soldiers on their spawn
 points, tunnel networks put their first defender out at their exits to
-follow the path away, troop crawlers and listening outposts take in their riders,
+follow the path away, trains find their tracks and hitch their
+carriages and start off, troop crawlers and listening outposts take in their riders,
 empty tunnels, transports, Helixes, assault transports and countermeasures wait,
 animation-steered units take their turns' conditions, strategy centers
 wait with no battle plan,

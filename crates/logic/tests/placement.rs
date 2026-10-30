@@ -638,6 +638,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 logic.water_grid_enabled,
             );
             terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+            terrain.waypoints = &logic.waypoints;
             bridge_points += map
                 .objects
                 .windows(2)
@@ -822,7 +823,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 206_274, 171_122, 178_826)
+        (637_684, 206_371, 171_122, 178_729)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -864,25 +865,24 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_302, 966, 494]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7_519, 4));
+    assert_eq!((off_map, hordes), (7_563, 4));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 106);
+    assert_eq!(updated, 109);
     assert_eq!(
         blocked,
         [
-            ("FireWeaponUpdate", 3),
+            ("FireWeaponUpdate", 4),
             ("FlightDeckBehavior", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("ParticleUplinkCannonUpdate", 2),
             ("PilotFindVehicleUpdate", 1),
             ("RailedTransportAIUpdate", 4),
-            ("RailroadBehavior's onCollide is not ported", 5),
-            ("RailroadBehavior", 8),
+            ("RailroadBehavior's onCollide is not ported", 6),
             ("a hurt unit's search for a heal pad is not ported", 2),
             (
                 "a locomotor's lift toward its height over the highest layer is not ported",
@@ -891,7 +891,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a move reaching the end of its path is not ported", 1),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                11
+                12
             ),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
@@ -907,7 +907,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
-            ("healing a transport's riders is not ported", 2),
+            ("healing a transport's riders is not ported", 4),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
             ("stealth by a rider is not ported", 1),

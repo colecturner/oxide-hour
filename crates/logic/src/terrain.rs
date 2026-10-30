@@ -29,6 +29,8 @@ pub struct Terrain<'a> {
     /// The bridges the client's bridge buffer loads, in map order (see
     /// [`Terrain::load_bridges`]).
     pub bridges: Vec<TerrainBridge>,
+    /// `TerrainLogic`'s waypoints, from the list's head (none unless set).
+    pub waypoints: &'a [iron_dunes_map::terrain_logic::Waypoint],
 }
 
 /// `BridgeInfo`: where a bridge lies, its ends and its corners.
@@ -372,6 +374,7 @@ impl<'a> Terrain<'a> {
             polygon_triggers,
             water_grid_enabled,
             bridges: Vec::new(),
+            waypoints: &[],
         }
     }
 
