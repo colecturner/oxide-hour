@@ -16,7 +16,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{
     AiStateId, CommandSource, FollowPathState, FollowWaypointPathState, LocomotorGoalType,
-    ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE,
+    ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::{
@@ -318,7 +318,12 @@ pub(crate) fn update_follow_path(
 ) -> io::Result<u32> {
     let goal = internal(list, object, module).goal_position;
     machine(list, object, module).goal_position = goal;
-    update_internal_move_to(list, ctx, object, module)
+    if update_internal_move_to(list, ctx, object, module)? {
+        return Err(unsupported(
+            "a path followed to the end of its leg is not ported",
+        ));
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `StateMachine::internalSetState(AI_MOVE_TO)` with
@@ -459,12 +464,13 @@ fn request_path(
 /// has moved (by more than a tenth of its distance from the unit, ten
 /// frames after its last path), would find a new path, which is not
 /// ported. A unit within its locomotor's close-enough distance of the
-/// path's end (and, on the ground, within four cells of it) has arrived,
-/// which is not ported either; others continue. The moving, climbing
+/// path's end (and, on the ground, within four cells of it) has arrived:
+/// a state that adjusts its destination drops the locomotor's goal, and
+/// the move succeeds ([`exit_move_to_idle`]); others continue. The moving, climbing
 /// and rappelling model conditions are the drawable's and are not kept.
 pub(crate) fn update_move_to(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
@@ -482,7 +488,38 @@ pub(crate) fn update_move_to(
     if is_kind_of(thing, "PROJECTILE") {
         return Err(unsupported("a missile's move is not ported"));
     }
-    update_internal_move_to(list, ctx, object, module)
+    if update_internal_move_to(list, ctx, object, module)? {
+        exit_move_to_idle(list, ctx, object, module);
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// The move's success takes the machine to its idle state
+/// (`internalSetState(AI_IDLE)`): the machine stops sleeping, and
+/// `AIInternalMoveToState::onExit` ends the move (`friend_endingMove`:
+/// complete, no longer moving). An ultra-accurate unit on the ground
+/// within a cell of its goal sets its final position there, which only
+/// a saved game keeps (nothing uses it). `AIIdleState::onEnter` resets
+/// the next mood check and draws a new initial sleep offset; its first
+/// update inits the idle state. Its ambient sound is the client's.
+fn exit_move_to_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let now = ctx.frame;
+    let offset = ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+    let force_idle_frames = ctx.force_idle_frames;
+    let ai = ai_mut(list, object, module);
+    ai.movement_complete = true;
+    ai.is_moving = false;
+    ai.reset_next_mood_check_time(now, force_idle_frames);
+    let machine = ai.machine.as_mut().expect("a machine");
+    machine.sleep_till = 0;
+    machine.state = AiStateId::Idle;
+    machine.idle_inited = true;
+    machine.idle_initial_sleep_offset = offset as u16;
 }
 
 /// Whether a move would become an attack move
@@ -703,7 +740,12 @@ pub(crate) fn update_follow_waypoint_path(
             "a waypoint path turned into an attack move is not ported",
         ));
     }
-    update_internal_move_to(list, ctx, object, module)
+    if update_internal_move_to(list, ctx, object, module)? {
+        return Err(unsupported(
+            "a waypoint path reaching its waypoint is not ported",
+        ));
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// The machine's `AIInternalMoveToState`, of the move-to or follow-path
@@ -717,13 +759,14 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
     }
 }
 
-/// `AIInternalMoveToState::update`: see [`update_move_to`].
+/// `AIInternalMoveToState::update`: see [`update_move_to`]. Whether the
+/// move has arrived (`STATE_SUCCESS`).
 fn update_internal_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<u32> {
+) -> io::Result<bool> {
     let now = ctx.frame;
     let (waiting, retry_path) = {
         let ai = ai(list, object, module);
@@ -737,7 +780,7 @@ fn update_internal_move_to(
     if state.waiting_for_path {
         state.path_timestamp = now;
         if waiting {
-            return Ok(UPDATE_SLEEP_NONE);
+            return Ok(false);
         }
         let Some(last) = last else {
             return Err(unsupported("a move that found no path is not ported"));
@@ -781,7 +824,7 @@ fn update_internal_move_to(
     let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
     let state = ai(list, object, module);
     let Some(current) = state.current_locomotor else {
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     };
     if dist < state.locomotor_set.locomotors[current].close_enough_dist {
         if is_doing_ground_movement(list, ctx, object, state)? {
@@ -789,17 +832,15 @@ fn update_internal_move_to(
             let goal = path.nodes[path.last().expect("a node")].position;
             let delta = [pos[0] - goal[0], pos[1] - goal[1]];
             if (delta[0] * delta[0] + delta[1] * delta[1]).sqrt() > 4.0 * PATHFIND_CELL_SIZE_F {
-                return Ok(UPDATE_SLEEP_NONE);
+                return Ok(false);
             }
         }
-        // Arriving, a state that adjusts its destination would drop the
-        // locomotor's goal.
-        let _ = adjusts;
-        return Err(unsupported(
-            "a move reaching the end of its path is not ported",
-        ));
+        if adjusts {
+            ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+        }
+        return Ok(true);
     }
-    Ok(UPDATE_SLEEP_NONE)
+    Ok(false)
 }
 
 /// `AIUpdateInterface::doLocomotor` with a goal on the path: a unit

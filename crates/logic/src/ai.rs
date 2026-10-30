@@ -23,11 +23,11 @@ use crate::module::{
     LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
-    set_position, NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL,
+    set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::closest_object;
-use crate::pathfind::{goal_position, update_goal};
+use crate::pathfind::{goal_position, update_goal, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
     is_doing_ground_movement, physics_module, APPLY_FRICTION2D_WHEN_AIRBORNE, STICK_TO_GROUND,
 };
@@ -121,6 +121,9 @@ pub(crate) fn update(
     } else {
         sleep = UPDATE_SLEEP_NONE;
     }
+    if ai(list, object, module).movement_complete {
+        complete_movement(list, ctx, object, module)?;
+    }
     let o = &list.objects[object];
     if !o.effectively_dead && o.disabled_mask & DISABLED_STOPS_TARGETING == 0 {
         for slot in 0..2 {
@@ -130,6 +133,41 @@ pub(crate) fn update(
         }
     }
     Ok(sleep.min(do_locomotor(list, ctx, object, module)?))
+}
+
+/// `AIUpdateInterface::update` once the machine has completed a move:
+/// no path is queued, the path is destroyed (no longer waited for, nor
+/// an attack path) and the locomotor has no goal. The moving model
+/// condition is the drawable's. A unit with a goal cell more than a cell
+/// away would snap its position to the grid, which is not ported; one
+/// nearer sets its final position (which nothing uses) and claims its
+/// goal there. The move is no longer complete, and no obstacle is
+/// ignored.
+fn complete_movement(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let ai = ai_mut(list, object, module);
+    ai.queue_for_path_frame = 0;
+    ai.path = None;
+    ai.waiting_for_path = false;
+    ai.locomotor_goal = LocomotorGoalType::None;
+    if let Some(goal) = goal_position(list, ctx, object) {
+        let pos = list.objects[object].position;
+        let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+        if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
+            return Err(unsupported(
+                "snapping a unit far from its goal to the grid is not ported",
+            ));
+        }
+        update_goal(list, ctx, object, goal)?;
+    }
+    let ai = ai_mut(list, object, module);
+    ai.movement_complete = false;
+    ai.ignore_obstacle = INVALID_ID;
+    Ok(())
 }
 
 fn turret(list: &mut ObjectList, object: usize, module: usize, slot: usize) -> &mut Turret {

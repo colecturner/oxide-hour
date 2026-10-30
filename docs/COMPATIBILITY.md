@@ -2588,7 +2588,7 @@ same order.
    moving allies out of a path's way, a move that found no path, finding
    a moving unit's path again (with none, blocked and stuck or for two
    seconds, or ten frames after a path when the goal has moved more than
-   a tenth of the way), arriving, measuring in 3D, through the air or
+   a tenth of the way), following a path or waypoint path to a leg's end, a unit far from its goal cell as its move completes (snapped to the grid), measuring in 3D, through the air or
    for a hovercraft, a locomotor other than legs or treads moving toward its
    point, a least speed toward an angle, turning around a pivot offset
    and a braking missile's slide are errors.
@@ -2744,7 +2744,7 @@ workers, which frame 0's scripts or the AI players' update may have
 ordered),
 `FireWeaponUpdate` (4), a point defense laser's firing (3), a unit on a water grid map whose locomotor is unknown (2), and a
 Chinook following its exit path,
-`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob, a move reaching the end of its path,
+`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob, `PropagandaTowerBehavior`,
 firing a damaged object's continuous weapon, killing an object resting on the ground and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
