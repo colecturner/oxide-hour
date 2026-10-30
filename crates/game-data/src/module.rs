@@ -886,6 +886,21 @@ impl ModuleData {
     }
 
     /// The `AIUpdateModuleData` part of AI module data.
+    pub fn special_power_module(&self) -> Option<&SpecialPowerModuleData> {
+        Some(match self {
+            Self::SpecialPower(data) => data,
+            Self::BaikonurLaunchPower(data) => &data.power,
+            Self::CashHackSpecialPower(data) => &data.power,
+            Self::DefectorSpecialPower(data) => &data.power,
+            Self::OclSpecialPower(data) => &data.power,
+            Self::FireWeaponPower(data) => &data.power,
+            Self::SpyVisionSpecialPower(data) => &data.power,
+            Self::CashBountyPower(data) => &data.power,
+            Self::CleanupAreaPower(data) => &data.power,
+            _ => return None,
+        })
+    }
+
     pub fn ai_update(&self) -> Option<&AiUpdateModuleData> {
         Some(match self {
             Self::AiUpdate(data) => data,

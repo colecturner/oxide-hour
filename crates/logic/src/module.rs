@@ -142,6 +142,10 @@ pub enum ModuleState {
     Railroad(Box<crate::railroad::Railroad>),
     /// `ToppleUpdate`'s fall.
     Topple(crate::topple::Topple),
+    /// A special power module's timer.
+    SpecialPower(crate::special_power::SpecialPowerTimer),
+    /// `ParticleUplinkCannonUpdate`.
+    Uplink(crate::special_power::Uplink),
     /// `QueueProductionExitUpdate`: the frames until it is free to exit
     /// again, and the units still to burst out without a delay. No rally
     /// point is set as a game starts.
@@ -875,6 +879,9 @@ pub(crate) struct BehaviorRefs<'a> {
     /// The surfaces the pathfinder's cell at the origin accepts, if
     /// known, which pick an AI module's current locomotor.
     pub origin_surfaces: Option<u32>,
+    pub special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
+    /// The status the object is made with.
+    pub status: u128,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -999,6 +1006,20 @@ impl Module {
                 door_close_countdown: 0,
             },
             ModuleData::UndeadBody(d) => body(&d.body, changes),
+            _ if data.special_power_module().is_some() => {
+                let power = data
+                    .special_power_module()
+                    .expect("special power module data");
+                ModuleState::SpecialPower(crate::special_power::SpecialPowerTimer::new(
+                    refs.special_powers,
+                    power,
+                    refs.status,
+                    now,
+                )?)
+            }
+            ModuleData::ParticleUplinkCannonUpdate(_) => {
+                ModuleState::Uplink(crate::special_power::Uplink::default())
+            }
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;
                 ModuleState::InactiveBody

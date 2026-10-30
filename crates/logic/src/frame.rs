@@ -458,6 +458,9 @@ fn update_module(
         // which is not ported) flags it for updating, so until then it
         // does nothing, every frame.
         Some(ModuleData::HijackerUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::ParticleUplinkCannonUpdate(d)) => {
+            crate::special_power::update_uplink(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::AutoDepositUpdate(d)) => {
             Ok(deposit::update(list, ctx, at.object, at.module, d))
         }

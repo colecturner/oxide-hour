@@ -26,6 +26,7 @@ use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_BODY};
 use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::science::SCIENCE_INVALID;
+use iron_dunes_data::special_power::SpecialPowerStore;
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
 use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_data::weapon::WeaponStore;
@@ -229,6 +230,8 @@ pub struct NewObjectContext<'a> {
     pub commands: &'a iron_dunes_data::command::CommandButtons,
     /// `TheWeaponStore`.
     pub weapons: &'a WeaponStore,
+    /// `TheSpecialPowerStore`.
+    pub special_powers: &'a SpecialPowerStore,
     pub player_templates: &'a PlayerTemplateStore,
     pub body: BodyGlobals,
     pub minefield: MinefieldGlobals,
@@ -366,6 +369,8 @@ pub fn new_object(
         body: ctx.body,
         // The object is still at the origin.
         origin_surfaces: list.pathfinder.valid_surfaces_at(0.0, 0.0),
+        special_powers: ctx.special_powers,
+        status,
     };
     let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {
@@ -480,6 +485,10 @@ pub fn new_object(
         }
         if let ModuleData::DemoTrapUpdate(d) = data {
             crate::demo_trap::on_object_created(list, ctx, index, at, d);
+            continue;
+        }
+        if let ModuleData::ParticleUplinkCannonUpdate(d) = data {
+            crate::special_power::on_object_created(list, index, at, d)?;
             continue;
         }
         if let ModuleData::BattlePlanUpdate(d) = data {

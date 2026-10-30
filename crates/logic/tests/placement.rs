@@ -159,6 +159,7 @@ fn placement_follows_the_original() {
         upgrades: &data.upgrades,
         commands: &data.commands,
         weapons: &data.weapons,
+        special_powers: &data.special_powers,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -439,6 +440,7 @@ End
         upgrades: &data.upgrades,
         commands: &data.commands,
         weapons: &data.weapons,
+        special_powers: &data.special_powers,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
@@ -675,6 +677,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 upgrades: &data.upgrades,
                 commands: &data.commands,
                 weapons: &data.weapons,
+                special_powers: &data.special_powers,
                 player_templates: &data.player_templates,
                 body: BodyGlobals::new(&data.global_data),
                 minefield: MinefieldGlobals::new(&data.global_data),
@@ -823,7 +826,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 238_031, 139_462, 178_729)
+        (637_684, 243_710, 139_462, 173_050)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -871,14 +874,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 125);
+    assert_eq!(updated, 127);
     assert_eq!(
         blocked,
         [
             ("FireWeaponUpdate", 4),
             ("MinefieldBehavior's onCollide is not ported", 1),
             ("MoneyCrateCollide's onCollide is not ported", 2),
-            ("ParticleUplinkCannonUpdate", 3),
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit's search for a heal pad is not ported", 2),
             (
@@ -889,7 +891,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a point defense laser's target is not ported", 3),
             (
                 "a spawn that an AI player's work order may be for is not ported",
-                17
+                18
             ),
             (
                 "a unit with ChinookAIUpdate following a path is not ported",
