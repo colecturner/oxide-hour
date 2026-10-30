@@ -1605,7 +1605,13 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     it is put at its end on the ground, otherwise it starts at its
     producer with a speed and deceleration, and wakes every frame), and
     an upgradable field keeps its ID. `MinefieldBehavior`'s constructor
-    state is ported, except the detonators, none at first. Not ported:
+    state is ported, with no detonators at first. Its `onCollide` ignores
+    the dead, an exhausted field, immune objects (noting their collide
+    time), workers unless they detonate it, relationships it is not set
+    off by, and anything while it scoots; an attacking unit (which may be
+    clearing mines) is an error. A repeat detonator must have moved more
+    than the threshold (in 3D) since; a new one is noted, and the
+    detonation itself is an error. Not ported:
     border-only, rectangular and footprint minefields (none in the stock
     data, which are all circular smart borders, and errors here), the
     bridge and wall layers (`getHighestLayerForDestination`, which
@@ -2747,14 +2753,13 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 5 maps: idle units on top of each
+`startNewGame`) or on frame 1, stop 4 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
-walk them), `MoneyCrateCollide` (2) and
-`MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 131 run frames 0 and 1 of their
+walk them) and `MoneyCrateCollide` (2); no weapon collide meets its
+statuses, no mine is set off, and trains only shove what they meet. Of the others, 131 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
-may be for (18: the supply centers' and stashes' first trucks and
+may be for (19: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
 `FireWeaponUpdate` (4), a point defense laser's firing (3), a unit on a water grid map whose locomotor is unknown (2), and a

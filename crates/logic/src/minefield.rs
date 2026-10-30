@@ -67,8 +67,7 @@ pub struct GenerateMinefield {
     pub mine_list: Vec<ObjectId>,
 }
 
-/// A `MinefieldBehavior`'s state. Its detonators, none as it is made,
-/// are not modelled yet.
+/// A `MinefieldBehavior`'s state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Minefield {
     pub next_death_check_frame: u32,
@@ -81,6 +80,8 @@ pub struct Minefield {
     pub virtual_mines_remaining: u32,
     /// `m_immunes`: each object and its collide time.
     pub immunes: [(ObjectId, u32); MAX_IMMUNITY],
+    /// `m_detonators`: each object that set it off, and where.
+    pub detonators: Vec<(ObjectId, [f32; 3])>,
 }
 
 impl Minefield {
@@ -96,8 +97,95 @@ impl Minefield {
             draining: false,
             virtual_mines_remaining: data.num_virtual_mines,
             immunes: [(INVALID_ID, 0); MAX_IMMUNITY],
+            detonators: Vec::new(),
         }
     }
+}
+
+/// `OBJECT_STATUS_IS_ATTACKING`.
+const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
+
+/// `MinefieldBehavior::onCollide`: nothing for a missing or effectively
+/// dead object, or once no virtual mines are left. An immune object has
+/// its collide time noted. Workers do not set it off unless they
+/// detonate it, nor do objects whose relationship it is not set off by,
+/// nor anything while it scoots. A unit clearing mines (attacking with
+/// an anti-mine weapon) would gain immunity, which is not ported. An
+/// object that set it off before and has moved less than the repeat
+/// threshold since does not; otherwise its place is noted, and the mine
+/// detonates at the nearest point of its footprint, which is not
+/// ported.
+pub(crate) fn on_collide(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: usize,
+    data: &MinefieldBehaviorModuleData,
+) -> io::Result<()> {
+    if list.objects[other].effectively_dead {
+        return Ok(());
+    }
+    let now = ctx.frame;
+    let other_id = list.objects[other].id;
+    let relationship = crate::contain::relationship(list, ctx, object, other);
+    let them = &list.objects[other];
+    let thing = &ctx.things.templates[them.template];
+    let worker = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "DOZER");
+    let attacking = them.status & OBJECT_STATUS_IS_ATTACKING != 0;
+    let has_ai = them
+        .modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::Ai(_)));
+    let position = them.position;
+    let m = minefield(list, object, module);
+    if m.virtual_mines_remaining == 0 {
+        return Ok(());
+    }
+    if let Some(immune) = m.immunes.iter_mut().find(|(id, _)| *id == other_id) {
+        immune.1 = now;
+        return Ok(());
+    }
+    if !data.workers_detonate && worker {
+        return Ok(());
+    }
+    if data.detonated_by & (1 << relationship as u32) == 0 {
+        return Ok(());
+    }
+    if m.scoot_frames_left > 0 {
+        return Ok(());
+    }
+    if has_ai && attacking {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "an attacking unit touching a mine is not ported",
+        ));
+    }
+    if let Some(at) = m.detonators.iter_mut().find(|(id, _)| *id == other_id) {
+        let (dx, dy, dz) = (
+            position[0] - at.1[0],
+            position[1] - at.1[1],
+            position[2] - at.1[2],
+        );
+        let thresh = data.repeat_detonate_move_thresh;
+        if dx * dx + dy * dy + dz * dz <= thresh * thresh {
+            return Ok(());
+        }
+        at.1 = position;
+    } else {
+        m.detonators.push((other_id, position));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "a mine detonating is not ported",
+    ))
+}
+
+fn minefield(list: &mut ObjectList, object: usize, module: usize) -> &mut Minefield {
+    let ModuleState::Minefield(m) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a MinefieldBehavior module");
+    };
+    m
 }
 
 fn geometry_type(geometry: &GeometryInfo) -> &'static str {

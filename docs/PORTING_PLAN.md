@@ -148,7 +148,7 @@ workers and supply trucks following their exit paths out of supply
 centers (straight out, as from a factory), and crushers toppling trees
 and sandbags, and containers stealthed by their riders' rules, and transports
 leaving full-health riders unhealed, and moving crushers
-overlapping what they can crush, hijackers waiting to hijack, mob members waiting between their tasks, damaged base structures regenerating, hurt units finding no heal pad in range, paths clipped to the map, moves arriving at their ends and going idle, propaganda towers, and
+overlapping what they can crush, hijackers waiting to hijack, mob members waiting between their tasks, damaged base structures regenerating, hurt units finding no heal pad in range, paths clipped to the map, moves arriving at their ends and going idle, propaganda towers, mines not set off by what touches them, and
 special powers' timers with particle cannons charging by them, with
 which 131
 stock maps run their first frames.

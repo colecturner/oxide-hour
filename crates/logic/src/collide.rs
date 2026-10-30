@@ -543,6 +543,10 @@ pub(crate) fn on_collide(
             crate::physics::on_collide(list, ctx, object, module, other)?;
             continue;
         }
+        if let ModuleData::MinefieldBehavior(d) = &ctx.things.module_data[nuggets[i].data].data {
+            crate::minefield::on_collide(list, ctx, object, module, other, d)?;
+            continue;
+        }
         // FireWeaponCollide::onCollide fires only when shouldFireWeapon
         // passes (m_everFired is never set, so FireOnce never stops it).
         if let ModuleData::FireWeaponCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
