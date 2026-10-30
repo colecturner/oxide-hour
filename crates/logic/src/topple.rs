@@ -1,0 +1,252 @@
+// Based on EA's ToppleUpdate.cpp and .h; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `ToppleUpdate`: trees, sandbags and the like that a crusher knocks
+//! over, falling about the axis across the direction they were pushed.
+
+use crate::art::{condition_bit, object_transform};
+use crate::object::{
+    new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectId,
+    ObjectList,
+};
+use crate::pathfind::remove_object_from_pathfind_map;
+use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::upgrade::module_data;
+use iron_dunes_data::module::{ModuleData, ToppleUpdateModuleData};
+use iron_dunes_map::map_object::normalize_angle;
+use std::io;
+
+const PI: f32 = std::f32::consts::PI;
+
+/// `ANGULAR_LIMIT`: a little short of a right angle.
+const ANGULAR_LIMIT: f32 = PI / 2.0 - PI / 64.0;
+
+/// `ToppleState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToppleState {
+    #[default]
+    Upright,
+    Falling,
+    Down,
+}
+
+/// `ToppleUpdate`'s state, as its constructor leaves it until toppled.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Topple {
+    pub state: ToppleState,
+    pub angular_velocity: f32,
+    pub angular_acceleration: f32,
+    pub angular_accumulation: f32,
+    pub topple_direction: [f32; 3],
+    pub options: u32,
+    /// `m_numAngleDeltaX` and `m_angleDeltaX`: the frames left to turn
+    /// about z, and by how much each.
+    pub num_angle_delta_x: i32,
+    pub angle_delta_x: f32,
+    pub stump_id: ObjectId,
+}
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+fn topple(list: &mut ObjectList, object: usize, module: usize) -> &mut Topple {
+    match &mut list.objects[object].modules[module].state {
+        crate::module::ModuleState::Topple(t) => t,
+        _ => unreachable!("a ToppleUpdate module"),
+    }
+}
+
+/// `stdAngleDiff`.
+fn std_angle_diff(a1: f32, a2: f32) -> io::Result<f32> {
+    normalize_angle(a1 - a2)
+}
+
+/// `angleClosestTo`: of two angles, normalized, the one nearer the
+/// desired one (the second on a tie).
+fn angle_closest_to(a1: f32, a2: f32, desired: f32) -> io::Result<f32> {
+    let (a1, a2) = (normalize_angle(a1)?, normalize_angle(a2)?);
+    Ok(
+        if std_angle_diff(desired, a1)?.abs() < std_angle_diff(desired, a2)?.abs() {
+            a1
+        } else {
+            a2
+        },
+    )
+}
+
+/// `Object::topple`: an object with a `ToppleUpdate` still upright
+/// starts to fall (`applyTopplingForce`). Not dead, it wakes every frame
+/// (killed as it starts, which is not ported, it would sleep forever).
+/// The direction is normalized; a named object's, which a script may
+/// set, is not ported. The fall's speed and acceleration are the
+/// initial percentages of the speed. A fence (toppling left or right
+/// only) falls the side nearer the direction and leaves the
+/// pathfinder's map now. It turns about z, over as many frames as the
+/// fall's first half takes at its speed (at least one), to lie across
+/// the direction; it is toppled (a model condition), and a tree leaves
+/// its stump, neutral, where it stood, burned if it was. Its sway, the
+/// FX and shadows are the client's.
+pub(crate) fn topple_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    direction: [f32; 3],
+    speed: f32,
+    options: u32,
+) -> io::Result<()> {
+    let Some(module) = (0..list.objects[object].modules.len()).find(|&m| {
+        matches!(
+            list.objects[object].modules[m].state,
+            crate::module::ModuleState::Topple(_)
+        )
+    }) else {
+        return Ok(());
+    };
+    if topple(list, object, module).state != ToppleState::Upright {
+        return Ok(());
+    }
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    let Some(ModuleData::ToppleUpdate(d)) = module_data(list, ctx, object, module) else {
+        unreachable!("a ToppleUpdate module");
+    };
+    let d: &ToppleUpdateModuleData = d;
+    set_wake(list, ctx, object, module, UPDATE_SLEEP_NONE);
+    if d.kill_when_start_toppled {
+        return Err(unsupported("killing an object as it topples is not ported"));
+    }
+    let mut dir = direction;
+    let len = f64::from(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt() as f32;
+    if len != 0.0 {
+        dir = dir.map(|v| v / len);
+    }
+    if !list.objects[object].name.is_empty() {
+        return Err(unsupported(
+            "a named object's topple direction, which a script may set, is not ported",
+        ));
+    }
+    let angular_velocity = speed * d.initial_velocity_percent;
+    let cur_angle_x = normalize_angle(list.objects[object].orientation)?;
+    let mut topple_angle = normalize_angle(f64::from(dir[1]).atan2(f64::from(dir[0])) as f32)?;
+    if d.topple_left_or_right_only {
+        topple_angle =
+            angle_closest_to(cur_angle_x + PI / 2.0, cur_angle_x - PI / 2.0, topple_angle)?;
+        dir[0] = topple_angle.cos();
+        dir[1] = topple_angle.sin();
+        remove_object_from_pathfind_map(list, ctx, object)?;
+    }
+    let desired_angle_x = angle_closest_to(
+        topple_angle + PI / 2.0,
+        topple_angle - PI / 2.0,
+        cur_angle_x,
+    )?;
+    let mut num = crate::partition::real_to_int_floor(ANGULAR_LIMIT / (angular_velocity * 2.0));
+    if num < 1 {
+        num = 1;
+    }
+    let t = topple(list, object, module);
+    t.topple_direction = dir;
+    t.angular_velocity = angular_velocity;
+    t.angular_acceleration = speed * d.initial_accel_percent;
+    t.state = ToppleState::Falling;
+    t.options = options;
+    t.num_angle_delta_x = num;
+    t.angle_delta_x = (desired_angle_x - cur_angle_x) / num as f32;
+    list.objects[object].module_conditions |= condition_bit("TOPPLED");
+    if !d.stump_name.is_empty() {
+        let Some(template) = ctx.things.find_index(&d.stump_name) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a topple's stump names no template",
+            ));
+        };
+        let stump = new_object(list, ctx, template, None, 0)?;
+        let (pos, angle) = (
+            list.objects[object].position,
+            list.objects[object].orientation,
+        );
+        set_position(list, ctx, stump, pos)?;
+        set_orientation(list, ctx, stump, angle)?;
+        topple(list, object, module).stump_id = list.objects[stump].id;
+        let burned = condition_bit("BURNED");
+        if list.objects[object].module_conditions & burned != 0 {
+            list.objects[stump].module_conditions |= burned;
+        }
+    }
+    Ok(())
+}
+
+/// `UpdateModule::setWakeFrame` for the module, from outside its update.
+fn set_wake(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    delay: u32,
+) {
+    let o = &list.objects[object];
+    let phase = o.modules[module].update_phase(&ctx.things.templates[o.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef { object, module },
+        ctx.frame,
+        delay,
+        phase,
+    );
+}
+
+/// `ToppleUpdate::update`: upright or down, it sleeps forever. Falling,
+/// it first turns about z for its frames left, then falls about the
+/// axis across its direction by its speed, up to the limit. Reaching
+/// the limit falling, it bounces back by its bounce percentage (the
+/// bounce FX is the client's), or stops if too slow or told not to
+/// bounce, which kills it or its stump (not ported); short of it, it
+/// speeds up. Every frame.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &ToppleUpdateModuleData,
+) -> io::Result<u32> {
+    const VELOCITY_BOUNCE_LIMIT: f32 = 0.01;
+    const TOPPLE_OPTIONS_NO_BOUNCE: u32 = 1;
+    let t = topple(list, object, module).clone();
+    if t.state != ToppleState::Falling {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if t.num_angle_delta_x != 0 {
+        let mut xfrm = object_transform(list, ctx, object)?;
+        xfrm.pre_rotate_z(t.angle_delta_x);
+        set_transform_matrix(list, ctx, object, &xfrm)?;
+        topple(list, object, module).num_angle_delta_x -= 1;
+    }
+    let mut vel = t.angular_velocity;
+    if t.angular_accumulation + vel > ANGULAR_LIMIT {
+        vel = ANGULAR_LIMIT - t.angular_accumulation;
+    }
+    let mut xfrm = object_transform(list, ctx, object)?;
+    xfrm.pre_rotate_x(-vel * t.topple_direction[1]);
+    xfrm.pre_rotate_y(vel * t.topple_direction[0]);
+    set_transform_matrix(list, ctx, object, &xfrm)?;
+    let t = topple(list, object, module);
+    t.angular_accumulation += vel;
+    if t.angular_accumulation >= ANGULAR_LIMIT && t.angular_velocity > 0.0 {
+        t.angular_velocity *= -data.bounce_velocity_percent;
+        if t.options & TOPPLE_OPTIONS_NO_BOUNCE != 0
+            || t.angular_velocity.abs() < VELOCITY_BOUNCE_LIMIT
+        {
+            t.angular_velocity = 0.0;
+            t.state = ToppleState::Down;
+            if data.kill_when_toppled || data.kill_stump_when_toppled {
+                return Err(unsupported("death by toppling is not ported"));
+            }
+        }
+    } else {
+        t.angular_velocity += t.angular_acceleration;
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}

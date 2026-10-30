@@ -281,6 +281,27 @@ impl Pathfinder {
         changed
     }
 
+    /// `PathfindCell::removeObstacle`: rubble clears; a cell holding the
+    /// obstacle clears, giving up its info if nothing else needs it, and
+    /// its zone is to be filled again.
+    fn remove_obstacle(&mut self, x: i32, y: i32, id: ObjectId) -> bool {
+        let cell = self.get(x, y);
+        if cell.kind == CellType::Rubble {
+            cell.kind = CellType::Clear;
+        }
+        let Some(info) = &mut cell.info else {
+            return false;
+        };
+        if info.obstacle != id {
+            return false;
+        }
+        cell.kind = CellType::Clear;
+        info.obstacle = INVALID_ID;
+        self.release_info(x, y);
+        self.get(x, y).zone = UNINITIALIZED_ZONE;
+        true
+    }
+
     /// `PathfindCell::setType`: a cell holding an obstacle stays one.
     fn set_type(&mut self, x: i32, y: i32, kind: CellType) {
         let cell = self.get(x, y);
@@ -464,17 +485,26 @@ impl Pathfinder {
     }
 
     /// `classifyFence`: the fence's line, a cell's tenth wide, stepped
-    /// in half cells. The last row and column of cells never take it.
+    /// in half cells, inserted or removed. The last row and column of
+    /// cells never take it.
     /// If it changes any, the zones are dirty and refilled from the
     /// fence's cell on. The bounds' high corner is never set; it is taken
     /// to be the stack's value off the destroy list, as the community's
     /// retail-compatible build finds it, past the map.
-    fn classify_fence(&mut self, obstacle: &Footprint, width: f32, x_offset: f32, frame: u32) {
+    fn classify_fence(
+        &mut self,
+        obstacle: &Footprint,
+        width: f32,
+        x_offset: f32,
+        frame: u32,
+        insert: bool,
+    ) {
         let half_y = PATHFIND_CELL_SIZE_F / 10.0;
         let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
         let [x, y, _] = obstacle.position;
         let top_left = [x - x_offset * c - half_y * s, y + half_y * c - x_offset * s];
-        let (touched, changed) = self.step_rect(obstacle, width / 2.0, half_y, top_left, true);
+        let (touched, changed) =
+            self.step_rect(obstacle, width / 2.0, half_y, top_left, true, insert);
         if !changed {
             return;
         }
@@ -490,7 +520,8 @@ impl Pathfinder {
     }
 
     /// A rectangle's rows and columns of half-cell steps from its top
-    /// left corner, each step's cell taking the obstacle; returns the
+    /// left corner, each step's cell taking the obstacle (or, removing,
+    /// giving it up: `PathfindCell::removeObstacle`); returns the
     /// cells within the extent but the last row and column, and whether
     /// any changed.
     fn step_rect(
@@ -500,6 +531,7 @@ impl Pathfinder {
         half_y: f32,
         top_left: [f32; 2],
         is_fence: bool,
+        insert: bool,
     ) -> (Vec<(i32, i32)>, bool) {
         let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
         let step = PATHFIND_CELL_SIZE_F * 0.5;
@@ -515,7 +547,11 @@ impl Pathfinder {
                 let cx = real_to_int_floor((x + 0.5) / PATHFIND_CELL_SIZE_F);
                 let cy = real_to_int_floor((y + 0.5) / PATHFIND_CELL_SIZE_F);
                 if cx >= 0 && cy >= 0 && cx < hx && cy < hy {
-                    changed |= self.mark_obstacle(cx, cy, obstacle, is_fence);
+                    changed |= if insert {
+                        self.mark_obstacle(cx, cy, obstacle, is_fence)
+                    } else {
+                        self.remove_obstacle(cx, cy, obstacle.id)
+                    };
                     touched.push((cx, cy));
                 }
                 x += xdx;
@@ -549,7 +585,8 @@ impl Pathfinder {
                     pos[0] - half_x * c - half_y * s,
                     pos[1] + half_y * c - half_x * s,
                 ];
-                self.step_rect(obstacle, half_x, half_y, top_left, false).0
+                self.step_rect(obstacle, half_x, half_y, top_left, false, true)
+                    .0
             }
             // Spheres too: "not quite right, but close enough".
             _ => {
@@ -793,7 +830,7 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
     if thing.fence_width > 0.0 && !kind("DEFENSIVE_WALL") {
         let (width, offset) = (thing.fence_width, thing.fence_x_offset);
         list.pathfinder
-            .classify_fence(&footprint, width, offset, ctx.frame);
+            .classify_fence(&footprint, width, offset, ctx.frame, true);
         return;
     }
     let mobile = !kind("IMMOBILE") && o.disabled_mask == 0;
@@ -806,6 +843,66 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
     }
     list.pathfinder
         .internal_classify_footprint(&footprint, ctx.frame);
+}
+
+/// `removeObjectFromPathfindMap` (`classifyObjectFootprint`, removing):
+/// mines, projectiles and bridge towers were never added; a fence that
+/// is not a defensive wall gives up its line. Any other object leaves
+/// as a unit (`removeUnitFromPathfindMap`); a wall piece, and a
+/// structure's footprint, leaving are not ported. Blast craters stay.
+pub fn remove_object_from_pathfind_map(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let kind = |name| is_kind_of(thing, name);
+    if kind("MINE") || kind("PROJECTILE") || kind("BRIDGE_TOWER") {
+        return Ok(());
+    }
+    if thing.fence_width > 0.0 && !kind("DEFENSIVE_WALL") {
+        let is_rubble = o.body.is_some_and(|b| {
+            matches!(&o.modules[b].state, ModuleState::ActiveBody(body) if body.damage_state == BODY_RUBBLE)
+        });
+        let footprint = Footprint {
+            id: o.id,
+            position: o.position,
+            angle: o.orientation,
+            geometry_type: GEOMETRY_NAMES[o.geometry.geometry_type],
+            major_radius: o.geometry.major_radius,
+            minor_radius: o.geometry.minor_radius,
+            is_rubble,
+            is_transparent: kind("CAN_SEE_THROUGH_STRUCTURE"),
+        };
+        let (width, offset) = (thing.fence_width, thing.fence_x_offset);
+        list.pathfinder
+            .classify_fence(&footprint, width, offset, ctx.frame, false);
+        return Ok(());
+    }
+    if kind("BLAST_CRATER") {
+        return Ok(());
+    }
+    if kind("WALK_ON_TOP_OF_WALL") {
+        return Err(unsupported(
+            "removing a wall piece from the pathfinder is not ported",
+        ));
+    }
+    remove_unit_from_pathfind_map(list, ctx, object)?;
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let mobile = !is_kind_of(thing, "IMMOBILE") && o.disabled_mask == 0;
+    let [x, y, z] = o.position;
+    if is_kind_of(thing, "STRUCTURE")
+        && !mobile
+        && !o.geometry.is_small
+        && z - ground_height(ctx.terrain, x, y) <= PATHFIND_CELL_SIZE_F
+    {
+        return Err(unsupported(
+            "removing a structure's footprint from the pathfinder is not ported",
+        ));
+    }
+    Ok(())
 }
 
 /// The object's AI module (`getAIUpdateInterface`), the last one made.

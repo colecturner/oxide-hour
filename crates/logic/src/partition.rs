@@ -697,7 +697,7 @@ pub(crate) fn unregister_object(list: &mut ObjectList, object: usize) {
 /// list, has its cells updated if need be and, if it is not immobile,
 /// its possible collisions found; then the contacts are processed and
 /// the lingering looks whose time has come are undone.
-pub fn update(list: &mut ObjectList, ctx: &NewObjectContext<'_>) -> io::Result<()> {
+pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     list.partition.updated_since_last_reset = true;
     let mut contacts = ContactList::default();
     while let Some(object) = list.partition.dirty.pop() {
@@ -745,7 +745,7 @@ impl ContactList {
 /// collision check next update.
 fn process_contacts(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     contacts: &ContactList,
 ) -> io::Result<()> {
     for &(a, b) in contacts.contacts.iter().rev() {

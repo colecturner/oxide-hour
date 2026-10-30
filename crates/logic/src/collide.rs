@@ -463,7 +463,7 @@ fn is_collide_module(name: &[u8]) -> bool {
 /// object has not stopped colliding.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
     _cinfo: &CollideLocAndNormal,
@@ -489,13 +489,22 @@ pub(crate) fn on_collide(
         if open_contain {
             continue;
         }
-        // ToppleUpdate::onCollide: a crusher above level 1 topples it.
+        // ToppleUpdate::onCollide: a crusher above level 1 topples it,
+        // away from the crusher across the ground, at the crusher's speed
+        // (none without physics).
         if name == b"ToppleUpdate" {
             if ctx.things.templates[list.objects[other].template].crusher_level > 1 {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "toppling an object is not ported",
-                ));
+                let (me, them) = (list.objects[object].position, list.objects[other].position);
+                let direction = [me[0] - them[0], me[1] - them[1], 0.0];
+                let vel = crate::physics::physics_module(list, ctx, other).map_or([0.0; 3], |p| {
+                    match &list.objects[other].modules[p].state {
+                        ModuleState::Physics(physics) => physics.vel,
+                        _ => unreachable!("a physics module"),
+                    }
+                });
+                let speed =
+                    f64::from(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt() as f32;
+                crate::topple::topple_object(list, ctx, object, direction, speed, 0)?;
             }
             continue;
         }

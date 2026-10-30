@@ -140,6 +140,8 @@ pub enum ModuleState {
     BoneFx(crate::bonefx::BoneFx),
     BattlePlan(crate::battle_plan::BattlePlan),
     Railroad(Box<crate::railroad::Railroad>),
+    /// `ToppleUpdate`'s fall.
+    Topple(crate::topple::Topple),
     /// `QueueProductionExitUpdate`: the frames until it is free to exit
     /// again, and the units still to burst out without a delay. No rally
     /// point is set as a game starts.
@@ -279,7 +281,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 7] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 17] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 16] = [
     b"CommandButtonHuntUpdate",
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
@@ -296,7 +298,6 @@ const SLEEP_FOREVER_MODULES: [&[u8]; 17] = [
     b"StructureToppleUpdate",
     b"SupplyCenterProductionExitUpdate",
     b"SupplyWarehouseCripplingBehavior",
-    b"ToppleUpdate",
 ];
 
 /// `calcSleepDelay` of `DeletionUpdate` and `LifetimeUpdate`: a logic
@@ -1306,6 +1307,11 @@ impl Module {
                 }
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Scheduled
+            }
+            // ToppleUpdate.cpp: upright, asleep until toppled.
+            ModuleData::ToppleUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Topple(Default::default())
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);

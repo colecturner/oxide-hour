@@ -2570,7 +2570,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
     let made = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[made].position = [100.0, 100.0, 0.0];
     assert_eq!(list.partition.dirty, [made]);
-    partition::update(&mut list, &ctx).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
     assert!(list.partition.dirty.is_empty());
 
     // The small sphere covers only the cell it is in, of the 4 it may.
@@ -2597,13 +2597,13 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
     // A second tank 10 away shares the cell but does not touch it.
     let other = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[other].position = [110.0, 100.0, 0.0];
-    partition::update(&mut list, &ctx).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
     assert!(list.partition.dirty.is_empty());
     // One touching it collides, and with no AI, physics would push it
     // away, which is not ported.
     let third = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[third].position = [101.0, 100.0, 0.0];
-    partition::update(&mut list, &ctx).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
     // With no AI, physics pushes the two apart by their overlap (1, as
     // far apart as their unit spheres' radius) over the distance (1, the
     // least it takes), over their unit mass, each recording the other;
@@ -4569,7 +4569,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
     let before = list.objects[b].clone();
     // The jeep is a valid crate taker, but the terrorist has no goal
     // object to convert, so the crate stays and nothing changes.
-    partition::update(&mut list, &ctx).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
     assert_eq!(list.objects[b].status, before.status);
     assert_eq!(list.objects[b].team, before.team);
     assert_eq!(list.objects[a].status & 1 << 1, 0, "not destroyed");

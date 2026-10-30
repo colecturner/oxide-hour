@@ -34,5 +34,6 @@ pub mod spawn;
 pub mod stealth;
 pub mod team;
 pub mod terrain;
+pub mod topple;
 pub mod update;
 pub mod upgrade;

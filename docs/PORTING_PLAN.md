@@ -145,21 +145,23 @@ their tracks, hitching their carriages, starting off and shoving what
 they meet, and railed transports following their waypoint paths to
 their closest ends, carriers parking their jets on their decks, and
 workers and supply trucks following their exit paths out of supply
-centers (straight out, as from a factory), with which 113
+centers (straight out, as from a factory), and crushers toppling trees
+and sandbags, with which 115
 stock maps run their first frames.
 Next, moving idle units apart (the other locomotors' moves along
 their paths, arriving at their ends, and the
 searches across bridges' layers, and the walls' and landmark
 bridges' layers), crushing by a moving object,
 the supply trucks' and
-workers' exit paths (their forced wanting state), the AI players'
+workers' forced wanting state, the AI players'
 work orders (which frame 0's `AIPlayer::update` may start), a
 tunnel's exit, the art's animated bones (the first animation
 frame, which initial transport riders and parking places need),
 physics for moving objects, the mood target
 search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
-them (bone effects, flight decks, railroads), and the rest of `startNewGame` and the
+them (stealth by a rider, healing a transport's riders,
+`FireWeaponUpdate`, `HijackerUpdate`), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

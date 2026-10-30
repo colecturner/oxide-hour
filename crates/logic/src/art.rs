@@ -116,6 +116,36 @@ impl Matrix3D {
         }
     }
 
+    /// `In_Place_Pre_Rotate_X`, `_Y` and `_Z`: the rotation part
+    /// pre-multiplied by a rotation about the axis (single precision
+    /// `cosf` and `sinf`); the translation stays.
+    pub fn pre_rotate_x(&mut self, theta: f32) {
+        let (c, s) = (theta.cos(), theta.sin());
+        for j in 0..3 {
+            let (a, b) = (self.0[1][j], self.0[2][j]);
+            self.0[1][j] = c * a - s * b;
+            self.0[2][j] = s * a + c * b;
+        }
+    }
+
+    pub fn pre_rotate_y(&mut self, theta: f32) {
+        let (c, s) = (theta.cos(), theta.sin());
+        for j in 0..3 {
+            let (a, b) = (self.0[0][j], self.0[2][j]);
+            self.0[0][j] = c * a + s * b;
+            self.0[2][j] = -s * a + c * b;
+        }
+    }
+
+    pub fn pre_rotate_z(&mut self, theta: f32) {
+        let (c, s) = (theta.cos(), theta.sin());
+        for j in 0..3 {
+            let (a, b) = (self.0[0][j], self.0[1][j]);
+            self.0[0][j] = c * a - s * b;
+            self.0[1][j] = s * a + c * b;
+        }
+    }
+
     pub fn translation(&self) -> [f32; 3] {
         [self.0[0][3], self.0[1][3], self.0[2][3]]
     }

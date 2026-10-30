@@ -195,6 +195,9 @@ fn update_module(
         Some(ModuleData::FlightDeckBehavior(d)) => {
             crate::flight_deck::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::ToppleUpdate(d)) => {
+            crate::topple::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)
         }

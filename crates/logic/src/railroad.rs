@@ -640,7 +640,7 @@ fn update_position_track_distance(
     let mut tmp = Matrix3D::IDENTITY;
     tmp.translate([turn[0], turn[1], 0.0]);
     tmp.translate([delta[0], delta[1], 0.0]);
-    pre_rotate_z(&mut tmp, rel_angle);
+    tmp.pre_rotate_z(rel_angle);
     tmp.translate([-turn[0], -turn[1], 0.0]);
     let mtx = Matrix3D::multiply(&tmp, &transform);
     let enforce_elevation = ground_height(ctx.terrain, turn[0], turn[1]);
@@ -660,17 +660,6 @@ fn update_position_track_distance(
     }
     handle_partition_cell_maintenance(list, ctx, object);
     Ok(())
-}
-
-/// `Matrix3D::In_Place_Pre_Rotate_Z`: the rotation part's first two rows
-/// turned about z.
-fn pre_rotate_z(m: &mut Matrix3D, theta: f32) {
-    let (c, s) = (theta.cos(), theta.sin());
-    for j in 0..3 {
-        let (a, b) = (m.0[0][j], m.0[1][j]);
-        m.0[0][j] = c * a - s * b;
-        m.0[1][j] = s * a + c * b;
-    }
 }
 
 /// `RailroadBehavior::FindPosByPathDistance`: the car is out of the

@@ -750,7 +750,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             // The partition update that ends startNewGame, then frames 0
             // and 1 of the objects' updates, as far as they are ported: the
             // first part that is not stops the map.
-            let frames = partition::update(&mut list, &ctx)
+            let frames = partition::update(&mut list, &mut ctx)
                 .and_then(|()| update_objects(&mut list, &mut ctx))
                 .and_then(|()| update_objects(&mut list, &mut ctx));
             match frames {
@@ -823,7 +823,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 206_371, 171_122, 178_729)
+        (637_684, 238_031, 139_462, 178_729)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -865,13 +865,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_302, 966, 494]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7_565, 4));
+    assert_eq!((off_map, hordes), (7_587, 4));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 113);
+    assert_eq!(updated, 115);
     assert_eq!(
         blocked,
         [
@@ -902,10 +902,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "firing a damaged object's continuous weapon is not ported",
                 1
             ),
-            ("healing a transport's riders is not ported", 4),
+            ("healing a transport's riders is not ported", 5),
             ("killing an object resting on the ground is not ported", 1),
             ("regenerating a damaged base structure is not ported", 1),
-            ("stealth by a rider is not ported", 3),
+            ("stealth by a rider is not ported", 5),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
@@ -918,7 +918,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
                 2
             ),
-            ("toppling an object is not ported", 5),
         ]
     );
     Ok(())

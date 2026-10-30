@@ -1401,7 +1401,7 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      `PowerPlantUpdate`, `RadiusDecalUpdate`, `SpecialAbilityUpdate`,
      `SpyVisionUpdate`, `StickyBombUpdate`, `StructureCollapseUpdate`,
      `StructureToppleUpdate`, `SupplyWarehouseCripplingBehavior`,
-     `ToppleUpdate`, and `SlowDeathBehavior` with the four derived from it
+     `ToppleUpdate` (upright), and `SlowDeathBehavior` with the four derived from it
      (each rejecting a `ProbabilityModifier` below 1). Their own state is
      not modelled.
    - `PhysicsBehavior` wakes next frame in the physics phase
@@ -2302,8 +2302,27 @@ same order.
    - `SquishCollide`: a crusher with physics that does not take the
      object as an ally squishes it only when touching its center and
      moving toward it.
-   - `ToppleUpdate`: nothing below crusher level 2; toppling is an
-     error.
+   - `ToppleUpdate`: a crusher above level 1 topples it
+     (`Object::topple`), away from the crusher across the ground at the
+     crusher's speed (none without physics). Upright and alive, it wakes
+     every frame (killed as it starts, an error). The direction is
+     normalized (a named object's, which a script may set, is an error);
+     the fall's speed and acceleration are the initial percentages of
+     the speed. A fence (left or right only) falls the side nearer the
+     direction and leaves the pathfinder's map then: a fence's line
+     gives its cells up (`removeObstacle`: clear again, zones to fill),
+     another object leaves as a unit (a wall piece or a structure's
+     footprint is an error). It turns about z, over as many frames as
+     `ANGULAR_LIMIT` (a 64th short of a right angle) over twice its speed
+     (at least one; with no speed, one), to lie across the direction,
+     takes `TOPPLED`, and a tree leaves its stump, neutral, where it
+     stood (burned if it was). `ToppleUpdate::update`, falling, turns
+     (`In_Place_Pre_Rotate_Z`) for its frames left, then falls about x
+     and y by its speed up to the limit; at the limit it bounces back by
+     its bounce percentage, or stops if too slow or told not to bounce
+     (dying by toppling then is an error); short of it, it speeds up.
+     Every frame; upright or down, it sleeps forever. Sway, FX and
+     shadows are the client's.
    - `FireWeaponCollide`: it fires only with all its required statuses
      and none of its forbidden ones (`m_everFired` is never set, so
      `FireOnce` never stops it); firing is an error.
@@ -2709,18 +2728,18 @@ same order.
     other part of the frame above.
 
 On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 10 maps: idle units on top of each
+`startNewGame`) or on frame 1, stop 5 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
-walk them), toppling an object (5), `MoneyCrateCollide` (2) and
+walk them), `MoneyCrateCollide` (2) and
 `MinefieldBehavior` (one); no weapon collide meets its statuses, and
-trains only shove what they meet. Of the others, 113 run frames 0 and 1 of their
+trains only shove what they meet. Of the others, 115 run frames 0 and 1 of their
 objects' updates; the rest first need a spawn an AI player's work order
 may be for (15: the supply centers' and stashes' first trucks and
 workers, which frame 0's scripts or the AI players' update may have
 ordered),
-`FireWeaponUpdate` and healing a transport's riders (4 each),
-stealth by a rider and `HijackerUpdate` (3 each),
+stealth by a rider and healing a transport's riders (5 each),
+`FireWeaponUpdate` (4), `HijackerUpdate` (3),
 `ParticleUplinkCannonUpdate`, a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown, and crushing by a
 moving object (2 each), and a Chinook following its exit path,
