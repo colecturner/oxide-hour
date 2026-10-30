@@ -2745,8 +2745,7 @@ ordered),
 `FireWeaponUpdate` (4), a point defense laser's firing (3), a hurt unit's search for a heal pad and a
 unit on a water grid map whose locomotor is unknown (2 each), and a
 Chinook following its exit path,
-`PilotFindVehicleUpdate`, a locomotor's lift toward its height over the highest
-layer, a move reaching the end of its path, clipping a path to the map,
+`PilotFindVehicleUpdate`, `MobMemberSlavedUpdate`, a move reaching the end of its path, clipping a path to the map,
 firing a damaged object's continuous weapon, killing an object resting on the ground, regenerating a
 damaged base structure and a railed transport's path
 across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame

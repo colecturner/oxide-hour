@@ -22,7 +22,10 @@ use crate::module::{
     ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
     LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
-use crate::object::{set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{
+    set_position, NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::partition::closest_object;
 use crate::pathfind::{goal_position, update_goal};
 use crate::physics::{
@@ -883,9 +886,30 @@ pub(crate) fn handle_behavior_z(
         "RELATIVE_TO_HIGHEST_LAYER" => {
             requires_constant_calling = true;
             if locomotor.preferred_height != 0.0 || precise {
-                return Err(unsupported(
-                    "a locomotor's lift toward its height over the highest layer is not ported",
-                ));
+                // Off the ground, never the ground layer.
+                let mut layer = list.objects[object].layer;
+                if layer == LAYER_GROUND {
+                    layer = highest_layer_for_destination(list, ctx, pos)?;
+                }
+                let surface = layer_height(list, ctx, pos[0], pos[1], layer)?;
+                let mut preferred = locomotor.preferred_height + surface;
+                if precise {
+                    preferred = goal[2];
+                }
+                let delta = (preferred - pos[2]) * locomotor.preferred_height_damping;
+                let preferred = pos[2] + delta;
+                let damage = list.objects[object]
+                    .body
+                    .and_then(|b| match &list.objects[object].modules[b].state {
+                        ModuleState::ActiveBody(body) => Some(body.damage_state),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let lift = calc_lift_to_use(ctx, &locomotor, damage, vel_z, pos[2], preferred);
+                if lift != 0.0 {
+                    let force = lift * mass;
+                    apply_motive_force(list, ctx, object, p, [0.0, 0.0, force]);
+                }
             }
         }
         name => {
@@ -895,6 +919,66 @@ pub(crate) fn handle_behavior_z(
         }
     }
     Ok(requires_constant_calling)
+}
+
+/// Whether the map has wall pieces, whose layer the pathfinder's walls
+/// (not ported) hold.
+fn has_wall_pieces(list: &ObjectList, ctx: &NewObjectContext<'_>) -> bool {
+    list.objects
+        .iter()
+        .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"))
+}
+
+/// `TerrainLogic::getHighestLayerForDestination`, of every bridge: the
+/// layer of the bridge under the point nearest below it, else the
+/// ground (a point under the ground is on it). A point high enough to
+/// be on a wall on a map with walls is not ported.
+fn highest_layer_for_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+) -> io::Result<u8> {
+    let mut best_layer = LAYER_GROUND;
+    let mut best_distance = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    if best_distance > 0.0 && has_wall_pieces(list, ctx) {
+        return Err(unsupported("a point over the walls' layer is not ported"));
+    }
+    for bridge in &list.bridges {
+        if bridge.is_point_on_bridge(pos[0], pos[1]) {
+            let delta = pos[2] - bridge.bridge_height(pos[0], pos[1])?;
+            if delta >= 0.0 && delta.abs() < best_distance.abs() {
+                best_layer = bridge.layer;
+                best_distance = delta;
+            }
+        }
+    }
+    Ok(best_layer)
+}
+
+/// `W3DTerrainLogic::getLayerHeight`, unclipped: the ground's height,
+/// or a bridge's layer's (its first bridge's, wherever the point is)
+/// where it is above the ground. The walls' layer is not ported.
+fn layer_height(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    x: f32,
+    y: f32,
+    layer: u8,
+) -> io::Result<f32> {
+    let height = ground_height(ctx.terrain, x, y);
+    if layer == LAYER_GROUND {
+        return Ok(height);
+    }
+    if layer == LAYER_WALL {
+        return Err(unsupported("the walls' layer's height is not ported"));
+    }
+    if let Some(bridge) = list.bridges.iter().find(|b| b.layer == layer) {
+        let bridge_height = bridge.bridge_height(x, y)?;
+        if bridge_height > height {
+            return Ok(bridge_height);
+        }
+    }
+    Ok(height)
 }
 
 /// `Locomotor::calcLiftToUseAtPt`: the upward acceleration that brings
