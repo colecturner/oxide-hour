@@ -93,8 +93,7 @@ pub(crate) fn change_body_damage_state(
 /// in each slot the FX list's then the OCL's delay, from the logic random
 /// stream), then runs each slot whose timer is due. An FX list at a bone
 /// is the client's (it draws nothing from the logic stream); its timer
-/// then restarts unless it plays only once. Creating an OCL at a bone,
-/// whose position is the model's, is not ported.
+/// then restarts unless it plays only once, as an OCL's does.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -112,6 +111,9 @@ pub(crate) fn update(
         state.active = true;
     }
     for i in 0..BONE_FX_MAX_BONES {
+        let ModuleState::BoneFx(state) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a BoneFXUpdate");
+        };
         let next = state.next_fx_frame[i];
         if next != -1 && next <= now {
             let fx = &data.fx_list[s][i];
@@ -123,11 +125,39 @@ pub(crate) fn update(
         }
         let next = state.next_ocl_frame[i];
         if next != -1 && next <= now {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "creating an object creation list at a bone is not ported",
-            ));
+            do_ocl_at_bone(list, ctx, object, data, s, i)?;
+            let delay = data.ocl[s][i].only_once.then_some(-1);
+            let next =
+                delay.unwrap_or_else(|| now + logic_delay(ctx.random, &data.ocl[s][i].delay));
+            let ModuleState::BoneFx(state) = &mut list.objects[object].modules[module].state else {
+                unreachable!("a BoneFXUpdate");
+            };
+            state.next_ocl_frame[i] = next;
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `doOCLAtBone`: as the last damage's type allows, at the bone. The bone
+/// missing, retail's position stays as it started, the object's origin.
+fn do_ocl_at_bone(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &BoneFxUpdateModuleData,
+    state: usize,
+    slot: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) {
+        if data.damage_ocl_types & (1u64 << body.last_damage_type) == 0 {
+            return Ok(());
+        }
+    }
+    let info = &data.ocl[state][slot];
+    let bones = crate::art::pristine_bone_transforms(list, ctx, object, &info.bone_name, 0, 1)?;
+    let local = bones.first().map_or([0.0; 3], |b| b.translation());
+    let pos = crate::art::object_transform(list, ctx, object)?.transform_vector(local);
+    crate::ocl::create_at(list, ctx, info.effect, object, pos, None, None)?;
+    Ok(())
 }

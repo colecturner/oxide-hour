@@ -22,7 +22,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 36] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 35] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -40,7 +40,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 36] = [
     b"HelicopterSlowDeathBehavior",
     b"HelixContain",
     b"HijackerUpdate",
-    b"InstantDeathBehavior",
     b"InternetHackContain",
     b"JetSlowDeathBehavior",
     b"MobNexusContain",
@@ -222,6 +221,9 @@ pub(crate) fn on_die(
         {
             fire_weapon_when_dead(list, ctx, object, module, d, info)?;
         }
+        if let Some(ModuleData::InstantDeath(d)) = module_data(list, ctx, object, module) {
+            instant_death(list, ctx, object, d, info)?;
+        }
         if let Some(ModuleData::SlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die(list, ctx, object, d, info, out)?;
         }
@@ -264,6 +266,42 @@ pub(crate) fn on_die(
         return Err(unsupported(
             "a reconstructing object's hole starting again is not ported".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+/// `InstantDeathBehavior::onDie`: an object with AI is marked dead, once;
+/// then a random one of each list. The effects are the client's.
+fn instant_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::InstantDeathBehaviorModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &d.die.die_mux, info) {
+        return Ok(());
+    }
+    if let Some(ai) = crate::pathfind::ai_module(list, object) {
+        if crate::ai::ai_mut(list, object, ai).is_ai_dead {
+            return Ok(());
+        }
+        crate::ai::mark_as_dead(list, ctx, object, ai);
+    }
+    if !d.fx.is_empty() {
+        ctx.random.inclusive_i32(0, d.fx.len() as i32 - 1);
+    }
+    if !d.ocls.is_empty() {
+        let pick = ctx.random.inclusive_i32(0, d.ocls.len() as i32 - 1) as usize;
+        crate::ocl::create(list, ctx, d.ocls[pick], object, None, 0)?;
+    }
+    if !d.weapons.is_empty() {
+        let pick = ctx.random.inclusive_i32(0, d.weapons.len() as i32 - 1) as usize;
+        if let Some(key) = d.weapons[pick] {
+            let weapons = ctx.weapons;
+            let template = weapons.get(key).expect("a weapon's template");
+            crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;
+        }
     }
     Ok(())
 }

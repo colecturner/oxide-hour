@@ -639,7 +639,7 @@ pub(crate) fn update_delayed_damage(
 }
 
 /// `WeaponTemplate::fireWeaponTemplate`: out of range (or inside its
-/// minimum range) it does not fire. The fire object creation lists and a
+/// minimum range) it does not fire. A
 /// bridge's attack points are not ported. A scatter (or inaccuracy against
 /// infantry) picks a random point on the ground around the target for a
 /// projectile or a laser. With no projectile, or for a projectile's
@@ -686,10 +686,10 @@ fn fire_template(
     } else {
         &template.fire_ocl_names
     };
-    if ocls.iter().any(|n| !n.is_empty()) {
-        return Err(unsupported(
-            "a weapon's fire object creation list is not ported",
-        ));
+    let name = &ocls[list.objects[source].veterancy_level];
+    if !name.is_empty() {
+        let ocl = ctx.ocls.find(name, ctx.name_keys);
+        crate::ocl::create(list, ctx, ocl, source, None, 0)?;
     }
     let victim_pos = victim.map_or(victim_pos, |v| list.objects[v].position);
     let mut destination = victim_pos;

@@ -234,7 +234,7 @@ fn clip_point_to_footprint(geometry: &GeometryInfo, center: [f32; 3], at: &mut [
 /// and a virtual mine is used up. With none left that do not regenerate it
 /// is destroyed; otherwise the health falls to match the mines left (at
 /// least [`MIN_HEALTH`]), through normal damage so that healing works. With
-/// none left, it is masked. An object creation list is not ported.
+/// none left, it is masked. Then its object creation list.
 fn detonate_once(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -265,12 +265,7 @@ fn detonate_once(
         }
     }
     set_masked(list, object, left == 0);
-    if data.ocl.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a mine's object creation list is not ported",
-        ));
-    }
+    crate::ocl::create(list, ctx, data.ocl, object, Some(object), 0)?;
     Ok(())
 }
 

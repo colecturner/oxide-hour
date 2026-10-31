@@ -628,7 +628,7 @@ fn exit_via_door(
 /// slaver, a guard point a random whole number of radians around it, and
 /// makes the slave unselectable (a stealthed slaver's grant of stealth
 /// is not ported); `MobMemberSlavedUpdate` takes the slaver.
-fn enslave(
+pub(crate) fn enslave(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     slave: usize,

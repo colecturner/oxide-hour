@@ -5,12 +5,43 @@
 //! `OCLUpdate`: an object creation list run at random intervals, while
 //! the object is built and (if faction triggered) a playable side
 //! controls it.
+use crate::ai::{highest_layer_for_destination, layer_height};
+use crate::art::Matrix3D;
+use crate::body::DamageInfo;
+use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
-use crate::update::UPDATE_SLEEP_NONE;
+use crate::object::{
+    new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
+    NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::pathfind::{CellType, PATHFIND_CELL_SIZE_F};
+use crate::physics::{
+    apply_force, physics_module, set_pitch_yaw_roll_rates, Physics, ALLOW_BOUNCE, ALLOW_TO_FALL,
+};
+use crate::terrain::ground_height;
+use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
+use iron_dunes_core::name_key::NameKey;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::OclUpdateModuleData;
+use iron_dunes_data::ocl::{ApplyRandomForceNugget, GenericNugget, OclNugget};
+use std::f32::consts::{PI, TAU};
 use std::io;
+
+/// `DebrisDisposition`.
+const LIKE_EXISTING: u32 = 0x01;
+const ON_GROUND_ALIGNED: u32 = 0x02;
+const SEND_IT_FLYING: u32 = 0x04;
+const SEND_IT_UP: u32 = 0x08;
+const SEND_IT_OUT: u32 = 0x10;
+const RANDOM_FORCE: u32 = 0x20;
+const FLOATING: u32 = 0x40;
+const INHERIT_VELOCITY: u32 = 0x80;
+const WHIRLING: u32 = 0x100;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message)
+}
 
 /// `OCLUpdate`'s state.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,8 +82,9 @@ fn set_next_creation_frame(
 /// playable side controls the object, starting the timer again on
 /// capture or when the controlling player's color changes. Once the
 /// creation frame has come and the object is built, the first time only
-/// starts the timer; later, the timer starts again and the list is run
-/// (not ported).
+/// starts the timer; later, the timer starts again and the list (the
+/// faction's, if faction triggered) is run where it stands, toward itself,
+/// at its orientation. Creating it at the map's edge is not ported.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -101,8 +133,610 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_NONE);
     }
     set_next_creation_frame(state, data, ctx);
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "running an OCLUpdate's object creation list is not ported",
-    ))
+    if data.is_create_at_edge {
+        return Err(unsupported(
+            "an OCLUpdate's creation at the map's edge is not ported",
+        ));
+    }
+    let o = &list.objects[object];
+    let (pos, angle) = (o.position, o.orientation);
+    let ocl = if data.is_faction_triggered {
+        let side = ctx.players.players[player]
+            .template
+            .map(|t| ctx.player_templates.templates[t].side.clone());
+        let Some(side) = side else {
+            return Ok(UPDATE_SLEEP_NONE);
+        };
+        let Some(info) = data.faction_ocl.iter().find(|i| i.faction_name == side) else {
+            return Ok(UPDATE_SLEEP_NONE);
+        };
+        info.ocl
+    } else {
+        data.ocl
+    };
+    create_at(list, ctx, ocl, object, pos, Some(pos), Some(angle))?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `HUGE_DAMAGE_AMOUNT`.
+const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
+
+/// What `createInternal` is called with: objects, with the primary's
+/// transform, or a place, with no transform and perhaps an angle.
+#[derive(Debug, Clone, Copy)]
+enum Primary {
+    Object,
+    Place { pos: [f32; 3], angle: Option<f32> },
+}
+
+/// `ObjectCreationList::create` with a primary and perhaps a secondary
+/// object, for its first object.
+pub(crate) fn create(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: Option<NameKey>,
+    primary: usize,
+    secondary: Option<usize>,
+    lifetime_frames: u32,
+) -> io::Result<Option<usize>> {
+    let secondary = secondary.map(|s| list.objects[s].position);
+    create_internal(
+        list,
+        ctx,
+        ocl,
+        primary,
+        Primary::Object,
+        secondary,
+        lifetime_frames,
+    )
+}
+
+/// `ObjectCreationList::create` with a primary object for ownership, at a
+/// place, with perhaps a secondary place and an angle.
+pub(crate) fn create_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: Option<NameKey>,
+    primary: usize,
+    pos: [f32; 3],
+    secondary: Option<[f32; 3]>,
+    angle: Option<f32>,
+) -> io::Result<Option<usize>> {
+    let place = Primary::Place { pos, angle };
+    create_internal(list, ctx, ocl, primary, place, secondary, 0)
+}
+
+/// `createInternal`: each nugget in turn. An `Attack` by an object with AI
+/// or a radius decal to draw, and `DeliverPayload`, are not ported.
+fn create_internal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: Option<NameKey>,
+    primary: usize,
+    place: Primary,
+    secondary: Option<[f32; 3]>,
+    lifetime_frames: u32,
+) -> io::Result<Option<usize>> {
+    let Some(ocl) = ocl.and_then(|k| ctx.ocls.lists.get(&k)) else {
+        return Ok(None);
+    };
+    let mut first = None;
+    for nugget in &ocl.nuggets {
+        let made = match nugget {
+            OclNugget::Create(nugget) => {
+                create_generic(list, ctx, nugget, primary, place, lifetime_frames)?
+            }
+            OclNugget::ApplyRandomForce(nugget) => {
+                if matches!(place, Primary::Object) {
+                    apply_random_force(list, ctx, nugget, primary);
+                }
+                None
+            }
+            OclNugget::FireWeapon(nugget) => {
+                if let (Some(target), Some(key)) = (secondary, nugget.weapon) {
+                    let weapons = ctx.weapons;
+                    let template = weapons.get(key).expect("a weapon's template");
+                    crate::weapon::fire_temp_weapon_at_position(
+                        list, ctx, primary, template, target,
+                    )?;
+                }
+                None
+            }
+            OclNugget::Attack(_) => {
+                if secondary.is_some() {
+                    return Err(unsupported(
+                        "an object creation list's attack is not ported",
+                    ));
+                }
+                None
+            }
+            OclNugget::DeliverPayload(_) => {
+                return Err(unsupported(
+                    "an object creation list's delivered payload is not ported",
+                ));
+            }
+        };
+        if first.is_none() {
+            first = made;
+        }
+    }
+    Ok(first)
+}
+
+/// `calcRandomForce`.
+fn calc_random_force(
+    ctx: &mut NewObjectContext<'_>,
+    min_mag: f32,
+    max_mag: f32,
+    min_pitch: f32,
+    max_pitch: f32,
+) -> [f32; 3] {
+    let angle = ctx.random.real_f32(0.0, TAU);
+    let pitch = ctx.random.real_f32(min_pitch, max_pitch);
+    let mag = ctx.random.real_f32(min_mag, max_mag);
+    let mut m = Matrix3D::IDENTITY;
+    m.scale(mag);
+    // Rotate_Z( angle ) and Rotate_Y( -pitch ).
+    let (s, c) = angle.sin_cos();
+    for row in &mut m.0 {
+        let (t1, t2) = (row[0], row[1]);
+        row[0] = c * t1 + s * t2;
+        row[1] = -s * t1 + c * t2;
+    }
+    let (s, c) = (-pitch).sin_cos();
+    for row in &mut m.0 {
+        let (t1, t2) = (row[0], row[2]);
+        row[0] = c * t1 - s * t2;
+        row[2] = s * t1 + c * t2;
+    }
+    [m.0[0][0], m.0[1][0], m.0[2][0]]
+}
+
+/// `ApplyRandomForceNugget::create`: a force and a random spin.
+fn apply_random_force(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &ApplyRandomForceNugget,
+    primary: usize,
+) {
+    let Some(p) = physics_module(list, ctx, primary) else {
+        return;
+    };
+    let (min, max) = (nugget.min_mag, nugget.max_mag);
+    let force = calc_random_force(ctx, min, max, nugget.min_pitch, nugget.max_pitch);
+    apply_force(list, ctx, primary, p, force);
+    let spin = nugget.spin_rate;
+    let yaw = ctx.random.real_f32(-spin, spin);
+    let roll = ctx.random.real_f32(-spin, spin);
+    let pitch = ctx.random.real_f32(-spin, spin);
+    set_pitch_yaw_roll_rates(list, primary, p, [pitch, yaw, roll]);
+}
+
+fn physics_mut(list: &mut ObjectList, object: usize, p: usize) -> &mut Physics {
+    let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state else {
+        unreachable!("a physics module");
+    };
+    physics
+}
+
+/// `GenericObjectCreationNugget::create`: from an object, not if it should
+/// skip one significantly airborne; from a place, an unset angle being 0.
+fn create_generic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &GenericNugget,
+    primary: usize,
+    place: Primary,
+    lifetime_frames: u32,
+) -> io::Result<Option<usize>> {
+    match place {
+        Primary::Object => {
+            let [x, y, z] = list.objects[primary].position;
+            if nugget.skip_if_significantly_airborne
+                && z - ground_height(ctx.terrain, x, y) > -(3.0 * 3.0) * ctx.minefield.gravity
+            {
+                return Ok(None);
+            }
+            let mtx = crate::art::object_transform(list, ctx, primary)?;
+            let (pos, orientation) = (
+                list.objects[primary].position,
+                list.objects[primary].orientation,
+            );
+            really_create(
+                list,
+                ctx,
+                nugget,
+                pos,
+                Some(&mtx),
+                orientation,
+                primary,
+                lifetime_frames,
+            )
+        }
+        Primary::Place { pos, angle } => really_create(
+            list,
+            ctx,
+            nugget,
+            pos,
+            None,
+            angle.unwrap_or(0.0),
+            primary,
+            lifetime_frames,
+        ),
+    }
+}
+
+/// `reallyCreate`: on the source's controlling player's default team, its
+/// layer kept, one of the names picked for each to make. Skipping debris is
+/// the game's dynamic detail, off at any frame rate its masks do not change
+/// for; `GenericDebris` stands for a model, which is the drawable's. Spread
+/// formations and containers are not ported. The fades are the drawable's.
+#[allow(clippy::too_many_arguments)]
+fn really_create(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &GenericNugget,
+    pos: [f32; 3],
+    mtx: Option<&Matrix3D>,
+    orientation: f32,
+    source: usize,
+    lifetime_frames: u32,
+) -> io::Result<Option<usize>> {
+    if nugget.names.is_empty() {
+        return Ok(None);
+    }
+    let player = controlling_player(list, ctx, source);
+    if nugget.requires_live_player && ctx.players.players[player].is_player_dead {
+        return Ok(None);
+    }
+    let team = ctx.players.players[player].default_team;
+    if !nugget.put_in_container.is_empty() {
+        return Err(unsupported(
+            "an object creation list's container is not ported",
+        ));
+    }
+    let debris = ctx.things.find_index(b"GenericDebris");
+    let source_id = list.objects[source].id;
+    let source_layer = list.objects[source].layer;
+    let mut first = None;
+    for _ in 0..nugget.debris_to_generate {
+        let pick = ctx.random.inclusive_i32(0, nugget.names.len() as i32 - 1) as usize;
+        let template = if nugget.names_are_objects {
+            ctx.things.find_index(&nugget.names[pick])
+        } else {
+            debris
+        };
+        let Some(template) = template else {
+            continue;
+        };
+        let made = new_object(list, ctx, template, team, 0)?;
+        first = first.or(Some(made));
+        list.objects[made].producer = source_id;
+        if nugget.preserve_layer && source_layer != LAYER_GROUND {
+            list.objects[made].layer = source_layer;
+        }
+        if nugget.spread_formation {
+            return Err(unsupported(
+                "an object creation list's spread formation is not ported",
+            ));
+        }
+        do_stuff_to_obj(
+            list,
+            ctx,
+            nugget,
+            made,
+            pos,
+            mtx,
+            orientation,
+            source,
+            lifetime_frames,
+        )?;
+    }
+    Ok(first)
+}
+
+/// `doStuffToObj`, as the logic sees it. An invulnerable time
+/// (the defection helper's), flattening the terrain for
+/// a structure made where its source stands and containing it in the source
+/// are not ported.
+#[allow(clippy::too_many_arguments)]
+fn do_stuff_to_obj(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &GenericNugget,
+    object: usize,
+    pos: [f32; 3],
+    mtx: Option<&Matrix3D>,
+    mut orientation: f32,
+    source: usize,
+    lifetime_frames: u32,
+) -> io::Result<()> {
+    let disposition = |bits: u32| nugget.disposition & bits != 0;
+    set_lifetime(list, ctx, object, nugget, lifetime_frames);
+    if !nugget.names_are_objects && !nugget.anim_sets.is_empty() {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        let draws = thing
+            .draw_modules
+            .iter()
+            .filter(|d| d.name == b"W3DDebrisDraw")
+            .count();
+        for _ in 0..draws {
+            ctx.random
+                .inclusive_i32(0, nugget.anim_sets.len() as i32 - 1);
+        }
+    }
+    let mut offset = [nugget.offset.x, nugget.offset.y, nugget.offset.z];
+    if let Some(m) = mtx {
+        offset = [0, 1, 2]
+            .map(|i| m.0[i][0] * offset[0] + m.0[i][1] * offset[1] + m.0[i][2] * offset[2]);
+    }
+    let mut chunk_pos = [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
+    let physics = physics_module(list, ctx, object);
+    if nugget.ignore_primary_obstacle {
+        if let Some(p) = physics {
+            physics_mut(list, object, p).ignore_collisions_with = list.objects[source].id;
+        }
+    }
+    let health_percent = ctx.random.real_f32(nugget.min_health, nugget.max_health);
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let percent = (health_percent * 100.0) as i32;
+    crate::body::set_initial_health(&mut list.objects[object], thing, &ctx.body, percent);
+    crate::spawn::enslave(list, ctx, object, source)?;
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if nugget.inherits_veterancy && thing.is_trainable {
+        let level = list.objects[source].veterancy_level;
+        set_veterancy_level(list, object, level, ctx)?;
+    }
+    if nugget.invulnerable_time > 0 {
+        return Err(unsupported(
+            "an object creation list's invulnerable object is not ported",
+        ));
+    }
+    if disposition(INHERIT_VELOCITY) {
+        if let (Some(q), Some(p)) = (physics_module(list, ctx, source), physics) {
+            let vel = physics_mut(list, source, q).vel;
+            apply_force(list, ctx, object, p, vel);
+        }
+    }
+    if disposition(LIKE_EXISTING) {
+        match mtx {
+            Some(m) => set_transform_matrix(list, ctx, object, m)?,
+            None => set_orientation(list, ctx, object, orientation)?,
+        }
+        set_position(list, ctx, object, chunk_pos)?;
+        let [x, y, z] = list.objects[source].position;
+        if z - ground_height(ctx.terrain, x, y) > 0.0 {
+            if let Some(p) = physics {
+                physics_mut(list, object, p).flags |= ALLOW_TO_FALL;
+            }
+        }
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if is_kind_of(thing, "STRUCTURE") {
+            return Err(unsupported(
+                "a structure from an object creation list is not ported",
+            ));
+        }
+    }
+    if disposition(ON_GROUND_ALIGNED) {
+        chunk_pos[2] = 99999.0;
+        let layer = highest_layer_for_destination(list, ctx, chunk_pos)?;
+        let angle = ctx.random.real_f32(0.0, TAU);
+        set_orientation(list, ctx, object, angle)?;
+        chunk_pos[2] = layer_height(list, ctx, chunk_pos[0], chunk_pos[1], layer)?;
+        // Slightly above the bridge, to account for fudge and sloppy art.
+        if layer != LAYER_GROUND {
+            chunk_pos[2] += 1.0;
+        }
+        list.objects[object].layer = layer;
+        set_position(list, ctx, object, chunk_pos)?;
+    }
+    if disposition(SEND_IT_OUT) {
+        let angle = ctx.random.real_f32(0.0, TAU);
+        set_orientation(list, ctx, object, angle)?;
+        chunk_pos[2] = ground_height(ctx.terrain, chunk_pos[0], chunk_pos[1]);
+        set_position(list, ctx, object, chunk_pos)?;
+        if let Some(p) = physics {
+            let state = physics_mut(list, object, p);
+            if !nugget.names_are_objects {
+                state.mass = nugget.mass;
+            }
+            state.extra_friction = nugget.extra_friction;
+            let horiz = 4.0 * nugget.disposition_intensity;
+            let force = [
+                ctx.random.real_f32(-horiz, horiz),
+                ctx.random.real_f32(-horiz, horiz),
+                0.0,
+            ];
+            apply_force(list, ctx, object, p, force);
+            if nugget.orient_in_force_direction {
+                orientation = f64::from(force[1]).atan2(f64::from(force[0])) as f32;
+            }
+        }
+    }
+    if disposition(SEND_IT_FLYING | SEND_IT_UP | RANDOM_FORCE) {
+        if let Some(m) = mtx {
+            set_transform_matrix(list, ctx, object, m)?;
+        }
+        set_position(list, ctx, object, chunk_pos)?;
+        if let Some(p) = physics {
+            let state = physics_mut(list, object, p);
+            if !nugget.names_are_objects {
+                state.mass = nugget.mass;
+            }
+            state.extra_bounciness = nugget.extra_bounciness;
+            state.extra_friction = nugget.extra_friction;
+            state.flags |= ALLOW_BOUNCE;
+            // If omitted from the INI, based on the intensity.
+            let spin = if nugget.spin_rate >= 0.0 {
+                nugget.spin_rate
+            } else {
+                (PI / 32.0) * nugget.disposition_intensity
+            };
+            let rate = |r: f32| if r >= 0.0 { r } else { spin };
+            let (yaw_rate, roll_rate, pitch_rate) = (
+                rate(nugget.yaw_rate),
+                rate(nugget.roll_rate),
+                rate(nugget.pitch_rate),
+            );
+            let yaw = ctx.random.real_f32(-yaw_rate, yaw_rate);
+            let roll = ctx.random.real_f32(-roll_rate, roll_rate);
+            let pitch = ctx.random.real_f32(-pitch_rate, pitch_rate);
+            let intensity = nugget.disposition_intensity;
+            let force = if disposition(SEND_IT_FLYING) {
+                let (horiz, vert) = (4.0 * intensity, 3.0 * intensity);
+                [
+                    ctx.random.real_f32(-horiz, horiz),
+                    ctx.random.real_f32(-horiz, horiz),
+                    ctx.random.real_f32(vert * 0.33, vert),
+                ]
+            } else if disposition(SEND_IT_UP) {
+                let (horiz, vert) = (2.0 * intensity, 4.0 * intensity);
+                [
+                    ctx.random.real_f32(-horiz, horiz),
+                    ctx.random.real_f32(-horiz, horiz),
+                    ctx.random.real_f32(vert * 0.75, vert),
+                ]
+            } else {
+                calc_random_force(
+                    ctx,
+                    nugget.min_mag,
+                    nugget.max_mag,
+                    nugget.min_pitch,
+                    nugget.max_pitch,
+                )
+            };
+            apply_force(list, ctx, object, p, force);
+            if nugget.orient_in_force_direction {
+                orientation = f64::from(force[1]).atan2(f64::from(force[0])) as f32;
+            }
+            // PhysicsBehavior::setAngles( orientation, 0, 0 ).
+            let mut m = Matrix3D::IDENTITY;
+            m.translate(list.objects[object].position);
+            m.pre_rotate_x(-0.0);
+            m.pre_rotate_y(0.0);
+            m.pre_rotate_z(orientation);
+            set_transform_matrix(list, ctx, object, &m)?;
+            set_pitch_yaw_roll_rates(list, object, p, [pitch, yaw, roll]);
+        }
+    }
+    if disposition(WHIRLING) {
+        if let Some(p) = physics {
+            let intensity = nugget.disposition_intensity;
+            let yaw = ctx.random.real_f32(-intensity, intensity);
+            let roll = ctx.random.real_f32(-intensity, intensity);
+            let pitch = ctx.random.real_f32(-intensity, intensity);
+            set_pitch_yaw_roll_rates(list, object, p, [pitch, yaw, roll]);
+        }
+    }
+    if disposition(FLOATING) {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if thing
+            .behavior_modules
+            .iter()
+            .any(|b| b.name == b"FloatUpdate")
+        {
+            return Err(unsupported(
+                "enabling a float update from an object creation list is not ported",
+            ));
+        }
+    }
+    if nugget.contain_inside_source_object {
+        return Err(unsupported(
+            "an object creation list containing in its source is not ported",
+        ));
+    }
+    if nugget.dies_on_bad_land {
+        die_on_bad_land(list, ctx, object)?;
+    }
+    Ok(())
+}
+
+/// The `LifetimeUpdate`'s `setLifetimeRange` of a made object: a lifetime
+/// passed in overrides any, and one from the list overrides the object's.
+fn set_lifetime(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    nugget: &GenericNugget,
+    lifetime_frames: u32,
+) {
+    let range = if lifetime_frames != 0 {
+        (lifetime_frames, lifetime_frames)
+    } else if nugget.max_frames > 0 {
+        (nugget.min_frames, nugget.max_frames)
+    } else {
+        return;
+    };
+    let o = &list.objects[object];
+    let Some(module) = o
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Lifetime { .. }))
+    else {
+        return;
+    };
+    let delay = (ctx.random.inclusive_i32(range.0 as i32, range.1 as i32) as u32).max(1);
+    let now = ctx.frame;
+    list.objects[object].modules[module].state = ModuleState::Lifetime {
+        die_frame: now.wrapping_add(delay),
+    };
+    let o = &list.objects[object];
+    let phase = o.modules[module].update_phase(&ctx.things.templates[o.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef { object, module },
+        now,
+        delay,
+        phase,
+    );
+}
+
+/// The end of `doStuffToObj`: landing in water floods it; off the map or
+/// on a cell of cliff, water or the impassable, it is killed.
+fn die_on_bad_land(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let [x, y, z] = list.objects[object].position;
+    let water = match ctx.terrain {
+        Some(terrain) if terrain.is_underwater(x, y)? => terrain.water_height(x, y)?,
+        _ => None,
+    };
+    if water.is_some_and(|w| z <= w + 10.0) && list.objects[object].layer == LAYER_GROUND {
+        let name = |names: &[&str], wanted: &str| {
+            names
+                .iter()
+                .position(|&n| n == wanted)
+                .expect("a known name")
+        };
+        let info = DamageInfo {
+            damage_type: name(&DAMAGE_TYPE_NAMES, "WATER"),
+            death_type: name(&DEATH_NAMES, "FLOODED"),
+            kill: false,
+            source: None,
+            amount: HUGE_DAMAGE_AMOUNT,
+        };
+        crate::body::attempt_damage(list, ctx, object, &info)?;
+    }
+    if list.objects[object].layer != LAYER_GROUND {
+        return Err(unsupported(
+            "materializing on a bridge's bad land is not ported",
+        ));
+    }
+    let [x, y, _] = list.objects[object].position;
+    let cell = list.pathfinder.cell(
+        (x / PATHFIND_CELL_SIZE_F) as i32,
+        (y / PATHFIND_CELL_SIZE_F) as i32,
+    );
+    let bad = cell.is_none_or(|cell| {
+        matches!(
+            cell.kind,
+            CellType::Cliff | CellType::Water | CellType::Impassable
+        )
+    });
+    if list.objects[object].off_map || bad {
+        crate::death::kill(list, ctx, object)?;
+    }
+    Ok(())
 }

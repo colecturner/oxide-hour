@@ -858,8 +858,8 @@ fn not_ported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
 
-/// `getLocalEffectPos` from the logic stream: at a named bone, nothing is
-/// drawn; at one of a set of bones, one of them is picked.
+/// What `getLocalEffectPos` draws from the logic stream: at a named bone,
+/// nothing; at one of a set of bones, one of them is picked.
 fn draw_local_effect_pos(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -867,22 +867,43 @@ fn draw_local_effect_pos(
     loc: &iron_dunes_data::module::FxLocInfo,
 ) -> io::Result<()> {
     if loc.is_bone && loc.random_bone {
-        let bones = crate::art::pristine_bone_transforms(list, ctx, object, &loc.bone_name, 1, 32)?;
-        if !bones.is_empty() {
-            ctx.random.inclusive_i32(0, bones.len() as i32 - 1);
-        }
+        local_effect_pos(list, ctx, object, loc)?;
     }
     Ok(())
+}
+
+/// `getLocalEffectPos`: at a named bone, or at one picked of a set of them;
+/// without the bone, the place the data gives.
+fn local_effect_pos(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    loc: &iron_dunes_data::module::FxLocInfo,
+) -> io::Result<[f32; 3]> {
+    if loc.is_bone {
+        let (start, max) = if loc.random_bone { (1, 32) } else { (0, 1) };
+        let bones =
+            crate::art::pristine_bone_transforms(list, ctx, object, &loc.bone_name, start, max)?;
+        if !bones.is_empty() {
+            let pick = if loc.random_bone {
+                ctx.random.inclusive_i32(0, bones.len() as i32 - 1) as usize
+            } else {
+                0
+            };
+            return Ok(bones[pick].translation());
+        }
+    }
+    Ok(loc.loc)
 }
 
 /// `TransitionDamageFX::onBodyDamageStateChange`: going to a worse state,
 /// each slot of the new state plays its effects, as the last damage's type
 /// allows them. They are the client's, but for what they draw from the
 /// logic stream for their places (a particle system's only as the retail
-/// game keeps it); an object creation list, for a damage source that
-/// still exists, is not ported.
+/// game keeps it), but for an object creation list, for a damage source
+/// that still exists.
 fn transition_damage_fx(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     data: &iron_dunes_data::module::TransitionDamageFxModuleData,
@@ -904,10 +925,13 @@ fn transition_damage_fx(
             draw_local_effect_pos(list, ctx, object, &fx.loc_info)?;
         }
         let ocl = &data.ocl[new_state][i];
-        if source.is_some() && ocl.effect.is_some() && allows(data.damage_ocl_types) {
-            return Err(not_ported(
-                "an object creation list on a damage transition is not ported",
-            ));
+        if let Some(source) =
+            source.filter(|_| ocl.effect.is_some() && allows(data.damage_ocl_types))
+        {
+            let local = local_effect_pos(list, ctx, object, &ocl.loc_info)?;
+            let pos = crate::art::object_transform(list, ctx, object)?.transform_vector(local);
+            let target = list.objects[source].position;
+            crate::ocl::create_at(list, ctx, ocl.effect, object, pos, Some(target), None)?;
         }
         let particle = &data.particle_system[new_state][i];
         if !particle.effect.is_empty() && allows(data.damage_particle_types) {

@@ -2864,6 +2864,8 @@ Weapons with a projectile stream now make the stream object and keep it told of 
 
 Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. The object creation lists of a transition, a garrison emptying when really damaged, and those of bridges and warehouses are not ported.
 
+Object creation lists make their objects as retail does (their dispositions, forces, spin, health and veterancy, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. Containers, spread formations, payload deliveries, attacks and the map-edge OCL stop with an unsupported error.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

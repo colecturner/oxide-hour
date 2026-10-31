@@ -69,6 +69,7 @@ fn a_destroyed_object_stays_until_the_end_of_the_frame() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,

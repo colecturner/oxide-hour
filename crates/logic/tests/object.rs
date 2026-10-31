@@ -10,6 +10,7 @@ use iron_dunes_logic::module::{AiState, Helper, ModuleKind, ModuleState};
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, Object, ObjectList, CONSTRUCTION_COMPLETE, LAYER_GROUND,
 };
+use iron_dunes_logic::physics::ALLOW_BOUNCE;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::update::{Phase, UPDATE_SLEEP_FOREVER};
@@ -114,6 +115,32 @@ Object Derrick
 End
 Upgrade Upgrade_Boost
   Type = PLAYER
+End
+ObjectCreationList OCL_Fuse
+  CreateObject
+    ObjectNames = Barrel
+    Count = 2
+    Offset = X:5 Y:0 Z:0
+    Disposition = LIKE_EXISTING
+  End
+  CreateObject
+    ObjectNames = Barrel
+    Disposition = SEND_IT_FLYING
+    DispositionIntensity = 1.0
+  End
+End
+Object Fuse
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 33
+    MaxLifetime = 33
+  End
+  Behavior = InstantDeathBehavior ModuleTag_Death
+    OCL = OCL_Fuse
+  End
 End
 Object Spawner
   Behavior = OCLUpdate ModuleTag_OCL
@@ -1621,6 +1648,7 @@ fn new_object_follows_the_original() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1754,6 +1782,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1806,6 +1835,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1852,6 +1882,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1958,6 +1989,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2025,6 +2057,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2139,6 +2172,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2222,6 +2256,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2332,6 +2367,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2397,6 +2433,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2501,6 +2538,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2575,6 +2613,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2708,6 +2747,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2772,6 +2812,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2834,6 +2875,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2922,6 +2964,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2992,6 +3035,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3094,6 +3138,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3192,6 +3237,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3294,6 +3340,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3447,6 +3494,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3592,6 +3640,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3714,6 +3763,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3796,6 +3846,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3902,6 +3953,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4047,6 +4099,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4174,6 +4227,7 @@ fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4345,6 +4399,7 @@ fn run_a_mood_search_for(
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4711,6 +4766,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4818,6 +4874,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4980,6 +5037,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5076,6 +5134,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5145,6 +5204,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5252,6 +5312,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5289,15 +5350,50 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         }
     );
     assert_eq!(*ctx.random, expected);
-    // Running the list when the timer is up is not ported.
-    while ctx.frame < 1 + delay {
+    // When the timer is up it starts again; this list makes nothing.
+    while ctx.frame <= 1 + delay {
         update_objects(&mut list, &mut ctx).unwrap();
     }
-    let error = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "running an OCLUpdate's object creation list is not ported"
-    );
+    assert_eq!(list.objects.len(), 1);
+    let state = list.objects[made]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Ocl(state) => Some(state),
+            _ => None,
+        });
+    assert_eq!(state.unwrap().timer_started_frame, 1 + delay);
+}
+
+#[test]
+fn an_instant_death_runs_its_object_creation_list() {
+    let made_objects = std::cell::RefCell::new(Vec::new());
+    let fuse = std::cell::Cell::new(None);
+    run_frames(b"Fuse", 4, |list, made, _| {
+        if fuse.get().is_none() {
+            fuse.set(Some(list.objects[made].id));
+        }
+        let fuse = fuse.get().unwrap();
+        *made_objects.borrow_mut() = list
+            .objects
+            .iter()
+            .filter(|o| o.producer == fuse)
+            .map(|o| {
+                let physics = o.modules.iter().find_map(|m| match &m.state {
+                    ModuleState::Physics(p) => Some(p.flags & ALLOW_BOUNCE != 0),
+                    _ => None,
+                });
+                (o.position[0], physics.unwrap())
+            })
+            .collect();
+    })
+    .unwrap();
+    // Two where the fuse stands, offset, then one sent flying: it bounces.
+    let made_objects = made_objects.into_inner();
+    assert_eq!(made_objects.len(), 3);
+    assert_eq!(made_objects[0], (5.0, false));
+    assert_eq!(made_objects[1], (5.0, false));
+    assert!(made_objects[2].1);
 }
 
 #[test]
@@ -5341,6 +5437,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             commands: &data.commands,
             ai_data: &data.ai_data,
             weapons: &data.weapons,
+            ocls: &data.ocls,
             special_powers: &data.special_powers,
             sciences: &data.sciences,
             armors: &data.armor,
@@ -5435,6 +5532,7 @@ fn run_frames_with_art(
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5789,7 +5887,7 @@ fn a_hurt_unit_looks_for_a_heal_pad_between_its_scan_frames() {
 fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
     use iron_dunes_logic::bonefx::BoneFx;
     let timers = std::cell::RefCell::new(Vec::new());
-    let unported = run_until_unported(b"Smokestack", |list, made, _| {
+    run_frames(b"Smokestack", 40, |list, made, _| {
         let state = list.objects[made]
             .modules
             .iter()
@@ -5799,15 +5897,8 @@ fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
             })
             .unwrap();
         timers.borrow_mut().push(state);
-    });
-    // The OCL's timer, 30 frames from frame 1, ends the run.
-    assert_eq!(
-        unported,
-        (
-            31,
-            "creating an object creation list at a bone is not ported".to_owned()
-        )
-    );
+    })
+    .unwrap();
     // Replayed: on frame 1 the FX list's delay (3 to 6 frames) then the
     // OCL's (30) are drawn; the FX list's timer restarts each time it is
     // due. Nothing else draws (the object is made with the stream
@@ -5829,6 +5920,8 @@ fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
         }
         assert_eq!(timers[frame as usize + 1], expected, "frame {frame}");
     }
+    // The OCL's timer, 30 frames from frame 1, plays only once.
+    assert_eq!(timers[32].next_ocl_frame[1], -1);
 }
 
 #[test]
@@ -6227,6 +6320,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6322,6 +6416,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6402,6 +6497,7 @@ fn tunnels_join_their_players_tunnel_system() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6483,6 +6579,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6676,6 +6773,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6954,6 +7052,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         commands: &data.commands,
         ai_data: &data.ai_data,
         weapons: &data.weapons,
+        ocls: &data.ocls,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,

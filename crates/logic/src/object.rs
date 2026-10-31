@@ -264,6 +264,8 @@ pub struct NewObjectContext<'a> {
     pub ai_data: &'a iron_dunes_data::ai_data::AiData,
     /// `TheWeaponStore`.
     pub weapons: &'a WeaponStore,
+    /// `TheObjectCreationListStore`.
+    pub ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
     /// `TheSpecialPowerStore`.
     pub special_powers: &'a SpecialPowerStore,
     /// `TheScienceStore`.

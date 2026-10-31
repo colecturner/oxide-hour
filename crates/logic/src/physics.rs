@@ -1067,6 +1067,34 @@ const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 /// `DISABLED_FREEFALL`.
 const DISABLED_FREEFALL: u32 = 1 << 7;
 
+/// `Matrix3D::Rotate_X`, `_Y` and `_Z` of a rotation: about its own axes.
+fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
+    let (c, s) = (theta.cos(), theta.sin());
+    for row in m {
+        let (t1, t2) = (row[1], row[2]);
+        row[1] = c * t1 + s * t2;
+        row[2] = -s * t1 + c * t2;
+    }
+}
+
+fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
+    let (c, s) = (theta.cos(), theta.sin());
+    for row in m {
+        let (t1, t2) = (row[0], row[2]);
+        row[0] = c * t1 - s * t2;
+        row[2] = s * t1 + c * t2;
+    }
+}
+
+fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
+    let (c, s) = (theta.cos(), theta.sin());
+    for row in m {
+        let (t1, t2) = (row[0], row[1]);
+        row[0] = c * t1 + s * t2;
+        row[1] = -s * t1 + c * t2;
+    }
+}
+
 /// `applyYPRDamping`.
 fn apply_ypr_damping(p: &mut Physics, factor: f32) {
     p.pitch_rate *= factor;
@@ -1105,10 +1133,9 @@ pub(crate) fn carrier_deck_height(
 /// keeps it, if it sticks to the ground), and the transform, its
 /// rotation unchanged, is set again, which takes the orientation from
 /// it (`Get_Z_Rotation`, a double `atan2` rounded to single precision).
-/// It sleeps forever once at rest on the ground. Friction on a moving
-/// object, spinning, a bounce that pushes back, landing, falling
-/// damage, freefall and killing objects resting on the ground are not
-/// ported, nor is an object tilted to the terrain's slope. A jet on a
+/// It sleeps forever once at rest on the ground. A stunned object,
+/// freefall and an object tilted to the terrain's slope are not ported. A
+/// jet on a
 /// carrier's deck (with its deck height status) stands on the deck, the
 /// carrier's deck height above the ground, and taxiing there it has
 /// friction as on the ground.
@@ -1165,6 +1192,7 @@ pub(crate) fn update(
     // `activeVelZ` and handleBounce's force.
     let mut active_vel_z = 0.0;
     let mut bounce_force = 0.0;
+    let start_rotation = rotation;
     let mut rotation = rotation;
     if !held {
         if stick_to_slope {
@@ -1223,7 +1251,26 @@ pub(crate) fn update(
             return Err(unsupported("a stunned object's physics is not ported"));
         }
         if p.flags & HAS_PITCHROLLYAW != 0 {
-            return Err(unsupported("a spinning object's physics is not ported"));
+            let factor = data.pitch_roll_yaw_factor;
+            let mut pitch = p.pitch_rate * factor;
+            // A center of mass listing dampens the pitch towards straight
+            // down or straight up.
+            let offset = data.center_of_mass_offset;
+            if offset != 0.0 {
+                let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
+                let xy = (x[0] * x[0] + x[1] * x[1]).sqrt();
+                let pitch_angle = f64::from(x[2]).atan2(f64::from(xy)) as f32;
+                use std::f32::consts::FRAC_PI_2;
+                let remaining = if offset > 0.0 {
+                    FRAC_PI_2 - pitch_angle
+                } else {
+                    -FRAC_PI_2 + pitch_angle
+                };
+                pitch *= remaining.sin();
+            }
+            rotate_x(&mut rotation, p.roll_rate * factor);
+            rotate_y(&mut rotation, pitch);
+            rotate_z(&mut rotation, p.yaw_rate * factor);
         }
         let layer_z = crate::ai::clipped_layer_height(
             &list.bridges,
@@ -1235,7 +1282,8 @@ pub(crate) fn update(
         )?;
         let ground_z = layer_z + deck_height;
         // handleBounce: the angles it sets are replaced by the transform
-        // below, and a bounce rights the object at its yaw.
+        // below, and a bounce rights the object at its yaw before this
+        // frame's spin, read back from the angles it set.
         if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {
             let stiffness = globals.ground_stiffness.clamp(0.01, 0.99);
             let vz = p.vel[2];
@@ -1247,9 +1295,9 @@ pub(crate) fn update(
             apply_ypr_damping(p, 0.7);
             bounce_force = mass * desired_accel_z;
             if bounce_force > 0.0 {
-                rotation = crate::art::orientation_rotation(
-                    f64::from(rotation[1][0]).atan2(f64::from(rotation[0][0])) as f32,
-                );
+                let yaw = |r: &[[f32; 3]; 3]| f64::from(r[1][0]).atan2(f64::from(r[0][0])) as f32;
+                let set = crate::art::orientation_rotation(yaw(&start_rotation));
+                rotation = crate::art::orientation_rotation(yaw(&set));
             } else {
                 set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
             }

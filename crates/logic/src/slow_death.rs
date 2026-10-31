@@ -189,7 +189,7 @@ fn begin_slow_death(
 }
 
 /// `doPhaseStuff`: a random one of each of the phase's lists. The effects
-/// are the client's, and an object creation list is not ported.
+/// are the client's.
 fn do_phase_stuff(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -207,11 +207,7 @@ fn do_phase_stuff(
     let size = d.ocls[phase].len();
     if size > 0 {
         let index = ctx.random.inclusive_i32(0, size as i32 - 1) as usize;
-        if d.ocls[phase][index].is_some() {
-            return Err(unsupported(
-                "a slow death's object creation list is not ported".to_owned(),
-            ));
-        }
+        crate::ocl::create(list, ctx, d.ocls[phase][index], object, None, 0)?;
     }
     let size = d.weapons[phase].len();
     if size > 0 {
