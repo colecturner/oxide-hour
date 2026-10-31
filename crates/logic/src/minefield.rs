@@ -46,6 +46,11 @@ pub struct MinefieldGlobals {
     /// `m_MultipleFactory`: how much each further factory shortens a
     /// unit's build time, unless zero.
     pub multiple_factory: f32,
+    /// `LowEnergyPenaltyModifier`, `MinLowEnergyProductionSpeed` and
+    /// `MaxLowEnergyProductionSpeed`.
+    pub low_energy_penalty_modifier: f32,
+    pub min_low_energy_production_speed: f32,
+    pub max_low_energy_production_speed: f32,
     /// `m_MinDistFromEdgeOfMapForBuild`.
     pub min_dist_from_edge_of_map_for_build: f32,
     /// `m_allowedHeightVariationForBuilding`.
@@ -65,6 +70,9 @@ impl MinefieldGlobals {
             structure_stiffness: global.structure_stiffness,
             movement_penalty_damage_state: global.movement_penalty_damage_state as u8,
             multiple_factory: global.multiple_factory,
+            low_energy_penalty_modifier: global.low_energy_penalty_modifier,
+            min_low_energy_production_speed: global.min_low_energy_production_speed,
+            max_low_energy_production_speed: global.max_low_energy_production_speed,
             min_dist_from_edge_of_map_for_build: global.min_dist_from_edge_of_map_for_build,
             allowed_height_variation_for_building: global.allowed_height_variation_for_building,
             supply_build_border: global.supply_build_border,

@@ -122,10 +122,10 @@ pub(crate) fn queue_create_unit(
     });
 }
 
-/// `ThingTemplate::calcTimeToBuild` at its shortest: power is not kept,
-/// so the low energy penalty is left out, and every factory of the player
-/// is taken as the unit's kind of factory for the multiple factory bonus.
-fn least_time_to_build(
+/// `ThingTemplate::calcTimeToBuild`, with the low energy penalty, and with
+/// every factory of the player taken as the unit's kind of factory for
+/// the multiple factory bonus.
+pub(crate) fn calc_time_to_build(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -143,6 +143,18 @@ fn least_time_to_build(
     let mut time = (thing.build_time * 30.0) as i32;
     time = (time as f32 * handicap) as i32;
     time = (time as f32 * (1.0 + change)) as i32;
+    // Adjust build time based on energy supply: a true ratio, but only a
+    // shortage counts, with its penalty, kept within the limits.
+    let energy_percent = p.energy_supply_ratio().min(1.0);
+    let energy_short = (1.0 - energy_percent) * ctx.minefield.low_energy_penalty_modifier;
+    let mut penalty_rate = (1.0 - energy_short).max(ctx.minefield.min_low_energy_production_speed);
+    if energy_percent < 1.0 {
+        penalty_rate = penalty_rate.min(ctx.minefield.max_low_energy_production_speed);
+    }
+    if penalty_rate <= 0.0 {
+        penalty_rate = 0.01;
+    }
+    time = (time as f32 / penalty_rate) as i32;
     if BUILD_COMPLETION_NAMES[usize::from(thing.build_completion)] == "APPEARS_AT_RALLY_POINT"
         && ctx.minefield.multiple_factory > 0.0
     {
@@ -180,7 +192,7 @@ pub(crate) fn update(
     entry.frames_under_construction += 1;
     let (frames, unit) = (entry.frames_under_construction, entry.unit);
     let player = controlling_player(list, ctx, object);
-    if frames >= least_time_to_build(list, ctx, player, unit) {
+    if frames >= calc_time_to_build(list, ctx, player, unit) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a factory finishing a unit is not ported",

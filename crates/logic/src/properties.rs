@@ -226,16 +226,42 @@ pub(crate) fn set_disabled(
             object.disabled_mask &= !(1 << disabled);
         }
     }
-    if edge {
-        on_disabled_edge(list, index, ctx);
+    if edge && list.objects[index].disabled_mask != 0 {
+        on_disabled_edge(list, index, ctx, true);
     }
 }
 
-/// `onDisabledEdge(true)`: an upgraded `RadarUpgrade` (the first one)
-/// takes its radar from the controlling player. Not ported: the modules'
-/// own edge (only `SpyVisionUpdate`'s, which is not active yet), a
-/// dozer's task, and the power a producer stops giving.
-fn on_disabled_edge(list: &mut ObjectList, index: usize, ctx: &mut NewObjectContext<'_>) {
+/// `Object::clearDisabled`: what is disabled by the type no longer is; if
+/// that leaves nothing, the edge. Not ported, as for [`set_disabled`]:
+/// its rider and a spawner's slaves.
+pub(crate) fn clear_disabled(
+    list: &mut ObjectList,
+    index: usize,
+    disabled: usize,
+    ctx: &mut NewObjectContext<'_>,
+) {
+    let object = &mut list.objects[index];
+    if object.disabled_mask & (1 << disabled) == 0 {
+        return;
+    }
+    object.disabled_till_frame[disabled] = 0;
+    object.disabled_mask &= !(1 << disabled);
+    if object.disabled_mask == 0 {
+        on_disabled_edge(list, index, ctx, false);
+    }
+}
+
+/// `onDisabledEdge`: an upgraded `RadarUpgrade` (the first one) takes its
+/// radar from the controlling player, or gives it back. A producer's power
+/// stops counting, or counts again, with a power plant's upgrade (no
+/// overcharge is active yet). Not ported: the modules' own edge (only
+/// `SpyVisionUpdate`'s, which is not active yet) and a dozer's task.
+fn on_disabled_edge(
+    list: &mut ObjectList,
+    index: usize,
+    ctx: &mut NewObjectContext<'_>,
+    becoming_disabled: bool,
+) {
     ctx.name_keys.name_to_key(b"RadarUpgrade");
     let thing = &ctx.things.templates[list.objects[index].template];
     let object = &list.objects[index];
@@ -252,11 +278,24 @@ fn on_disabled_edge(list: &mut ObjectList, index: usize, ctx: &mut NewObjectCont
             (executed, module_data(list, ctx, index, radar))
         {
             let player = controlling_player(list, ctx, index);
-            ctx.players.players[player].remove_radar(d.is_disable_proof);
+            if becoming_disabled {
+                ctx.players.players[player].remove_radar(d.is_disable_proof);
+            } else {
+                ctx.players.players[player].add_radar(d.is_disable_proof);
+            }
         }
     }
     if thing.energy_production > 0 {
         ctx.name_keys.name_to_key(b"PowerPlantUpgrade");
         ctx.name_keys.name_to_key(b"OverchargeBehavior");
+        let object = &list.objects[index];
+        let upgraded = object.modules.iter().any(|m| {
+            matches!(m.kind, crate::module::ModuleKind::Behavior(i)
+                if thing.behavior_modules[i].name == b"PowerPlantUpgrade")
+                && m.upgrade.as_ref().is_some_and(|u| u.executed)
+        });
+        let power = thing.energy_production + if upgraded { thing.energy_bonus } else { 0 };
+        let player = controlling_player(list, ctx, index);
+        crate::energy::adjust_power(list, ctx, player, power, !becoming_disabled);
     }
 }

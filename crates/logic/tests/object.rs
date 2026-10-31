@@ -4790,6 +4790,9 @@ fn a_dozer_goes_clear_mines_and_gets_bored() {
                 is_marked_as_idle: frame > 1,
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
+                primary: iron_dunes_logic::module::DozerPrimary::Idle,
+                goal: 0,
+                goal_position: [0.0; 3],
             }
         );
     });
@@ -4920,6 +4923,9 @@ fn a_worker_acts_as_a_dozer_and_gets_bored() {
                 is_marked_as_idle: frame > 1,
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
+                primary: iron_dunes_logic::module::DozerPrimary::Idle,
+                goal: 0,
+                goal_position: [0.0; 3],
             }
         );
     });

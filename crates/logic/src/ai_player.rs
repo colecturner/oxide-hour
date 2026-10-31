@@ -8,6 +8,7 @@
 //! their build lists, and `PlayerList::update`'s timers. Work orders are
 //! not kept: what would first queue one is an error, so no order can be
 //! waiting for a unit that is produced.
+use crate::ai::dozer::ai_resume_construction;
 use crate::ai::moving::ai_move_to_position_even_if_sleeping;
 use crate::build_assistant::{
     find_position_around, is_location_legal_to_build, CLEAR_PATH, NO_ENEMY_OBJECT_OVERLAP,
@@ -636,25 +637,54 @@ fn process_base_building(
             continue;
         };
         let buildable = info.num_rebuilds > 0 || info.num_rebuilds == UNLIMITED_REBUILDS;
-        let id = info.object_id;
+        let mut id = info.object_id;
         if id != INVALID_ID {
-            let Some(object) = list.find(id) else {
-                return Err(unsupported(
-                    "an AI player's build list object being gone is not ported",
-                ));
-            };
-            if controlling_player(list, ctx, object) != player {
-                return Err(unsupported(
-                    "an AI player's build list object being captured is not ported",
-                ));
+            let building = list.find(id);
+            let ours = building.filter(|&b| controlling_player(list, ctx, b) == player);
+            if let Some(building) = ours {
+                if list.objects[building].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+                    let builder = list.find(list.objects[building].builder);
+                    let at = list.objects[building].position;
+                    let builder = match builder {
+                        Some(builder) => Some(builder),
+                        None => find_dozer(list, ctx, player, at)?
+                            .filter(|&d| ai_module(list, d).is_some()),
+                    };
+                    let Some(builder) = builder else {
+                        continue;
+                    };
+                    ai_resume_construction(list, ctx, builder, building)?;
+                }
+            } else {
+                // Gone or captured: to be rebuilt after the delay, or from
+                // a hole (not ported).
+                if building.is_none()
+                    && (0..list.objects.len()).any(|o| {
+                        list.is_live(o)
+                            && is_kind_of(
+                                &ctx.things.templates[list.objects[o].template],
+                                "REBUILD_HOLE",
+                            )
+                    })
+                {
+                    return Err(unsupported(
+                        "an AI player rebuilding from a hole is not ported",
+                    ));
+                }
+                let frame = ctx.frame;
+                let info = &mut ctx.players.players[player].build_list[index];
+                info.object_id = INVALID_ID;
+                info.object_timestamp = frame + 1;
+                id = INVALID_ID;
             }
-            if list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
-                return Err(unsupported(
-                    "an AI player resuming construction is not ported",
-                ));
+        }
+        let info = &mut ctx.players.players[player].build_list[index];
+        if id == INVALID_ID && info.object_timestamp > 0 {
+            let delay = ctx.ai_data.rebuild_delay_seconds * LOGICFRAMES_PER_SECOND;
+            if (info.object_timestamp as i32) + delay > ctx.frame as i32 {
+                continue;
             }
-        } else if info.object_timestamp > 0 {
-            return Err(unsupported("an AI player waiting to rebuild is not ported"));
+            info.object_timestamp = 0;
         }
         if buildable
             && id == INVALID_ID
@@ -832,8 +862,8 @@ fn build_object_now_with_dozer(
 
 /// `aiIdle` from the AI: the dead do not listen, and a computer player's
 /// sleeping units ignore it; others enter the idle state anew, drawing
-/// the sleep offset. Stopping another state is not ported, and nothing
-/// that builds has riders to tell.
+/// the sleep offset, stopping a move. Other states are not ported, and
+/// nothing that builds has riders to tell.
 pub(crate) fn ai_idle(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -858,9 +888,10 @@ pub(crate) fn ai_idle(
     if dead || (computer && state.attitude == AI_SLEEP) {
         return Ok(());
     }
-    if !state.is_idle() {
-        return Err(unsupported("stopping a dozer's other state is not ported"));
-    }
+    crate::ai::moving::exit_state_to_clear(list, object, module)?;
+    let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
     state.reset_next_mood_check_time(ctx.frame, ctx.force_idle_frames);
     state.last_command_source = CommandSource::Ai;
     if let Some(machine) = state.machine.as_mut() {
@@ -916,10 +947,10 @@ fn construct(
 /// `DozerAIUpdate::newTask(DOZER_TASK_BUILD)` and the worker's: it works at
 /// the good position it finds and becomes the target's builder. A dozer
 /// ends five cells farther from the target; a worker stays where it
-/// worked. Its idle state starts anew. A second such task and building a
-/// bridge are not ported. No stock dozer flies, so the search keeps near
+/// worked. A task it had is cancelled, and its idle state starts anew.
+/// Building a bridge is not ported. No stock dozer flies, so the search keeps near
 /// the target's height.
-fn new_build_task(
+pub(crate) fn new_build_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     dozer: usize,
@@ -950,6 +981,7 @@ fn new_build_task(
             1.0
         }
     };
+    crate::ai::dozer::cancel_build_task(list, ctx, dozer)?;
     let radius = list.objects[target].geometry.major_radius / 2.0;
     let working = [
         theirs[0] + v[0] * scale * radius,
@@ -985,9 +1017,6 @@ fn new_build_task(
         ]
     };
     let idle = state.dozer.as_mut().expect("a dozer's primary machine");
-    if idle.build_task.is_some() {
-        return Err(unsupported("a dozer's second build task is not ported"));
-    }
     idle.build_task = Some(DozerBuildTask {
         target: target_id,
         order_frame: now,
@@ -995,13 +1024,76 @@ fn new_build_task(
         dock_action: position,
         dock_end,
     });
-    // resetToDefaultState: DozerPrimaryIdleState's onExit, then onEnter.
+    // resetToDefaultState: the current state's onExit, then the idle
+    // state's onEnter and its transitions.
+    idle.primary = crate::module::DozerPrimary::Idle;
+    idle.goal = INVALID_ID;
     if idle.is_marked_as_idle {
         idle.idle_player_number = -1;
     }
     idle.is_marked_as_idle = false;
     idle.idle_too_long_timestamp = now;
     o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+    crate::ai::dozer::check_idle_transitions(list, dozer, module);
+    Ok(())
+}
+
+/// `AIPlayer::onStructureProduced`, for a player with an AI: its delays
+/// end, and the building its build list was waiting for takes the list's
+/// name, health and sellability, stops being under construction and, as
+/// a supply center, wants gatherers. The object's script, and a rebuild
+/// hole's new building, are not ported.
+pub(crate) fn on_structure_produced(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    building: usize,
+) -> io::Result<()> {
+    let Some(ai) = ctx.players.players[player].ai.as_mut() else {
+        return Ok(());
+    };
+    ai.team_delay = 0;
+    ai.build_delay = 0;
+    let id = list.objects[building].id;
+    let index = ctx.players.players[player]
+        .build_list
+        .iter()
+        .position(|info| info.object_id == id);
+    let Some(index) = index else {
+        return Ok(());
+    };
+    let info = &mut ctx.players.players[player].build_list[index];
+    info.under_construction = false;
+    if !info.script.is_empty() {
+        return Err(unsupported("a built object's script is not ported"));
+    }
+    let values = [
+        (
+            b"objectName".as_slice(),
+            DictValue::AsciiString(info.building_name.clone()),
+        ),
+        (
+            b"objectScriptAttachment".as_slice(),
+            DictValue::AsciiString(info.script.clone()),
+        ),
+        (
+            b"objectInitialHealth".as_slice(),
+            DictValue::Int(info.health),
+        ),
+        (
+            b"objectUnsellable".as_slice(),
+            DictValue::Bool(info.unsellable),
+        ),
+    ];
+    let mut properties = Dict::default();
+    for (key, value) in values {
+        properties.set(ctx.name_keys.name_to_key(key), value);
+    }
+    update_obj_values_from_map_properties(list, building, &properties, ctx)?;
+    list.objects[building].status &=
+        !(OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING);
+    update_upgrade_modules(list, building, ctx)?;
+    check_for_supply_center(list, ctx, player, index, building);
     Ok(())
 }
 

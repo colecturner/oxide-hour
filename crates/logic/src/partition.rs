@@ -1115,7 +1115,7 @@ pub(crate) fn boundary_distance_3d(
 
 /// `distCalcProc_BoundaryAndBoundary_3D` from a position, which has no
 /// geometry.
-fn boundary_distance_2d_from(
+pub(crate) fn boundary_distance_2d_from(
     list: &ObjectList,
     pos: [f32; 3],
     b: usize,

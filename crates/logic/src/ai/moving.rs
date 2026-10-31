@@ -220,12 +220,8 @@ pub fn ai_move_to_position_even_if_sleeping(
     if source == CommandSource::Player {
         return Err(unsupported("a player's move command is not ported"));
     }
-    if !ai(list, object, module).is_idle() {
-        return Err(unsupported(
-            "a busy unit's move to a position, in a temporary state, is not ported",
-        ));
-    }
     // AIStateMachine::clear: StateMachine::clear and internalClear.
+    exit_state_to_clear(list, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     wake_up_now(list, ctx, object, module);
@@ -952,6 +948,31 @@ fn exit_move_to_idle(
 ) {
     ending_move(ai_mut(list, object, module));
     enter_idle(list, ctx, object, module);
+}
+
+/// The current state's `onExit` as `AIStateMachine::clear` calls it: a
+/// move ends. Any other busy state, and a temporary one, are not ported.
+pub(crate) fn exit_state_to_clear(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = ai_mut(list, object, module);
+    let machine = state.machine.as_ref().expect("a machine");
+    if machine.temporary.is_some() {
+        return Err(unsupported(
+            "stopping a unit in a temporary state is not ported",
+        ));
+    }
+    match machine.state {
+        AiStateId::Idle => Ok(()),
+        AiStateId::MoveTo(_) => {
+            ending_move(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
+        _ => Err(unsupported("stopping a unit's other state is not ported")),
+    }
 }
 
 /// `AIUpdateInterface::friend_endingMove`.

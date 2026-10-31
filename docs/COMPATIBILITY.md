@@ -2836,9 +2836,11 @@ The mood target search (`getNextMoodTarget`) sets the next mood check at the uni
 
 `findClosestEnemy` now has its filters: weapon range (a human's units), line of sight (`isClearLineOfSightTerrain` and `isViewBlockedByObstacle`, by Bresenham over the height map and the pathfinder's cells; a view across layers is not ported), `getAbleToAttackSpecificObject` with `getAbleToUseWeaponAgainstTarget` (the anti masks, the current weapon's range, the damage estimate through the armor), fog (a human's units), insignificant buildings and stealth. Finding a target stops the map: attacking is not ported.
 
-On the stock maps, 145 run the first three frames of their objects' and players'
+A dozer's task machine now builds. `DozerActionPickActionPosState` to `DozerActionDoActionState` take it to its dock on the site, then every frame the structure gains its share of percent and health; finishing clears its status, remakes its footprint, counts its power, tells the AI (`onStructureProduced`) and runs the create and upgrade modules. The AI player resumes unfinished structures and rebuilds lost ones after its delay (rebuilding from a hole is not ported). `Energy` keeps each player's production and consumption, browning out powered objects and the radar, and its shortage slows production, as in `calcTimeToBuild`.
+
+On the stock maps, 154 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a dozer's build task (10), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), a train stopping at a station, a wall on the pathfinder (1). Collisions only
+others stop at the first thing not ported: a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), healing an object (1), a train stopping at a station (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

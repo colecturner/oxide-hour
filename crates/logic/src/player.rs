@@ -6,7 +6,7 @@
 //! `Player` and `PlayerList` as `PlayerList::newGame` sets them up from the
 //! map's sides, with `TeamFactory::initFromSides` between. Only what a new
 //! game sets is kept, with each player's rank and sciences; objects,
-//! energy, AI, scores and the user interface are not ported yet.
+//! AI, scores and the user interface are not ported yet.
 use crate::ai_player::AiPlayer;
 use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::team::{TeamFactory, TeamTemplateInfo};
@@ -137,6 +137,11 @@ pub struct Player {
     pub upgrades_completed: UpgradeMask,
     /// `m_kindOfPercentProductionChangeList`, in the order added.
     pub kind_of_production_cost_changes: Vec<KindOfProductionCostChange>,
+    /// `Energy`'s `m_energyProduction` and `m_energyConsumption`.
+    pub energy_production: i32,
+    pub energy_consumption: i32,
+    /// `m_radarDisabled`, while short of power.
+    pub radar_disabled: bool,
     pub radar_count: i32,
     pub disable_proof_radar_count: i32,
     /// `m_tunnelSystem`, which only `initFromDict` makes: its
@@ -201,6 +206,9 @@ impl Player {
             upgrades_in_progress: 0,
             upgrades_completed: 0,
             kind_of_production_cost_changes: Vec::new(),
+            energy_production: 0,
+            energy_consumption: 0,
+            radar_disabled: false,
             radar_count: 0,
             disable_proof_radar_count: 0,
             tunnel_system: None,

@@ -9,6 +9,7 @@
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
 pub mod docking;
+pub mod dozer;
 pub mod locomotion;
 pub mod mood;
 pub mod moving;
@@ -1246,10 +1247,7 @@ fn closest_repulsor(
 
 /// `DozerAIUpdate::update`: the AI update (its sleep ignored), then for a
 /// living dozer with no task, the mine clearing weapon set flag, and its
-/// primary machine's idle state: idle, it is listed as an idle worker
-/// (setting the flag again), and once idle longer than its bored time it
-/// searches for something to repair, or else a mine to clear (not
-/// ported). It runs every frame.
+/// primary machine ([`dozer::update_primary`]). It runs every frame.
 pub(crate) fn update_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1261,8 +1259,10 @@ pub(crate) fn update_dozer(
     if list.objects[object].effectively_dead {
         return Ok(UPDATE_SLEEP_NONE);
     }
-    list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
-    dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+    if !dozer::has_current_task(list, object, module) {
+        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    }
+    dozer::update_primary(list, ctx, object, module, data.bored_time)?;
     Ok(UPDATE_SLEEP_NONE)
 }
 
@@ -1298,7 +1298,7 @@ pub(crate) fn update_worker(
         supply::update_machine(list, ctx, object, module)?;
         list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
     } else {
-        dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+        dozer::update_primary(list, ctx, object, module, data.bored_time)?;
     }
     Ok(UPDATE_SLEEP_NONE)
 }
@@ -1602,49 +1602,6 @@ fn stealthed_and_undetected(
         ));
     }
     Ok(false)
-}
-
-/// `DozerPrimaryIdleState::update`, with no task pending: with the AI
-/// idle, listed as an idle worker once; busy, taken off the list, its
-/// idle time starting again. Bored after the bored time, which is an
-/// error.
-fn dozer_primary_idle(
-    list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-    bored_time: f32,
-) -> io::Result<()> {
-    let now = ctx.frame;
-    let player = controlling_player(list, ctx, object) as i32;
-    let o = &mut list.objects[object];
-    let ModuleState::Ai(ai) = &mut o.modules[module].state else {
-        unreachable!("an AI module");
-    };
-    let ai_idle = ai.is_idle();
-    let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
-    if idle.build_task.is_some() {
-        return Err(unsupported("a dozer's build task is not ported"));
-    }
-    if ai_idle && !idle.is_marked_as_idle {
-        idle.idle_player_number = player;
-        idle.is_marked_as_idle = true;
-        o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
-    }
-    if idle.is_marked_as_idle && !ai_idle {
-        idle.idle_player_number = -1;
-        idle.is_marked_as_idle = false;
-    }
-    if !ai_idle {
-        idle.idle_too_long_timestamp = now;
-    }
-    if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > bored_time {
-        idle.idle_too_long_timestamp = now;
-        return Err(unsupported(
-            "a bored dozer's search for something to repair is not ported",
-        ));
-    }
-    Ok(())
 }
 
 /// `JetAIUpdate::update`, every frame. The first time, the producer's

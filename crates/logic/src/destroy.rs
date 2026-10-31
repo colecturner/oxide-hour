@@ -8,7 +8,10 @@
 //! modules ([`ObjectList::is_live`]).
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED};
+use crate::object::{
+    NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::partition::{handle_partition_cell_maintenance, unregister_object};
 use crate::pathfind::remove_object_from_pathfind_map;
 use crate::update::UpdateRef;
@@ -121,6 +124,11 @@ pub fn process_destroy_list(
         list.registered.retain(|&o| o != object);
         remove_object_from_pathfind_map(list, ctx, object)?;
         let team = list.objects[object].team;
+        // becomingTeamMember: note we ignore things under construction.
+        if list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+            let owner = crate::upgrade::controlling_player(list, ctx, object);
+            crate::energy::adjust_power_for_player(list, ctx, object, owner, false);
+        }
         ctx.teams.teams[team].members.retain(|&o| o != object);
         unregister_object(list, object);
         list.remove_from_lookup(object);

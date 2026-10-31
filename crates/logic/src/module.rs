@@ -309,6 +309,34 @@ pub struct DozerIdle {
     pub idle_player_number: i32,
     /// `m_task[DOZER_TASK_BUILD]` and its dock points, once it has one.
     pub build_task: Option<DozerBuildTask>,
+    /// The primary machine's current state.
+    pub primary: DozerPrimary,
+    /// The action machine's goal object and position.
+    pub goal: crate::object::ObjectId,
+    pub goal_position: [f32; 3],
+}
+
+/// `DozerPrimaryStateMachine`'s states that are ported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DozerPrimary {
+    Idle,
+    /// `DozerActionState` for `DOZER_TASK_BUILD`, in its action machine's
+    /// state.
+    Build(DozerAction),
+}
+
+/// `DozerActionStateMachine`'s states, with its build sub task for the
+/// last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DozerAction {
+    PickActionPos,
+    MoveToActionPos,
+    /// `DOZER_SELECT_BUILD_DOCK_LOCATION`.
+    SelectBuildDock,
+    /// `DOZER_MOVING_TO_BUILD_DOCK_LOCATION`.
+    MovingToBuildDock,
+    /// `DOZER_DO_BUILD_AT_DOCK`.
+    BuildAtDock,
 }
 
 /// A dozer's `DOZER_TASK_BUILD`: its target and the frame of the order,
@@ -1311,6 +1339,9 @@ impl Module {
                         is_marked_as_idle: false,
                         idle_player_number: 0,
                         build_task: None,
+                        primary: DozerPrimary::Idle,
+                        goal: crate::object::INVALID_ID,
+                        goal_position: [0.0; 3],
                     });
                     changes.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
                 }

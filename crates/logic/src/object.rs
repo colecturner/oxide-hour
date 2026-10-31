@@ -596,6 +596,10 @@ pub fn new_object(
             _ => {}
         }
     }
+    // becomingTeamMember: note we ignore things under construction.
+    if list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+        crate::energy::adjust_power_for_player(list, ctx, index, owner, true);
+    }
     partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;
     Ok(index)

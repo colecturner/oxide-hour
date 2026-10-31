@@ -7,7 +7,7 @@ use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::module::{DozerAction, DozerPrimary, ModuleState};
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
@@ -248,6 +248,7 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
     assert_eq!(production.queue[0].quantity_total, 1);
     assert_eq!(production.count_unit_type_in_queue(dozer), 1);
     // A dozer's three frames count down, and finishing it is not ported.
+    ctx.players.players[computer].energy_production = 1;
     ctx.players.players[computer]
         .ai
         .as_mut()
@@ -282,8 +283,14 @@ AIData
   Wealthy = 100000
 End
 Locomotor DozerLocomotor
+  MinSpeed = 1
   Surfaces = GROUND
   Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = FOUR_WHEELS
 End
 Object Depot
   KindOf = STRUCTURE IMMOBILE
@@ -307,6 +314,9 @@ Object Dozer
   End
   Behavior = DozerAIUpdate ModuleTag_AI
     BoredTime = 100000
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
   End
   Locomotor = SET_NORMAL DozerLocomotor
   Geometry = BOX
@@ -462,10 +472,170 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
     let dx = task.dock_end[0] - task.dock_action[0];
     let dy = task.dock_end[1] - task.dock_action[1];
     assert!(((dx * dx + dy * dy).sqrt() - 50.0).abs() < 0.001);
-    // Doing the task is next.
-    let next = update_objects(&mut list, &mut ctx).expect_err("a task to do");
-    assert_eq!(next.to_string(), "a dozer's build task is not ported");
+    let module = pathfind::ai_module(&list, dozer).unwrap();
+    let primary = |list: &ObjectList| match &list.objects[dozer].modules[module].state {
+        ModuleState::Ai(ai) => ai.dozer.as_ref().unwrap().clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        primary(&list).primary,
+        DozerPrimary::Build(DozerAction::PickActionPos)
+    );
+
+    // It drives to the site and works there, the structure gaining a
+    // share of its percent and health a frame for its 30 frames.
+    ctx.players.players[computer].energy_production = 1;
+    let mut percent = 0.0f32;
+    let mut frames_working = 0;
+    let site = list.find(task.target).unwrap();
+    for _ in 0..2000 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let o = &list.objects[site];
+        if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+            break;
+        }
+        if o.construction_percent != percent {
+            assert_eq!(
+                primary(&list).primary,
+                DozerPrimary::Build(DozerAction::BuildAtDock)
+            );
+            frames_working += 1;
+            percent = o.construction_percent;
+        }
+    }
+    let o = &list.objects[site];
+    assert_eq!(
+        o.status & OBJECT_STATUS_UNDER_CONSTRUCTION,
+        0,
+        "never finished"
+    );
+    assert_eq!(frames_working, 29);
+    assert_eq!(o.construction_percent, -1.0);
+    // The list's entry then gives it its 50 percent of the initial health.
+    assert_eq!(iron_dunes_logic::body::health(o), 100.0);
+
+    // Its task is done, the list knows, and it moves off to its end point.
+    let d = primary(&list);
+    assert_eq!(d.primary, DozerPrimary::Idle);
+    assert_eq!(d.build_task, None);
+    let info = ctx.players.players[computer]
+        .build_list
+        .iter()
+        .find(|info| info.template_name == b"Depot")
+        .unwrap();
+    assert!(!info.under_construction);
+    let ai = ctx.players.players[computer].ai.as_ref().unwrap();
+    assert_eq!(ai.team_delay, 0);
+    let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+        unreachable!();
+    };
+    assert!(!state.is_idle());
+    let goal = state.machine.as_ref().unwrap().goal_position;
+    assert!(((goal[0] - task.dock_end[0]).abs() + (goal[1] - task.dock_end[1]).abs()) < 30.0);
 }
+
+#[test]
+fn power_counts_finished_producers_and_consumers_and_browns_out() {
+    use iron_dunes_logic::energy::adjust_power;
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(POWER_OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for name in ["", "Power"] {
+        let mut dict = Dict::default();
+        dict.set(
+            keys.name_to_key(b"playerName"),
+            DictValue::AsciiString(name.into()),
+        );
+        dict.set(
+            keys.name_to_key(b"playerFaction"),
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let team = players.players[1].default_team;
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    let thing = |name: &[u8]| data.things.find_index(name).unwrap();
+    let plant = new_object(&mut list, &mut ctx, thing(b"Plant"), team, 0).unwrap();
+    assert_eq!(ctx.players.players[1].energy_production, 5);
+    // A consumer under construction does not count.
+    let building = 1 << 3;
+    new_object(&mut list, &mut ctx, thing(b"Fence"), team, building).unwrap();
+    assert_eq!(ctx.players.players[1].energy_consumption, 0);
+    let fence = new_object(&mut list, &mut ctx, thing(b"Fence"), team, 0).unwrap();
+    assert_eq!(ctx.players.players[1].energy_consumption, 3);
+    assert_eq!(ctx.players.players[1].energy_supply_ratio(), 5.0 / 3.0);
+    assert_eq!(list.objects[fence].disabled_mask, 0);
+    // Short of power, its powered objects are disabled and the radar off,
+    // until the power comes back.
+    adjust_power(&mut list, &mut ctx, 1, -4, true);
+    assert!(ctx.players.players[1].radar_disabled);
+    assert_eq!(list.objects[fence].disabled_mask, 1 << 6);
+    assert_eq!(list.objects[plant].disabled_mask, 0);
+    adjust_power(&mut list, &mut ctx, 1, 2, true);
+    assert!(!ctx.players.players[1].radar_disabled);
+    assert_eq!(list.objects[fence].disabled_mask, 0);
+}
+
+const POWER_OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Object Plant
+  KindOf = STRUCTURE
+  EnergyProduction = 5
+End
+Object Fence
+  KindOf = STRUCTURE POWERED
+  EnergyProduction = -3
+End
+";
 
 const SKILL_OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
