@@ -2858,6 +2858,8 @@ Weapons now launch dumb projectiles from the bone of the barrel in use, followin
 
 Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
 
+Missiles now launch, ignite, fly on thrust locomotors to their victims or places and lock on to them, detonating on what they hit, on bridges or when out of fuel. A unit can move to an object, the AI's moves on a busy unit last as a temporary state, dying leaves any state that can be cleared and a destroyed AI stops without exiting its state. Jamming and countermeasures are not ported, nothing yet asking for them.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

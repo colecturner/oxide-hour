@@ -14,6 +14,7 @@ pub mod docking;
 pub mod dozer;
 pub mod jet;
 pub mod locomotion;
+pub mod missile;
 pub mod mood;
 pub mod moving;
 pub mod supply;
@@ -156,10 +157,13 @@ pub(crate) fn update(
     // it. Dead things do not sleep at all, but do not stay dead for long.
     let state = ai_mut(list, object, module);
     if state.is_ai_dead && state.machine.as_ref().map(|m| &m.state) != Some(&AiStateId::Dead) {
-        if !state.is_idle() {
-            return Err(unsupported("the death of a moving unit is not ported"));
-        }
+        // Yikes! If it is not interruptible, and it dies, what then? (MSB)
+        moving::exit_state_to_clear(list, ctx, object, module)?;
+        let state = ai_mut(list, object, module);
         let machine = state.machine.as_mut().expect("a machine");
+        machine.goal_position = [0.0; 3];
+        machine.goal_object = INVALID_ID;
+        machine.goal_path.clear();
         machine.sleep_till = 0;
         machine.state = AiStateId::Dead;
         sleep = UPDATE_SLEEP_NONE;
@@ -1163,6 +1167,10 @@ fn maintain_current_position(
     }
     let mut requires_constant_calling = match appearance {
         "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => false,
+        "THRUST" => {
+            locomotion::maintain_current_position_thrust(list, ctx, object, module, current, p)?;
+            true
+        }
         "OTHER" => true,
         // maintainCurrentPositionHover: a motive object brakes toward its
         // least speed, unless its forward speed is already within it (as

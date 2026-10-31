@@ -487,6 +487,8 @@ pub struct AiState {
     pub dozer: Option<DozerIdle>,
     /// A jet's own state.
     pub jet: Option<Jet>,
+    /// A missile's own state.
+    pub missile: Option<Box<crate::ai::missile::Missile>>,
     /// A railed transport's own state.
     pub railed: Option<RailedTransport>,
     /// A flight deck's own state.
@@ -570,10 +572,12 @@ pub struct AiMachine {
     pub state: AiStateId,
     /// `StateMachine::m_goalPosition`.
     pub goal_position: [f32; 3],
+    /// `StateMachine::m_goalObjectID`.
+    pub goal_object: crate::object::ObjectId,
     /// `AIStateMachine::m_goalPath`, the points a unit follows.
     pub goal_path: Vec<[f32; 3]>,
-    /// `m_temporaryState`, the only one ported being
-    /// `AI_MOVE_OUT_OF_THE_WAY`, and `m_temporaryStateFramEnd`.
+    /// `m_temporaryState`, `AI_MOVE_OUT_OF_THE_WAY` or `AI_MOVE_TO`, and
+    /// `m_temporaryStateFramEnd`.
     pub temporary: Option<TemporaryState>,
 }
 
@@ -584,6 +588,9 @@ pub struct AiMachine {
 pub struct TemporaryState {
     pub move_to: MoveToState,
     pub frame_end: u32,
+    /// Whether it is `AI_MOVE_TO`, the very state a machine moving already
+    /// is in, rather than `AI_MOVE_OUT_OF_THE_WAY`.
+    pub is_move_to: bool,
 }
 
 /// The AI states ported.
@@ -944,6 +951,7 @@ impl AiState {
             can_path_through_units: false,
             dozer: None,
             jet: None,
+            missile: None,
             railed: None,
             flight_deck: None,
             supply_truck: None,
@@ -1089,6 +1097,7 @@ impl Module {
                 sleep_till: 0,
                 state: AiStateId::Idle,
                 goal_position: [0.0; 3],
+                goal_object: crate::object::INVALID_ID,
                 goal_path: Vec::new(),
                 temporary: None,
             });
@@ -1386,6 +1395,9 @@ impl Module {
                         producer_location: [0.0; 3],
                         return_to_base_frame: 0,
                     });
+                }
+                if let ModuleData::MissileAiUpdate(d) = data {
+                    state.missile = Some(Box::new(crate::ai::missile::Missile::new(d, now)));
                 }
                 if let ModuleData::FlightDeckBehavior(_) = data {
                     state.flight_deck = Some(FlightDeck {

@@ -805,23 +805,34 @@ fn launch_projectile(
     let launch_transform = calc_projectile_launch_position(list, ctx, source, shot)?;
     match crate::projectile::projectile_module(list, ctx, projectile) {
         Some(module) => {
-            let data = crate::upgrade::module_data(list, ctx, projectile, module);
-            let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data
-            else {
-                return Err(unsupported("launching a missile is not ported"));
-            };
-            crate::projectile::launch(
-                list,
-                ctx,
-                projectile,
-                module,
-                data,
-                target,
-                destination,
-                source,
-                template,
-                &launch_transform,
-            )?;
+            use iron_dunes_data::module::ModuleData;
+            match crate::upgrade::module_data(list, ctx, projectile, module) {
+                Some(ModuleData::DumbProjectileBehavior(data)) => crate::projectile::launch(
+                    list,
+                    ctx,
+                    projectile,
+                    module,
+                    data,
+                    target,
+                    destination,
+                    source,
+                    template,
+                    &launch_transform,
+                )?,
+                Some(ModuleData::MissileAiUpdate(data)) => crate::ai::missile::launch(
+                    list,
+                    ctx,
+                    projectile,
+                    module,
+                    data,
+                    target,
+                    destination,
+                    source,
+                    template,
+                    &launch_transform,
+                )?,
+                _ => return Err(unsupported("launching a neutron missile is not ported")),
+            }
         }
         None => set_position(list, ctx, projectile, destination)?,
     }

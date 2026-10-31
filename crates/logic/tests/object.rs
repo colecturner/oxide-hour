@@ -40,6 +40,22 @@ Weapon ShellGun
   DelayBetweenShots = 10000
   ProjectileObject = TestShell
 End
+Weapon MissileGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+  ProjectileObject = TestMissile
+End
+Weapon PlaceMissileGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+  ProjectileObject = PlaceMissile
+End
 Weapon SlowRifle
   AttackRange = 100.0
   PrimaryDamage = 30.0
@@ -390,6 +406,100 @@ Object TestShell
   End
   Geometry = Sphere
   GeometryMajorRadius = 1.0
+End
+Locomotor Rocket
+  Surfaces = AIR
+  Speed = 150
+  Acceleration = 600
+  TurnRate = 360
+  MaxThrustAngle = 45
+  Appearance = THRUST
+End
+Object TestMissile
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = MissileAIUpdate ModuleTag_AI
+    TryToFollowTarget = Yes
+    FuelLifetime = 10000
+    IgnitionDelay = 0
+    InitialVelocity = 30
+    DistanceToTravelBeforeTurning = 5
+    DistanceToTargetForLock = 10
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Locomotor = SET_NORMAL Rocket
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object PlaceMissile
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = MissileAIUpdate ModuleTag_AI
+    TryToFollowTarget = No
+    FuelLifetime = 10000
+    IgnitionDelay = 0
+    InitialVelocity = 30
+    DistanceToTravelBeforeTurning = 5
+    DistanceToTargetForLock = 10
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Locomotor = SET_NORMAL Rocket
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object MissileTank
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY MissileGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Object PlaceMissileTank
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY PlaceMissileGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
 End
 Object ShellTarget
   KindOf = VEHICLE
@@ -4345,6 +4455,31 @@ fn a_shell_flies_to_its_victim_and_hurts_it_on_arrival() {
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(health, 70.0);
     assert!(!dead);
+}
+
+#[test]
+fn a_missile_flies_to_its_victim_and_hurts_it_on_arrival() {
+    use iron_dunes_logic::player::PlayerType;
+    for unit in [&b"MissileTank"[..], &b"PlaceMissileTank"[..]] {
+        let run = |frames| {
+            run_a_mood_search_for(
+                frames,
+                None,
+                unit,
+                PlayerType::Human,
+                b"ShellTarget",
+                40.0,
+                false,
+            )
+        };
+        let (.., result, (health, _)) = run(5);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(health, 100.0);
+        let (.., result, (health, dead)) = run(40);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(health, 70.0);
+        assert!(!dead);
+    }
 }
 
 #[test]

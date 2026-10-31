@@ -103,7 +103,8 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 5] = [
+const MOVING_AI_MODULES: [&[u8]; 6] = [
+    b"MissileAIUpdate",
     b"AIUpdateInterface",
     b"DozerAIUpdate",
     b"WorkerAIUpdate",
@@ -221,13 +222,65 @@ pub fn ai_move_to_position_even_if_sleeping(
     if source == CommandSource::Player {
         return Err(unsupported("a player's move command is not ported"));
     }
+    if source == CommandSource::Ai && !ai(list, object, module).is_idle() {
+        // Generated internally, perhaps by the state itself, which may not
+        // take kindly to being booted out: it moves for 20 seconds.
+        wake_up_now(list, ctx, object, module);
+        machine(list, object, module).goal_position = pos;
+        let state = ai_mut(list, object, module);
+        state.blocked_frames = 0;
+        state.is_blocked = false;
+        state.is_blocked_and_stuck = false;
+        set_temporary_move_to(list, ctx, object, module)?;
+        wake_up_now(list, ctx, object, module);
+        return Ok(());
+    }
     // AIStateMachine::clear: StateMachine::clear and internalClear.
     exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
     wake_up_now(list, ctx, object, module);
     // setGoalPositionClipped, from the AI or a script, as given.
     machine(list, object, module).goal_position = pos;
+    let state = ai_mut(list, object, module);
+    state.blocked_frames = 0;
+    state.is_blocked = false;
+    state.is_blocked_and_stuck = false;
+    state.last_command_source = source;
+    enter_move_to(list, ctx, object, module)?;
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIUpdateInterface::aiMoveToObject`, through `aiDoCommand`, then
+/// `privateMoveToObject`: an immobile or disabled object stays; the machine
+/// is cleared, the object its goal (and the object's position its goal
+/// position), and it enters `AI_MOVE_TO`.
+pub(crate) fn ai_move_to_object(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead
+        || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+        || o.disabled_mask != 0
+    {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    exit_state_to_clear(list, ctx, object, module)?;
+    let (id, position) = (list.objects[goal].id, list.objects[goal].position);
+    wake_up_now(list, ctx, object, module);
+    let m = machine(list, object, module);
+    m.goal_object = id;
+    m.goal_position = position;
     let state = ai_mut(list, object, module);
     state.blocked_frames = 0;
     state.is_blocked = false;
@@ -301,6 +354,7 @@ pub fn ai_follow_path(
     // goal path, and friend_notifyStateMachineChanged.
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
     let m = machine(list, object, module);
@@ -471,21 +525,108 @@ fn exit_follow_path(state: &mut crate::module::AiState) {
 }
 
 /// `StateMachine::internalSetState(AI_MOVE_TO)` with
-/// `AIMoveToState::onEnter`: the state may adjust its destination (it
-/// has no goal object), heading for the machine's goal position; then
-/// [`internal_on_enter`].
+/// `AIMoveToState::onEnter`; see [`move_to_on_enter`].
 fn enter_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    let goal = machine(list, object, module).goal_position;
     machine(list, object, module).sleep_till = 0;
-    let mut state = new_move_to(list, object, module, goal, true);
-    internal_on_enter(list, ctx, object, module, &mut state)?;
+    let state = move_to_on_enter(list, ctx, object, module)?;
     machine(list, object, module).state = AiStateId::MoveTo(state);
     Ok(())
+}
+
+/// `AIMoveToState::onEnter`: the state may adjust its destination, unless
+/// its goal object is the obstacle to ignore. It heads for the goal
+/// object, a missile at its middle (or higher, if it is not on the
+/// ground plane of its height), or else the machine's goal position; then
+/// [`internal_on_enter`].
+fn move_to_on_enter(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<MoveToState> {
+    let m = machine(list, object, module);
+    let (goal_object, mut goal) = (m.goal_object, m.goal_position);
+    let mut adjusts = true;
+    if let Some(g) = list.find(goal_object) {
+        adjusts = goal_object != ai(list, object, module).ignore_obstacle;
+        let target = &list.objects[g];
+        goal = target.position;
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if is_kind_of(thing, "PROJECTILE") {
+            let half_height = crate::collide::max_height_above_position(&target.geometry) / 2.0;
+            goal[2] += half_height;
+            if target.position[2] < goal[2] {
+                goal[2] += half_height;
+            }
+        }
+    }
+    let mut state = new_move_to(list, object, module, goal, adjusts);
+    internal_on_enter(list, ctx, object, module, &mut state)?;
+    Ok(state)
+}
+
+/// `AIMoveToState::update`, before the internal move's: a goal object may
+/// have moved, so the state heads for where it is. A missile aims at its
+/// middle, as far again above that as that is above the missile (so as to
+/// clear hills), and ahead of it if it moves and both have physics. A
+/// missile with no goal object does likewise with the goal position.
+fn update_move_to_goal(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let is_missile = is_kind_of(thing, "PROJECTILE");
+    let pos = list.objects[object].position;
+    let goal_object = machine(list, object, module).goal_object;
+    let goal = if let Some(g) = list.find(goal_object) {
+        let target = &list.objects[g];
+        let mut goal = target.position;
+        if is_missile {
+            goal[2] += crate::collide::max_height_above_position(&target.geometry) / 2.0;
+            let z_delta = goal[2] - pos[2];
+            if z_delta > 0.0 {
+                goal[2] += z_delta;
+            }
+            let target_thing = &ctx.things.templates[target.template];
+            let physics = crate::physics::physics_module(list, ctx, object);
+            let target_physics = crate::physics::physics_module(list, ctx, g);
+            if let (Some(p), Some(q), false) = (
+                physics,
+                target_physics,
+                is_kind_of(target_thing, "IMMOBILE"),
+            ) {
+                let delta = [0, 1, 2].map(|i| goal[i] - pos[i]);
+                let length =
+                    (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+                let my_speed = super::locomotion::velocity_magnitude_of(list, object, p).max(5.0);
+                let goal_speed = super::locomotion::velocity_magnitude_of(list, g, q);
+                let lead =
+                    (0.5 * f64::from(length) * f64::from(goal_speed) / f64::from(my_speed)) as f32;
+                let dir = crate::projectile::normalize(crate::physics::x_vector(&list.objects[g]));
+                for (axis, d) in goal.iter_mut().zip(dir) {
+                    *axis += d * lead;
+                }
+            }
+        }
+        goal
+    } else if is_missile {
+        let mut goal = machine(list, object, module).goal_position;
+        let z_delta = goal[2] - pos[2];
+        if z_delta > 0.0 {
+            goal[2] += z_delta;
+        }
+        goal
+    } else {
+        return;
+    };
+    internal(list, object, module).goal_position = goal;
 }
 
 /// An `AIInternalMoveToState` heading for `goal`, as its `onEnter` starts.
@@ -598,10 +739,7 @@ pub(super) fn request_path(
     state.is_final_goal = is_final_goal;
     state.is_attack_path = false;
     state.requested_victim = INVALID_ID;
-    let air = crate::locomotor::surface("AIR");
-    if ai(list, object, module).locomotor_set.valid_surfaces & air != 0
-        && !is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
-    {
+    if can_compute_quick_path(list, ctx, object, module)? {
         return compute_quick_path(list, ctx, object, module, destination);
     }
     let state = ai_mut(list, object, module);
@@ -623,11 +761,26 @@ pub(super) fn request_path(
     Ok(())
 }
 
+/// `AIUpdateInterface::canComputeQuickPath`: a unit that can fly and is not
+/// moving on the ground.
+fn can_compute_quick_path(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let air = crate::locomotor::surface("AIR");
+    let state = ai(list, object, module);
+    Ok(state.locomotor_set.valid_surfaces & air != 0
+        && !is_doing_ground_movement(list, ctx, object, state)?)
+}
+
 /// `AIMoveToState::update`: a computer player's alert or aggressive
 /// unit turns the move into an attack move ([`ai_attack_move_to_position`]),
 /// and the old state, whose result the machine ignores for the state that
-/// changed, updates on once more; a missile would chase its goal, which is
-/// not ported. Then `AIInternalMoveToState::update`:
+/// changed, updates on once more. It heads for its goal object or, a
+/// missile, its goal ([`update_move_to_goal`]). Then
+/// `AIInternalMoveToState::update`:
 /// waiting, the state notes the frame and continues while the AI waits.
 /// A wait that ended without a path fails, which is not ported; with
 /// one, the state stops waiting, keeps the goal the path is for, claims
@@ -648,10 +801,6 @@ pub(crate) fn update_move_to(
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
-    let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "PROJECTILE") {
-        return Err(unsupported("a missile's move is not ported"));
-    }
     if move_becomes_attack_move(list, ctx, object, module) {
         let goal = internal(list, object, module).clone();
         let source = CommandSource::Ai;
@@ -667,6 +816,7 @@ pub(crate) fn update_move_to(
             return Ok(UPDATE_SLEEP_NONE);
         }
     }
+    update_move_to_goal(list, ctx, object, module);
     if update_internal_move_to(list, ctx, object, module)? {
         exit_move_to_idle(list, ctx, object, module);
     }
@@ -717,6 +867,7 @@ fn ai_attack_move_to_position(
     // AIStateMachine::clear: StateMachine::clear and internalClear.
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
     machine(list, object, module).goal_position = pos;
@@ -776,6 +927,7 @@ pub(crate) fn ai_get_healed(
     }
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
     let (goal_id, goal) = (list.objects[heal_pad].id, list.objects[heal_pad].position);
@@ -1030,7 +1182,8 @@ pub(super) fn exit_move_to_idle(
 }
 
 /// The current state's `onExit` as `AIStateMachine::clear` calls it: a
-/// move ends. Any other busy state, and a temporary one, are not ported.
+/// move ends. Any other busy state and a temporary move out of the way are
+/// not ported; a temporary move stays, as it does in the retail game.
 pub(crate) fn exit_state_to_clear(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1039,7 +1192,7 @@ pub(crate) fn exit_state_to_clear(
 ) -> io::Result<()> {
     let state = ai_mut(list, object, module);
     let machine = state.machine.as_ref().expect("a machine");
-    if machine.temporary.is_some() {
+    if machine.temporary.as_ref().is_some_and(|t| !t.is_move_to) {
         return Err(unsupported(
             "stopping a unit in a temporary state is not ported",
         ));
@@ -1152,6 +1305,7 @@ pub fn ai_follow_waypoint_path(
     }
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
     ai_mut(list, object, module).last_command_source = source;
@@ -1377,7 +1531,9 @@ pub(super) fn internal_move_status(
         let node = &p.nodes[p.last().expect("a node")];
         (node.position, node.layer)
     });
-    let temporary = machine(list, object, module).temporary.is_some();
+    let temporary = machine(list, object, module).temporary.as_ref();
+    let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to);
+    let temporary = temporary.is_some();
     let attacking = matches!(machine(list, object, module).state, AiStateId::Attack(_));
     let state = internal(list, object, module);
     if state.waiting_for_path {
@@ -1386,7 +1542,7 @@ pub(super) fn internal_move_status(
             return Ok(MoveStatus::Continue);
         }
         let Some((last, last_layer)) = last else {
-            if temporary {
+            if out_of_the_way {
                 return Ok(MoveStatus::Arrived);
             }
             return Ok(MoveStatus::Failed);
@@ -1413,6 +1569,12 @@ pub(super) fn internal_move_status(
         let state = internal(list, object, module);
         state.blocked_repath_timestamp = now;
     }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if can_compute_quick_path(list, ctx, object, module)? && is_kind_of(thing, "PROJECTILE") {
+        // Paths are cheap to compute, so do not delay recomputing them.
+        internal(list, object, module).path_timestamp = 0;
+        force_recompute = true;
+    }
     if has_path {
         ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionOnPath;
     }
@@ -1433,7 +1595,7 @@ pub(super) fn internal_move_status(
             return arrival(list, ctx, object, module, pos);
         }
         state.waiting_for_path = true;
-        if temporary {
+        if out_of_the_way {
             // AIMoveOutOfTheWayState::computePath: the path it has stays, a
             // stuck unit pathing through units from now on.
             let ai_state = ai_mut(list, object, module);
@@ -2088,7 +2250,7 @@ pub(crate) fn is_moving_away_from(state: &crate::module::AiState, id: ObjectId) 
 }
 
 /// `AIUpdateInterface::destroyPath`.
-pub(super) fn destroy_path(state: &mut crate::module::AiState) {
+pub(crate) fn destroy_path(state: &mut crate::module::AiState) {
     state.path = None;
     state.waiting_for_path = false;
     state.locomotor_goal = LocomotorGoalType::None;
@@ -2202,13 +2364,45 @@ fn set_temporary_move_out_of_the_way(
     machine(list, object, module).temporary = Some(crate::module::TemporaryState {
         move_to,
         frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
+        is_move_to: false,
+    });
+    Ok(())
+}
+
+/// `AIStateMachine::setTemporaryState(AI_MOVE_TO)`: a state already there
+/// exits, and the state enters ([`move_to_on_enter`]), for 20 seconds.
+fn set_temporary_move_to(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if machine(list, object, module).temporary.is_some() {
+        exit_temporary_state(list, object, module);
+    }
+    let move_to = move_to_on_enter(list, ctx, object, module)?;
+    machine(list, object, module).temporary = Some(crate::module::TemporaryState {
+        move_to,
+        frame_end: ctx.frame + 20 * LOGICFRAMES_PER_SECOND,
+        is_move_to: true,
     });
     Ok(())
 }
 
 /// `AIMoveOutOfTheWayState::onExit`: the move ends and its path goes, it
-/// stops pathing through units and forgets the units it moved from.
+/// stops pathing through units and forgets the units it moved from. A
+/// temporary `AI_MOVE_TO` only ends the move; being the machine's one
+/// instance of that state, a current `AI_MOVE_TO` carries on from it.
 fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
+    let m = machine(list, object, module);
+    if m.temporary.as_ref().is_some_and(|t| t.is_move_to) {
+        let temporary = m.temporary.take().expect("a temporary state");
+        if let AiStateId::MoveTo(state) = &mut m.state {
+            *state = temporary.move_to;
+        }
+        ending_move(ai_mut(list, object, module));
+        return;
+    }
     let state = ai_mut(list, object, module);
     state.movement_complete = true;
     state.is_moving = false;
@@ -2220,21 +2414,27 @@ fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
 
 /// `AIStateMachine::updateStateMachine` of a temporary state, the dead
 /// leaving it and any other updating ([`update_internal_move_to`]): it
-/// ends on arriving or running out of time. Whether it ended, so that the
-/// current state updates this frame too.
+/// ends on arriving or running out of time (`AI_MOVE_TO` also on failing;
+/// its attack move for a computer player's aggressive unit is not ported).
+/// Whether it ended, so that the current state updates this frame too.
 pub(crate) fn update_temporary_state(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
-    let arrived = list.objects[object].effectively_dead
-        || update_internal_move_to(list, ctx, object, module)?;
-    let frame_end = machine(list, object, module)
+    let temporary = machine(list, object, module)
         .temporary
         .as_ref()
-        .expect("a temporary state")
-        .frame_end;
+        .expect("a temporary state");
+    let (is_move_to, frame_end) = (temporary.is_move_to, temporary.frame_end);
+    let arrived = list.objects[object].effectively_dead
+        || if is_move_to {
+            update_move_to_goal(list, ctx, object, module);
+            internal_move_status(list, ctx, object, module)? != MoveStatus::Continue
+        } else {
+            update_internal_move_to(list, ctx, object, module)?
+        };
     if !arrived && frame_end >= ctx.frame {
         return Ok(false);
     }

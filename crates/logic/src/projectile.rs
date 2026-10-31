@@ -209,7 +209,8 @@ pub(crate) fn projectile_module(
 pub(crate) fn launcher_of(list: &ObjectList, object: usize, module: usize) -> io::Result<ObjectId> {
     match &list.objects[object].modules[module].state {
         ModuleState::DumbProjectile(state) => Ok(state.launcher),
-        _ => Err(unsupported("a missile's launcher is not ported")),
+        _ => crate::ai::missile::launcher_of(list, object, module)
+            .ok_or_else(|| unsupported("a neutron missile's launcher is not ported")),
     }
 }
 
@@ -349,8 +350,11 @@ pub(crate) fn handle_collision(
     module: usize,
     other: Option<usize>,
 ) -> io::Result<()> {
+    if crate::ai::missile::launcher_of(list, object, module).is_some() {
+        return crate::ai::missile::handle_collision(list, ctx, object, module, other);
+    }
     let ModuleState::DumbProjectile(state) = &list.objects[object].modules[module].state else {
-        return Err(unsupported("a missile's collisions are not ported"));
+        return Err(unsupported("a neutron missile's collisions are not ported"));
     };
     if let Some(other) = other {
         let (launcher, victim, weapon) = (state.launcher, state.victim, state.detonation_weapon);
@@ -410,7 +414,7 @@ fn detonate(
 }
 
 /// A kill done by hand, so as to give `DEATH_DETONATED`.
-fn detonated_damage(
+pub(crate) fn detonated_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

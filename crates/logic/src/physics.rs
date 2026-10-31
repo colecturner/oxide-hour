@@ -851,6 +851,35 @@ pub(crate) fn center_position(o: &Object) -> [f32; 3] {
     center
 }
 
+/// `Matrix3D::Get_X_Vector` of the object's transform.
+pub(crate) fn x_vector(o: &Object) -> [f32; 3] {
+    match &o.rotation {
+        Some(r) => [r[0][0], r[1][0], r[2][0]],
+        None => {
+            let dir = unit_direction_2d(o);
+            [dir[0], dir[1], 0.0]
+        }
+    }
+}
+
+/// `FROM_BOUNDINGSPHERE_3D` squared, by `distCalcProc_BoundaryAndBoundary_3D`:
+/// none when the spheres touch.
+pub(crate) fn bounding_sphere_distance_sqr(a: &Object, b: &Object) -> f32 {
+    let (ca, cb) = (center_position(a), center_position(b));
+    let d = [0, 1, 2].map(|i| cb[i] - ca[i]);
+    let actual_sqr = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    let total = bounding_sphere_radius(&a.geometry) + bounding_sphere_radius(&b.geometry);
+    if total <= 0.0 {
+        return actual_sqr;
+    }
+    let shrunken = actual_sqr.sqrt() - total;
+    if shrunken <= 0.0 {
+        0.0
+    } else {
+        shrunken * shrunken
+    }
+}
+
 /// `getBoundingSphereRadius`, which `calcBoundingStuff` keeps.
 pub(crate) fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
     let (major, minor, half) = (

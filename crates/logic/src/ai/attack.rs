@@ -57,7 +57,11 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
 pub(crate) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
     match ai(list, object, module).machine.as_ref().map(|m| &m.state) {
         Some(AiStateId::Attack(state)) => state.goal,
-        _ => INVALID_ID,
+        Some(_) => ai(list, object, module)
+            .machine
+            .as_ref()
+            .map_or(INVALID_ID, |m| m.goal_object),
+        None => INVALID_ID,
     }
 }
 

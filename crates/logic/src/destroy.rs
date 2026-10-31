@@ -19,7 +19,7 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 21] = [
+const ON_DELETE_MODULES: [&[u8]; 20] = [
     b"BridgeBehavior",
     b"PropagandaTowerBehavior",
     b"SpawnBehavior",
@@ -32,7 +32,6 @@ const ON_DELETE_MODULES: [&[u8]; 21] = [
     b"NeutronMissileUpdate",
     b"TunnelContain",
     b"OverlordContain",
-    b"MissileAIUpdate",
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
     b"JetAIUpdate",
@@ -51,9 +50,8 @@ fn unsupported(message: String) -> io::Error {
 /// end of the destroy list, and stops looking and being worth anything
 /// (`Object::onDestroy`). No module with a destroy interface exists. An
 /// object in a container or with riders, a wall piece and a module with
-/// work to do on its deletion are not ported; nor is an AI not idle, whose
-/// state machine the original leaves to stop when it is deleted (an idle
-/// one has nothing to stop).
+/// work to do on its deletion are not ported. An AI stops where it is, its
+/// path gone; its state machine halts on its deletion without exiting.
 pub fn destroy_object(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -75,13 +73,6 @@ pub fn destroy_object(
         ));
     }
     for module in &o.modules {
-        if let ModuleState::Ai(ai) = &module.state {
-            if !ai.is_idle() && !ai.is_ai_dead {
-                return Err(unsupported(
-                    "destroying an object with a busy AI is not ported".to_owned(),
-                ));
-            }
-        }
         if let ModuleKind::Behavior(i) = module.kind {
             let name = thing.behavior_modules[i].name.as_slice();
             if ON_DELETE_MODULES.contains(&name) {
@@ -93,6 +84,11 @@ pub fn destroy_object(
         }
     }
     list.objects[object].status |= OBJECT_STATUS_DESTROYED;
+    for module in &mut list.objects[object].modules {
+        if let ModuleState::Ai(ai) = &mut module.state {
+            crate::ai::moving::destroy_path(ai);
+        }
+    }
     list.objects_to_destroy.push(object);
     handle_partition_cell_maintenance(list, ctx, object);
     Ok(())

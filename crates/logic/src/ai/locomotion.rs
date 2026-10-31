@@ -14,7 +14,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, Locomotor, ALLOW_INVALID_POSITION, DOING_THREE_POINT_TURN, DONUT_TIME_DELAY_FRAMES,
     IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS, NO_SLOW_DOWN_AS_APPROACHING_DEST,
-    OFFSET_INCREASING, ULTRA_ACCURATE,
+    OFFSET_INCREASING, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -24,6 +24,7 @@ use crate::object::{
 use crate::partition::real_to_int_floor;
 use crate::pathfind::{valid_surfaces_for_cell_type, PATHFIND_CELL_SIZE_F};
 use crate::physics::{physics_module, unit_direction_2d, Physics, IS_STUNNED};
+use crate::projectile::{build_transform_matrix, normalize};
 use crate::terrain::ground_height;
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use iron_dunes_map::map_object::normalize_angle;
@@ -57,7 +58,7 @@ fn is_condition_better(ctx: &NewObjectContext<'_>, damage: u8) -> bool {
 }
 
 /// `Locomotor::getMaxSpeedForCondition`.
-fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+pub(super) fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
     let t = template(ctx, locomotor);
     let speed = if is_condition_better(ctx, damage) {
         t.max_speed
@@ -98,6 +99,11 @@ fn max_acceleration(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u
 /// `Locomotor::getBraking`.
 fn braking(ctx: &NewObjectContext<'_>, locomotor: &Locomotor) -> f32 {
     template(ctx, locomotor).braking.min(locomotor.max_braking)
+}
+
+/// `PhysicsBehavior::getVelocityMagnitude` of an object's physics module.
+pub(super) fn velocity_magnitude_of(list: &mut ObjectList, object: usize, p: usize) -> f32 {
+    velocity_magnitude(physics_mut(list, object, p))
 }
 
 /// `calcSlowDownDist`: the distance to brake from one speed to another,
@@ -527,6 +533,17 @@ pub(crate) fn move_towards_position(
             )?,
             // Hover's over-water flag only changes the model condition,
             // and wings have no more than the 2D part.
+            "THRUST" => move_towards_position_thrust(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
             "HOVER" | "OTHER" | "WINGS" => move_towards_position_other(
                 list,
                 ctx,
@@ -555,11 +572,28 @@ pub(crate) fn move_towards_position(
         o.status &= !OBJECT_STATUS_BRAKING;
     }
     if was_braking {
-        if is_kind_of(thing, "PROJECTILE") {
-            return Err(unsupported("a braking missile's slide is not ported"));
-        }
         let mut pos = list.objects[object].position;
-        if dist > 0.001 {
+        if is_kind_of(thing, "PROJECTILE") {
+            // Projectiles never stop braking once they start, and cheat in
+            // three dimensions.
+            list.objects[object].status |= OBJECT_STATUS_BRAKING;
+            let dz = goal[2] - pos[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let mut vel = velocity_magnitude(physics_mut(list, object, p));
+            let min_vel = PATHFIND_CELL_SIZE_F / LOGICFRAMES_PER_SECOND;
+            if vel < min_vel {
+                vel = min_vel;
+            }
+            if vel > dist {
+                vel = dist;
+            }
+            if dist > 0.001 {
+                let inv = 1.0 / dist;
+                pos[0] += dx * inv * vel;
+                pos[1] += dy * inv * vel;
+                pos[2] += dz * inv * vel;
+            }
+        } else if dist > 0.001 {
             let mut vel = forward_speed_2d(list, object, physics(list, object, p)).abs();
             let min_vel = PATHFIND_CELL_SIZE_F / LOGICFRAMES_PER_SECOND;
             if vel < min_vel {
@@ -575,6 +609,217 @@ pub(crate) fn move_towards_position(
         set_position(list, ctx, object, pos)?;
     }
     Ok(())
+}
+
+/// `tryToRotateVector3D`: the angle turned, and the direction turning from
+/// one direction toward another by no more than the angle gives.
+fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f32, [f32; 3]) {
+    if max_angle.abs() < TINY_EPSILON {
+        return (0.0, cur);
+    }
+    let cur_dir = normalize(cur);
+    let goal_dir = normalize(goal);
+    let cosine = cur_dir[0] * goal_dir[0] + cur_dir[1] * goal_dir[1] + cur_dir[2] * goal_dir[2];
+    let between = f64::from(cosine.clamp(-1.0, 1.0)).acos() as f32;
+    if between.abs() <= max_angle {
+        return (between, goal_dir);
+    }
+    // Around the axis perpendicular to the two, by Matrix3D::Set.
+    let [x, y, z] = normalize([
+        cur_dir[1] * goal_dir[2] - cur_dir[2] * goal_dir[1],
+        cur_dir[2] * goal_dir[0] - cur_dir[0] * goal_dir[2],
+        cur_dir[0] * goal_dir[1] - cur_dir[1] * goal_dir[0],
+    ]);
+    let (s, c) = max_angle.sin_cos();
+    let rows = [
+        [
+            x * x + c * (1.0 - x * x),
+            x * y * (1.0 - c) - z * s,
+            z * x * (1.0 - c) + y * s,
+        ],
+        [
+            x * y * (1.0 - c) + z * s,
+            y * y + c * (1.0 - y * y),
+            y * z * (1.0 - c) - x * s,
+        ],
+        [
+            z * x * (1.0 - c) - y * s,
+            y * z * (1.0 - c) + x * s,
+            z * z + c * (1.0 - z * z),
+        ],
+    ];
+    let actual = rows.map(|r| r[0] * cur_dir[0] + r[1] * cur_dir[1] + r[2] * cur_dir[2]);
+    (max_angle, actual)
+}
+
+/// `calcDirectionToApplyThrust`: the direction to push in so that the
+/// velocity (with a frame's gravity) points at the goal soonest, or, with
+/// no useful solution, the direction to the goal.
+fn calc_direction_to_apply_thrust(
+    forward: [f32; 3],
+    pos: [f32; 3],
+    goal: [f32; 3],
+    vel: [f32; 3],
+    gravity: f32,
+    max_accel: f32,
+) -> [f32; 3] {
+    let to_goal = [0, 1, 2].map(|i| goal[i] - pos[i]);
+    let length2 = |v: [f32; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    let dist_sqr = length2(to_goal);
+    if dist_sqr.abs() < TINY_EPSILON {
+        return forward;
+    }
+    let cur_vel = [vel[0], vel[1], vel[2] + gravity];
+    let dist = dist_sqr.sqrt();
+    let vel_mag_sqr = length2(cur_vel);
+    let vel_mag = vel_mag_sqr.sqrt();
+    let denom = vel_mag_sqr - max_accel * max_accel;
+    if denom.abs() >= TINY_EPSILON {
+        // Solve the (greatly simplified) quadratic.
+        let mut t = (dist * (vel_mag + max_accel)) / denom;
+        let t2 = (dist * (vel_mag - max_accel)) / denom;
+        if t >= 0.0 || t2 >= 0.0 {
+            // The smallest positive one.
+            if t < 0.0 || (t2 >= 0.0 && t2 < t) {
+                t = t2;
+            }
+            if t.abs() >= TINY_EPSILON {
+                return normalize([0, 1, 2].map(|i| to_goal[i] / t - cur_vel[i]));
+            }
+        }
+    }
+    normalize(to_goal)
+}
+
+/// `Locomotor::moveTowardsPositionThrust`: a missile keeps its speed
+/// (the least once within braking distance of the goal), holds its
+/// preferred height (unless told to be precise), pushes as near the
+/// direction that reaches the goal as its thrust angle lets it, and turns
+/// along its velocity, or to the goal, three times as fast, when braking.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_thrust(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    desired_speed: f32,
+) -> io::Result<()> {
+    let damage = damage_state(list, object);
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let loco = template(ctx, &locomotor);
+    let mut max_forward = max_speed(ctx, &locomotor, damage);
+    let min_speed = loco.min_speed;
+    let mut desired_speed = if desired_speed < min_speed {
+        min_speed
+    } else if desired_speed > max_forward {
+        max_forward
+    } else {
+        desired_speed
+    };
+    let forward = crate::physics::x_vector(&list.objects[object]);
+    let vel = physics(list, object, p).vel;
+    let (vx, vy, vz) = (
+        vel[0] * forward[0],
+        vel[1] * forward[1],
+        vel[2] * forward[2],
+    );
+    let actual_forward = {
+        let speed = (vx * vx + vy * vy + vz * vz).sqrt();
+        if vx + vy + vz >= 0.0 {
+            speed
+        } else {
+            -speed
+        }
+    };
+    let brake = braking(ctx, &locomotor);
+    if brake > 0.0 {
+        let slow_down = calc_slow_down_dist(actual_forward, min_speed, brake);
+        if on_path_dist_to_goal < slow_down
+            && locomotor.flags & NO_SLOW_DOWN_AS_APPROACHING_DEST == 0
+        {
+            desired_speed = min_speed;
+        }
+    }
+    let pos = list.objects[object].position;
+    let mut local_goal = goal;
+    if locomotor.preferred_height != 0.0 && locomotor.flags & PRECISE_Z_POS == 0 {
+        let surface = match ctx.terrain {
+            Some(terrain) => terrain.surface_height(pos[0], pos[1])?,
+            None => 0.0,
+        };
+        local_goal[2] = locomotor.preferred_height + surface;
+        let delta = (local_goal[2] - pos[2]) * locomotor.preferred_height_damping;
+        local_goal[2] = pos[2] + delta;
+    }
+    let speed_delta = desired_speed - actual_forward;
+    let max_accel = if speed_delta > 0.0 || brake == 0.0 {
+        max_acceleration(ctx, &locomotor, damage)
+    } else {
+        -brake
+    };
+    let mut turn_rate = max_turn_rate(ctx, &locomotor, damage);
+    let gravity = ctx.minefield.gravity;
+    let desired_thrust =
+        calc_direction_to_apply_thrust(forward, pos, local_goal, vel, gravity, max_accel);
+    let max_thrust_angle = if turn_rate > 0.0 {
+        loco.max_thrust_angle
+    } else {
+        0.0
+    };
+    let (thrust_angle, thrust_dir) =
+        try_to_rotate_vector_3d(max_thrust_angle, forward, desired_thrust);
+    // It orients along its velocity, not the direction of its thrust.
+    if velocity_magnitude(physics_mut(list, object, p)).abs() >= TINY_EPSILON {
+        let mut direction = vel;
+        let mut adjust = true;
+        if list.objects[object].status & OBJECT_STATUS_BRAKING != 0 {
+            // It aligns to the target, as that is where it is going anyway.
+            direction = [0, 1, 2].map(|i| goal[i] - pos[i]);
+            let length2 = direction[0] * direction[0]
+                + direction[1] * direction[1]
+                + direction[2] * direction[2];
+            if length2.abs() < TINY_EPSILON {
+                adjust = false;
+            }
+            turn_rate *= 3.0;
+        }
+        if adjust {
+            let (angle, actual) = try_to_rotate_vector_3d(turn_rate, forward, direction);
+            if angle != 0.0 {
+                let m = build_transform_matrix(pos, actual);
+                set_transform_matrix(list, ctx, object, &m)?;
+            }
+        }
+    }
+    if speed_delta != 0.0 || thrust_angle != 0.0 {
+        if max_forward <= 0.0 {
+            max_forward = 0.01;
+        }
+        let damping = (max_accel / max_forward).clamp(0.0, 1.0);
+        let vel = physics(list, object, p).vel;
+        let mass = physics(list, object, p).mass;
+        let force = [0, 1, 2].map(|i| mass * (thrust_dir[i] * max_accel - vel[i] * damping));
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}
+
+/// `Locomotor::maintainCurrentPositionThrust`.
+pub(super) fn maintain_current_position_thrust(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+) -> io::Result<()> {
+    let locomotor = &ai(list, object, module).locomotor_set.locomotors[current];
+    let (goal, min_speed) = (locomotor.maintain_pos, template(ctx, locomotor).min_speed);
+    move_towards_position_thrust(list, ctx, object, module, current, p, goal, 0.0, min_speed)
 }
 
 /// `Locomotor::moveTowardsPositionLegs`: infantry (not downhill-only
