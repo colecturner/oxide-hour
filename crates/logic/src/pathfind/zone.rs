@@ -354,8 +354,8 @@ impl Pathfinder {
     /// (the blocks of a bridge's end cells interact with bridges), the
     /// blocks' tables, then the map's tables from the neighbors across
     /// blocks and types, a clear cell leading onto a bridge joining the
-    /// bridge's zone. The walls' layer, which is not ported, leaves the
-    /// zones unknown, as do more zones than the original holds.
+    /// bridge's zone. More zones than the original holds leave the zones
+    /// unknown.
     pub(super) fn calculate_zones(&mut self) {
         if self.zones.unknown.is_some() {
             return;

@@ -791,7 +791,8 @@ pub(crate) fn exit_tunnel(
     let id = list.objects[container].id;
     let path = vec![end, end];
     ai_follow_path(list, ctx, exit, ai, path, id, CommandSource::Ai, false)?;
-    update_goal(list, ctx, exit, end)
+    let layer = crate::object::layer_for_destination(list, ctx, end)?;
+    update_goal(list, ctx, exit, end, layer)
 }
 
 /// `TunnelContain::removeFromContain`'s events, which it sends before it

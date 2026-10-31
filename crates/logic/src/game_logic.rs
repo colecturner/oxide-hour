@@ -6,13 +6,14 @@
 //! The parts of `GameLogic::startNewGame` ported so far.
 use crate::body::{damage_state, BODY_RUBBLE};
 use crate::dict::ascii;
+use crate::module::ModuleState;
 use crate::object::{
-    new_object, set_off_map, set_orientation, set_position,
+    layer_for_destination, new_object, set_layer, set_off_map, set_orientation, set_position,
     set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
 };
 use crate::pathfind;
 use crate::properties::update_obj_values_from_map_properties;
-use crate::terrain::{ground_height, to_angle, Bridge, TerrainBridge};
+use crate::terrain::{ground_height, to_angle, Bridge, BridgeInfo, TerrainBridge};
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -225,6 +226,114 @@ fn add_bridge_to_logic(
     Ok(())
 }
 
+/// `TerrainLogic::addLandmarkBridgeToLogic`: the `Bridge` constructor
+/// for an object placed on the map: the rectangle of its geometry's radii,
+/// turned with it, at its height. If the roads name a bridge for its
+/// template, the bridge's four towers ([`create_tower`]) stand off its
+/// corners along its width, each by its own major radius (or the last
+/// tower's that had a template, from half a cell). Then the pathfinder
+/// gives it a layer.
+fn add_landmark_bridge_to_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    created: usize,
+) -> io::Result<()> {
+    let o = &list.objects[created];
+    let [x, y, z] = o.position;
+    let (half_x, half_y) = (o.geometry.major_radius, o.geometry.minor_radius);
+    let (c, s) = (o.orientation.cos(), o.orientation.sin());
+    let from_left = [x - half_x * c - half_y * s, y + half_y * c - half_x * s, z];
+    let to_left = [x + half_x * c - half_y * s, y + half_y * c + half_x * s, z];
+    let from_right = [x - half_x * c + half_y * s, y - half_y * c - half_x * s, z];
+    let to_right = [x + half_x * c + half_y * s, y - half_y * c + half_x * s, z];
+    let middle = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+    let info = BridgeInfo {
+        from: middle(from_left, from_right),
+        to: middle(to_left, to_right),
+        bridge_width: 2.0 * half_y,
+        from_left,
+        from_right,
+        to_left,
+        to_right,
+    };
+    let template = o.template;
+    let name = ctx.things.templates[template].name.clone();
+    let mut logic = Bridge::new(name.clone(), info);
+    logic.object = Some(o.id);
+    let road = ctx
+        .terrain
+        .and_then(|t| t.roads)
+        .and_then(|r| r.find_bridge(&name));
+    if let Some(road) = road {
+        // `Coord2D::normalize`.
+        let (vx, vy) = (to_left[0] - to_right[0], to_left[1] - to_right[1]);
+        let length = (vx * vx + vy * vy).sqrt();
+        let v = if length != 0.0 {
+            [vx / length, vy / length]
+        } else {
+            [vx, vy]
+        };
+        let corners = [from_left, from_right, to_left, to_right];
+        let mut offset = crate::pathfind::PATHFIND_CELL_SIZE_F / 2.0;
+        for (kind, corner) in corners.into_iter().enumerate() {
+            let tower = ctx.things.find_index(&road.tower_object_name[kind]);
+            if let Some(tower) = tower {
+                offset = ctx.things.templates[tower].geometry.major_radius;
+            }
+            // From left, from right, to left, to right.
+            let side = if kind % 2 == 0 { offset } else { -offset };
+            let pos = [corner[0] + v[0] * side, corner[1] + v[1] * side, corner[2]];
+            if let Some(tower) = tower {
+                create_tower(list, ctx, created, tower, kind, pos)?;
+            }
+        }
+    }
+    logic.layer = list.pathfinder.add_bridge(list.bridges.len());
+    list.bridges.push(logic);
+    Ok(())
+}
+
+/// `Bridge::createTower`: on the bridge's team, at the point, facing
+/// away from the bridge's middle at the from end, tied to the bridge and
+/// it to the tower. An indestructible bridge's tower is too.
+fn create_tower(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bridge: usize,
+    template: usize,
+    kind: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let team = Some(list.objects[bridge].team);
+    let created = new_object(list, ctx, template, team, 0)?;
+    set_position(list, ctx, created, pos)?;
+    let orientation = list.objects[bridge].orientation;
+    let angle = if kind < 2 {
+        orientation + std::f32::consts::PI
+    } else {
+        orientation
+    };
+    set_orientation(list, ctx, created, angle)?;
+    let (tower_id, bridge_id) = (list.objects[created].id, list.objects[bridge].id);
+    for module in &mut list.objects[bridge].modules {
+        if let ModuleState::Bridge { towers } = &mut module.state {
+            towers[kind] = tower_id;
+            break;
+        }
+    }
+    for module in &mut list.objects[created].modules {
+        if let ModuleState::BridgeTower { bridge, tower_type } = &mut module.state {
+            *bridge = bridge_id;
+            *tower_type = kind as u8;
+            break;
+        }
+    }
+    if crate::body::is_indestructible(&list.objects[bridge]) {
+        crate::body::set_indestructible(list, ctx, created, true);
+    }
+    Ok(())
+}
+
 /// `TerrainLogic::updateBridgeDamageStates`: each bridge takes its
 /// object's damage state. A bridge made rubble, or no longer rubble,
 /// changes its layer and what stands on it, which is not ported.
@@ -257,9 +366,7 @@ fn update_bridge_damage_states(list: &mut ObjectList) -> io::Result<()> {
 /// skipped. A map object's template is the one its name finds
 /// (case-sensitive); the original looks it up as the map loads, against
 /// the same templates. Not ported yet: the map properties the objects
-/// read, their pathfinding layer (all stay on the ground, including any
-/// on a bridge), and registering landmark bridges and wall pieces with
-/// the terrain and the pathfinder. Between the passes the pathfinder's
+/// read. Between the passes the pathfinder's
 /// cells are classified ([`pathfind::new_map`]); objects of the second
 /// pass then run `onBuildComplete`, as if built, and mark their
 /// footprints on the cells.
@@ -304,9 +411,14 @@ pub fn place_map_objects(
             set_trigger_area_flags_for_change_in_position(list, ctx, created)?;
             set_off_map(list, ctx, created);
         }
+        if things.templates[template].is_bridge {
+            add_landmark_bridge_to_logic(list, ctx, created)?;
+        }
+        if is_kind_of(&things.templates[template], "WALK_ON_TOP_OF_WALL") {
+            let id = list.objects[created].id;
+            list.pathfinder.add_wall_piece(id);
+        }
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
-        // Walls' pieces are kept for the pathfinder's wall layer, which
-        // is not ported.
         placements.push(Placement::Bridge {
             object: index,
             template,
@@ -378,6 +490,9 @@ pub fn place_map_objects(
             set_off_map(list, ctx, created);
         }
         update_obj_values_from_map_properties(list, created, &object.properties, ctx)?;
+        // The layer nearest its height.
+        let layer = layer_for_destination(list, ctx, position)?;
+        set_layer(list, ctx, created, layer)?;
         // Made as if built.
         on_build_complete(list, created, ctx)?;
         // The original activates the team it asked for, which is null

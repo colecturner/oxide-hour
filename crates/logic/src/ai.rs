@@ -162,7 +162,8 @@ fn complete_movement(
                 "snapping a unit far from its goal to the grid is not ported",
             ));
         }
-        update_goal(list, ctx, object, goal)?;
+        let layer = list.objects[object].layer;
+        update_goal(list, ctx, object, goal, layer)?;
     }
     let ai = ai_mut(list, object, module);
     ai.movement_complete = false;
@@ -594,7 +595,8 @@ fn do_init_idle_state(
     if pos == [0.0; 3] {
         return Ok(());
     }
-    update_goal(list, ctx, object, pos)?;
+    let layer = list.objects[object].layer;
+    update_goal(list, ctx, object, pos, layer)?;
     if ultra_accurate {
         return Ok(());
     }
@@ -602,7 +604,7 @@ fn do_init_idle_state(
         if ctx.frame <= 1 {
             set_position(list, ctx, object, goal)?;
         }
-        update_goal(list, ctx, object, goal)?;
+        update_goal(list, ctx, object, goal, layer)?;
     }
     Ok(())
 }
@@ -959,18 +961,9 @@ pub(crate) fn handle_behavior_z(
     Ok(requires_constant_calling)
 }
 
-/// Whether the map has wall pieces, whose layer the pathfinder's walls
-/// (not ported) hold.
-fn has_wall_pieces(list: &ObjectList, ctx: &NewObjectContext<'_>) -> bool {
-    list.objects
-        .iter()
-        .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"))
-}
-
 /// `TerrainLogic::getHighestLayerForDestination`, of every bridge: the
-/// layer of the bridge under the point nearest below it, else the
-/// ground (a point under the ground is on it). A point high enough to
-/// be on a wall on a map with walls is not ported.
+/// layer of the wall or bridge under the point nearest below it, else the
+/// ground (a point under the ground is on it).
 fn highest_layer_for_destination(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -978,10 +971,16 @@ fn highest_layer_for_destination(
 ) -> io::Result<u8> {
     let mut best_layer = LAYER_GROUND;
     let mut best_distance = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
-    if best_distance > 0.0 && has_wall_pieces(list, ctx) {
-        return Err(unsupported("a point over the walls' layer is not ported"));
+    let wall_height = list.pathfinder.wall_height;
+    if best_distance > wall_height / 2.0 && list.pathfinder.is_point_on_wall(pos[0], pos[1]) {
+        let delta = pos[2] - wall_height;
+        if delta >= 0.0 && delta.abs() < best_distance.abs() {
+            best_layer = LAYER_WALL;
+            best_distance = delta;
+        }
     }
-    for bridge in &list.bridges {
+    // From the list's head, the newest bridge.
+    for bridge in list.bridges.iter().rev() {
         if bridge.is_point_on_bridge(pos[0], pos[1]) {
             let delta = pos[2] - bridge.bridge_height(pos[0], pos[1])?;
             if delta >= 0.0 && delta.abs() < best_distance.abs() {
@@ -993,9 +992,44 @@ fn highest_layer_for_destination(
     Ok(best_layer)
 }
 
+/// `W3DTerrainLogic::getLayerHeight`, clipped: the ground's height, or
+/// the layer's where the point is on its wall, or on a bridge of its
+/// and above the ground.
+pub(crate) fn clipped_layer_height(
+    bridges: &[crate::terrain::Bridge],
+    pathfinder: &crate::pathfind::Pathfinder,
+    ctx: &NewObjectContext<'_>,
+    x: f32,
+    y: f32,
+    layer: u8,
+) -> io::Result<f32> {
+    let height = ground_height(ctx.terrain, x, y);
+    if layer == LAYER_GROUND {
+        return Ok(height);
+    }
+    if layer == LAYER_WALL {
+        return Ok(if pathfinder.is_point_on_wall(x, y) {
+            pathfinder.wall_height
+        } else {
+            height
+        });
+    }
+    let bridge = bridges
+        .iter()
+        .rev()
+        .find(|b| b.layer == layer && b.is_point_on_bridge(x, y));
+    if let Some(bridge) = bridge {
+        let bridge_height = bridge.bridge_height(x, y)?;
+        if bridge_height > height {
+            return Ok(bridge_height);
+        }
+    }
+    Ok(height)
+}
+
 /// `W3DTerrainLogic::getLayerHeight`, unclipped: the ground's height,
 /// or a bridge's layer's (its first bridge's, wherever the point is)
-/// where it is above the ground. The walls' layer is not ported.
+/// where it is above the ground; the walls' height on their layer.
 fn layer_height(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1008,9 +1042,9 @@ fn layer_height(
         return Ok(height);
     }
     if layer == LAYER_WALL {
-        return Err(unsupported("the walls' layer's height is not ported"));
+        return Ok(list.pathfinder.wall_height);
     }
-    if let Some(bridge) = list.bridges.iter().find(|b| b.layer == layer) {
+    if let Some(bridge) = list.bridges.iter().rev().find(|b| b.layer == layer) {
         let bridge_height = bridge.bridge_height(x, y)?;
         if bridge_height > height {
             return Ok(bridge_height);

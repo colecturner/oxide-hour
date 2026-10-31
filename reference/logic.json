@@ -2982,5 +2982,69 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp",
     "snapshot": "community-WaveGuideUpdate.cpp",
     "sha256": "74460b84d200dce1ec52cf7f8e5e1c7f097c8f5eb7ba1b3926817993c4dd3fed"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BridgeTowerBehavior.cpp",
+    "snapshot": "ea-BridgeTowerBehavior.cpp",
+    "sha256": "baba301b1073ce937e20eb57fd41dc97e24ddc432f0e835eee765b9d0eb523de"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BridgeTowerBehavior.cpp",
+    "snapshot": "community-BridgeTowerBehavior.cpp",
+    "sha256": "b76dc0befd848f875e2768afb4c552f1ac3098c6e36598280f4b83480d4fef71"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BridgeBehavior.cpp",
+    "snapshot": "ea-BridgeBehavior.cpp",
+    "sha256": "b3f105e4d1df336d7eec9ac7c358b49eeaba31d02e0636fdceb8c223bedf1391"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Behavior/BridgeBehavior.cpp",
+    "snapshot": "community-BridgeBehavior.cpp",
+    "sha256": "a7dfe8b410506e0943f2f22b0a2a97e9f5f8c4698d7613041df632066ae52ff9"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BridgeTowerBehavior.h",
+    "snapshot": "ea-BridgeTowerBehavior.h",
+    "sha256": "103560159f030e0cb2a0d812ad770f824c6ce92cb00da91e7ada1c0cac7ab233"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BridgeTowerBehavior.h",
+    "snapshot": "community-BridgeTowerBehavior.h",
+    "sha256": "5cf83b1b984b541fa95f7d294d79829776526dae6e6b9f1bb78854ffdc338204"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BridgeBehavior.h",
+    "snapshot": "ea-BridgeBehavior.h",
+    "sha256": "212aacdbfac96aa60fcdc4842dd769a7c63467aef4f231be16bb2b0627ea1a7a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BridgeBehavior.h",
+    "snapshot": "community-BridgeBehavior.h",
+    "sha256": "f4cf39eba352dba0657f36a7e9bb566d3e5750c5ff2fcdb176d64719d2222fd0"
   }
 ]

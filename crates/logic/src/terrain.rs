@@ -33,6 +33,8 @@ pub struct Terrain<'a> {
     /// The bridges the client's bridge buffer loads, in map order (see
     /// [`Terrain::load_bridges`]).
     pub bridges: Vec<TerrainBridge>,
+    /// `TheTerrainRoads`, kept as the bridges load.
+    pub roads: Option<&'a TerrainRoads>,
     /// `TerrainLogic`'s waypoints, from the list's head (none unless set).
     pub waypoints: &'a [iron_dunes_map::terrain_logic::Waypoint],
 }
@@ -412,6 +414,7 @@ impl<'a> Terrain<'a> {
             polygon_triggers,
             water_grid_enabled,
             water_grid: None,
+            roads: None,
             bridges: Vec::new(),
             waypoints: &[],
         }
@@ -457,9 +460,10 @@ impl<'a> Terrain<'a> {
     pub fn load_bridges(
         &mut self,
         map_objects: &[MapObject],
-        roads: &TerrainRoads,
+        roads: &'a TerrainRoads,
         art: &mut ArtLibrary,
     ) -> io::Result<()> {
+        self.roads = Some(roads);
         self.bridges.clear();
         let mut i = 0;
         while i < map_objects.len() {

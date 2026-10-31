@@ -268,11 +268,41 @@ pub(crate) fn set_initial_health(
     internal_change_health(object, thing, globals, delta);
 }
 
-/// `setIndestructible`. A bridge mirrors it on its towers, which are not
-/// made yet.
-pub(crate) fn set_indestructible(object: &mut Object, indestructible: bool) {
-    if let Some(body) = active_body(object) {
+/// `setIndestructible`. A bridge mirrors it on its towers.
+pub(crate) fn set_indestructible(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    indestructible: bool,
+) {
+    if let Some(body) = active_body(&mut list.objects[index]) {
         body.indestructible = indestructible;
+    }
+    let thing = &ctx.things.templates[list.objects[index].template];
+    if !is_kind_of(thing, "BRIDGE") {
+        return;
+    }
+    let towers = list.objects[index]
+        .modules
+        .iter()
+        .find_map(|m| match m.state {
+            ModuleState::Bridge { towers } => Some(towers),
+            _ => None,
+        });
+    for tower in towers.into_iter().flatten() {
+        if let Some(tower) = list.find(tower) {
+            if let Some(body) = active_body(&mut list.objects[tower]) {
+                body.indestructible = indestructible;
+            }
+        }
+    }
+}
+
+/// `isIndestructible`: an inactive body always is.
+pub(crate) fn is_indestructible(object: &Object) -> bool {
+    match object.body.map(|m| &object.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => body.indestructible,
+        _ => true,
     }
 }
 

@@ -679,27 +679,25 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
 }
 
 /// `TerrainLogic::getLayerForDestination`: of the ground and the bridges
-/// under the point, the layer nearest its height. A point high enough to
-/// be on a wall, on a map with walls, is not ported.
-fn layer_for_destination(
+/// and wall under the point, the layer nearest its height; a wall counts
+/// for a point more than half its height above the ground.
+pub(crate) fn layer_for_destination(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     pos: [f32; 3],
 ) -> io::Result<u8> {
     let mut best_layer = LAYER_GROUND;
     let mut best_distance = (pos[2] - ground_height(ctx.terrain, pos[0], pos[1])).abs();
-    if best_distance > 0.0
-        && list
-            .objects
-            .iter()
-            .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a point over the walls' layer is not ported",
-        ));
+    let wall_height = list.pathfinder.wall_height;
+    if best_distance > wall_height / 2.0 && list.pathfinder.is_point_on_wall(pos[0], pos[1]) {
+        let delta = (pos[2] - wall_height).abs();
+        if delta < best_distance {
+            best_layer = LAYER_WALL;
+            best_distance = delta;
+        }
     }
-    for bridge in &list.bridges {
+    // From the list's head, the newest bridge.
+    for bridge in list.bridges.iter().rev() {
         if bridge.is_point_on_bridge(pos[0], pos[1]) {
             let delta = (pos[2] - bridge.bridge_height(pos[0], pos[1])?).abs();
             if delta < best_distance {
@@ -709,6 +707,23 @@ fn layer_for_destination(
         }
     }
     Ok(best_layer)
+}
+
+/// `Object::setLayer`: the unit leaves its cells on the old layer and
+/// stands on the new one's.
+pub(crate) fn set_layer(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    layer: u8,
+) -> io::Result<()> {
+    if list.objects[object].layer != layer {
+        crate::pathfind::remove_pos(list, ctx, object)?;
+        list.objects[object].layer = layer;
+        let pos = list.objects[object].position;
+        crate::pathfind::update_pos(list, ctx, object, pos)?;
+    }
+    Ok(())
 }
 
 /// `TerrainLogic::alignOnTerrain`, sticking to the ground: the transform

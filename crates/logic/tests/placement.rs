@@ -15,7 +15,7 @@ use iron_dunes_logic::game_logic::{
 };
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::object::{NewObjectContext, ObjectList, LAYER_WALL};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind::CellType;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
@@ -528,6 +528,216 @@ End
 /// Loads every INI file the engine loads at startup, then starts a new
 /// game on every stock map and plans its objects. Reads only.
 #[test]
+fn landmark_bridges_and_wall_pieces_take_their_layers() {
+    let mut data = GameData::default();
+    let ini = "\
+PlayerTemplate FactionAmerica
+  Side = America
+End
+Object Tower
+  KindOf = STRUCTURE IMMOBILE
+  Geometry = BOX
+  GeometryMajorRadius = 5.0
+  GeometryMinorRadius = 5.0
+  Body = ActiveBody ModuleTag_B
+    MaxHealth = 100.0
+  End
+  Behavior = BridgeTowerBehavior ModuleTag_T
+  End
+End
+Object Landmark
+  IsBridge = Yes
+  KindOf = STRUCTURE IMMOBILE BRIDGE
+  Geometry = BOX
+  GeometryMajorRadius = 30.0
+  GeometryMinorRadius = 10.0
+  Body = ActiveBody ModuleTag_B
+    MaxHealth = 100.0
+  End
+  Behavior = BridgeBehavior ModuleTag_T
+  End
+End
+Object WallPiece
+  KindOf = WALK_ON_TOP_OF_WALL
+  Geometry = BOX
+  GeometryMajorRadius = 25.0
+  GeometryMinorRadius = 25.0
+End
+Object Tank
+End
+Bridge Landmark
+  TowerObjectNameFromLeft = Tower
+  TowerObjectNameFromRight = Tower
+  TowerObjectNameToLeft = Tower
+  TowerObjectNameToRight = Tower
+End
+";
+    data.load_ini(ini.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    data.ai_data.wall_height = 40.0;
+    let mut properties = Dict::default();
+    properties.set(
+        data.name_keys.name_to_key(b"objectIndestructible"),
+        DictValue::Bool(true),
+    );
+    let at = |name: &str, location: [f32; 3], properties: Dict| MapObject {
+        location,
+        name: name.into(),
+        angle: 0.0,
+        flags: 0,
+        properties,
+        runtime_flags: 0,
+    };
+    let z = 16.0 * MAP_HEIGHT_SCALE;
+    let mut objects = vec![
+        at("Tank", [115.0, 95.0, 39.0], Dict::default()),
+        at("Landmark", [50.0, 50.0, 0.0], properties),
+        at("WallPiece", [120.0, 100.0, 0.0], Dict::default()),
+    ];
+    let mut sides = SidesList::default();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut dict = Dict::default();
+    dict.set(
+        keys.name_to_key(b"playerName"),
+        DictValue::AsciiString(Vec::new()),
+    );
+    sides.sides.push(SidesInfo {
+        dict,
+        ..SidesInfo::default()
+    });
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut ctx = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+    let height_map = WorldHeightMap {
+        width: 20,
+        height: 20,
+        data: vec![16; 400],
+        boundaries: vec![(19, 19)],
+        ..WorldHeightMap::default()
+    };
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.roads = Some(&data.roads);
+    let mut list = ObjectList::default();
+    let mut random = Random::new(0);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    let options = PlacementOptions {
+        use_trees: false,
+        force_fluff_to_prop: true,
+    };
+    place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
+
+    // The bridge, on the first layer above the ground, its corners from
+    // its geometry, with four towers off them along its width.
+    let bridge = &list.bridges[0];
+    assert_eq!((bridge.object, bridge.layer), (Some(1), 2));
+    assert_eq!(bridge.bounds, [[20.0, 40.0], [80.0, 60.0]]);
+    assert_eq!(bridge.info.bridge_width, 20.0);
+    assert_eq!(bridge.info.from, [20.0, 50.0, z]);
+    assert_eq!(bridge.info.to, [80.0, 50.0, z]);
+    let pi = std::f32::consts::PI;
+    for (i, (x, y, angle)) in [
+        (20.0, 65.0, pi),
+        (20.0, 35.0, pi),
+        (80.0, 65.0, 0.0),
+        (80.0, 35.0, 0.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tower = &list.objects[i + 1];
+        assert_eq!(tower.position, [x, y, z]);
+        assert_eq!(tower.orientation, angle);
+        assert_eq!(tower.team, list.objects[0].team);
+        assert!(tower.modules.iter().any(|m| m.state
+            == ModuleState::BridgeTower {
+                bridge: 1,
+                tower_type: i as u8
+            }));
+        // The bridge's property reached the towers made before it was read.
+        let body = tower.body.unwrap();
+        let ModuleState::ActiveBody(body) = &tower.modules[body].state else {
+            panic!("an active body");
+        };
+        assert!(body.indestructible);
+    }
+    assert!(list.objects[0].modules.iter().any(|m| m.state
+        == ModuleState::Bridge {
+            towers: [2, 3, 4, 5]
+        }));
+    let pf = &list.pathfinder;
+    assert_eq!(pf.zones.unknown, None);
+    let layer = &pf.layers[2];
+    // (The high edge's whole number rounds up once more.)
+    assert_eq!((layer.origin, layer.size), ([1, 3], [9, 5]));
+
+    // The walls' layer: the piece's bounds and a cell more, its cells by
+    // their corners on the piece, and the clear cells' rim tightened.
+    let wall = &pf.layers[LAYER_WALL as usize];
+    assert_eq!(pf.wall_pieces, [6]);
+    assert_eq!(pf.wall_height, 40.0);
+    assert!(wall.bridge.is_none() && !wall.is_unused());
+    assert_eq!((wall.origin, wall.size), ([8, 6], [8, 8]));
+    assert_ne!(wall.zone, 0);
+    for i in 0..8 {
+        for j in 0..8 {
+            let (x, y) = (i + 8, j + 6);
+            let on = |a: i32, lo: i32, hi: i32| (lo..=hi).contains(&a);
+            let expected = if on(x, 11, 12) && on(y, 9, 10) {
+                CellType::Clear
+            } else if on(x, 10, 13) && on(y, 8, 11) {
+                CellType::Cliff
+            } else if on(x, 9, 14) && on(y, 7, 12) {
+                CellType::BridgeImpassable
+            } else {
+                CellType::Impassable
+            };
+            let cell = &wall.cells[(i * 8 + j) as usize];
+            assert_eq!(cell.kind, expected, "{x}, {y}");
+            assert_eq!(cell.zone, wall.zone);
+            assert_eq!(cell.connect_layer, 0);
+        }
+    }
+    assert!(pf.is_point_on_wall(115.0, 95.0));
+    assert!(!pf.is_point_on_wall(105.0, 85.0));
+    assert!(!pf.is_point_on_wall(50.0, 50.0));
+    // A unit placed nearer the wall's top than the ground stands on it.
+    assert_eq!(list.objects[6].layer, LAYER_WALL);
+}
+
+#[test]
 fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
         eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
@@ -831,66 +1041,69 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // The terrain's bridges, each with its object for the damage system.
     assert_eq!(
         (bridge_points, terrain_bridges, bridge_objects),
-        (219, 219, 219)
+        (219, 219, 233)
     );
-    assert_eq!((created, variations), (91_887, 139));
+    assert_eq!((created, variations), (91_943, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 247_301, 139_433, 169_488)
+        (637_964, 247_702, 139_433, 169_255)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
-    assert_eq!(veterans, [91_733, 66, 36, 52]);
+    assert_eq!(veterans, [91_789, 66, 36, 52]);
     assert_eq!((named, disabled, dead, contained), (6_182, 239, 20_601, 42));
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
-    // The zones of the maps without bridges or walls.
-    assert_eq!((zoned, zones, max_zones), (153, 231_900, 3_894));
-    assert_eq!(unknown_zones.values().sum::<usize>(), 17);
+    // The zones of every map.
+    assert_eq!((zoned, zones, max_zones), (170, 265_846, 5_255));
+    assert!(unknown_zones.is_empty());
     use iron_dunes_logic::pathfind::CellType;
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 12_005_298),
+            (CellType::Clear, 12_005_221),
             (CellType::Water, 2_055_372),
-            (CellType::Cliff, 3_460_781),
+            (CellType::Cliff, 3_460_287),
             (CellType::Rubble, 1_877),
-            (CellType::Obstacle, 721_768),
-            (CellType::BridgeImpassable, 31_708),
-            (CellType::Impassable, 18_885),
+            (CellType::Obstacle, 721_367),
+            (CellType::BridgeImpassable, 32_676),
+            (CellType::Impassable, 18_889),
         ]
     );
     // The bridges' layers, and the ground cells leading onto them.
     assert_eq!(
         layer_cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 81_735),
-            (CellType::BridgeImpassable, 31_433),
-            (CellType::Impassable, 109_145),
+            (CellType::Clear, 90_849),
+            (CellType::Cliff, 3_106),
+            (CellType::BridgeImpassable, 37_627),
+            (CellType::Impassable, 276_620),
         ]
     );
-    assert_eq!(connected, 6_116);
+    assert_eq!(connected, 6_232);
     assert_eq!(max_infos, 29_515);
     assert!(unknown_cells.is_empty());
     assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7744, 3));
+    assert_eq!((off_map, hordes), (7754, 3));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 141);
+    assert_eq!(updated, 142);
     assert_eq!(
         blocked,
         [
             ("CheckpointUpdate", 1),
-            ("FireWeaponUpdate", 5),
+            ("FireWeaponUpdate", 6),
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
+            ("a move turned into an attack move is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
+            ("a unit's quick path in a clear line is not ported", 1),
             ("an AI player's dozer placing a structure is not ported", 8),
             (
                 "firing a damaged object's continuous weapon is not ported",
@@ -900,10 +1113,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
             ("moving an ally out of a path's way is not ported", 1),
-            (
-                "the zones of landmark bridges' and walls' pathfinding layers are not ported",
-                4
-            ),
         ]
     );
     Ok(())

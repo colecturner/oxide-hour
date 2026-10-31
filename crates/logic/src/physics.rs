@@ -1094,10 +1094,15 @@ pub(crate) fn update(
         if p.flags & HAS_PITCHROLLYAW != 0 {
             return Err(unsupported("a spinning object's physics is not ported"));
         }
-        if layer != LAYER_GROUND {
-            return Err(unsupported("physics on a bridge layer is not ported"));
-        }
-        let ground_z = ground_height(ctx.terrain, new_pos[0], new_pos[1]) + deck_height;
+        let layer_z = crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            new_pos[0],
+            new_pos[1],
+            layer,
+        )?;
+        let ground_z = layer_z + deck_height;
         // handleBounce: the angles it sets are replaced by the transform
         // below unless the bounce pushes back.
         if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {

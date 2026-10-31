@@ -18,7 +18,9 @@ use crate::module::{
     AiStateId, CommandSource, FollowPathState, FollowWaypointPathState, LocomotorGoalType,
     ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+};
 use crate::pathfind::destination::{
     adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
 };
@@ -413,7 +415,8 @@ fn internal_on_enter(
         if !adjust_destination(list, ctx, object, &mut state.goal_position)? {
             snap_closest_goal_position(list, ctx, object, &mut state.goal_position)?;
         }
-        update_goal(list, ctx, object, state.goal_position)?;
+        let layer = layer_for_destination(list, ctx, state.goal_position)?;
+        update_goal(list, ctx, object, state.goal_position, layer)?;
     }
     // computePath.
     state.waiting_for_path = true;
@@ -641,8 +644,8 @@ fn calc_extra_path_distance(ctx: &NewObjectContext<'_>, current: usize) -> f32 {
 }
 
 /// `AIFollowWaypointPathState::computeGoal`, moving as an individual:
-/// the waypoint's position on the ground (on a map with walls, whose
-/// layer is not ported, an error), the extra path distance, and whether
+/// the waypoint's position on the ground (on a wall, which a unit's walk
+/// up is not ported for, an error), the extra path distance, and whether
 /// the state adjusts its destination: only at the path's last waypoint
 /// (a missile's precise height there is not ported). A goal off the map
 /// is an error.
@@ -654,16 +657,10 @@ fn compute_waypoint_goal(
     current: usize,
     prior: Option<usize>,
 ) -> io::Result<([f32; 3], bool)> {
-    let wall_pieces = list
-        .objects
-        .iter()
-        .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"));
-    if wall_pieces {
-        return Err(unsupported(
-            "a waypoint path on a map with walls is not ported",
-        ));
-    }
     let dest = waypoints(ctx)[current].location;
+    if list.pathfinder.is_point_on_wall(dest[0], dest[1]) {
+        return Err(unsupported("a waypoint on a wall is not ported"));
+    }
     ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, current);
     let adjusts = !has_next_waypoint(ctx, current, prior);
     let thing = &ctx.things.templates[list.objects[object].template];
@@ -719,7 +716,8 @@ fn enter_follow_waypoint_path(
                     "a waypoint path whose end cannot be reached is not ported",
                 ));
             }
-            update_goal(list, ctx, object, move_to.goal_position)?;
+            let layer = layer_for_destination(list, ctx, move_to.goal_position)?;
+            update_goal(list, ctx, object, move_to.goal_position, layer)?;
         }
     }
     machine(list, object, module).state = AiStateId::FollowWaypointPath(FollowWaypointPathState {
@@ -805,7 +803,7 @@ fn update_internal_move_to(
         state.path_goal_position = state.goal_position;
         let adjusts = state.adjusts_destination;
         if adjusts {
-            update_goal(list, ctx, object, last)?;
+            update_goal(list, ctx, object, last, LAYER_GROUND)?;
         } else {
             remove_goal(list, ctx, object)?;
         }
@@ -1075,7 +1073,7 @@ pub(crate) fn do_pathfind(
     if state.is_final_goal && is_doing_ground_movement(list, ctx, object, state)? {
         if let Some(path) = &state.path {
             let last = path.nodes[path.last().expect("a node")].position;
-            update_goal(list, ctx, object, last)?;
+            update_goal(list, ctx, object, last, LAYER_GROUND)?;
         }
     }
     let state = ai_mut(list, object, module);
@@ -1284,9 +1282,8 @@ fn move_allies_away_from_destination(
         .iter()
         .any(|b| b.is_point_on_bridge(destination[0], destination[1]))
         || list
-            .objects
-            .iter()
-            .any(|w| is_kind_of(&ctx.things.templates[w.template], "WALK_ON_TOP_OF_WALL"));
+            .pathfinder
+            .is_point_on_wall(destination[0], destination[1]);
     if o.layer != crate::object::LAYER_GROUND || off_ground {
         return Err(unsupported(
             "moving allies away along a line off the ground layer is not ported",

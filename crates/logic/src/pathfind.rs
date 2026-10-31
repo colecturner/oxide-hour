@@ -8,8 +8,8 @@
 //! from the terrain, then each structure placed marks the cells under it
 //! as obstacles and closes off the pinched cells around it. A new game
 //! asks them which locomotor an AI module starts with. The cells' zones
-//! are in [`zone`], and the search for a path in [`search`]. Bridge and
-//! wall layers and removing obstacles are not ported. Units claim the
+//! are in [`zone`], and the search for a path in [`search`]. Removing
+//! wall pieces and other obstacles' layers is not ported. Units claim the
 //! cells around their goals, as idle units do once their AI first
 //! updates, and stand on the cells around their positions.
 pub mod destination;
@@ -146,6 +146,10 @@ pub struct Pathfinder {
     /// `m_cumulativeCellsAllocated`: the cells the searches gave back
     /// this frame.
     pub cumulative_cells_allocated: i32,
+    /// `m_wallPieces`.
+    pub wall_pieces: Vec<crate::object::ObjectId>,
+    /// `m_wallHeight`.
+    pub wall_height: f32,
     /// `m_layers`, by `PathfindLayerEnum`.
     pub layers: [layer::PathfindLayer; layer::LAYER_LAST + 1],
 }
@@ -193,6 +197,27 @@ impl Pathfinder {
         &mut self.cells[at]
     }
 
+    /// `Pathfinder::getCell` by layer: which layer's cell holds a place on
+    /// the map: the layer's own, unless it has none there or is
+    /// impassable, then the ground's.
+    fn cell_layer(&self, layer: u8, x: i32, y: i32) -> Option<u8> {
+        self.cell(x, y)?;
+        if layer > LAYER_GROUND && self.layers[layer as usize].holds_cell(x, y) {
+            return Some(layer);
+        }
+        Some(LAYER_GROUND)
+    }
+
+    /// The cell at a place of a layer that [`Self::cell_layer`] found.
+    fn get_on(&mut self, on: u8, x: i32, y: i32) -> &mut PathfindCell {
+        if on == LAYER_GROUND {
+            return self.get(x, y);
+        }
+        let layer = &mut self.layers[on as usize];
+        let at = layer.at(x - layer.origin[0], y - layer.origin[1]);
+        &mut layer.cells[at]
+    }
+
     /// The surfaces `chooseBestLocomotorForPosition` accepts at a point,
     /// on the ground layer: a cell off the map counts as clear. `None`
     /// before the map is classified, where the original reads no map
@@ -209,21 +234,29 @@ impl Pathfinder {
 
     /// `allocateInfo`: false when the pool is empty.
     fn allocate_info(&mut self, x: i32, y: i32) -> bool {
-        if self.get(x, y).info.is_some() {
+        self.allocate_info_on(LAYER_GROUND, x, y)
+    }
+
+    fn allocate_info_on(&mut self, on: u8, x: i32, y: i32) -> bool {
+        if self.get_on(on, x, y).info.is_some() {
             return true;
         }
         if self.infos_in_use == CELL_INFOS_TO_ALLOCATE {
             return false;
         }
         self.infos_in_use += 1;
-        self.get(x, y).info = Some(CellInfo::default());
+        self.get_on(on, x, y).info = Some(CellInfo::default());
         true
     }
 
     /// `releaseInfo`: not while the cell is an obstacle, holds units or
     /// an aircraft's goal, nor while it is on a search's list.
     fn release_info(&mut self, x: i32, y: i32) {
-        let cell = self.get(x, y);
+        self.release_info_on(LAYER_GROUND, x, y);
+    }
+
+    fn release_info_on(&mut self, on: u8, x: i32, y: i32) {
+        let cell = self.get_on(on, x, y);
         if cell.kind == CellType::Obstacle || cell.flags != CellFlags::NoUnits || cell.aircraft_goal
         {
             return;
@@ -316,24 +349,28 @@ impl Pathfinder {
     /// or leaves it. Out of infos, the goal is dropped, after the
     /// original's "fatal error" assertion.
     fn set_goal_unit(&mut self, x: i32, y: i32, unit: ObjectId) {
+        self.set_goal_unit_on(LAYER_GROUND, x, y, unit);
+    }
+
+    fn set_goal_unit_on(&mut self, on: u8, x: i32, y: i32, unit: ObjectId) {
         if unit == INVALID_ID {
-            let cell = self.get(x, y);
+            let cell = self.get_on(on, x, y);
             let Some(info) = &mut cell.info else {
                 return;
             };
             info.goal_unit = INVALID_ID;
             if info.pos_unit == INVALID_ID {
                 cell.flags = CellFlags::NoUnits;
-                self.release_info(x, y);
+                self.release_info_on(on, x, y);
             } else {
                 cell.flags = CellFlags::UnitPresentMoving;
             }
             return;
         }
-        if !self.allocate_info(x, y) {
+        if !self.allocate_info_on(on, x, y) {
             return;
         }
-        let cell = self.get(x, y);
+        let cell = self.get_on(on, x, y);
         let info = cell.info.as_mut().expect("an allocated info");
         info.goal_unit = unit;
         cell.flags = if unit == info.pos_unit {
@@ -349,24 +386,28 @@ impl Pathfinder {
     /// info, unless one already stands on its own goal there, or leaves
     /// it. Out of infos, the position is dropped, as for goals.
     fn set_pos_unit(&mut self, x: i32, y: i32, unit: ObjectId) {
+        self.set_pos_unit_on(LAYER_GROUND, x, y, unit);
+    }
+
+    fn set_pos_unit_on(&mut self, on: u8, x: i32, y: i32, unit: ObjectId) {
         if unit == INVALID_ID {
-            let cell = self.get(x, y);
+            let cell = self.get_on(on, x, y);
             let Some(info) = &mut cell.info else {
                 return;
             };
             info.pos_unit = INVALID_ID;
             if info.goal_unit == INVALID_ID {
                 cell.flags = CellFlags::NoUnits;
-                self.release_info(x, y);
+                self.release_info_on(on, x, y);
             } else {
                 cell.flags = CellFlags::UnitGoal;
             }
             return;
         }
-        if !self.allocate_info(x, y) {
+        if !self.allocate_info_on(on, x, y) {
             return;
         }
-        let cell = self.get(x, y);
+        let cell = self.get_on(on, x, y);
         let info = cell.info.as_mut().expect("an allocated info");
         if info.goal_unit != INVALID_ID && info.goal_unit == info.pos_unit {
             return;
@@ -461,8 +502,13 @@ impl Pathfinder {
 
     /// `classifyMap`: each cell from the terrain, then cliffs grow by a
     /// cell and get a border of pinched cells; then the bridges' layers'
-    /// cells, and the zones. The walls' layer is not ported.
-    fn classify_map(&mut self, terrain: &Terrain<'_>, bridges: &[Bridge]) -> io::Result<()> {
+    /// cells, the walls' layer's, and the zones.
+    fn classify_map(
+        &mut self,
+        terrain: &Terrain<'_>,
+        bridges: &[Bridge],
+        walls: &[layer::WallPiece],
+    ) -> io::Result<()> {
         let [hx, hy] = self.extent_hi;
         for j in 0..=hy {
             for i in 0..=hx {
@@ -480,6 +526,9 @@ impl Pathfinder {
         }
         self.pinch_around_cliffs();
         self.classify_layers(bridges, terrain)?;
+        if !self.layers[crate::object::LAYER_WALL as usize].is_unused() {
+            self.classify_wall_cells(walls);
+        }
         self.calculate_zones();
         Ok(())
     }
@@ -689,39 +738,39 @@ impl Pathfinder {
 
 /// `Pathfinder::newMap` for a new game: the cells the terrain's largest
 /// boundary covers (`getMaximumPathfindExtent`), and the cells of the
-/// layers the terrain's bridges took, classified and zoned, then the
-/// footprints of the objects already made, newest first as the object
-/// list holds them. On a map whose cells cannot be classified, the
-/// reason is kept and the cells stay unknown; a map with landmark
-/// bridges or walls (the objects of the first pass), whose layers are
-/// not ported, leaves the zones unknown.
+/// layers the bridges took and of the walls' layer, classified and
+/// zoned, then the footprints of the objects already made, newest first
+/// as the object list holds them. On a map whose cells cannot be
+/// classified, the reason is kept and the cells stay unknown.
 pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     let extent = maximum_pathfind_extent(ctx);
     let hi = extent.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
-    let layers = list.registered.iter().any(|&o| {
-        let thing = &ctx.things.templates[list.objects[o].template];
-        thing.is_bridge || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
-    });
+    let walls: Vec<_> = list
+        .pathfinder
+        .wall_pieces
+        .iter()
+        .filter_map(|&id| list.find(id))
+        .map(|o| layer::WallPiece::new(&list.objects[o]))
+        .collect();
     let pathfinder = &mut list.pathfinder;
-    // The layers keep the bridges the terrain logic gave them.
+    // The layers keep the bridges the terrain logic gave them, and the
+    // walls their pieces, which the first pass over the objects added.
     let kept = std::mem::take(&mut pathfinder.layers);
+    let wall_pieces = std::mem::take(&mut pathfinder.wall_pieces);
     *pathfinder = Pathfinder {
         extent_hi: hi,
+        wall_pieces,
+        wall_height: ctx.ai_data.wall_height,
         cells: vec![PathfindCell::default(); ((hi[0] + 1).max(0) * (hi[1] + 1).max(0)) as usize],
         layers: kept,
         ..Pathfinder::default()
     };
     pathfinder.allocate_layers(&list.bridges);
-    if layers {
-        pathfinder.zones.unknown = Some(
-            "the zones of landmark bridges' and walls' pathfinding layers are not ported"
-                .to_owned(),
-        );
-    }
+    pathfinder.allocate_wall_layer(&walls);
     match ctx.terrain {
         None => pathfinder.calculate_zones(),
         Some(terrain) => {
-            if let Err(e) = pathfinder.classify_map(terrain, &list.bridges) {
+            if let Err(e) = pathfinder.classify_map(terrain, &list.bridges, &walls) {
                 *pathfinder = Pathfinder {
                     unknown: Some(e.to_string()),
                     ..Pathfinder::default()
@@ -967,15 +1016,17 @@ fn claimed(cell: [i32; 2], radius: i32, center: bool) -> impl Iterator<Item = (i
         .flat_map(move |i| (cell[1] - radius..cell[1] + above).map(move |j| (i, j)))
 }
 
-/// `Pathfinder::updateGoal` on the ground layer: a mobile AI unit moving
-/// on the ground claims the cells around the goal's cell, after giving
-/// up its old ones, unless the cell and layer are the same; others take
-/// an aircraft goal. Bridge layers are not ported.
+/// `Pathfinder::updateGoal`: a mobile AI unit moving on the ground claims
+/// the cells around the goal's cell, after giving up its old ones, unless
+/// the cell and layer are the same; others take an aircraft goal. On a
+/// layer, it claims that layer's cells, and the ground's too at a
+/// bridge's end.
 pub(crate) fn update_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     pos: [f32; 3],
+    layer: u8,
 ) -> io::Result<()> {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
@@ -995,7 +1046,11 @@ pub(crate) fn update_goal(
             return update_aircraft_goal(list, ctx, object, pos);
         }
     }
-    let layer_changed = ai.destination_layer != Some(LAYER_GROUND);
+    let layer_changed = ai.destination_layer != Some(layer);
+    let (do_layer, do_ground) = cells_to_do(list, object, layer)?;
+    let ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
     let (radius, center) = radius_and_center(&o.geometry);
     let new_cell = goal_cell(pos, center);
     if !layer_changed && new_cell == ai.pathfind_goal_cell {
@@ -1004,14 +1059,44 @@ pub(crate) fn update_goal(
     remove_goal(list, ctx, object)?;
     let id = list.objects[object].id;
     let ai = ai_state(list, object, module);
-    ai.destination_layer = Some(LAYER_GROUND);
+    ai.destination_layer = Some(layer);
     ai.pathfind_goal_cell = new_cell;
     for (i, j) in claimed(new_cell, radius, center) {
-        if list.pathfinder.cell(i, j).is_some() {
+        let Some(on) = list.pathfinder.cell_layer(layer, i, j) else {
+            continue;
+        };
+        if do_layer {
+            list.pathfinder.set_goal_unit_on(on, i, j, id);
+        }
+        if do_ground {
             list.pathfinder.set_goal_unit(i, j, id);
         }
     }
     Ok(())
+}
+
+/// Whether a unit on the layer takes the layer's cells, and the ground's
+/// (`updateGoal` and `updatePos`): the ground's only on the ground, the
+/// layer's otherwise, and both where it touches a bridge's end
+/// (`TerrainLogic::objectInteractsWithBridgeEnd`: the first bridge of
+/// that layer, a cell's half more than the unit's minor radius around
+/// it, and near the bridge's height).
+fn cells_to_do(list: &ObjectList, object: usize, layer: u8) -> io::Result<(bool, bool)> {
+    if layer == LAYER_GROUND {
+        return Ok((false, true));
+    }
+    let o = &list.objects[object];
+    let Some(bridge) = list.bridges.iter().rev().find(|b| b.layer == layer) else {
+        return Ok((true, false));
+    };
+    let [x, y, z] = o.position;
+    let radius = o.geometry.minor_radius + PATHFIND_CELL_SIZE_F / 2.0;
+    let bounds = [[x - radius, y - radius], [x + radius, y + radius]];
+    if !bridge.is_cell_on_end(bounds) {
+        return Ok((true, false));
+    }
+    let delta = (z - bridge.bridge_height(x, y)?).abs();
+    Ok((true, delta <= layer::LAYER_Z_CLOSE_ENOUGH_F))
 }
 
 /// `Pathfinder::updateAircraftGoal`: an aircraft that adjusts its
@@ -1082,9 +1167,7 @@ pub(crate) fn remove_goal(
     if goal[0] < 0 || goal[1] < 0 {
         return Ok(());
     }
-    if ai.destination_layer.is_some_and(|l| l != LAYER_GROUND) {
-        return Err(unsupported("a goal on a bridge layer is not ported"));
-    }
+    let destination = ai.destination_layer.unwrap_or(LAYER_GROUND);
     for (i, j) in claimed(goal, radius, center) {
         let Some(cell) = list.pathfinder.cell(i, j) else {
             continue;
@@ -1098,15 +1181,26 @@ pub(crate) fn remove_goal(
         if aircraft == id {
             list.pathfinder.set_goal_aircraft(i, j, INVALID_ID);
         }
+        if destination != LAYER_GROUND {
+            let pf = &mut list.pathfinder;
+            let on = pf.cell_layer(destination, i, j).expect("a cell on the map");
+            let on_layer = pf
+                .get_on(on, i, j)
+                .info
+                .is_some_and(|info| info.goal_unit == id);
+            if on_layer {
+                pf.set_goal_unit_on(on, i, j, INVALID_ID);
+            }
+        }
     }
     Ok(())
 }
 
-/// `Pathfinder::updatePos` on the ground layer: a mobile AI unit moving
-/// on the ground stands on the cells around the one holding it (in the
-/// middle of cells) or the nearest corner, leaving those it stood on
-/// when the cell changes; one not moving on the ground leaves its cells.
-/// Bridge layers are not ported.
+/// `Pathfinder::updatePos`: a mobile AI unit moving on the ground stands
+/// on the cells around the one holding it (in the middle of cells) or the
+/// nearest corner, leaving those it stood on when the cell changes; one
+/// not moving on the ground leaves its cells. On a layer, it stands on
+/// that layer's cells, and the ground's too at a bridge's end.
 pub fn update_pos(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1130,36 +1224,55 @@ pub fn update_pos(
         }
         return Ok(());
     }
+    let layer = o.layer;
     let (radius, center) = radius_and_center(&o.geometry);
     let new_cell = goal_cell(pos, center);
     if new_cell == current {
         return Ok(());
     }
-    if o.layer != LAYER_GROUND {
-        return Err(unsupported("a position on a bridge layer is not ported"));
-    }
+    let (do_layer, do_ground) = cells_to_do(list, object, layer)?;
     let id = o.id;
     ai_state(list, object, module).pathfind_cur_cell = new_cell;
     if current[0] >= 0 && current[1] >= 0 {
-        leave_cells(list, current, radius, center, id);
+        leave_cells(list, current, radius, center, id, layer);
     }
     for (i, j) in claimed(new_cell, radius, center) {
-        if list.pathfinder.cell(i, j).is_some() {
+        let Some(on) = list.pathfinder.cell_layer(layer, i, j) else {
+            continue;
+        };
+        if do_layer {
+            list.pathfinder.set_pos_unit_on(on, i, j, id);
+        }
+        if do_ground {
             list.pathfinder.set_pos_unit(i, j, id);
         }
     }
     Ok(())
 }
 
-/// The unit leaves the cells around `cell` it stands on.
-fn leave_cells(list: &mut ObjectList, cell: [i32; 2], radius: i32, center: bool, id: ObjectId) {
+/// The unit leaves the cells around `cell` it stands on, of its layer and
+/// the ground.
+fn leave_cells(
+    list: &mut ObjectList,
+    cell: [i32; 2],
+    radius: i32,
+    center: bool,
+    id: ObjectId,
+    layer: u8,
+) {
     for (i, j) in claimed(cell, radius, center) {
-        let standing = list
-            .pathfinder
-            .cell(i, j)
-            .is_some_and(|c| c.info.is_some_and(|info| info.pos_unit == id));
-        if standing {
-            list.pathfinder.set_pos_unit(i, j, INVALID_ID);
+        let Some(on) = list.pathfinder.cell_layer(layer, i, j) else {
+            continue;
+        };
+        for on in [on, LAYER_GROUND] {
+            let pf = &mut list.pathfinder;
+            let standing = pf
+                .get_on(on, i, j)
+                .info
+                .is_some_and(|info| info.pos_unit == id);
+            if standing {
+                pf.set_pos_unit_on(on, i, j, INVALID_ID);
+            }
         }
     }
 }
@@ -1186,10 +1299,7 @@ pub fn remove_pos(
     if current[0] < 0 || current[1] < 0 {
         return Ok(());
     }
-    if layer != LAYER_GROUND {
-        return Err(unsupported("a position on a bridge layer is not ported"));
-    }
-    leave_cells(list, current, radius, center, id);
+    leave_cells(list, current, radius, center, id, layer);
     Ok(())
 }
 

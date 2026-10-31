@@ -85,6 +85,15 @@ pub enum ModuleState {
     /// its own state is not.
     Scheduled,
     Production(Box<crate::production::Production>),
+    /// `BridgeBehavior`'s `m_towerID`.
+    Bridge {
+        towers: [crate::object::ObjectId; 4],
+    },
+    /// `BridgeTowerBehavior`'s `m_bridgeID` and `m_type`.
+    BridgeTower {
+        bridge: crate::object::ObjectId,
+        tower_type: u8,
+    },
     /// `WaveGuideUpdate`'s `m_needDisable`.
     WaveGuide {
         need_disable: bool,
@@ -1005,6 +1014,9 @@ impl Module {
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
             ModuleData::ProductionUpdate(_) => ModuleState::Production(Box::default()),
             ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide { need_disable: true },
+            ModuleData::BridgeBehavior(_) => ModuleState::Bridge {
+                towers: [crate::object::INVALID_ID; 4],
+            },
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::TransportContain(_)
             | ModuleData::RiderChangeContain(_)
@@ -1035,6 +1047,10 @@ impl Module {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::PropagandaTower(crate::propaganda::PropagandaTower::default())
             }
+            _ if nugget.name == b"BridgeTowerBehavior" => ModuleState::BridgeTower {
+                bridge: crate::object::INVALID_ID,
+                tower_type: 0,
+            },
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;
                 ModuleState::InactiveBody

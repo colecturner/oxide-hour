@@ -5,13 +5,18 @@
 //! `PathfindLayer`: a bridge's own cells, over the ground cells its
 //! bounds cover, which units cross the bridge on. The cells at its ends
 //! connect to the ground's, which connect back; a ground cell under a
-//! bridge too low to pass beneath is impassable. The walls' layer is not
-//! ported.
+//! bridge too low to pass beneath is impassable. The walls' layer holds
+//! the cells on top of the wall pieces, which connect to no other layer.
 use super::{CellType, PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F};
+use crate::object::Object;
 use crate::object::{LAYER_GROUND, LAYER_WALL};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::terrain::{Bridge, Terrain};
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::io;
+
+/// `MAX_WALL_PIECES`.
+const MAX_WALL_PIECES: usize = 128;
 
 /// `LAYER_INVALID`: a cell that connects to no other layer.
 pub const LAYER_INVALID: u8 = 0;
@@ -22,7 +27,7 @@ pub const LAYER_LAST: usize = 15;
 
 /// `LAYER_Z_CLOSE_ENOUGH_F`: a bridge less than this above the ground
 /// blocks the ground beneath.
-const LAYER_Z_CLOSE_ENOUGH_F: f32 = 10.0;
+pub(super) const LAYER_Z_CLOSE_ENOUGH_F: f32 = 10.0;
 
 /// `PathfindLayer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +50,64 @@ pub struct PathfindLayer {
     /// bridge's ends; -1 until classified.
     pub start_cell: [i32; 2],
     pub end_cell: [i32; 2],
+}
+
+/// What the walls' layer reads of a wall piece's object.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WallPiece {
+    position: [f32; 3],
+    orientation: f32,
+    geometry: GeometryInfo,
+}
+
+impl WallPiece {
+    pub(super) fn new(object: &Object) -> Self {
+        Self {
+            position: object.position,
+            orientation: object.orientation,
+            geometry: object.geometry,
+        }
+    }
+
+    /// `GeometryInfo::get2DBounds`: a sphere's or cylinder's square, a
+    /// box's turned corners.
+    fn bounds(&self) -> [[f32; 2]; 2] {
+        let [x, y, _] = self.position;
+        let (major, minor) = (self.geometry.major_radius, self.geometry.minor_radius);
+        if GEOMETRY_NAMES[self.geometry.geometry_type] != "BOX" {
+            return [[x - major, y - major], [x + major, y + major]];
+        }
+        let (c, s) = (self.orientation.cos(), self.orientation.sin());
+        let (exc, eyc, exs, eys) = (major * c, minor * c, major * s, minor * s);
+        let corners = [
+            [x - exc - eys, y + eyc - exs],
+            [x + exc - eys, y + eyc + exs],
+            [x + exc + eys, y - eyc + exs],
+            [x - exc + eys, y - eyc - exs],
+        ];
+        let mut bounds = [corners[0]; 2];
+        for corner in &corners[1..] {
+            for k in 0..2 {
+                bounds[0][k] = bounds[0][k].min(corner[k]);
+                bounds[1][k] = bounds[1][k].max(corner[k]);
+            }
+        }
+        bounds
+    }
+
+    /// One piece of `PathfindLayer::isPointOnWall`: within the rectangle
+    /// of its radii (a sphere's major both ways), turned with it.
+    fn holds(&self, x: f32, y: f32) -> bool {
+        let major = self.geometry.major_radius;
+        let minor = if GEOMETRY_NAMES[self.geometry.geometry_type] == "SPHERE" {
+            major
+        } else {
+            self.geometry.minor_radius
+        };
+        let (c, s) = ((-self.orientation).cos(), (-self.orientation).sin());
+        let (ptx, pty) = (x - self.position[0], y - self.position[1]);
+        (ptx * c - pty * s).abs() <= major && (ptx * s + pty * c).abs() <= minor
+    }
 }
 
 impl Default for PathfindLayer {
@@ -86,8 +149,8 @@ impl PathfindLayer {
     /// `allocateCells`: the cells the bridge's bounds cover (the margin
     /// `PATHFIND_CELL_SIZE/100` is 0 in integers), a cell more each way,
     /// within the map's cells, the high edge left out.
-    fn allocate_cells(&mut self, bridge: &Bridge, hi: [i32; 2]) {
-        let [lo, top] = bridge.bounds;
+    fn allocate_cells(&mut self, bounds: [[f32; 2]; 2], hi: [i32; 2]) {
+        let [lo, top] = bounds;
         let mut origin = lo.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
         let mut max = top.map(|v| real_to_int_ceil(v / PATHFIND_CELL_SIZE_F) + 1);
         self.size = [0; 2];
@@ -103,7 +166,18 @@ impl PathfindLayer {
         self.cells = vec![PathfindCell::default(); (self.size[0] * self.size[1]) as usize];
     }
 
-    fn at(&self, i: i32, j: i32) -> usize {
+    /// `PathfindLayer::getCell`: whether it has a cell there, not
+    /// impassable.
+    pub(super) fn holds_cell(&self, x: i32, y: i32) -> bool {
+        let (i, j) = (x - self.origin[0], y - self.origin[1]);
+        i >= 0
+            && i < self.size[0]
+            && j >= 0
+            && j < self.size[1]
+            && self.cells[self.at(i, j)].kind != CellType::Impassable
+    }
+
+    pub(super) fn at(&self, i: i32, j: i32) -> usize {
         (i * self.size[1] + j) as usize
     }
 
@@ -137,8 +211,106 @@ impl Pathfinder {
         let hi = self.extent_hi;
         for layer in &mut self.layers[..LAYER_LAST] {
             if let Some(bridge) = layer.bridge.filter(|_| !layer.is_unused()) {
-                layer.allocate_cells(&bridges[bridge], hi);
+                layer.allocate_cells(bridges[bridge].bounds, hi);
             }
+        }
+    }
+
+    /// `Pathfinder::addWallPiece`, up to the last piece the original holds.
+    pub fn add_wall_piece(&mut self, piece: crate::object::ObjectId) {
+        if self.wall_pieces.len() < MAX_WALL_PIECES - 1 {
+            self.wall_pieces.push(piece);
+        }
+    }
+
+    /// `Pathfinder::isPointOnWall`: the point's cell on the walls' layer
+    /// is clear. The cell's own type is what counts: an impassable one
+    /// leaves the ground's cell, which is not on the layer.
+    pub fn is_point_on_wall(&self, x: f32, y: f32) -> bool {
+        let wall = &self.layers[LAYER_WALL as usize];
+        if self.wall_pieces.is_empty() || wall.is_unused() {
+            return false;
+        }
+        let i = real_to_int_floor(x / PATHFIND_CELL_SIZE_F) - wall.origin[0];
+        let j = real_to_int_floor(y / PATHFIND_CELL_SIZE_F) - wall.origin[1];
+        if i < 0 || i >= wall.size[0] || j < 0 || j >= wall.size[1] {
+            return false;
+        }
+        wall.cells[wall.at(i, j)].kind == CellType::Clear
+    }
+
+    /// `newMap`'s walls' layer, with wall pieces: the cells of the union
+    /// of their bounds (`allocateCellsForWallLayer`). A bridge holding the
+    /// layer already keeps it (`init` fails), though the cells are made.
+    pub(super) fn allocate_wall_layer(&mut self, walls: &[WallPiece]) {
+        let Some(first) = walls.first() else {
+            return;
+        };
+        let mut bounds = first.bounds();
+        for wall in &walls[1..] {
+            let other = wall.bounds();
+            for k in 0..2 {
+                if bounds[0][k] > other[0][k] {
+                    bounds[0][k] = other[0][k];
+                }
+                if bounds[1][k] < other[1][k] {
+                    bounds[1][k] = other[1][k];
+                }
+            }
+        }
+        let hi = self.extent_hi;
+        let layer = &mut self.layers[LAYER_WALL as usize];
+        if layer.bridge.is_none() {
+            layer.layer = LAYER_WALL;
+            layer.destroyed = false;
+        }
+        layer.allocate_cells(bounds, hi);
+    }
+
+    /// `PathfindLayer::classifyWallCells`, and `classifyWallMapCell`: a
+    /// cell with all four corners on the wall is clear, with some of them
+    /// blocks the bridge, with none is impassable; then each clear cell
+    /// inside the layer with a neighbor that is not clear becomes a
+    /// cliff. Walls are not destroyed yet, so that case is not here.
+    pub(super) fn classify_wall_cells(&mut self, walls: &[WallPiece]) {
+        let layer = &mut self.layers[LAYER_WALL as usize];
+        let [w, h] = layer.size;
+        let origin = layer.origin;
+        for i in 0..w {
+            for j in 0..h {
+                let left = (i + origin[0]) as f32 * PATHFIND_CELL_SIZE_F;
+                let top = (j + origin[1]) as f32 * PATHFIND_CELL_SIZE_F;
+                let (right, bottom) = (left + PATHFIND_CELL_SIZE_F, top + PATHFIND_CELL_SIZE_F);
+                let count = [(left, top), (left, bottom), (right, bottom), (right, top)]
+                    .iter()
+                    .filter(|&&(x, y)| walls.iter().any(|wall| wall.holds(x, y)))
+                    .count();
+                let kind = match count {
+                    4 => CellType::Clear,
+                    0 => CellType::Impassable,
+                    _ => CellType::BridgeImpassable,
+                };
+                let at = layer.at(i, j);
+                layer.cells[at] = PathfindCell {
+                    kind,
+                    ..PathfindCell::default()
+                };
+            }
+        }
+        for i in 1..w - 1 {
+            for j in 1..h - 1 {
+                let pinched = (i - 1..i + 2).any(|k| {
+                    (j - 1..j + 2).any(|l| layer.cells[layer.at(k, l)].kind != CellType::Clear)
+                });
+                let at = layer.at(i, j);
+                layer.cells[at].pinched = pinched;
+            }
+        }
+        for cell in &mut layer.cells {
+            if cell.pinched && cell.kind == CellType::Clear {
+                cell.kind = CellType::Cliff;
+            }
+            cell.pinched = false;
         }
     }
 

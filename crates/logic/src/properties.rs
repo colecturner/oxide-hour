@@ -127,7 +127,7 @@ pub fn update_obj_values_from_map_properties(
         set_script_status(list, index, OBJECT_STATUS_SCRIPT_UNPOWERED, !powered, ctx);
     }
     if let Some(indestructible) = indestructible {
-        body::set_indestructible(&mut list.objects[index], indestructible);
+        body::set_indestructible(list, ctx, index, indestructible);
     }
     if let Some(unsellable) = unsellable {
         set_script_status(
