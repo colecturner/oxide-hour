@@ -2934,5 +2934,53 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/MoneyCrateCollide.cpp",
     "snapshot": "community-MoneyCrateCollide.cpp",
     "sha256": "3b4f756543a2124b61cb4a4e159107fcb4ac702129678d9736b7c89451e4f9d3"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/Water/W3DWater.cpp",
+    "snapshot": "ea-W3DWater.cpp",
+    "sha256": "f67d2b48ae461fe1123bb58881032fdcf7906d766cefe8672a06dcefa747a2e3"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/Water/W3DWater.cpp",
+    "snapshot": "community-W3DWater.cpp",
+    "sha256": "ea979e9094b600a770466acdb13ad59695bfab63ae1578c7883d8ebc5ffbba64"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Include/W3DDevice/GameClient/W3DWater.h",
+    "snapshot": "ea-W3DWater.h",
+    "sha256": "924ec4fbe6d4ccf3c0146034393c394b785bcc0a3147469c8240449061933c52"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Include/W3DDevice/GameClient/W3DWater.h",
+    "snapshot": "community-W3DWater.h",
+    "sha256": "68512a1def2f84fa168f4793313a7a4a5bf5556cf8cbaa7b28700bf4935ec4bb"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp",
+    "snapshot": "ea-WaveGuideUpdate.cpp",
+    "sha256": "86ea73d9fba470f6d3f4f5e7669f5b98036dcd3d07049beb458609ea3efd187d"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/WaveGuideUpdate.cpp",
+    "snapshot": "community-WaveGuideUpdate.cpp",
+    "sha256": "74460b84d200dce1ec52cf7f8e5e1c7f097c8f5eb7ba1b3926817993c4dd3fed"
   }
 ]

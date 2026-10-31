@@ -644,6 +644,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 &map.polygon_triggers.triggers,
                 logic.water_grid_enabled,
             );
+            let map_name = name.replace("\\\\", "\\");
+            terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
             terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
             terrain.waypoints = &logic.waypoints;
             bridge_points += map
@@ -834,7 +836,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 247_298, 139_433, 169_491)
+        (637_684, 247_301, 139_433, 169_488)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -843,46 +845,43 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
     // The zones of the maps without bridges or walls.
-    assert_eq!((zoned, zones, max_zones), (151, 229_135, 3_894));
-    assert_eq!(unknown_zones.values().sum::<usize>(), 16);
+    assert_eq!((zoned, zones, max_zones), (153, 231_900, 3_894));
+    assert_eq!(unknown_zones.values().sum::<usize>(), 17);
     use iron_dunes_logic::pathfind::CellType;
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 11_859_132),
-            (CellType::Water, 2_027_262),
-            (CellType::Cliff, 3_409_041),
+            (CellType::Clear, 12_005_298),
+            (CellType::Water, 2_055_372),
+            (CellType::Cliff, 3_460_781),
             (CellType::Rubble, 1_877),
-            (CellType::Obstacle, 709_495),
-            (CellType::BridgeImpassable, 31_494),
-            (CellType::Impassable, 18_360),
+            (CellType::Obstacle, 721_768),
+            (CellType::BridgeImpassable, 31_708),
+            (CellType::Impassable, 18_885),
         ]
     );
     // The bridges' layers, and the ground cells leading onto them.
     assert_eq!(
         layer_cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 80_798),
-            (CellType::BridgeImpassable, 30_947),
-            (CellType::Impassable, 107_534),
+            (CellType::Clear, 81_735),
+            (CellType::BridgeImpassable, 31_433),
+            (CellType::Impassable, 109_145),
         ]
     );
-    assert_eq!(connected, 6_045);
+    assert_eq!(connected, 6_116);
     assert_eq!(max_infos, 29_515);
-    assert_eq!(
-        unknown_cells.into_iter().collect::<Vec<_>>(),
-        [("the water grid's height is not ported".to_owned(), 3)]
-    );
-    assert_eq!(current_locomotors, [10_302, 966, 494]);
+    assert!(unknown_cells.is_empty());
+    assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7719, 2));
+    assert_eq!((off_map, hordes), (7744, 3));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 139);
+    assert_eq!(updated, 141);
     assert_eq!(
         blocked,
         [
@@ -892,7 +891,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
-            ("an AI player's dozer placing a structure is not ported", 7),
+            ("an AI player's dozer placing a structure is not ported", 8),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
@@ -901,14 +900,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
             ("moving an ally out of a path's way is not ported", 1),
-            (
-                "the current locomotor, which the pathfinder's cells pick, is not known",
-                2
-            ),
-            (
-                "the pathfinder's cells, which a destination is adjusted on, are not known",
-                1
-            ),
             (
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
                 4

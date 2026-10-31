@@ -85,6 +85,10 @@ pub enum ModuleState {
     /// its own state is not.
     Scheduled,
     Production(Box<crate::production::Production>),
+    /// `WaveGuideUpdate`'s `m_needDisable`.
+    WaveGuide {
+        need_disable: bool,
+    },
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
@@ -1000,6 +1004,7 @@ impl Module {
             ModuleData::ActiveBody(d) => body(d, changes),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
             ModuleData::ProductionUpdate(_) => ModuleState::Production(Box::default()),
+            ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide { need_disable: true },
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::TransportContain(_)
             | ModuleData::RiderChangeContain(_)

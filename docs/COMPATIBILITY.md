@@ -2786,9 +2786,11 @@ Computer players short of a dozer queue one in a factory on their build list (`q
 
 Wheeled movement and turning around a locomotor's pivot are ported. Treads read an uninitialized relative angle when the goal is within a tenth of the pivot; no angle is taken there.
 
-On the stock maps, 139 run frames 0 and 1 of their objects' and players'
+The water grid is the client's mesh, which `TerrainLogic` asks for heights. It rests flat at its settings' height; `enableWaterGrid` finds those by the map's name, and a map no group names has no grid. A wave guide disables itself on its first update; a moving wave disturbing the mesh is not ported.
+
+On the stock maps, 141 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: an AI player's dozer placing a structure (7), FireWeaponUpdate, whose update is not ported (5), the zones of landmark bridges' and walls' pathfinding layers are not ported (4), a point defense laser's firing (3), the current locomotor, which the pathfinder's cells pick, is not known (2), CheckpointUpdate, whose update is not ported (1), PilotFindVehicleUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1), the pathfinder's cells, which a destination is adjusted on, are not known (1). Collisions only
+others stop at the first thing not ported: an AI player's dozer placing a structure (8), FireWeaponUpdate, whose update is not ported (5), the zones of landmark bridges' and walls' pathfinding layers are not ported (4), a point defense laser's firing (3), CheckpointUpdate, whose update is not ported (1), PilotFindVehicleUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

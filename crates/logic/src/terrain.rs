@@ -8,6 +8,7 @@
 //! terrain makes from the map's bridge points and their models.
 use crate::art::ArtLibrary;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
+use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::roads::TerrainRoads;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::map_object::{
@@ -26,11 +27,43 @@ pub struct Terrain<'a> {
     /// `TerrainLogic::newMap`'s water grid, from the `WaveGuide1`
     /// waypoint.
     pub water_grid_enabled: bool,
+    /// The water grid of the client's water object
+    /// ([`Terrain::enable_water_grid`]).
+    pub water_grid: Option<WaterGrid>,
     /// The bridges the client's bridge buffer loads, in map order (see
     /// [`Terrain::load_bridges`]).
     pub bridges: Vec<TerrainBridge>,
     /// `TerrainLogic`'s waypoints, from the list's head (none unless set).
     pub waypoints: &'a [iron_dunes_map::terrain_logic::Waypoint],
+}
+
+/// The client's `WaterRenderObjClass` water grid: where it lies and how
+/// high. Its mesh rests flat at its height until a wave guide disturbs
+/// it, which is not ported.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaterGrid {
+    pub origin: [f32; 2],
+    pub direction_x: [f32; 2],
+    pub direction_y: [f32; 2],
+    pub cells: [f32; 2],
+    pub cell_size: f32,
+    pub height: f32,
+}
+
+impl WaterGrid {
+    /// `getWaterGridHeight` (`worldToGridSpace`): the height, if the point
+    /// is on the grid.
+    fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+        let oo_cell_size = 1.0 / self.cell_size;
+        let (dx, dy) = (x - self.origin[0], y - self.origin[1]);
+        let grid_x = oo_cell_size * (dx * self.direction_x[0] + dy * self.direction_x[1]);
+        let grid_y = oo_cell_size * (dx * self.direction_y[0] + dy * self.direction_y[1]);
+        (grid_x >= 0.0
+            && grid_x <= self.cells[0] - 1.0
+            && grid_y >= 0.0
+            && grid_y <= self.cells[1] - 1.0)
+            .then_some(self.height)
+    }
 }
 
 /// `BridgeInfo`: where a bridge lies, its ends and its corners.
@@ -378,9 +411,39 @@ impl<'a> Terrain<'a> {
             height_map,
             polygon_triggers,
             water_grid_enabled,
+            water_grid: None,
             bridges: Vec::new(),
             waypoints: &[],
         }
+    }
+
+    /// `TerrainLogic::enableWaterGrid`, on: the first group of vertex
+    /// water settings naming the map, with its path or only what follows
+    /// its last backslash, sets the client's grid (`setWaterTransform`,
+    /// `setWaterGridResolution`). With none, there is no grid.
+    pub fn enable_water_grid(&mut self, global: &GlobalData, map_name: &[u8]) {
+        if !self.water_grid_enabled {
+            return;
+        }
+        let stripped = |name: &'_ [u8]| -> Vec<u8> {
+            let at = name.iter().rposition(|&c| c == b'\\').unwrap_or(0);
+            name[at..].to_ascii_lowercase()
+        };
+        let Some(water) = global.vertex_water.iter().find(|water| {
+            map_name.eq_ignore_ascii_case(&water.available_maps)
+                || stripped(map_name) == stripped(&water.available_maps)
+        }) else {
+            return;
+        };
+        let (s, c) = water.angle.sin_cos();
+        self.water_grid = Some(WaterGrid {
+            origin: [water.x_position, water.y_position],
+            direction_x: [c, s],
+            direction_y: [-s, c],
+            cells: [water.x_grid_cells as f32, water.y_grid_cells as f32],
+            cell_size: water.grid_size,
+            height: water.z_position,
+        });
     }
 
     /// `W3DBridgeBuffer::loadBridges` for a new game: each map object
@@ -437,8 +500,8 @@ impl<'a> Terrain<'a> {
 
     /// `isUnderwater`: the highest water area holding the point (rounded
     /// to whole units), whose first point's z is the water's, is above the
-    /// ground there. A water area below 0 never counts. The water grid's
-    /// height comes from the client's water mesh, which is not ported.
+    /// ground there. A water area below 0 never counts, and the water grid
+    /// counts as one.
     pub fn is_underwater(&self, x: f32, y: f32) -> io::Result<bool> {
         Ok(self
             .water_height(x, y)?
@@ -458,12 +521,6 @@ impl<'a> Terrain<'a> {
     /// The height of the water area `getWaterHandle` finds for the point,
     /// if any.
     pub(crate) fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
-        if self.water_grid_enabled {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "the water grid's height is not ported",
-            ));
-        }
         let point = [x + 0.5, y + 0.5].map(|v| fast_float2long_round(fast_float_floor(v)));
         let mut water_z = None;
         for trigger in self.polygon_triggers {
@@ -473,6 +530,11 @@ impl<'a> Terrain<'a> {
             let z = trigger.points[0][2] as f32;
             if z >= water_z.unwrap_or(0.0) {
                 water_z = Some(z);
+            }
+        }
+        if let Some(mesh_z) = self.water_grid.and_then(|grid| grid.height_at(x, y)) {
+            if mesh_z >= water_z.unwrap_or(0.0) {
+                water_z = Some(mesh_z);
             }
         }
         Ok(water_z)
@@ -571,4 +633,28 @@ pub(crate) fn ground_normal(terrain: Option<&Terrain<'_>>, x: f32, y: f32) -> [f
 /// `getGroundHeight`, 0 without terrain.
 pub(crate) fn ground_height(terrain: Option<&Terrain<'_>>, x: f32, y: f32) -> f32 {
     terrain.map_or(0.0, |t| t.ground_height(x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_water_grid_is_a_turned_rectangle() {
+        // Turned a quarter turn: the grid's x runs along the world's y.
+        let grid = WaterGrid {
+            origin: [100.0, 100.0],
+            direction_x: [0.0, 1.0],
+            direction_y: [-1.0, 0.0],
+            cells: [11.0, 6.0],
+            cell_size: 10.0,
+            height: 7.0,
+        };
+        assert_eq!(grid.height_at(100.0, 100.0), Some(7.0));
+        assert_eq!(grid.height_at(50.0, 200.0), Some(7.0));
+        assert_eq!(grid.height_at(100.0, 201.0), None);
+        assert_eq!(grid.height_at(49.0, 100.0), None);
+        assert_eq!(grid.height_at(101.0, 100.0), None);
+        assert_eq!(grid.height_at(100.0, 99.0), None);
+    }
 }

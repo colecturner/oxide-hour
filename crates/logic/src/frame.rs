@@ -29,6 +29,7 @@ use std::io;
 
 /// `DISABLED_UNDERPOWERED`, `DISABLED_EMP`, `DISABLED_HACKED` and
 /// `DISABLED_SUBDUED`.
+const DISABLED_DEFAULT: usize = 0;
 const DISABLED_HACKED: usize = 1;
 const DISABLED_EMP: usize = 2;
 const DISABLED_UNDERPOWERED: usize = 6;
@@ -450,6 +451,21 @@ fn update_module(
         }
         Some(ModuleData::AnimationSteeringUpdate(d)) => {
             update_animation_steering(list, ctx, at, d.transition_frames)
+        }
+        // WaveGuideUpdate::update: a wave disables itself at its first
+        // update (it cannot in its constructor) and waits for a script to
+        // enable it, which moving it, not ported, would then follow.
+        Some(ModuleData::WaveGuideUpdate(_)) => {
+            let need_disable = match &mut list.objects[at.object].modules[at.module].state {
+                ModuleState::WaveGuide { need_disable } => std::mem::take(need_disable),
+                _ => false,
+            };
+            if need_disable {
+                crate::properties::set_disabled(list, at.object, DISABLED_DEFAULT, ctx);
+            } else if list.objects[at.object].disabled_mask == 0 {
+                return Err(unsupported("a moving wave is not ported".to_owned()));
+            }
+            Ok(UPDATE_SLEEP_NONE)
         }
         Some(ModuleData::ProductionUpdate(_)) => {
             crate::production::update(list, ctx, at.object, at.module)
