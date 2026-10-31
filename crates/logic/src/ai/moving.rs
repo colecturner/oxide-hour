@@ -213,7 +213,10 @@ pub fn ai_follow_path(
         if source == CommandSource::Player {
             return Err(unsupported("a player's command to a worker is not ported"));
         }
-    } else if !MOVING_AI_MODULES.contains(&name) {
+    } else if !MOVING_AI_MODULES.contains(&name) && name != b"ChinookAIUpdate" {
+        // ChinookAIUpdate::aiDoCommand: a healing airfield would be
+        // forgotten (none is set), and following an exit path passes
+        // through to the supply truck's whatever its flight status.
         return Err(unsupported(&format!(
             "a unit with {} following a path is not ported",
             String::from_utf8_lossy(name)

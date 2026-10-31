@@ -180,6 +180,11 @@ impl Bridge {
     /// (`PlaneClass`, its normal normalized with `WWMath::Inv_Sqrt`). A
     /// vertical plane, which the original meets nowhere, is an error.
     pub fn bridge_height(&self, x: f32, y: f32) -> io::Result<f32> {
+        Ok(self.bridge_height_and_normal(x, y)?.0)
+    }
+
+    /// [`Self::bridge_height`], with the normal of the bridge's plane.
+    pub fn bridge_height_and_normal(&self, x: f32, y: f32) -> io::Result<(f32, [f32; 3])> {
         let i = &self.info;
         let (p1, p2, p3) = (i.from_left, i.from_right, i.to_left);
         let a = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
@@ -210,7 +215,7 @@ impl Bridge {
             ));
         }
         let num = -((n[0] * x + n[1] * y + n[2] * 0.0) - d);
-        Ok(num / den * FACTOR)
+        Ok((num / den * FACTOR, n))
     }
 }
 
@@ -556,6 +561,11 @@ pub(crate) fn to_angle(v: [f32; 2]) -> f32 {
     } else {
         c.acos()
     }
+}
+
+/// The normal `getGroundHeight` reports, up without terrain.
+pub(crate) fn ground_normal(terrain: Option<&Terrain<'_>>, x: f32, y: f32) -> [f32; 3] {
+    terrain_logic::ground_normal(terrain.map(|t| t.height_map), x, y)
 }
 
 /// `getGroundHeight`, 0 without terrain.

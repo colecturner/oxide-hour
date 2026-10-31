@@ -876,13 +876,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_302, 966, 494]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7713, 1));
+    assert_eq!((off_map, hordes), (7719, 2));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 122);
+    assert_eq!(updated, 124);
     assert_eq!(
         blocked,
         [
@@ -890,12 +890,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("FireWeaponUpdate", 4),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
+            ("a flying unit's quick path is not ported", 10),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
-            (
-                "a unit with ChinookAIUpdate following a path is not ported",
-                9
-            ),
             ("an AI player queueing a dozer is not ported", 5),
             ("an AI player's dozer placing a structure is not ported", 6),
             (
@@ -922,7 +919,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
                 2
             ),
-            ("turning an object aligned on the terrain is not ported", 3),
         ]
     );
     Ok(())

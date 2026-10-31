@@ -7,7 +7,7 @@ use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_map::logical::LogicalMap;
 use iron_dunes_map::map_object::{MapObject, MO_WAYPOINT};
 use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::terrain_logic::{ground_height, TerrainLogic};
+use iron_dunes_map::terrain_logic::{ground_height, ground_normal, TerrainLogic};
 use std::io;
 use std::path::Path;
 
@@ -44,6 +44,25 @@ fn ground_height_follows_the_original() {
     let at = |x, y| ground_height(Some(&bordered), x, y) / MAP_HEIGHT_SCALE;
     assert_eq!(at(25.0, 21.0), 20.0 + 2.5 + 21.0);
     assert!((at(-5.0, 25.0) - (20.0 - 0.5 + 25.0)).abs() < 1e-4);
+}
+
+#[test]
+fn ground_normal_follows_the_original() {
+    // `plane`'s heights rise 1 per sample in x and 10 in y: two samples
+    // apart they differ by 2 and 20.
+    let map = plane(0);
+    assert_eq!(ground_normal(None, 25.0, 21.0), [0.0, 0.0, 1.0]);
+    // Off the height map, up.
+    assert_eq!(ground_normal(Some(&map), 5.0, 25.0), [0.0, 0.0, 1.0]);
+    let [x, y, z] = ground_normal(Some(&map), 25.0, 21.0);
+    // A plane's slopes smooth to themselves: the cross of (run, 0, dx)
+    // and (0, run, dy), normalized.
+    let run = 2.0 * 10.0 / MAP_HEIGHT_SCALE;
+    let (dx, dy) = (2.0f32, 20.0f32);
+    let len = ((dx * run).powi(2) + (dy * run).powi(2) + (run * run).powi(2)).sqrt();
+    assert!((x - -dx * run / len).abs() < 1e-5, "{x}");
+    assert!((y - -dy * run / len).abs() < 1e-5, "{y}");
+    assert!((z - run * run / len).abs() < 1e-5, "{z}");
 }
 
 fn chunk_file(links: &[(i32, i32)]) -> Vec<u8> {

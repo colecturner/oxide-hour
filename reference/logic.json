@@ -2870,5 +2870,21 @@
     "path": "Core/GameEngine/Include/GameLogic/SidesList.h",
     "snapshot": "community-SidesList.h",
     "sha256": "9d4a66517b8ecf7f8fbbd426aac6430d6c3fd3c8708593629abd323a49c41f35"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp",
+    "snapshot": "ea-ChinookAIUpdate.cpp",
+    "sha256": "de84dfd0eb2877d376ab7950ae64ccb5d8152126274b41faa7531a92b6cf6828"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp",
+    "snapshot": "community-ChinookAIUpdate.cpp",
+    "sha256": "85c8af6b877558c168a7492f3d533e17d20f67670fee5e35e5a78dc5355eac45"
   }
 ]

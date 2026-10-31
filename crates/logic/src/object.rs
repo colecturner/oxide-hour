@@ -14,7 +14,7 @@ use crate::partition::{self, real_to_int, PartitionManager, Sightings};
 use crate::pathfind::Pathfinder;
 use crate::player::PlayerList;
 use crate::team::TeamFactory;
-use crate::terrain::Terrain;
+use crate::terrain::{ground_height, ground_normal, normalize, Terrain};
 use crate::update::{SleepyUpdates, UpdateRef};
 use crate::upgrade::{
     controlling_player, give_upgrade, grant_upgrade, template_mask, update_upgrade_modules,
@@ -660,8 +660,86 @@ fn register_object(list: &mut ObjectList, index: usize, nuggets: &[ModuleNugget]
     }
 }
 
+/// `TerrainLogic::getLayerForDestination`: of the ground and the bridges
+/// under the point, the layer nearest its height. A point high enough to
+/// be on a wall, on a map with walls, is not ported.
+fn layer_for_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+) -> io::Result<u8> {
+    let mut best_layer = LAYER_GROUND;
+    let mut best_distance = (pos[2] - ground_height(ctx.terrain, pos[0], pos[1])).abs();
+    if best_distance > 0.0
+        && list
+            .objects
+            .iter()
+            .any(|o| is_kind_of(&ctx.things.templates[o.template], "WALK_ON_TOP_OF_WALL"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a point over the walls' layer is not ported",
+        ));
+    }
+    for bridge in &list.bridges {
+        if bridge.is_point_on_bridge(pos[0], pos[1]) {
+            let delta = (pos[2] - bridge.bridge_height(pos[0], pos[1])?).abs();
+            if delta < best_distance {
+                best_layer = bridge.layer;
+                best_distance = delta;
+            }
+        }
+    }
+    Ok(best_layer)
+}
+
+/// `TerrainLogic::alignOnTerrain`, sticking to the ground: the transform
+/// on the layer nearest the position, tilted to its normal, its x axis
+/// still pointing at the angle (`makeAlignToNormalMatrix`). A bridge of
+/// that layer under the point gives its plane's normal and, if above the
+/// ground, its height, and any layer but the ground is a little raised.
+fn align_on_terrain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    angle: f32,
+    pos: [f32; 3],
+) -> io::Result<crate::art::Matrix3D> {
+    let layer = layer_for_destination(list, ctx, pos)?;
+    let mut height = ground_height(ctx.terrain, pos[0], pos[1]);
+    let mut z = ground_normal(ctx.terrain, pos[0], pos[1]);
+    if layer != LAYER_GROUND {
+        if let Some(bridge) = list
+            .bridges
+            .iter()
+            .find(|b| b.layer == layer && b.is_point_on_bridge(pos[0], pos[1]))
+        {
+            let (bridge_height, normal) = bridge.bridge_height_and_normal(pos[0], pos[1])?;
+            z = normal;
+            if bridge_height > height {
+                height = bridge_height;
+            }
+        }
+        height += 2.5;
+    }
+    let mut x = [angle.cos(), angle.sin(), 0.0];
+    if z[2] != 0.0 {
+        x[2] = -(x[0] * z[0] + x[1] * z[1]) / z[2];
+        x = normalize(x);
+    }
+    let y = normalize([
+        z[1] * x[2] - z[2] * x[1],
+        z[2] * x[0] - z[0] * x[2],
+        z[0] * x[1] - z[1] * x[0],
+    ]);
+    Ok(crate::art::Matrix3D([
+        [x[0], y[0], z[0], pos[0]],
+        [x[1], y[1], z[1], pos[1]],
+        [x[2], y[2], z[2], height],
+    ]))
+}
+
 /// `Thing::setPosition`: an object that sticks to the terrain's slope is
-/// put on the ground (its tilt is not modelled).
+/// aligned on it at its orientation.
 pub fn set_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -669,21 +747,25 @@ pub fn set_position(
     pos: [f32; 3],
 ) -> io::Result<()> {
     let object = &mut list.objects[index];
-    let old = object.position;
-    object.position = pos;
     if is_kind_of(
         &ctx.things.templates[object.template],
         "STICK_TO_TERRAIN_SLOPE",
     ) {
-        object.position[2] = crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]);
+        let angle = object.orientation;
+        let m = align_on_terrain(list, ctx, angle, pos)?;
+        return set_transform_matrix(list, ctx, index, &m);
     }
+    let old = object.position;
+    object.position = pos;
     let angle = object.orientation;
     react_to_transform_change(list, ctx, index, old, angle)
 }
 
-/// `Thing::setOrientation`: the transform is made upright at the angle
-/// (an object that sticks to the terrain's slope, aligned on it, is not
-/// ported), keeping its position, and the angle is normalized.
+/// `Thing::setOrientation`: the transform is made upright at the angle,
+/// or aligned on the terrain for an object that sticks to its slope,
+/// keeping its position (the original keeps the position it caches even
+/// where the alignment moved the transform's height), and the angle is
+/// normalized.
 pub fn set_orientation(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -695,10 +777,18 @@ pub fn set_orientation(
         &ctx.things.templates[object.template],
         "STICK_TO_TERRAIN_SLOPE",
     ) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "turning an object aligned on the terrain is not ported",
-        ));
+        let (old, old_angle) = (object.position, object.orientation);
+        let pos = object.position;
+        let m = align_on_terrain(list, ctx, angle, pos)?;
+        let object = &mut list.objects[index];
+        object.orientation = normalize_angle(angle)?;
+        let r = m.0;
+        object.rotation = Some([
+            [r[0][0], r[0][1], r[0][2]],
+            [r[1][0], r[1][1], r[1][2]],
+            [r[2][0], r[2][1], r[2][2]],
+        ]);
+        return react_to_transform_change(list, ctx, index, old, old_angle);
     }
     let (old, old_angle) = (object.position, object.orientation);
     // The rotation is built from the angle as given.

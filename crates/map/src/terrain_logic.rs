@@ -54,6 +54,49 @@ pub fn ground_height(map: Option<&WorldHeightMap>, x: f32, y: f32) -> f32 {
     }
 }
 
+/// The normal `BaseHeightMapRenderObjClass::getHeightMapHeight` reports:
+/// up off the height map or without one, else the slopes around the
+/// point's cell, smoothed across it, crossed and normalized
+/// (`Vector3::Normalized_Cross_Product`, with `WWMath::Inv_Sqrt`).
+pub fn ground_normal(map: Option<&WorldHeightMap>, x: f32, y: f32) -> [f32; 3] {
+    const UP: [f32; 3] = [0.0, 0.0, 1.0];
+    let Some(map) = map else {
+        return UP;
+    };
+    let inv = 1.0 / MAP_XY_FACTOR;
+    let (xdiv, ydiv) = (x * inv, y * inv);
+    let (ixf, iyf) = (fast_float_floor(xdiv), fast_float_floor(ydiv));
+    let (fx, fy) = (xdiv - ixf, ydiv - iyf);
+    let ix = fast_float2long_round(ixf).wrapping_add(map.border_size);
+    let iy = fast_float2long_round(iyf).wrapping_add(map.border_size);
+    if ix > map.width - 3 || iy > map.height - 3 || iy < 1 || ix < 1 {
+        return UP;
+    }
+    let d = |dx: i32, dy: i32| f32::from(map.get_height(ix + dx, iy + dy));
+    let (d0, d1, d2, d3) = (d(0, 0), d(1, 0), d(1, 1), d(0, 1));
+    let (d4, d5, d6, d7) = (d(0, -1), d(1, -1), d(2, 0), d(2, 1));
+    let (d8, d9, d11) = (d(1, 2), d(0, 2), d(-1, 0));
+    // The original's own pairs, one of them a repeat.
+    let (x0, x1, x2, x3) = (d1 - d11, d6 - d0, d7 - d3, d6 - d0);
+    let (y0, y1, y2, y3) = (d3 - d4, d2 - d5, d8 - d1, d9 - d0);
+    let across = |a: f32, b: f32| a * (1.0 - fx) + fx * b;
+    let up = |left: f32, right: f32| {
+        (f64::from(left) * (1.0 - f64::from(fy)) + f64::from(fy * right)) as f32
+    };
+    let delta_x = up(across(x0, x3), across(x1, x2));
+    let delta_y = up(across(y0, y3), across(y1, y2));
+    let run = 2.0 * MAP_XY_FACTOR / MAP_HEIGHT_SCALE;
+    let (l2r, n2f) = ([run, 0.0, delta_x], [0.0, run, delta_y]);
+    let cross = [
+        l2r[1] * n2f[2] - l2r[2] * n2f[1],
+        l2r[2] * n2f[0] - l2r[0] * n2f[2],
+        l2r[0] * n2f[1] - l2r[1] * n2f[0],
+    ];
+    let length2 = cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2];
+    let oolen = 1.0 / length2.sqrt();
+    cross.map(|c| c * oolen)
+}
+
 /// `Waypoint`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waypoint {

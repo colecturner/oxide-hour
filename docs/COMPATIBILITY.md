@@ -2774,24 +2774,13 @@ same order.
     points at the end of `startNewGame`, and every other part of the frame
     above.
 
-On the stock maps, collisions, at the first partition update (which comes
-before `newMap`) or on frame 1, stop 4 maps: idle units on top of each
-other (2: on one the zones of a landmark bridge's or walls' layers are
-unknown, on one the cells; on the others the units find paths apart and
-walk them) and `MoneyCrateCollide` (2); no weapon collide meets its
-statuses, no mine is set off, and trains only shove what they meet.
-Building the AI players' lists stops 4 more: objects in a site's way that
-would move (3) or be destroyed (one). Of the others, 122 run frames 0 and
-1 of their objects' updates and players' updates; the rest first need a
-Chinook following its exit path (9), an AI player's dozer placing a
-structure (6) or a dozer queued (5), `FireWeaponUpdate` (4), a point defense
-laser's firing (3), turning an object aligned on the terrain (3), a unit on
-a water grid map whose locomotor is unknown (2), and
-`PilotFindVehicleUpdate`, `CheckpointUpdate`, a hurt unit getting healed at
-a heal pad, killing a mob member without its mob, killing an object resting
-on the ground, landing on the ground, moving an ally out of a path's way
-and a railed transport's path across the zones of a landmark bridge's or
-walls' layers (one each, that one two). Tunnel defenders, starting on frame
+`Thing::setPosition` and `setOrientation` align an object that sticks to the terrain's slope (`alignOnTerrain`, `makeAlignToNormalMatrix`): the normal is `getHeightMapHeight`'s, smoothed across the cell, or a bridge's plane on a bridge layer under the point, which also raises it a little. `setOrientation` keeps the cached position even where the alignment moved the transform's height. A Chinook's exit path passes through `ChinookAIUpdate::aiDoCommand` to the supply truck's.
+
+On the stock maps, 124 run frames 0 and 1 of their objects' and players'
+updates, including `startNewGame`'s last partition update and `newMap`. The
+others stop at the first thing not ported: a flying unit's quick path (10), an AI player's dozer placing a structure (6), an AI player queueing a dozer (5), FireWeaponUpdate, whose update is not ported (4), a point defense laser's firing (3), moving objects out of the way of construction (3), MoneyCrateCollide's onCollide (2), the current locomotor, which the pathfinder's cells pick, is not known (2), the zones of landmark bridges' and walls' pathfinding layers are not ported (2), CheckpointUpdate, whose update is not ported (1), PilotFindVehicleUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), destroying an object cleared for construction (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1), the pathfinder's cells, which a destination is adjusted on, are not known (1). Collisions only
+shove, topple or note what they touch: no weapon collide meets its statuses and
+no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
 closest one out. On the way, hovering and flying units
