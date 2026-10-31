@@ -157,6 +157,31 @@ Object Glider
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object DeckCarrier
+  KindOf = FS_AIRFIELD
+  Behavior = FlightDeckBehavior ModuleTag_Deck
+    NumRunways = 1
+    NumSpacesPerRunway = 1
+    Runway1Spaces = Space1
+    PayloadTemplate = DeckJet
+    HealAmountPerSecond = 30
+    ParkingCleanupPeriod = 3000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object DeckJet
+  Behavior = JetAIUpdate ModuleTag_AI
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 50
+  End
+  Locomotor = SET_NORMAL Legs
+  Locomotor = SET_TAXIING Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Fighter
   Behavior = JetAIUpdate ModuleTag_AI
     ReturnToBaseIdleTime = 1000
@@ -4809,7 +4834,7 @@ fn a_dozer_goes_clear_mines_and_gets_bored() {
 #[test]
 fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
     use iron_dunes_logic::module::Jet;
-    let unported = run_until_unported(b"Fighter", |list, made, frame| {
+    run_frames(b"Fighter", 40, |list, made, frame| {
         let o = &list.objects[made];
         let state = last_ai(o);
         let jet = state.jet.clone().unwrap();
@@ -4819,23 +4844,49 @@ fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
             assert_eq!(state.current_locomotor_set, Some(5));
         } else {
             // No producer: its own position, flying on its normal set, and
-            // back to base 30 frames after its first update.
+            // back to base 30 frames after its first update, its timer
+            // stopped as it goes.
+            let return_to_base_frame = if frame <= 31 { 31 } else { 0 };
+            if frame > 31 {
+                assert!(state.is_moving);
+            }
             assert_eq!(
                 jet,
                 Jet {
                     allow_air_loco: true,
                     has_producer_location: true,
                     producer_location: o.position,
-                    return_to_base_frame: 31,
+                    return_to_base_frame,
                 }
             );
             assert_eq!(state.current_locomotor_set, Some(0));
         }
-    });
-    assert_eq!(
-        unported,
-        (31, "a jet returning to base is not ported".to_owned())
-    );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_jet_on_a_flight_deck_taxis_and_heals_there() {
+    use iron_dunes_logic::body::health;
+    let last = std::cell::Cell::new(0.0);
+    run_frames(b"DeckCarrier", 20, |list, made, frame| {
+        let id = list.objects[made].id;
+        let Some(jet) = list.objects.iter().position(|o| o.producer == id) else {
+            assert!(frame < 5, "no jet by frame {frame}");
+            return;
+        };
+        let o = &list.objects[jet];
+        let state = last_ai(o);
+        // Its space reserved, it may not fly, whatever it is told.
+        assert!(!state.jet.as_ref().unwrap().allow_air_loco);
+        assert_eq!(state.current_locomotor_set, Some(5));
+        // 30 a second, each fifth of a second, while it idles.
+        let gained = health(o) - last.get();
+        assert!(gained == 0.0 || gained == 6.0 || last.get() == 0.0);
+        last.set(health(o));
+    })
+    .unwrap();
+    assert!(last.get() >= 56.0 && last.get() < 80.0, "{}", last.get());
 }
 
 #[test]

@@ -10,6 +10,7 @@
 //! move only as far as waiting for its path ([`moving`]).
 pub mod docking;
 pub mod dozer;
+pub mod jet;
 pub mod locomotion;
 pub mod mood;
 pub mod moving;
@@ -24,7 +25,7 @@ use crate::locomotor::{
 use crate::module::{
     AiState, AiStateId, AssaultMember, ChinookFlightStatus, CommandSource, LocomotorGoalType,
     ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE,
-    IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
+    IDLE_COUNTDOWN_DELAY, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
     set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
@@ -43,7 +44,7 @@ use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
 use iron_dunes_data::module::{
-    DozerAiUpdateModuleData, JetAiUpdateModuleData, ModuleData, RailedTransportAiUpdateModuleData,
+    DozerAiUpdateModuleData, ModuleData, RailedTransportAiUpdateModuleData,
     WorkerAiUpdateModuleData,
 };
 use iron_dunes_map::map_object::normalize_angle;
@@ -559,6 +560,10 @@ fn update_state_machine(
     match machine.state {
         AiStateId::MoveTo(_) => {
             moving::update_move_to(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::ReturnToDeadAirfield(_) => {
+            jet::update_return_to_dead_airfield(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::FollowPath(_) => {
@@ -1602,69 +1607,6 @@ fn stealthed_and_undetected(
         ));
     }
     Ok(false)
-}
-
-/// `JetAIUpdate::update`, every frame. The first time, the producer's
-/// location is kept (its own without one), and with no airfield parking
-/// place reserved (a jet placed on the map has no producer) it may fly,
-/// choosing its normal locomotors where it stands. Idle and allowed to
-/// fly, it starts a return to base timer, if it has an idle time, and on
-/// it returns to land (not ported). Its weapons start with full clips, so
-/// none is out of the ammo it must return to reload. The AI update runs
-/// last, its sleep ignored. The engines' ambient sound, the minimum
-/// height drawn, the exhaust and lockon drawables are client effects.
-pub(crate) fn update_jet(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-    data: &JetAiUpdateModuleData,
-) -> io::Result<u32> {
-    let now = ctx.frame;
-    let jet = ai(list, object, module).jet.clone().expect("a jet's state");
-    if !jet.has_producer_location {
-        let o = &list.objects[object];
-        let airfield = list.find(o.producer);
-        let location = airfield.map_or(o.position, |a| list.objects[a].position);
-        if let Some(a) = airfield {
-            let a = &list.objects[a];
-            let thing = &ctx.things.templates[a.template];
-            if !a.effectively_dead
-                && is_kind_of(thing, "FS_AIRFIELD")
-                && a.status & OBJECT_STATUS_SOLD == 0
-            {
-                return Err(unsupported("a jet's airfield parking place is not ported"));
-            }
-        }
-        let [x, y, _] = o.position;
-        let surfaces = list.pathfinder.valid_surfaces_at(x, y);
-        let state = ai_mut(list, object, module);
-        let jet = state.jet.as_mut().expect("a jet's state");
-        jet.producer_location = location;
-        jet.allow_air_loco = true;
-        jet.has_producer_location = true;
-        state.choose_locomotor_set(
-            &data.ai,
-            LOCOMOTORSET_NORMAL,
-            ctx.locomotors,
-            now,
-            ctx.random,
-            surfaces,
-        );
-    }
-    let jet = ai_mut(list, object, module)
-        .jet
-        .as_mut()
-        .expect("a jet's state");
-    if jet.allow_air_loco {
-        if jet.return_to_base_frame != 0 && now >= jet.return_to_base_frame {
-            return Err(unsupported("a jet returning to base is not ported"));
-        } else if jet.return_to_base_frame == 0 && data.return_to_base_idle_time > 0 {
-            jet.return_to_base_frame = now.wrapping_add(data.return_to_base_idle_time);
-        }
-    }
-    update(list, ctx, object, module)?;
-    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `TerrainLogic::getWaypointByID`, as an index into the terrain's

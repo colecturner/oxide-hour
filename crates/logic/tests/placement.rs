@@ -1110,15 +1110,18 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 154);
+    assert_eq!(updated, 161);
     assert_eq!(
         blocked,
         [
-            ("a jet returning to base is not ported", 2),
-            ("a jet's airfield parking place is not ported", 7),
+            ("a jet's landing at an airfield is not ported", 1),
             ("a mob member's tasks are not ported", 5),
             (
                 "a train stopping at a station, a wall on the pathfinder, is not ported",
+                1
+            ),
+            (
+                "a winged aircraft's destination clear of tall buildings is not ported",
                 1
             ),
             ("healing an object is not ported", 1),

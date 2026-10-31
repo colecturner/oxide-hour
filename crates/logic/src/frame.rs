@@ -200,7 +200,7 @@ fn update_module(
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)
         }
-        Some(ModuleData::JetAiUpdate(d)) => ai::update_jet(list, ctx, at.object, at.module, d),
+        Some(ModuleData::JetAiUpdate(d)) => ai::jet::update_jet(list, ctx, at.object, at.module, d),
         Some(ModuleData::DozerAiUpdate(d)) => ai::update_dozer(list, ctx, at.object, at.module, d),
         Some(ModuleData::WorkerAiUpdate(d)) => {
             ai::update_worker(list, ctx, at.object, at.module, d)

@@ -20,6 +20,8 @@ use std::io;
 const OBJECT_STATUS_NO_ATTACK: u128 = 1 << 6;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
+/// `HEAL_RATE_FRAMES`, a fifth of a second.
+const HEAL_RATE_FRAMES: u32 = 6;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
@@ -162,10 +164,38 @@ fn is_able_to_move_forward(list: &ObjectList, jet: usize) -> io::Result<bool> {
     ))
 }
 
+/// `FlightDeckBehavior::hasReservedSpace`.
+pub(crate) fn has_reserved_space(deck: &FlightDeck, id: crate::object::ObjectId) -> bool {
+    deck.got_info && id != INVALID_ID && deck.spaces.iter().any(|s| s.object_in_space == id)
+}
+
+/// `FlightDeckBehavior::resetWakeFrame`.
+fn reset_wake_frame(deck: &mut FlightDeck, now: u32) {
+    deck.next_heal_frame = if deck.healing.is_empty() {
+        crate::update::UPDATE_SLEEP_FOREVER
+    } else {
+        now + HEAL_RATE_FRAMES
+    };
+}
+
+/// `FlightDeckBehavior::setHealee`: added once, or removed, resetting the
+/// next heal frame whenever the list changes.
+pub(crate) fn set_healee(deck: &mut FlightDeck, id: crate::object::ObjectId, add: bool, now: u32) {
+    if add {
+        if !deck.healing.contains(&id) {
+            deck.healing.push(id);
+            reset_wake_frame(deck, now);
+        }
+    } else if deck.healing.contains(&id) {
+        deck.healing.retain(|&h| h != id);
+        reset_wake_frame(deck, now);
+    }
+}
+
 /// `FlightDeckBehavior::update`, every frame: the spaces are built
 /// ([`build_info`]) and their dead jets purged (`purgeDead`; no runway
-/// is reserved and no one is healed yet, so their lists stay empty and
-/// the next heal frame never comes). Each cleanup period, a space whose
+/// is reserved yet, so their list stays empty), and those due a heal
+/// healed. Each cleanup period, a space whose
 /// jet is gone or can give it up takes the first jet of its runway
 /// behind it that can move forward (`isAbleToMoveForward`), which taxis
 /// there; moving a jet up is not ported. A carrier with an empty space
@@ -189,6 +219,25 @@ pub(crate) fn update(
         }
     }
     let now = ctx.frame;
+    let healing = deck(list, object, module).healing.clone();
+    let alive: Vec<_> = healing
+        .iter()
+        .copied()
+        .filter(|&id| live(list, id).is_some())
+        .collect();
+    if alive.len() != healing.len() {
+        deck(list, object, module).healing = alive;
+        reset_wake_frame(deck(list, object, module), now);
+    }
+    if now >= deck(list, object, module).next_heal_frame {
+        deck(list, object, module).next_heal_frame = now + HEAL_RATE_FRAMES;
+        let amount = HEAL_RATE_FRAMES as f32 * data.heal_amount * (1.0 / 30.0);
+        for id in deck(list, object, module).healing.clone() {
+            if let Some(jet) = live(list, id) {
+                crate::body::attempt_healing(list, ctx, jet, amount, Some(object))?;
+            }
+        }
+    }
     if now >= deck(list, object, module).next_cleanup_frame {
         deck(list, object, module).next_cleanup_frame = now + data.cleanup_frames;
         let cols = data.num_cols.max(0) as usize;

@@ -940,7 +940,7 @@ pub(crate) fn update_attack_move_to(
 /// a saved game keeps (nothing uses it). `AIIdleState::onEnter` resets
 /// the next mood check and draws a new initial sleep offset; its first
 /// update inits the idle state. Its ambient sound is the client's.
-fn exit_move_to_idle(
+pub(super) fn exit_move_to_idle(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -966,7 +966,7 @@ pub(crate) fn exit_state_to_clear(
     }
     match machine.state {
         AiStateId::Idle => Ok(()),
-        AiStateId::MoveTo(_) => {
+        AiStateId::MoveTo(_) | AiStateId::ReturnToDeadAirfield(_) => {
             ending_move(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -1231,7 +1231,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         return &mut temporary.move_to;
     }
     match &mut m.state {
-        AiStateId::MoveTo(state) => state,
+        AiStateId::MoveTo(state) | AiStateId::ReturnToDeadAirfield(state) => state,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => &mut state.move_to,

@@ -2838,9 +2838,11 @@ The mood target search (`getNextMoodTarget`) sets the next mood check at the uni
 
 A dozer's task machine now builds. `DozerActionPickActionPosState` to `DozerActionDoActionState` take it to its dock on the site, then every frame the structure gains its share of percent and health; finishing clears its status, remakes its footprint, counts its power, tells the AI (`onStructureProduced`) and runs the create and upgrade modules. The AI player resumes unfinished structures and rebuilds lost ones after its delay (rebuilding from a hole is not ported). `Energy` keeps each player's production and consumption, browning out powered objects and the radar, and its shortage slows production, as in `calcTimeToBuild`.
 
-On the stock maps, 154 run the first three frames of their objects' and players'
+A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet allowed to fly goes back to its first position once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`), with `findSuitableAirfield` finding no airfield; landing at one is not ported.
+
+On the stock maps, 161 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), healing an object (1), a train stopping at a station (1). Collisions only
+others stop at the first thing not ported: a mob member's tasks (5), a jet's landing at an airfield (1), a winged aircraft's destination clear of tall buildings (1), healing an object (1), a train stopping at a station (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

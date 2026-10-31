@@ -583,6 +583,8 @@ pub struct TemporaryState {
 pub enum AiStateId {
     Idle,
     MoveTo(MoveToState),
+    /// `RETURN_TO_DEAD_AIRFIELD`, `JetOrHeliReturningToDeadAirfieldState`.
+    ReturnToDeadAirfield(MoveToState),
     FollowPath(FollowPathState),
     FollowWaypointPath(FollowWaypointPathState),
     /// `AI_ATTACK_MOVE_TO`.
@@ -667,9 +669,9 @@ pub struct FlightDeckSpace {
 
 /// `FlightDeckBehavior`'s own state: whether its spaces are built and
 /// its payload's template found, the spaces, and its cleanup and
-/// production frames. Its runways, healing list, launch timers and
-/// designated command are not kept: nothing reserves a runway, docks to
-/// be healed or orders a launch yet.
+/// production frames, and who it heals. Its runways, launch timers and
+/// designated command are not kept: nothing reserves a runway or orders a
+/// launch yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlightDeck {
     pub got_info: bool,
@@ -678,6 +680,10 @@ pub struct FlightDeck {
     pub next_cleanup_frame: u32,
     pub started_production_frame: u32,
     pub next_allowed_production_frame: u32,
+    /// `m_healing`, those parked and allowed no air locomotors, and
+    /// `m_nextHealFrame`.
+    pub healing: Vec<crate::object::ObjectId>,
+    pub next_heal_frame: u32,
 }
 
 /// `RailedTransportAIUpdate`'s own state: its waypoint paths (start and
@@ -914,6 +920,12 @@ impl AiState {
         random: &mut Random,
         surfaces: Option<u32>,
     ) -> bool {
+        // JetAIUpdate::chooseLocomotorSet: on the ground it taxis.
+        let set = if self.jet.as_ref().is_some_and(|j| !j.allow_air_loco) {
+            LOCOMOTORSET_TAXIING
+        } else {
+            set
+        };
         let set = if set == LOCOMOTORSET_NORMAL && self.upgraded_locomotors {
             LOCOMOTORSET_NORMAL_UPGRADED
         } else {
@@ -1310,6 +1322,8 @@ impl Module {
                         next_cleanup_frame: 0,
                         started_production_frame: UPDATE_SLEEP_FOREVER,
                         next_allowed_production_frame: 0,
+                        healing: Vec::new(),
+                        next_heal_frame: UPDATE_SLEEP_FOREVER,
                     });
                 }
                 if let ModuleData::RailedTransportAiUpdate(_) = data {
