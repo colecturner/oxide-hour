@@ -33,6 +33,11 @@ Weapon Rifle
   AttackRange = 100.0
   PrimaryDamage = 10.0
 End
+Weapon NetworkedRifle
+  AttackRange = 100.0
+  PrimaryDamage = 1.0
+  RequestAssistRange = 150.0
+End
 Weapon ShellGun
   AttackRange = 100.0
   PrimaryDamage = 30.0
@@ -460,6 +465,27 @@ Object Rookie
   Behavior = AIUpdateInterface ModuleTag_AI
     AutoAcquireEnemiesWhenIdle = Yes
     MoodAttackCheckRate = 20
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object Spotter
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY NetworkedRifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = AssistedTargetingUpdate ModuleTag_Assist
+    AssistingClipSize = 3
+    AssistingWeaponSlot = PRIMARY
   End
   Locomotor = SET_NORMAL Legs
 End
@@ -4686,6 +4712,94 @@ fn run_a_scored_mood_search(
             ctx.players.players[1].skill_points,
         ),
     )
+}
+
+#[test]
+fn a_networked_shot_asks_its_kind_for_a_locked_burst() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::weapon::WeaponLock;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let spotter = data.things.find_index(b"Spotter").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    // Too far to see the enemy itself, but within the request's range.
+    let helper = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, helper, [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let mut assisted = None;
+    for _ in 0..50 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let set = &list.objects[helper].weapon_set;
+        if set.lock == WeaponLock::Temporarily {
+            assisted = assisted.or(set.weapons[set.current]
+                .as_ref()
+                .map(|weapon| weapon.max_shot_count));
+        }
+    }
+    assert!(matches!(assisted, Some(1..=3)), "{assisted:?}");
+    assert_eq!(list.objects[shooter].weapon_set.lock, WeaponLock::NotLocked);
 }
 
 #[test]

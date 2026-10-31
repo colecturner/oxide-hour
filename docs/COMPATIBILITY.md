@@ -2878,6 +2878,8 @@ A crushed vehicle's ends now crush as retail's do, to death; CreateObjectDie run
 
 An object's `CreateCrateDie` leaves the crates it qualifies for near where it died, and a dead `TransportContain` hurts its riders, kills those who could not leave, and lets the rest scatter. Destroying a rider tells its container, and destroying a container destroys its riders.
 
+A weapon with a `RequestAssistRange` asks the shooter's kind nearby for help: `AssistedTargetingUpdate` locks the helper's weapon temporarily and limits its attack to its assisting clip, with its feedback lasers. A temporary weapon lock holds the weapon choice until the clip reloads, and an attack ends once its shot limit is spent.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

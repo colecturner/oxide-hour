@@ -26,7 +26,10 @@ use crate::physics::{is_doing_ground_movement, relative_angle_2d};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
-use crate::weapon::{compute_bonus, fire_weapon_at_object, Weapon, WeaponStatus, BONUS_PRE_ATTACK};
+use crate::weapon::{
+    compute_bonus, fire_weapon_at_object, Weapon, WeaponLock, WeaponStatus, BONUS_PRE_ATTACK,
+    NO_MAX_SHOTS_LIMIT,
+};
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
@@ -72,7 +75,7 @@ fn victim_of(list: &mut ObjectList, object: usize, module: usize) -> Option<usiz
 
 /// `WeaponSet::updateWeaponSet`, looked at when the weapons are: the set
 /// for the object's flags, its weapons loaded as it is first looked at.
-pub(super) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+pub(crate) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let set = find_weapon_template_set(thing, o.weapon_set_flags);
@@ -111,6 +114,9 @@ pub(super) fn choose_best_weapon(
     source: CommandSource,
 ) -> io::Result<bool> {
     update_weapon_set(list, ctx, object);
+    if list.objects[object].weapon_set.lock != WeaponLock::NotLocked {
+        return Ok(true);
+    }
     let templates = current_weapons(list, ctx, object);
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
@@ -274,6 +280,7 @@ fn on_enter(
         prev_victim_pos: [0.0; 3],
         approach_timestamp: 0,
         stop_if_in_range: false,
+        locked_weapon_on_enter: None,
     }));
     if !mood_allows_attack(list, ctx, object, module) {
         return Ok(Step::Success);
@@ -292,9 +299,17 @@ fn on_enter(
     if !choose_best_weapon(list, ctx, object, victim, source)? {
         return Ok(Step::Failure);
     }
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    let locked = set.lock != WeaponLock::NotLocked;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
+    }
     if current_template(list, ctx, object).is_some_and(|w| w.continue_attack_range > 0.0) {
         list.objects[object].status |= status_bit("IGNORING_STEALTH");
     }
+    let held = list.objects[object].weapon_set.weapons[current].is_some();
+    attack(list, object, module).locked_weapon_on_enter = (locked && held).then_some(current);
     let step = init_sub_state(list, ctx, object, module)?;
     if step == Step::Continue {
         list.objects[object].status |= status_bit("IS_ATTACKING");
@@ -697,6 +712,14 @@ pub(super) fn fire_weapon(
     let continue_range =
         current_template(list, ctx, object).map_or(0.0, |w| w.continue_attack_range);
     fire_weapon_at_object(list, ctx, object, current, victim)?;
+    // Object::fireCurrentWeapon: `reloaded` releases a temporary lock.
+    let set = &mut list.objects[object].weapon_set;
+    if set.weapons[current]
+        .as_ref()
+        .is_some_and(|w| w.status == WeaponStatus::ReloadingClip)
+    {
+        set.lock = WeaponLock::NotLocked;
+    }
     let current_victim = ai(list, object, module).current_victim;
     if goal != current_victim {
         match turret {
@@ -857,6 +880,17 @@ fn attack_step(
     let source = ai(list, object, module).last_command_source;
     if !choose_best_weapon(list, ctx, object, victim, source)? {
         return Ok(Step::Failure);
+    }
+    let current = list.objects[object].weapon_set.current;
+    if attack(list, object, module)
+        .locked_weapon_on_enter
+        .is_some_and(|locked| locked != current)
+    {
+        return Ok(Step::Failure);
+    }
+    match &list.objects[object].weapon_set.weapons[current] {
+        Some(weapon) if weapon.max_shot_count > 0 => {}
+        _ => return Ok(Step::Failure),
     }
     let step = match attack(list, object, module).stage {
         AttackStage::Aim => update_aim(list, ctx, object, module)?,

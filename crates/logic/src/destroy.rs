@@ -19,7 +19,7 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 20] = [
+const ON_DELETE_MODULES: [&[u8]; 19] = [
     b"BridgeBehavior",
     b"PropagandaTowerBehavior",
     b"SpawnBehavior",
@@ -27,7 +27,6 @@ const ON_DELETE_MODULES: [&[u8]; 20] = [
     b"OverchargeBehavior",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
-    b"TransitionDamageFX",
     b"BattlePlanUpdate",
     b"NeutronMissileUpdate",
     b"TunnelContain",

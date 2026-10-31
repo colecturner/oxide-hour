@@ -23,7 +23,7 @@ use crate::upgrade::controlling_player;
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::{
-    FireWeaponUpdateModuleData, FireWeaponWhenDamagedBehaviorModuleData,
+    FireWeaponUpdateModuleData, FireWeaponWhenDamagedBehaviorModuleData, ModuleData,
 };
 use iron_dunes_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_BONUS_FIELD_NAMES, WEAPON_BONUS_NAMES,
@@ -80,6 +80,20 @@ pub struct Weapon {
     pub num_shots_for_cur_barrel: i32,
     /// `m_projectileStreamID`.
     pub projectile_stream: ObjectId,
+    /// `m_maxShotCount`: consecutive shots left in an attack, or
+    /// `NO_MAX_SHOTS_LIMIT`.
+    pub max_shot_count: i32,
+}
+
+/// `NO_MAX_SHOTS_LIMIT`.
+pub(crate) const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
+
+/// `WeaponLockType`, those ported: a lock lasting till a clip is emptied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WeaponLock {
+    #[default]
+    NotLocked,
+    Temporarily,
 }
 
 /// `WeaponSet`, as it is first looked at: the template set in use, its
@@ -90,6 +104,8 @@ pub struct WeaponSet {
     pub set: Option<usize>,
     pub weapons: [Option<Weapon>; 3],
     pub current: usize,
+    /// `m_curWeaponLockedStatus`.
+    pub lock: WeaponLock,
 }
 
 impl Weapon {
@@ -112,6 +128,7 @@ impl Weapon {
             cur_barrel: 0,
             num_shots_for_cur_barrel: template.shots_per_barrel,
             projectile_stream: INVALID_ID,
+            max_shot_count: NO_MAX_SHOTS_LIMIT,
         }
     }
 
@@ -315,11 +332,6 @@ fn check_fire(template: &WeaponTemplate) -> io::Result<()> {
     if template.leech_range_weapon {
         return Err(unsupported("a leech range weapon is not ported"));
     }
-    if template.request_assist_range != 0.0 {
-        return Err(unsupported(
-            "a weapon's request for assistance is not ported",
-        ));
-    }
     if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
         return Err(unsupported(
             "firing a deploying or disarming weapon is not ported",
@@ -399,7 +411,8 @@ fn force_fire_weapon(
 /// (`privateFireWeapon`): the shot, one less in the clip, and a wait for
 /// the next, or for its reload (`reloadWithBonus`); a clip that does not
 /// reload is out of ammo. A weapon sharing its reload with the set shares
-/// its wait. Deploying, disarming and requesting assistance are not ported.
+/// its wait, first asking for assistance. Deploying and disarming are not
+/// ported.
 pub(crate) fn fire_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -413,12 +426,10 @@ pub(crate) fn fire_weapon_at_object(
         .expect("a weapon to fire")
         .template;
     let template = weapons.get(key).expect("a weapon's template");
-    check_fire(template)?;
-    if template.request_assist_range > 0.0 {
-        return Err(unsupported(
-            "a weapon's request for assistance is not ported",
-        ));
+    if template.request_assist_range != 0.0 {
+        process_request_assistance(list, ctx, object, victim, template)?;
     }
+    check_fire(template)?;
     if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
         return Err(unsupported("a deploying or disarming shot is not ported"));
     }
@@ -461,6 +472,7 @@ pub(crate) fn fire_weapon_at_object(
     let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
     weapon.last_fire_frame = now;
     weapon.ammo_in_clip -= 1;
+    weapon.max_shot_count -= 1;
     let (status, frame) = if weapon.ammo_in_clip <= 0 {
         if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
             weapon.ammo_in_clip = if template.clip_size > 0 {
@@ -489,6 +501,133 @@ pub(crate) fn fire_weapon_at_object(
         }
     }
     Ok(())
+}
+
+/// `Weapon::processRequestAssistance` and `makeAssistanceRequest`: the
+/// objects of the shooter's player, its kind and within the weapon's range
+/// across the ground, with an `AssistedTargetingUpdate` free to assist.
+fn process_request_assistance(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    requesting: usize,
+    victim: usize,
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    let player = controlling_player(list, ctx, requesting);
+    let range_sqr = template.request_assist_range * template.request_assist_range;
+    let mut members = Vec::new();
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for team in ctx.teams.teams.iter().filter(|t| t.prototype == prototype) {
+            members.extend(team.members.iter().copied());
+        }
+    }
+    for request_of in members {
+        if request_of == requesting
+            || !crate::contain::is_equivalent_to(
+                ctx,
+                list.objects[request_of].template,
+                list.objects[requesting].template,
+            )
+        {
+            continue;
+        }
+        let (a, b) = (
+            list.objects[request_of].position,
+            list.objects[requesting].position,
+        );
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        if dx * dx + dy * dy > range_sqr {
+            continue;
+        }
+        let assist = (0..list.objects[request_of].modules.len()).find_map(|m| {
+            match crate::upgrade::module_data(list, ctx, request_of, m) {
+                Some(ModuleData::AssistedTargetingUpdate(d)) => Some(d),
+                _ => None,
+            }
+        });
+        let Some(assist) = assist else {
+            continue;
+        };
+        if is_free_to_assist(list, ctx, request_of)? {
+            assist_attack(list, ctx, request_of, requesting, victim, assist)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AssistedTargetingUpdate::isFreeToAssist`: able to attack, its current
+/// weapon ready.
+fn is_free_to_assist(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<bool> {
+    if !crate::ai::mood::is_able_to_attack(list, ctx, object)? {
+        return Ok(false);
+    }
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+    let now = ctx.frame;
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    Ok(set.weapons[current]
+        .as_mut()
+        .is_some_and(|w| w.get_status(now) == WeaponStatus::ReadyToFire))
+}
+
+/// `AssistedTargetingUpdate::assistAttack`: the weapon is locked till it
+/// empties or the attack is over, then the clip's worth of shots go at
+/// the victim, with the two feedback lasers.
+fn assist_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    requesting: usize,
+    victim: usize,
+    d: &iron_dunes_data::module::AssistedTargetingUpdateModuleData,
+) -> io::Result<()> {
+    let Some(ai) = crate::pathfind::ai_module(list, object) else {
+        return Ok(());
+    };
+    let set = &mut list.objects[object].weapon_set;
+    if set.weapons[d.weapon_slot].is_some() {
+        set.current = d.weapon_slot;
+        set.lock = WeaponLock::Temporarily;
+    }
+    crate::ai::attack::ai_attack_object(list, ctx, object, ai, victim)?;
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = d.clip_size;
+    }
+    make_feedback_laser(list, ctx, object, &d.laser_from_assisted_name, requesting)?;
+    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object)
+}
+
+/// `AssistedTargetingUpdate::makeFeedbackLaser`: a laser of the player's
+/// default team, destroyed if its drawable has no `LaserUpdate`, else put
+/// at the laser's start. `initLaser` is the client's.
+fn make_feedback_laser(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    name: &[u8],
+    from: usize,
+) -> io::Result<()> {
+    let Some(template) = ctx.things.find_index(name) else {
+        return Ok(());
+    };
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player].default_team;
+    let laser = crate::object::new_object(list, ctx, template, team, 0)?;
+    let has_laser_update = ctx.things.templates[template]
+        .client_update_modules
+        .iter()
+        .any(|m| m.name == b"LaserUpdate");
+    if !has_laser_update {
+        return crate::destroy::destroy_object(list, ctx, laser);
+    }
+    let position = list.objects[from].position;
+    crate::object::set_position(list, ctx, laser, position)
 }
 
 /// A weapon made, loaded, fired once at an object and thrown away

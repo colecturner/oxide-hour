@@ -637,6 +637,8 @@ pub struct AttackState {
     pub prev_victim_pos: [f32; 3],
     pub approach_timestamp: u32,
     pub stop_if_in_range: bool,
+    /// `m_lockedWeaponOnEnter`: the slot of the weapon locked on entering.
+    pub locked_weapon_on_enter: Option<usize>,
 }
 
 /// The states of `AttackStateMachine`.
