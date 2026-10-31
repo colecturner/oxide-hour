@@ -63,6 +63,19 @@ Object Frail
   Behavior = DestroyDie ModuleTag_02
   End
 End
+Object Sinker
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 5.0
+  End
+  Behavior = SlowDeathBehavior ModuleTag_02
+    DestructionDelay = 300
+    SinkRate = 30.0
+  End
+End
 Weapon Venom
   PrimaryDamage = 10.0
   PrimaryDamageRadius = 30.0
@@ -307,4 +320,90 @@ fn poison_doses_again_until_it_runs_out() {
         m.state,
         ModuleState::Poisoned(state) if state.overall_stop_frame == 0 && state.damage_amount == 0.0
     )));
+}
+
+#[test]
+fn a_slow_death_sinks_until_it_is_destroyed() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    // Everyone is an enemy, even of itself, so the weapon's mask lets all
+    // through.
+    let count = players.players.len();
+    for player in &mut players.players {
+        player.relations = (0..count).map(|p| (p, Relationship::Enemies)).collect();
+    }
+    data.global_data.partition_cell_size = 40.0;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let firer = data.things.find_index(b"Firer").unwrap();
+    let sinker = data.things.find_index(b"Sinker").unwrap();
+    let firer = new_object(&mut list, &mut ctx, firer, None, 0).unwrap();
+    let sinker = new_object(&mut list, &mut ctx, sinker, None, 0).unwrap();
+    list.objects[firer].position = [100.0, 100.0, 0.0];
+    list.objects[sinker].position = [120.0, 100.0, 0.0];
+    partition::update(&mut list, &mut ctx).unwrap();
+
+    // Hit on frame 1, it lasts 9 frames, sinking a unit a frame.
+    frame::update_objects(&mut list, &mut ctx).unwrap();
+    assert!(!list.objects[sinker].effectively_dead);
+    frame::update_objects(&mut list, &mut ctx).unwrap();
+    assert!(list.objects[sinker].effectively_dead);
+    for _ in 2..10 {
+        frame::update_objects(&mut list, &mut ctx).unwrap();
+        assert!(list.is_live(sinker));
+        assert!(list.objects[sinker].position[2] < 0.0);
+    }
+    frame::update_objects(&mut list, &mut ctx).unwrap();
+    assert!(!list.is_live(sinker));
 }

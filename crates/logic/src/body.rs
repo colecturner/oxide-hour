@@ -566,7 +566,7 @@ pub(crate) fn attempt_damage(
             };
             if !*die_called {
                 *die_called = true;
-                crate::death::on_die(list, ctx, object, info)?;
+                crate::death::on_die(list, ctx, object, info, Default::default())?;
             }
         }
         return Ok(());
@@ -675,7 +675,11 @@ pub(crate) fn attempt_damage(
             if let Some(source) = info.source {
                 crate::death::score_the_kill(list, ctx, source, object)?;
             }
-            crate::death::on_die(list, ctx, object, info)?;
+            let out = crate::slow_death::DamageOut {
+                dealt: amount,
+                clipped: prev - cur,
+            };
+            crate::death::on_die(list, ctx, object, info, out)?;
         }
     }
     if ctx.enable_repulsors

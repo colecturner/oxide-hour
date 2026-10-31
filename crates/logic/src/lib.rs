@@ -38,6 +38,7 @@ pub mod propaganda;
 pub mod properties;
 pub mod railroad;
 pub mod shroud_range;
+pub mod slow_death;
 pub mod spawn;
 pub mod special_power;
 pub mod stealth;

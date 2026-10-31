@@ -73,7 +73,7 @@ pub fn destroy_object(
     }
     for module in &o.modules {
         if let ModuleState::Ai(ai) = &module.state {
-            if !ai.is_idle() {
+            if !ai.is_idle() && !ai.is_ai_dead {
                 return Err(unsupported(
                     "destroying an object with a busy AI is not ported".to_owned(),
                 ));

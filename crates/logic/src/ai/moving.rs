@@ -94,7 +94,12 @@ fn set_wake_frame(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usi
 
 /// `AIUpdateInterface::wakeUpNow` (with `SLEEPY_AI`), from outside the
 /// module's own update: a module asleep past next frame wakes next frame.
-fn wake_up_now(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize) {
+pub(crate) fn wake_up_now(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
     let next = list.objects[object].modules[module]
         .update
         .map_or(0, |u| u.next_call_frame());
@@ -772,7 +777,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::MoveTo(state) => state,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
-        AiStateId::Idle => unreachable!("a move state"),
+        AiStateId::Idle | AiStateId::Dead => unreachable!("a move state"),
     }
 }
 

@@ -13,6 +13,7 @@ use crate::module::{ModuleKind, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
+use crate::slow_death::DamageOut;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{DieMuxData, ModuleData};
@@ -21,7 +22,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 39] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 38] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -57,7 +58,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 39] = [
     b"RebuildHoleBehavior",
     b"RebuildHoleExposeDie",
     b"RiderChangeContain",
-    b"SlowDeathBehavior",
     b"SpawnBehavior",
     b"SpecialPowerCompletionDie",
     b"StructureCollapseUpdate",
@@ -107,7 +107,7 @@ pub(crate) fn kill(
 }
 
 /// `DieMuxData::isDieApplicable`.
-fn is_die_applicable(
+pub(crate) fn is_die_applicable(
     list: &ObjectList,
     object: usize,
     mux: &DieMuxData,
@@ -153,7 +153,8 @@ pub(crate) fn score_the_kill(
 /// `Object::onDie`: the die modules, in order, then the spawner hears of
 /// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
-/// worker list are the client's, and `KeepObjectDie` does nothing. A
+/// worker list are the client's, and `KeepObjectDie` does nothing; the
+/// slow deaths are `SlowDeathBehavior`'s. A
 /// booby trap going off, a team's script on the unit's death, a spawner's
 /// response and a hole rebuilding what it had been are not ported.
 pub(crate) fn on_die(
@@ -161,6 +162,7 @@ pub(crate) fn on_die(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     info: &DamageInfo,
+    out: DamageOut,
 ) -> io::Result<()> {
     let o = &list.objects[object];
     if o.status & status_bit("BOOBY_TRAPPED") != 0 {
@@ -179,6 +181,9 @@ pub(crate) fn on_die(
                 "{}'s onDie is not ported",
                 String::from_utf8_lossy(name)
             )));
+        }
+        if let Some(ModuleData::SlowDeath(d)) = module_data(list, ctx, object, module) {
+            crate::slow_death::on_die(list, ctx, object, d, info, out)?;
         }
         if name == b"DestroyDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {

@@ -132,7 +132,54 @@ pub(crate) fn update(
             }
         }
     }
+    // Must be outside of the state machine's update, to avoid corrupting
+    // it. Dead things do not sleep at all, but do not stay dead for long.
+    let state = ai_mut(list, object, module);
+    if state.is_ai_dead && state.machine.as_ref().map(|m| &m.state) != Some(&AiStateId::Dead) {
+        if !state.is_idle() {
+            return Err(unsupported("the death of a moving unit is not ported"));
+        }
+        let machine = state.machine.as_mut().expect("a machine");
+        machine.sleep_till = 0;
+        machine.state = AiStateId::Dead;
+        sleep = UPDATE_SLEEP_NONE;
+    }
     Ok(sleep.min(do_locomotor(list, ctx, object, module)?))
+}
+
+/// `markAsDead`: effectively dead, awake at once so that its animation
+/// plays promptly.
+pub(crate) fn mark_as_dead(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    ai_mut(list, object, module).is_ai_dead = true;
+    list.objects[object].effectively_dead = true;
+    moving::wake_up_now(list, ctx, object, module);
+}
+
+/// `AIDeadState::update`: no goal, effectively dead still whatever heals
+/// it, and an infantry slowing quickly (to 4% of its speed over a second).
+/// The model conditions are the drawable's.
+fn dead_update(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize) {
+    ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+    list.objects[object].effectively_dead = true;
+    if !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "INFANTRY",
+    ) {
+        return;
+    }
+    if let Some(p) = physics_module(list, ctx, object) {
+        let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state else {
+            unreachable!("a physics module");
+        };
+        const FACTOR: f32 = 0.8;
+        let vel = locomotion::velocity_magnitude(physics);
+        locomotion::scrub_velocity_2d(physics, vel * FACTOR);
+    }
 }
 
 /// `AIUpdateInterface::update` once the machine has completed a move:
@@ -500,6 +547,10 @@ fn update_state_machine(
             moving::update_follow_waypoint_path(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::Dead => {
+            dead_update(list, ctx, object, module);
+            return Ok(None);
+        }
         AiStateId::Idle => {}
     }
     let frames = idle_update(list, ctx, object, module)?;
@@ -753,13 +804,18 @@ fn do_locomotor(
         }
     }
     let blocked = ai(list, object, module).blocked_frames > 0;
-    match ai(list, object, module).locomotor_goal {
-        LocomotorGoalType::PositionOnPath => {
-            return moving::locomotor_on_path(list, ctx, object, module, current, blocked);
+    // Now it's over, it's dead, and it hasn't done anything that it wants.
+    let dead = ai(list, object, module).is_ai_dead && !loco.locomotor_works_when_dead;
+    if !dead {
+        match ai(list, object, module).locomotor_goal {
+            LocomotorGoalType::PositionOnPath => {
+                return moving::locomotor_on_path(list, ctx, object, module, current, blocked);
+            }
+            LocomotorGoalType::None => {}
         }
-        LocomotorGoalType::None => {}
     }
-    let requires_constant_calling = maintain_current_position(list, ctx, object, module, current)?;
+    let requires_constant_calling =
+        dead || maintain_current_position(list, ctx, object, module, current)?;
     let [x, y, z] = list.objects[object].position;
     let height = z - ground_height(ctx.terrain, x, y);
     let o = &mut list.objects[object];

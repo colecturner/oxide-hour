@@ -269,6 +269,24 @@ pub(crate) fn fire_temp_weapon_at_object(
     Ok(())
 }
 
+/// A weapon made, loaded, fired once where its source stands and thrown
+/// away, as [`fire_temp_weapon_at_object`].
+pub(crate) fn fire_temp_weapon_at_self(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    check_fire(template)?;
+    if template.clip_size == 1 {
+        return Err(unsupported("a weapon emptying its clip is not ported"));
+    }
+    let bonus = compute_bonus(list, ctx, source, template)?;
+    fire_at_self(list, ctx, source, template, &bonus)?;
+    delay_between_shots(ctx, template, &bonus);
+    Ok(())
+}
+
 fn fire_weapon_state(list: &mut ObjectList, object: usize, module: usize) -> &mut Weapon {
     let ModuleState::FireWeapon {
         weapon: Some(weapon),

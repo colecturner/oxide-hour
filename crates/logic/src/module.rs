@@ -99,6 +99,7 @@ pub enum ModuleState {
         need_disable: bool,
     },
     Poisoned(crate::poison::PoisonedState),
+    SlowDeath(crate::slow_death::SlowDeathState),
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
@@ -397,6 +398,8 @@ pub struct AiState {
     pub cur_max_blocked_speed: f32,
     /// `m_isBlockedAndStuck`.
     pub is_blocked_and_stuck: bool,
+    /// `m_isAiDead`.
+    pub is_ai_dead: bool,
     /// `m_isMoving` and `m_movementComplete`, which the move states set.
     pub is_moving: bool,
     pub movement_complete: bool,
@@ -504,6 +507,8 @@ pub enum AiStateId {
     MoveTo(MoveToState),
     FollowPath(FollowPathState),
     FollowWaypointPath(FollowWaypointPathState),
+    /// `AI_DEAD`.
+    Dead,
 }
 
 /// `AIFollowWaypointPathState`, an `AIInternalMoveToState`, for
@@ -707,6 +712,7 @@ impl AiState {
             blocked_frames: 0,
             cur_max_blocked_speed: 0.0,
             is_blocked_and_stuck: false,
+            is_ai_dead: false,
             is_moving: false,
             movement_complete: false,
             waiting_for_path: false,
@@ -1400,7 +1406,7 @@ impl Module {
                     ));
                 }
                 wake(UPDATE_SLEEP_FOREVER);
-                ModuleState::Scheduled
+                ModuleState::SlowDeath(Default::default())
             }
             // ToppleUpdate.cpp: upright, asleep until toppled.
             ModuleData::ToppleUpdate(_) => {

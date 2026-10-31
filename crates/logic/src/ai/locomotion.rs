@@ -131,7 +131,7 @@ fn physics_mut(list: &mut ObjectList, object: usize, p: usize) -> &mut Physics {
 }
 
 /// `PhysicsBehavior::getVelocityMagnitude`, caching it.
-fn velocity_magnitude(physics: &mut Physics) -> f32 {
+pub(crate) fn velocity_magnitude(physics: &mut Physics) -> f32 {
     if physics.vel_mag == crate::physics::INVALID_VEL_MAG {
         let [x, y, z] = physics.vel;
         physics.vel_mag = (x * x + y * y + z * z).sqrt();
@@ -155,7 +155,7 @@ fn forward_speed_2d(list: &ObjectList, object: usize, physics: &Physics) -> f32 
 
 /// `PhysicsBehavior::scrubVelocity2D`: the speed across the ground cut
 /// to the desired one, or stopped below a thousandth.
-fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {
+pub(crate) fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {
     if desired < 0.001 {
         physics.vel[0] = 0.0;
         physics.vel[1] = 0.0;
