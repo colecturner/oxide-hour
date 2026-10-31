@@ -27,7 +27,7 @@ pub const LAYER_LAST: usize = 15;
 
 /// `LAYER_Z_CLOSE_ENOUGH_F`: a bridge less than this above the ground
 /// blocks the ground beneath.
-pub(super) const LAYER_Z_CLOSE_ENOUGH_F: f32 = 10.0;
+pub(crate) const LAYER_Z_CLOSE_ENOUGH_F: f32 = 10.0;
 
 /// `PathfindLayer`.
 #[derive(Debug, Clone, PartialEq, Eq)]

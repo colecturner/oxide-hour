@@ -205,7 +205,7 @@ fn complete_movement(
         let pos = list.objects[object].position;
         let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
         if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
-            goal = crate::pathfind::destination::snap_position(list, ctx, object, pos);
+            goal = crate::pathfind::destination::snap_position(list, ctx, object, pos)?;
         }
         let layer = list.objects[object].layer;
         update_goal(list, ctx, object, goal, layer)?;

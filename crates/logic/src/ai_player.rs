@@ -752,7 +752,7 @@ fn build_structure_with_dozer(
         return Ok(false);
     };
     let surfaces = state.locomotor_set.valid_surfaces;
-    if !client_safe_quick_does_path_exist(list, surfaces, list.objects[dozer].position, pos) {
+    if !client_safe_quick_does_path_exist(list, ctx, surfaces, list.objects[dozer].position, pos)? {
         set_position(list, ctx, dozer, pos)?;
     }
     let Some(made) = build_object_now_with_dozer(list, ctx, player, dozer, plan, pos, angle)?

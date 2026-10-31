@@ -2,7 +2,7 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Following a path on the ground: `Path::computePointOnPath`, where
+//! Following a path: `Path::computePointOnPath`, where
 //! along its optimized path a unit heads and how far it has to go.
 use super::path::{Path, PointOnPath, MAX_CPOP};
 use super::search::is_line_passable;
@@ -18,8 +18,7 @@ fn is_really_close(a: [f32; 3], b: [f32; 3]) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() <= 0.1)
 }
 
-/// `Path::computePointOnPath` on the ground layer (the start of the
-/// search is always the path's head, `CPOP_STARTS_FROM_PREV_SEG` being
+/// `Path::computePointOnPath` (the start of the search is always the path's head, `CPOP_STARTS_FROM_PREV_SEG` being
 /// off). The same point as last time, if the unit is really close to
 /// where it was, comes back up to `MAX_CPOP` times. Otherwise the
 /// closest point on the optimized path is found, segment by segment (a
@@ -112,7 +111,18 @@ pub(crate) fn compute_point_on_path(
     if let Some((close, next)) =
         close_node.and_then(|c| path.nodes[c].next_optimized.map(|next| (c, next)))
     {
-        // The layers of the nodes around it are all the ground's.
+        // A layer above the ground, among the nodes around it, is the
+        // unit's.
+        if path.nodes[close]
+            .prev
+            .is_some_and(|p| path.nodes[p].layer > LAYER_GROUND)
+            || path.nodes[close].layer > LAYER_GROUND
+        {
+            out.layer = path.nodes[close].layer;
+        }
+        if path.nodes[next].layer > LAYER_GROUND {
+            out.layer = path.nodes[next].layer;
+        }
         let (dir, len) = segment(close);
         let (next_pos, close_pos) = (at(next), at(close));
         let to_pos = [pos[0] - close_pos[0], pos[1] - close_pos[1]];
@@ -130,11 +140,16 @@ pub(crate) fn compute_point_on_path(
         let max_path_error_inv = (1.0 / f64::from(3.0 * PATHFIND_CELL_SIZE_F)) as f32;
         let mut k = (offset_dist * max_path_error_inv).min(1.0);
         let mut got_pos = false;
-        if is_line_passable(list, ctx, object, surfaces, pos, next_pos, false, true)? {
+        if is_line_passable(
+            list, ctx, object, surfaces, out.layer, pos, next_pos, false, true,
+        )? {
             out.pos_on_path = next_pos;
             got_pos = true;
             let mut try_ahead = f64::from(along) > f64::from(len) * 0.5;
-            if !path.nodes[next].can_optimize {
+            if !path.nodes[next].can_optimize
+                || path.nodes[close].layer != path.nodes[next].layer
+                || list.objects[object].layer != LAYER_GROUND
+            {
                 try_ahead = false;
             }
             let mut very_close = false;
@@ -150,7 +165,17 @@ pub(crate) fn compute_point_on_path(
                     };
                     let try_pos = [middle(0), middle(1), next_pos[2]];
                     if very_close
-                        || is_line_passable(list, ctx, object, surfaces, pos, try_pos, false, true)?
+                        || is_line_passable(
+                            list,
+                            ctx,
+                            object,
+                            surfaces,
+                            path.nodes[next].layer,
+                            pos,
+                            try_pos,
+                            false,
+                            true,
+                        )?
                     {
                         out.pos_on_path = try_pos;
                     }
@@ -168,6 +193,7 @@ pub(crate) fn compute_point_on_path(
                 ctx,
                 object,
                 surfaces,
+                out.layer,
                 pos,
                 out.pos_on_path,
                 false,

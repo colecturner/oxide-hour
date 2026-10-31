@@ -2468,8 +2468,7 @@ same order.
    an obstacle). Each such cell becomes the destination even when the
    unit cannot claim it, and the first it can claim ends the search.
    The search is an error where the zones or cells are unknown. Paths
-   are found as moves ask for them (item 7). Not ported: the bridge and
-   wall layers (every object stays on the ground layer) and removing
+   are found as moves ask for them (item 7). Not ported: removing
    footprints.
 7. Moves (`crates/logic/src/ai/moving.rs`): `aiMoveToPosition` from
    the AI, through `aiDoCommand` (the dead, and a computer player's
@@ -2599,7 +2598,7 @@ same order.
    transport AI modules move; a busy unit's temporary move, a player's
    command, a flying unit's quick path (or one off the map, or part of
    the way in a clear line), a repath within three frames, an immobile unit's failure,
-   clipping a path to the map, a hierarchical path across a bridge,
+   clipping a path to the map,
    patching a stuck unit's path,
    a move that found no path, finding
    a moving unit's path again (with none, blocked and stuck or for two
@@ -2825,9 +2824,11 @@ Allies move out of a unit's way (`moveAllies`, `moveAlliesAwayFromDestination`, 
 
 A computer player's hurt, idle infantry enters the closest heal pad it may (`canGetHealedAt`, `canEnterObject` on a `HealContain`, `AIEnterState`), which the search ignores as an obstacle. A pad that stops taking it sends it idle. Not ported: arriving inside (`addToContain` and `HealContain::update`), other containers, and a unit with a crate's collide module.
 
-On the stock maps, 169 run frames 0 and 1 of their objects' and players'
+The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination.
+
+On the stock maps, 170 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a search onto a bridge's layer (1). Collisions only
+none stop any more. Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

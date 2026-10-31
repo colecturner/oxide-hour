@@ -715,7 +715,7 @@ pub(crate) fn layer_for_destination(
 
 /// `Object::setLayer`: the unit leaves its cells on the old layer and
 /// stands on the new one's.
-pub(crate) fn set_layer(
+pub fn set_layer(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

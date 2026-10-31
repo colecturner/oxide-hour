@@ -24,7 +24,7 @@ use crate::module::{
 };
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    LAYER_WALL, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::destination::{
     adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
@@ -1201,10 +1201,10 @@ fn update_internal_move_to(
         let ai = ai(list, object, module);
         (ai.waiting_for_path, ai.retry_path)
     };
-    let last = ai(list, object, module)
-        .path
-        .as_ref()
-        .map(|p| p.nodes[p.last().expect("a node")].position);
+    let last = ai(list, object, module).path.as_ref().map(|p| {
+        let node = &p.nodes[p.last().expect("a node")];
+        (node.position, node.layer)
+    });
     let temporary = machine(list, object, module).temporary.is_some();
     let state = internal(list, object, module);
     if state.waiting_for_path {
@@ -1212,7 +1212,7 @@ fn update_internal_move_to(
         if waiting {
             return Ok(false);
         }
-        let Some(last) = last else {
+        let Some((last, last_layer)) = last else {
             if temporary {
                 return Ok(true);
             }
@@ -1222,7 +1222,7 @@ fn update_internal_move_to(
         state.path_goal_position = state.goal_position;
         let adjusts = state.adjusts_destination;
         if adjusts {
-            update_goal(list, ctx, object, last, LAYER_GROUND)?;
+            update_goal(list, ctx, object, last, last_layer)?;
         } else {
             remove_goal(list, ctx, object)?;
         }
@@ -1317,6 +1317,8 @@ pub(crate) fn locomotor_on_path(
     }
     let (goal, dist) = if is_doing_ground_movement(list, ctx, object, state)? {
         let info = point_on_path(list, ctx, object, module)?;
+        // A possible bridge in the path.
+        update_layer(list, ctx, object, info.layer)?;
         (info.pos_on_path, info.dist_along_path)
     } else {
         let pos = list.objects[object].position;
@@ -1484,6 +1486,49 @@ pub(crate) fn point_on_path(
     info
 }
 
+/// `Pathfinder::updateLayer`: a unit that does not touch the bridge it
+/// heads for stays on the ground.
+pub(crate) fn update_layer(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    mut layer: u8,
+) -> io::Result<()> {
+    if layer != LAYER_GROUND && !object_interacts_with_bridge_layer(list, object, layer)? {
+        layer = LAYER_GROUND;
+    }
+    crate::object::set_layer(list, ctx, object, layer)
+}
+
+/// `TerrainLogic::objectInteractsWithBridgeLayer`: a unit on a wall, or
+/// over one, touches it; a unit over a bridge or at its ends touches it
+/// when near its height, and the bridge is not rubble.
+fn object_interacts_with_bridge_layer(
+    list: &ObjectList,
+    object: usize,
+    layer: u8,
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    let [x, y, z] = o.position;
+    if layer == LAYER_GROUND {
+        return Ok(false);
+    }
+    if layer == LAYER_WALL {
+        return Ok(o.layer == LAYER_WALL || list.pathfinder.is_point_on_wall(x, y));
+    }
+    let Some(bridge) = list.bridges.iter().rev().find(|b| b.layer == layer) else {
+        return Ok(false);
+    };
+    let radius = o.geometry.minor_radius + crate::pathfind::PATHFIND_CELL_SIZE_F / 2.0;
+    let bounds = [[x - radius, y - radius], [x + radius, y + radius]];
+    if !bridge.is_point_on_bridge(x, y) && !bridge.is_cell_on_end(bounds) {
+        return Ok(false);
+    }
+    let delta = (z - bridge.bridge_height(x, y)?).abs();
+    Ok(delta <= crate::pathfind::layer::LAYER_Z_CLOSE_ENOUGH_F
+        && bridge.cur_damage_state != crate::body::BODY_RUBBLE)
+}
+
 /// `AIUpdateInterface::doPathfind`, as the pathfinder's queue reaches
 /// the unit: a unit still waiting computes its path to the destination
 /// it asked for (no safe, approach or attack path is ever asked for),
@@ -1504,8 +1549,9 @@ pub(crate) fn do_pathfind(
     let state = ai(list, object, module);
     if state.is_final_goal && is_doing_ground_movement(list, ctx, object, state)? {
         if let Some(path) = &state.path {
-            let last = path.nodes[path.last().expect("a node")].position;
-            update_goal(list, ctx, object, last, LAYER_GROUND)?;
+            let last = &path.nodes[path.last().expect("a node")];
+            let (position, layer) = (last.position, last.layer);
+            update_goal(list, ctx, object, position, layer)?;
         }
     }
     let state = ai_mut(list, object, module);
@@ -1575,7 +1621,17 @@ fn compute_path(
     list.pathfinder.ignore_obstacle = state.ignore_obstacle;
     let state = ai(list, object, module);
     if !state.is_final_goal
-        && is_line_passable(list, ctx, object, surfaces, pos, destination, false, true)?
+        && is_line_passable(
+            list,
+            ctx,
+            object,
+            surfaces,
+            list.objects[object].layer,
+            pos,
+            destination,
+            false,
+            true,
+        )?
     {
         // As in the original, the ignored obstacle stays set.
         return compute_quick_path(list, ctx, object, module, destination);
@@ -1583,7 +1639,8 @@ fn compute_path(
     let thing = &ctx.things.templates[list.objects[object].template];
     let crusher = thing.crusher_level > 0;
     let mut new_path = None;
-    if valid_movement_position(list, crusher, surfaces, destination) {
+    let destination_layer = layer_for_destination(list, ctx, destination)?;
+    if valid_movement_position(list, crusher, destination_layer, surfaces, destination) {
         if ai(list, object, module).is_blocked_and_stuck {
             return Err(unsupported("patching a blocked unit's path is not ported"));
         }
@@ -1703,25 +1760,18 @@ fn move_allies_away_from_destination(
     destination: [f32; 3],
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    // TerrainLogic::getLayerForDestination: a bridge or wall may be
-    // nearer the destination's height than the ground.
-    let off_ground = list
-        .bridges
-        .iter()
-        .any(|b| b.is_point_on_bridge(destination[0], destination[1]))
-        || list
-            .pathfinder
-            .is_point_on_wall(destination[0], destination[1]);
-    if o.layer != crate::object::LAYER_GROUND || off_ground {
-        return Err(unsupported(
-            "moving allies away along a line off the ground layer is not ported",
-        ));
+    let mut layer = o.layer;
+    if layer == LAYER_GROUND {
+        layer = layer_for_destination(list, ctx, destination)?;
     }
     let id = o.id;
     let ignore = ai(list, object, module).ignore_obstacle;
     let cells = crate::pathfind::search::line_cells(list, o.position, destination)?;
     for [x, y] in cells {
-        let cell = list.pathfinder.cell(x, y).expect("a cell on the line");
+        let cell = list
+            .pathfinder
+            .cell_on(layer, x, y)
+            .expect("a cell on the line");
         let pos_unit = cell.info.map_or(INVALID_ID, |info| info.pos_unit);
         if pos_unit == INVALID_ID || pos_unit == id || pos_unit == ignore {
             continue;

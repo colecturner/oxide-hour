@@ -36,10 +36,6 @@ const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `MAP_XY_FACTOR`.
 const MAP_XY_FACTOR: f32 = 10.0;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 fn geometry_type(name: &str) -> usize {
     GEOMETRY_NAMES
         .iter()
@@ -371,19 +367,13 @@ pub(crate) fn is_location_legal_to_build(
         let ModuleState::Ai(ai) = &b.modules[module].state else {
             return Ok(false);
         };
-        if layer_for_destination(list, ctx, b.position)? != crate::object::LAYER_GROUND
-            || layer_for_destination(list, ctx, pos)? != crate::object::LAYER_GROUND
-        {
-            return Err(unsupported(
-                "a quick path for the user interface onto a layer is not ported",
-            ));
-        }
         if !client_safe_quick_does_path_exist_for_ui(
             list,
+            ctx,
             ai.locomotor_set.valid_surfaces,
             b.position,
             pos,
-        ) {
+        )? {
             return Ok(false);
         }
     }
@@ -444,10 +434,11 @@ fn try_position(
         if let ModuleState::Ai(ai) = &o.modules[module].state {
             if !client_safe_quick_does_path_exist(
                 list,
+                ctx,
                 ai.locomotor_set.valid_surfaces,
                 o.position,
                 pos,
-            ) {
+            )? {
                 return Ok(None);
             }
         }

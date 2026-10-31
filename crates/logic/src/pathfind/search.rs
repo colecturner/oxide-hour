@@ -2,8 +2,7 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `Pathfinder::findPath` on the ground layer: an A* search over the
-//! zone blocks (`findHierarchicalPath`) marks the blocks a path may
+//! `Pathfinder::findPath`: an A* search over the zone blocks (`findHierarchicalPath`) marks the blocks a path may
 //! cross cheaply, then an A* search over the cells finds the path, which
 //! is built back from the goal and optimized by line of sight. The
 //! searches take their cells' infos from the same pool as obstacles and
@@ -23,7 +22,10 @@ use super::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
+use crate::object::{
+    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    LAYER_WALL,
+};
 use crate::partition::real_to_int_floor;
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::{ground_height, line_in_region};
@@ -72,13 +74,74 @@ struct Searcher {
 }
 
 impl Pathfinder {
-    /// The indexes of a cell at an index of `cells` (`getXIndex` and
-    /// `getYIndex`, from its info).
+    /// A search's cell on a layer but the ground, by what follows the
+    /// ground's cells: its layer and its index in that layer's cells.
+    fn layer_cell(&self, at: usize) -> (usize, usize) {
+        let mut offset = at - self.cells.len();
+        for (l, layer) in self.layers.iter().enumerate() {
+            if offset < layer.cells.len() {
+                return (l, offset);
+            }
+            offset -= layer.cells.len();
+        }
+        unreachable!("a layer's cell");
+    }
+
+    /// `PathfindCell::getLayer`.
+    fn layer_of(&self, at: usize) -> u8 {
+        if at < self.cells.len() {
+            return LAYER_GROUND;
+        }
+        self.layer_cell(at).0 as u8
+    }
+
+    fn c(&self, at: usize) -> &PathfindCell {
+        if at < self.cells.len() {
+            return &self.cells[at];
+        }
+        let (l, i) = self.layer_cell(at);
+        &self.layers[l].cells[i]
+    }
+
+    fn c_mut(&mut self, at: usize) -> &mut PathfindCell {
+        if at < self.cells.len() {
+            return &mut self.cells[at];
+        }
+        let (l, i) = self.layer_cell(at);
+        &mut self.layers[l].cells[i]
+    }
+
+    /// `Pathfinder::getCell`: the search's handle for the cell at a place
+    /// of a layer, which is the ground's where the layer has none.
+    fn on(&self, layer: u8, x: i32, y: i32) -> Option<usize> {
+        let on = self.cell_layer(layer, x, y)?;
+        if on == LAYER_GROUND {
+            return Some(self.at(x, y));
+        }
+        let before: usize = self.layers[..on as usize]
+            .iter()
+            .map(|l| l.cells.len())
+            .sum();
+        let layer = &self.layers[on as usize];
+        Some(self.cells.len() + before + layer.at(x - layer.origin[0], y - layer.origin[1]))
+    }
+
+    /// The indexes of a search's cell (`getXIndex` and `getYIndex`, from
+    /// its info).
     fn xy(&self, at: usize) -> [i32; 2] {
         if let Some((alias, xy)) = self.start_alias {
             if alias == at {
                 return xy;
             }
+        }
+        if at >= self.cells.len() {
+            let (l, i) = self.layer_cell(at);
+            let layer = &self.layers[l];
+            let column = layer.size[1] as usize;
+            return [
+                layer.origin[0] + (i / column) as i32,
+                layer.origin[1] + (i % column) as i32,
+            ];
         }
         let column = (self.extent_hi[1] + 1) as usize;
         [(at / column) as i32, (at % column) as i32]
@@ -90,26 +153,26 @@ impl Pathfinder {
     }
 
     fn info(&self, at: usize) -> &super::CellInfo {
-        self.cells[at].info.as_ref().expect("a cell's info")
+        self.c(at).info.as_ref().expect("a cell's info")
     }
 
     fn info_mut(&mut self, at: usize) -> &mut super::CellInfo {
-        self.cells[at].info.as_mut().expect("a cell's info")
+        self.c_mut(at).info.as_mut().expect("a cell's info")
     }
 
     /// Whether a cell is on the open or closed list.
     fn on_list(&self, at: usize) -> bool {
-        self.cells[at].info.is_some_and(|i| i.open || i.closed)
+        self.c(at).info.is_some_and(|i| i.open || i.closed)
     }
 
     fn allocate(&mut self, at: usize) -> bool {
         let [x, y] = self.xy(at);
-        self.allocate_info(x, y)
+        self.allocate_info_on(self.layer_of(at), x, y)
     }
 
     fn release(&mut self, at: usize) {
         let [x, y] = self.xy(at);
-        self.release_info(x, y);
+        self.release_info_on(self.layer_of(at), x, y);
     }
 
     /// `PathfindZoneManager::isPassable`: whether a cell's block is
@@ -324,7 +387,7 @@ impl Pathfinder {
         } else {
             parent_cost + COST_DIAGONAL
         };
-        if self.cells[at].pinched {
+        if self.c(at).pinched {
             cost += COST_DIAGONAL;
         }
         let mut turns = 0;
@@ -388,8 +451,7 @@ fn valid_movement_cell(
     valid_surfaces_for_cell_type(cell.kind) & surfaces != 0
 }
 
-/// `Pathfinder::checkForMovement` on the ground layer: whether the unit
-/// may pass the cells around one (all on the map), counting the allies
+/// `Pathfinder::checkForMovement`: whether the unit may pass the cells around one (all on the map), counting the allies
 /// standing fixed there (or moving, with `consider_transient`), and
 /// whether an enemy it cannot crush is. Infantry pass through infantry;
 /// an ally with no AI blocks the way.
@@ -397,6 +459,7 @@ fn check_for_movement(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     s: &Searcher,
+    layer: u8,
     cell: [i32; 2],
     consider_transient: bool,
     out: &mut Movement,
@@ -411,7 +474,7 @@ fn check_for_movement(
     let above = s.radius + i32::from(s.center);
     for i in cell[0] - s.radius..cell[0] + above {
         for j in cell[1] - s.radius..cell[1] + above {
-            let Some(c) = list.pathfinder.cell(i, j) else {
+            let Some(c) = list.pathfinder.cell_on(layer, i, j) else {
                 return false;
             };
             let flags = c.flags;
@@ -592,8 +655,8 @@ fn clip_destination(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Resu
 }
 
 /// `Pathfinder::iterateCellsAlongLine` from one world position to
-/// another on the ground layer: each cell on the line (for a callback that
-/// never stops it), to look at while what it does changes them.
+/// another: each cell's place on the line (for a callback that never
+/// stops it), to look at while what it does changes them.
 pub(crate) fn line_cells(
     list: &ObjectList,
     start: [f32; 3],
@@ -756,10 +819,11 @@ pub(crate) fn aircraft_path(
     Ok(path)
 }
 
-/// `Pathfinder::iterateCellsAlongLine` on the ground layer: Bresenham's
-/// line from one cell to another, calling `proc` with each cell and the
-/// one before it (none for the first), until it returns non-zero or the
-/// line leaves the map.
+/// `Pathfinder::iterateCellsAlongLine`: Bresenham's line from one place
+/// to another, calling `proc` with each and the one before it (none for
+/// the first), until it returns non-zero or the line leaves the map. A
+/// layer has a cell (its own or the ground's) wherever the map does, so
+/// the caller takes the cells on its layer.
 fn iterate_cells_along_line<F>(
     pathfinder: &Pathfinder,
     start: [i32; 2],
@@ -820,15 +884,17 @@ where
     Ok(0)
 }
 
-/// `Pathfinder::isLinePassable` on the ground layer: no cell along the
-/// line holds an ally standing fixed, an enemy the unit cannot crush, a
-/// pinch (unless allowed), or a type the surfaces cannot cross.
+/// `Pathfinder::isLinePassable`: no cell along the line on the layer
+/// holds an ally standing fixed, an enemy the unit cannot crush, a pinch
+/// (unless allowed), or a type the surfaces cannot cross; a clear cell
+/// following another of its bridge's always can be.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn is_line_passable(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     surfaces: u32,
+    layer: u8,
     start: [f32; 3],
     end: [f32; 3],
     blocked: bool,
@@ -848,17 +914,28 @@ pub(crate) fn is_line_passable(
     let (start, _) = world_to_cell(list, start);
     let (end, _) = world_to_cell(list, end);
     let pathfinder = &list.pathfinder;
-    let ret = iterate_cells_along_line(pathfinder, start, end, |_, to| {
+    let ret = iterate_cells_along_line(pathfinder, start, end, |from, to| {
+        let at = pathfinder
+            .on(layer, to[0], to[1])
+            .expect("a cell on the line");
+        let to_layer = pathfinder.layer_of(at);
         let mut info = Movement::default();
-        if !check_for_movement(list, ctx, &s, to, blocked, &mut info) {
+        if !check_for_movement(list, ctx, &s, to_layer, to, blocked, &mut info) {
             return Ok(1);
         }
         if info.ally_fixed_count != 0 || info.enemy_fixed {
             return Ok(1);
         }
-        let cell = pathfinder.cell(to[0], to[1]).expect("a cell on the line");
+        let cell = pathfinder.c(at);
         if !allow_pinched && cell.pinched {
             return Ok(1);
+        }
+        let from_layer = from.and_then(|f| pathfinder.on(layer, f[0], f[1]));
+        if to_layer != LAYER_GROUND
+            && from_layer.is_some_and(|f| pathfinder.layer_of(f) == to_layer)
+            && cell.kind == CellType::Clear
+        {
+            return Ok(0);
         }
         if !valid_movement_cell(cell, list.pathfinder.ignore_obstacle, s.crusher, s.surfaces) {
             return Ok(1);
@@ -868,8 +945,7 @@ pub(crate) fn is_line_passable(
     Ok(ret == 0)
 }
 
-/// `Pathfinder::findPath` on the ground layer: no path where the terrain
-/// does not join the ends. The blocks along a hierarchical path are
+/// `Pathfinder::findPath`: no path where the terrain does not join the ends. The blocks along a hierarchical path are
 /// marked passable (or all are, without one) for the search over the
 /// cells.
 pub(crate) fn find_path(
@@ -882,7 +958,7 @@ pub(crate) fn find_path(
     raw_to: [f32; 3],
 ) -> io::Result<Option<Path>> {
     known_zones(list)?;
-    if !client_safe_quick_does_path_exist(list, surfaces, from, raw_to) {
+    if !client_safe_quick_does_path_exist(list, ctx, surfaces, from, raw_to)? {
         return Ok(None);
     }
     let player = controlling_player(list, ctx, object);
@@ -900,8 +976,7 @@ pub(crate) fn find_path(
 /// counts as a squared distance in tenths of it.
 const COST_TO_DISTANCE_FACTOR_SQR: f32 = (1.0 / 10.0) * (1.0 / 10.0);
 
-/// `Pathfinder::findClosestPath` on the ground layer: a path to the
-/// destination, or failing that to the cell nearest it the unit can
+/// `Pathfinder::findClosestPath`: a path to the destination, or failing that to the cell nearest it the unit can
 /// claim, which becomes the destination. A unit that cannot move from
 /// where it stands tunnels out, settling for no cell on the way; one
 /// that can marks passable the blocks of the hierarchical path to the
@@ -944,18 +1019,26 @@ pub(crate) fn find_closest_path(
         to[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
     let to = clip_destination(list, from, to)?;
+    let destination_layer = layer_for_destination(list, ctx, to)?;
     let (goal_xy, _) = world_to_cell(list, to);
     let pf = &list.pathfinder;
-    let goal = pf.at(goal_xy[0], goal_xy[1]);
+    let goal = pf
+        .on(destination_layer, goal_xy[0], goal_xy[1])
+        .expect("a clipped cell");
+    if pf.c(goal).zone == 0 && destination_layer == LAYER_WALL {
+        return Ok(None);
+    }
     let obstacle_of = |at: usize| {
-        let cell = &list.pathfinder.cells[at];
+        let cell = list.pathfinder.c(at);
         cell.info.map_or(INVALID_ID, |i| i.obstacle)
     };
     let mut goal_on_obstacle = false;
     if pf.ignore_obstacle != INVALID_ID {
         if let Some(goal_obj) = list.find(pf.ignore_obstacle) {
             let (ignore_xy, _) = world_to_cell(list, list.objects[goal_obj].position);
-            let ignore_cell = pf.at(ignore_xy[0], ignore_xy[1]);
+            let ignore_cell = pf
+                .on(list.objects[goal_obj].layer, ignore_xy[0], ignore_xy[1])
+                .expect("a clipped cell");
             let goal_obstacle = obstacle_of(goal);
             if goal_obstacle == obstacle_of(ignore_cell) && goal_obstacle != INVALID_ID {
                 let airfield = list.find(goal_obstacle).is_some_and(|o| {
@@ -974,9 +1057,13 @@ pub(crate) fn find_closest_path(
         }
     }
     let (start, _) = world_to_cell(list, from);
-    let parent = list.pathfinder.at(start[0], start[1]);
+    let layer = list.objects[object].layer;
+    let parent = list
+        .pathfinder
+        .on(layer, start[0], start[1])
+        .expect("a clipped cell");
     if !valid_movement_cell(
-        &list.pathfinder.cells[parent],
+        list.pathfinder.c(parent),
         list.pathfinder.ignore_obstacle,
         s.crusher,
         surfaces,
@@ -984,7 +1071,7 @@ pub(crate) fn find_closest_path(
         list.pathfinder.is_tunneling = true;
     }
     let mut info = Movement::default();
-    if !check_for_movement(list, ctx, &s, start, blocked, &mut info) || info.enemy_fixed {
+    if !check_for_movement(list, ctx, &s, layer, start, blocked, &mut info) || info.enemy_fixed {
         list.pathfinder.is_tunneling = true;
     }
     let mut got_hierarchical_path = false;
@@ -1019,13 +1106,14 @@ pub(crate) fn find_closest_path(
     while let Some(parent) = list.pathfinder.open_list {
         list.pathfinder.remove_from_open_list(parent);
         let parent_xy = list.pathfinder.xy(parent);
+        let parent_layer = list.pathfinder.layer_of(parent);
         if parent == goal {
             // An unclaimable goal leaves the search to find a closer
             // cell than the nearest so far.
             if !goal_on_obstacle
                 && closest.is_some()
                 && !can_path_through_units
-                && !check_destination(list, ctx, object, parent_xy, radius, center)?
+                && !check_destination(list, ctx, object, parent_xy, parent_layer, radius, center)?
             {
                 found_goal = true;
                 continue;
@@ -1040,10 +1128,10 @@ pub(crate) fn find_closest_path(
         }
         list.pathfinder.put_on_closed_list(parent);
         if !list.pathfinder.is_tunneling
-            && check_destination(list, ctx, object, parent_xy, radius, center)?
+            && check_destination(list, ctx, object, parent_xy, parent_layer, radius, center)?
             && (!started_stuck
                 || valid_movement_cell(
-                    &list.pathfinder.cells[parent],
+                    list.pathfinder.c(parent),
                     list.pathfinder.ignore_obstacle,
                     s.crusher,
                     surfaces,
@@ -1069,7 +1157,7 @@ pub(crate) fn find_closest_path(
             continue;
         }
         if !found_goal {
-            check_change_layers(&list.pathfinder, parent)?;
+            check_change_layers(&mut list.pathfinder, parent);
             count +=
                 examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
         }
@@ -1094,10 +1182,11 @@ pub(crate) fn find_closest_path(
 
 /// `Pathfinder::internal_findHierarchicalPath`: an A* search from the
 /// start's cell to the goal's block, stepping from block to block
-/// through the cells on their edges. Its path marks the blocks it
-/// crosses passable, and those around its start. With `closest_ok`, a
-/// goal it cannot reach (in its zone) gives the path to the cell it
-/// searched nearest the goal.
+/// through the cells on their edges, or from a bridge's one end to its
+/// other in the block of either. Its path marks the blocks it crosses
+/// passable, and those around its start. With `closest_ok`, a goal it
+/// cannot reach (in its zone) gives the path to the cell it searched
+/// nearest the goal.
 #[allow(clippy::too_many_arguments)]
 fn find_hierarchical_path(
     list: &mut ObjectList,
@@ -1119,24 +1208,26 @@ fn find_hierarchical_path(
     // start as given.
     let (clip_from, raw_to) = clip(list, from, raw_to);
     list.pathfinder.is_tunneling = false;
+    let destination_layer = layer_for_destination(list, ctx, raw_to)?;
+    let from_layer = layer_for_destination(list, ctx, from)?;
     let (cell, _) = world_to_cell(list, raw_to);
     let (start, _) = world_to_cell(list, clip_from);
     let pf = &mut list.pathfinder;
-    let goal = pf.at(cell[0], cell[1]);
+    let goal = pf
+        .on(destination_layer, cell[0], cell[1])
+        .expect("a clipped cell");
     if !pf.allocate(goal) {
         return Ok(None);
     }
-    let parent = pf.at(start[0], start[1]);
+    let parent = pf
+        .on(from_layer, start[0], start[1])
+        .expect("a clipped cell");
     if parent != goal && !pf.allocate(parent) {
         pf.release(goal);
         return Ok(None);
     }
-    let zone1 = pf
-        .zones
-        .effective_zone(surfaces, false, pf.cells[parent].zone);
-    let zone2 = pf
-        .zones
-        .effective_zone(surfaces, false, pf.cells[goal].zone);
+    let zone1 = pf.zones.effective_zone(surfaces, false, pf.c(parent).zone);
+    let zone2 = pf.zones.effective_zone(surfaces, false, pf.c(goal).zone);
     if zone1 != zone2 {
         pf.release(goal);
         pf.release(parent);
@@ -1144,35 +1235,128 @@ fn find_hierarchical_path(
     }
     pf.start_pathfind(parent, Some(goal));
     pf.closed_list = None;
-    let goal_block_zone = pf.block_zone(surfaces, crusher, cell[0], cell[1]);
-    let goal_block = [cell[0] / ZONE_BLOCK_SIZE, cell[1] / ZONE_BLOCK_SIZE];
+    // A goal on a bridge is reached in that bridge's zone, in any block.
+    let (goal_block_zone, goal_block) = if pf.layer_of(goal) == LAYER_GROUND {
+        (
+            pf.block_zone(surfaces, crusher, cell[0], cell[1]),
+            Some([cell[0] / ZONE_BLOCK_SIZE, cell[1] / ZONE_BLOCK_SIZE]),
+        )
+    } else {
+        (pf.c(goal).zone, None)
+    };
     let mut closest = None;
     let mut closest_dist_sqr = 1_000_000.0f32 * 1_000_000.0;
     pf.open_list = Some(parent);
+    let start_layer = pf.layer_of(parent);
+    if start_layer != LAYER_GROUND {
+        // Starting on a bridge: on to the land at its ends.
+        let layer = &pf.layers[start_layer as usize];
+        let (ndx, to_ndx) = (layer.start_cell, layer.end_cell);
+        if let (Some(to_cell), Some(start_cell)) =
+            (pf.index(to_ndx[0], to_ndx[1]), pf.index(ndx[0], ndx[1]))
+        {
+            pf.remove_from_open_list(parent);
+            pf.put_on_closed_list(parent);
+            for end in [start_cell, to_cell] {
+                if !pf.allocate(end) {
+                    pf.clean_open_and_closed_lists();
+                    pf.release(goal);
+                    return Ok(None);
+                }
+                let cur_cost = pf.cost_to_hier_goal(end, parent);
+                let rem_cost = pf.cost_to_hier_goal(end, goal);
+                let info = pf.info_mut(end);
+                info.cost_so_far = cur_cost;
+                info.total_cost = rem_cost;
+                pf.set_parent(end, parent);
+                pf.put_on_sorted_open_list(end);
+            }
+        }
+    }
     while let Some(parent) = list.pathfinder.open_list {
         let pf = &mut list.pathfinder;
         pf.remove_from_open_list(parent);
         let [px, py] = pf.xy(parent);
-        let parent_zone = pf.block_zone(surfaces, crusher, px, py);
+        let parent_zone = if pf.layer_of(parent) == LAYER_GROUND {
+            pf.block_zone(surfaces, crusher, px, py)
+        } else {
+            pf.c(parent).zone
+        };
         let block = [px / ZONE_BLOCK_SIZE, py / ZONE_BLOCK_SIZE];
-        let reached_goal = parent_zone == goal_block_zone && block == goal_block;
+        let mut reached_goal =
+            parent_zone == goal_block_zone && goal_block.is_none_or(|goal| goal == block);
         let zones = &pf.zones;
         if !reached_goal
             && zones.blocks[(block[0] * zones.block_extent[1] + block[1]) as usize]
                 .interacts_with_bridge
         {
-            return Err(unsupported(
-                "a hierarchical path across a bridge is not ported",
-            ));
+            for l in 0..pf.layers.len() {
+                let layer = &pf.layers[l];
+                if layer.is_unused() || layer.destroyed {
+                    continue;
+                }
+                let block_of = |c: [i32; 2]| [c[0] / ZONE_BLOCK_SIZE, c[1] / ZONE_BLOCK_SIZE];
+                let (mut ndx, mut to_ndx) = (layer.start_cell, layer.end_cell);
+                if block_of(ndx) != block {
+                    (to_ndx, ndx) = (layer.start_cell, layer.end_cell);
+                }
+                if ndx[0] < 0 || ndx[1] < 0 || to_ndx[0] < 0 || to_ndx[1] < 0 {
+                    continue;
+                }
+                if block_of(ndx) != block {
+                    continue;
+                }
+                // The bridge connects to this block.
+                if pf.block_zone(surfaces, crusher, ndx[0], ndx[1]) != parent_zone {
+                    continue;
+                }
+                if layer.zone == goal_block_zone {
+                    reached_goal = true;
+                    break;
+                }
+                let Some(to_cell) = pf.index(to_ndx[0], to_ndx[1]) else {
+                    continue;
+                };
+                if pf.on_list(to_cell) {
+                    continue;
+                }
+                let Some(start_cell) = pf.index(ndx[0], ndx[1]) else {
+                    continue;
+                };
+                if start_cell != parent {
+                    if !pf.allocate(start_cell) {
+                        pf.clean_open_and_closed_lists();
+                        pf.release(goal);
+                        return Ok(None);
+                    }
+                    pf.set_parent(start_cell, parent);
+                    if !pf.on_list(start_cell) {
+                        pf.put_on_closed_list(start_cell);
+                    }
+                }
+                if !pf.allocate(to_cell) {
+                    pf.clean_open_and_closed_lists();
+                    pf.release(goal);
+                    return Ok(None);
+                }
+                let cur_cost = pf.cost_to_hier_goal(to_cell, start_cell);
+                let rem_cost = pf.cost_to_hier_goal(to_cell, goal);
+                let cost = pf.info(start_cell).cost_so_far + cur_cost;
+                let info = pf.info_mut(to_cell);
+                info.cost_so_far = cost;
+                info.total_cost = cost + rem_cost;
+                pf.set_parent(to_cell, start_cell);
+                pf.put_on_sorted_open_list(to_cell);
+            }
         }
         if reached_goal {
             if parent != goal {
                 pf.set_parent(goal, parent);
             }
             list.pathfinder.is_tunneling = false;
-            let path = build_hierarchical_path(list, ctx, from, goal);
+            let path = build_hierarchical_path(list, ctx, from, goal)?;
             let pf = &mut list.pathfinder;
-            if pf.cells[goal].info.is_some() && !pf.on_list(goal) {
+            if pf.c(goal).info.is_some() && !pf.on_list(goal) {
                 pf.release(goal);
             }
             pf.release(parent);
@@ -1249,9 +1433,9 @@ fn find_hierarchical_path(
     }
     if let (true, Some(closest)) = (closest_ok, closest) {
         list.pathfinder.is_tunneling = false;
-        let path = build_hierarchical_path(list, ctx, from, closest);
+        let path = build_hierarchical_path(list, ctx, from, closest)?;
         let pf = &mut list.pathfinder;
-        if pf.cells[goal].info.is_some() && !pf.on_list(goal) {
+        if pf.c(goal).info.is_some() && !pf.on_list(goal) {
             pf.release(goal);
         }
         pf.clean_open_and_closed_lists();
@@ -1297,10 +1481,10 @@ fn process_hierarchical_cell(
     if parent_zone != pf.block_zone(ground, crusher, scan[0], scan[1]) {
         return;
     }
-    if pf.cells[new].info.is_none() || pf.on_list(new) {
+    if pf.c(new).info.is_none() || pf.on_list(new) {
         return;
     }
-    if parent_zone != pf.cells[new].zone {
+    if parent_zone != pf.c(new).zone {
         return;
     }
     let adjacent = [scan[0] + delta[0], scan[1] + delta[1]];
@@ -1324,7 +1508,7 @@ fn process_hierarchical_cell(
     }
     let mut cur_cost = pf.cost_to_hier_goal(adj, parent);
     let rem_cost = pf.cost_to_hier_goal(adj, goal);
-    if pf.cells[adj].pinched || pf.cells[new].pinched {
+    if pf.c(adj).pinched || pf.c(new).pinched {
         cur_cost += 2 * COST_ORTHOGONAL;
     } else {
         examined.push(new_zone);
@@ -1344,9 +1528,9 @@ fn build_hierarchical_path(
     ctx: &NewObjectContext<'_>,
     from: [f32; 3],
     goal: usize,
-) -> Path {
+) -> io::Result<Path> {
     let mut path = Path::default();
-    prepend_cells(list, ctx, &mut path, from, goal, true);
+    prepend_cells(list, ctx, &mut path, from, goal, true)?;
     let pos = path.nodes[path.first().expect("a node")].position;
     let reach = ZONE_BLOCK_SIZE as f32 * PATHFIND_CELL_SIZE_F;
     let (lo, _) = world_to_cell(list, [pos[0] - reach, pos[1] - reach, pos[2]]);
@@ -1356,23 +1540,38 @@ fn build_hierarchical_path(
             list.pathfinder.set_passable(i, j, true);
         }
     }
-    path
+    Ok(path)
 }
 
-/// `Pathfinder::checkChangeLayers`: a ground cell leading onto a
-/// bridge's layer would open the layer's cell, which is not ported.
-fn check_change_layers(pf: &Pathfinder, parent: usize) -> io::Result<()> {
-    if pf.cells[parent].connect_layer != LAYER_INVALID {
-        return Err(unsupported("a search onto a bridge's layer is not ported"));
+/// `Pathfinder::checkChangeLayers`: a cell leading onto or off a layer
+/// opens the cell at its place on the other, at the same cost, its next
+/// step in the search.
+fn check_change_layers(pf: &mut Pathfinder, parent: usize) {
+    let connect = pf.c(parent).connect_layer;
+    if connect == LAYER_INVALID {
+        return;
     }
-    Ok(())
+    let [x, y] = pf.xy(parent);
+    let Some(new) = pf.on(connect, x, y) else {
+        return;
+    };
+    if pf.on_list(new) || !pf.allocate(new) {
+        return;
+    }
+    pf.set_parent(new, parent);
+    let (cost, total) = (pf.info(parent).cost_so_far, pf.info(parent).total_cost);
+    let info = pf.info_mut(new);
+    info.cost_so_far = cost;
+    info.total_cost = total;
+    pf.put_on_sorted_open_list(new);
 }
 
-/// `Pathfinder::prependCells` on the ground layer: from the goal back
-/// to the start, a node in each cell (its middle or corner) whose
-/// block is marked passable; a step onto or off a cliff cannot be
-/// optimized past. The start's cell gets a node only when it is the
-/// goal; the unit's own position heads the path.
+/// `Pathfinder::prependCells`: from the goal back to the start, a node
+/// in each cell (its middle or corner, on its layer) whose block is
+/// marked passable; a step onto or off a cliff cannot be optimized past,
+/// and a step between layers gives the node after it the layer above the
+/// ground. The start's cell gets a node only when it is the goal; the
+/// unit's own position heads the path.
 fn prepend_cells(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1380,17 +1579,30 @@ fn prepend_cells(
     from: [f32; 3],
     goal: usize,
     center: bool,
-) {
-    let pf = &mut list.pathfinder;
-    let goal_null = pf.cells[goal].info.and_then(|i| i.path_parent).is_none();
+) -> io::Result<()> {
+    let pf = &list.pathfinder;
+    let goal_null = pf.c(goal).info.and_then(|i| i.path_parent).is_none();
     let (mut cell, mut prev): (usize, Option<usize>) = (goal, None);
-    while let Some(parent) = pf.cells[cell].info.and_then(|i| i.path_parent) {
+    while let Some(parent) = list.pathfinder.c(cell).info.and_then(|i| i.path_parent) {
+        let pf = &mut list.pathfinder;
         let [x, y] = pf.xy(cell);
+        let layer = pf.layer_of(cell);
         pf.set_passable(x, y, true);
-        let pos = adjust_coord_to_cell(ctx, [x, y], center);
+        if let Some(p) = prev.filter(|&p| pf.xy(p) == [x, y]) {
+            // Transitioning layers.
+            let node_layer = if layer == LAYER_GROUND {
+                pf.layer_of(p)
+            } else {
+                layer
+            };
+            let head = path.first().expect("a node");
+            path.nodes[head].layer = node_layer;
+            cell = parent;
+            continue;
+        }
         let mut can_optimize = true;
-        let kind = pf.cells[cell].kind;
-        let prev_kind = prev.map(|p| pf.cells[p].kind);
+        let kind = pf.c(cell).kind;
+        let prev_kind = prev.map(|p| pf.c(p).kind);
         if kind == CellType::Cliff {
             if prev_kind.is_some_and(|k| k != CellType::Cliff) {
                 if let Some(head) = path.first() {
@@ -1400,9 +1612,11 @@ fn prepend_cells(
         } else if prev_kind == Some(CellType::Cliff) {
             can_optimize = false;
         }
-        path.prepend_node(pos, LAYER_GROUND);
+        let pos = adjust_coord_to_cell(list, ctx, [x, y], center, layer)?;
+        path.prepend_node(pos, layer);
         let head = path.first().expect("a node");
         path.nodes[head].can_optimize = can_optimize;
+        let pf = &mut list.pathfinder;
         if pf.info(cell).blocked_by_ally {
             path.blocked_by_ally = true;
         }
@@ -1412,19 +1626,23 @@ fn prepend_cells(
         prev = Some(cell);
         cell = parent;
     }
+    let pf = &mut list.pathfinder;
     let [x, y] = pf.xy(cell);
+    let layer = pf.layer_of(cell);
     pf.set_passable(x, y, true);
     if goal_null {
-        path.prepend_node(adjust_coord_to_cell(ctx, [x, y], center), LAYER_GROUND);
+        let pos = adjust_coord_to_cell(list, ctx, [x, y], center, layer)?;
+        path.prepend_node(pos, layer);
     }
     let head = path.nodes[path.first().expect("a node")].position;
     if from[0] != head[0] || from[1] != head[1] {
-        path.prepend_node(from, LAYER_GROUND);
+        path.prepend_node(from, layer);
     }
+    Ok(())
 }
 
-/// `Pathfinder::internalFindPath` on the ground layer: an A* search
-/// over the cells from the unit's to the destination's, which the unit
+/// `Pathfinder::internalFindPath`: an A* search over the cells from the
+/// unit's (on its layer) to the destination's (on the layer there), which the unit
 /// must be able to claim, reach in its zone (as terrain, from inside an
 /// obstacle) and stand on. A unit off the cells its surfaces cross
 /// tunnels out, ignoring them until it reaches one it can stand on.
@@ -1467,13 +1685,17 @@ fn internal_find_path(
     if overflow {
         return Ok(None);
     }
-    if !check_destination(list, ctx, object, cell, radius, center)? {
+    let destination_layer = layer_for_destination(list, ctx, to)?;
+    if !check_destination(list, ctx, object, cell, destination_layer, radius, center)? {
         return Ok(None);
     }
     let (start, _) = world_to_cell(list, clip_from);
+    let layer = list.objects[object].layer;
     let pf = &mut list.pathfinder;
-    let goal = pf.at(cell[0], cell[1]);
-    let parent = pf.at(start[0], start[1]);
+    let goal = pf
+        .on(destination_layer, cell[0], cell[1])
+        .expect("a cell on the map");
+    let parent = pf.on(layer, start[0], start[1]).expect("a clipped cell");
     if !pf.allocate(goal) {
         return Ok(None);
     }
@@ -1481,12 +1703,17 @@ fn internal_find_path(
         pf.release(goal);
         return Ok(None);
     }
-    pf.is_tunneling = pf.cells[parent].kind == CellType::Obstacle;
+    pf.is_tunneling = pf.c(parent).kind == CellType::Obstacle;
     let zones = &pf.zones;
-    let mut zone1 = zones.effective_zone(surfaces, s.crusher, pf.cells[parent].zone);
-    let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.cells[goal].zone);
+    let mut zone1 = zones.effective_zone(surfaces, s.crusher, pf.c(parent).zone);
+    let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.c(goal).zone);
+    if (layer == LAYER_WALL && zone1 == 0) || (destination_layer == LAYER_WALL && zone2 == 0) {
+        pf.release(goal);
+        pf.release(parent);
+        return Ok(None);
+    }
     // Into or out of a building, its terrain's zones.
-    if is_obstacle_present(&pf.cells[goal], pf.ignore_obstacle) || pf.is_tunneling {
+    if is_obstacle_present(pf.c(goal), pf.ignore_obstacle) || pf.is_tunneling {
         zone2 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone2));
         zone1 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone1));
     }
@@ -1495,14 +1722,14 @@ fn internal_find_path(
         pf.release(parent);
         return Ok(None);
     }
-    if !valid_movement_position(list, s.crusher, surfaces, to) {
+    if !valid_movement_position(list, s.crusher, destination_layer, surfaces, to) {
         let pf = &mut list.pathfinder;
         pf.is_tunneling = false;
         pf.release(goal);
         pf.release(parent);
         return Ok(None);
     }
-    if !valid_movement_position(list, s.crusher, surfaces, from) {
+    if !valid_movement_position(list, s.crusher, layer, surfaces, from) {
         list.pathfinder.is_tunneling = true;
     }
     let pf = &mut list.pathfinder;
@@ -1520,7 +1747,7 @@ fn internal_find_path(
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
-        check_change_layers(&list.pathfinder, parent)?;
+        check_change_layers(&mut list.pathfinder, parent);
         examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
     }
     let pf = &mut list.pathfinder;
@@ -1547,8 +1774,7 @@ fn overlaps_path(path: &Path, bounds: [[f32; 2]; 2]) -> bool {
     false
 }
 
-/// `Pathfinder::getMoveAwayFromPath` on the ground layer: an A* search
-/// with no goal from the unit to the nearest cell it can claim where it
+/// `Pathfinder::getMoveAwayFromPath`: an A* search with no goal from the unit to the nearest cell it can claim where it
 /// stays clear of the paths it is moving away from, and at least a cell
 /// from where it starts. The search starts from indexes half a cell
 /// twice along x (as the original adds them) from a unit between cells,
@@ -1566,11 +1792,7 @@ pub(crate) fn get_move_away_from_path(
         return Ok(None);
     }
     let o = &list.objects[object];
-    if o.layer != LAYER_GROUND {
-        return Err(unsupported(
-            "moving out of the way on a bridge's layer is not ported",
-        ));
-    }
+    let layer = o.layer;
     let player = controlling_player(list, ctx, object);
     let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
     let (other_radius, other_center) = radius_and_center(&list.objects[other].geometry);
@@ -1604,11 +1826,10 @@ pub(crate) fn get_move_away_from_path(
     };
     let pf = &mut list.pathfinder;
     pf.set_all_passable(true);
-    let first = pf.at(cell[0], cell[1]);
-    pf.is_tunneling =
-        !valid_movement_cell(&pf.cells[first], pf.ignore_obstacle, s.crusher, surfaces);
+    let first = pf.on(layer, cell[0], cell[1]).expect("a clipped cell");
+    pf.is_tunneling = !valid_movement_cell(pf.c(first), pf.ignore_obstacle, s.crusher, surfaces);
     let mut info = Movement::default();
-    if !check_for_movement(list, ctx, &s, start, false, &mut info) || info.enemy_fixed {
+    if !check_for_movement(list, ctx, &s, layer, start, false, &mut info) || info.enemy_fixed {
         list.pathfinder.is_tunneling = true;
     }
     let pf = &mut list.pathfinder;
@@ -1630,7 +1851,8 @@ pub(crate) fn get_move_away_from_path(
     while let Some(parent) = list.pathfinder.open_list {
         list.pathfinder.remove_from_open_list(parent);
         let parent_xy = list.pathfinder.xy(parent);
-        let at = adjust_coord_to_cell(ctx, parent_xy, center);
+        let parent_layer = list.pathfinder.layer_of(parent);
+        let at = adjust_coord_to_cell(list, ctx, parent_xy, center, parent_layer)?;
         let bounds = [
             [at[0] - box_half_width, at[1] - box_half_width],
             [at[0] + box_half_width, at[1] + box_half_width],
@@ -1639,7 +1861,9 @@ pub(crate) fn get_move_away_from_path(
             || avoid2.is_some_and(|path| overlaps_path(path, bounds))
             // It didn't move: it always moves at least a cell.
             || parent_xy == start;
-        if !overlap && check_destination(list, ctx, object, parent_xy, radius, center)? {
+        if !overlap
+            && check_destination(list, ctx, object, parent_xy, parent_layer, radius, center)?
+        {
             list.pathfinder.is_tunneling = false;
             let path = build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
             let pf = &mut list.pathfinder;
@@ -1649,7 +1873,7 @@ pub(crate) fn get_move_away_from_path(
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
-        check_change_layers(&list.pathfinder, parent)?;
+        check_change_layers(&mut list.pathfinder, parent);
         examine_neighboring_cells(list, ctx, &s, downhill_only, parent, None, start)?;
     }
     let pf = &mut list.pathfinder;
@@ -1678,6 +1902,7 @@ fn examine_neighboring_cells(
 ) -> io::Result<i32> {
     let thing = &ctx.things.templates[list.objects[s.object].template];
     let can_path_through_units = ai_can_path_through_units(list, s.object);
+    let parent_layer = list.pathfinder.layer_of(parent);
     if let Some(goal) = goal.filter(|_| !list.pathfinder.is_tunneling && !downhill_only) {
         let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
         let mut cells = Vec::new();
@@ -1688,7 +1913,7 @@ fn examine_neighboring_cells(
             Ok(0)
         })?;
         for (prev, cell) in cells {
-            if examine_cell_on_line(list, ctx, s, prev, cell, goal) != 0 {
+            if examine_cell_on_line(list, ctx, s, parent_layer, prev, cell, goal) != 0 {
                 break;
             }
         }
@@ -1700,11 +1925,12 @@ fn examine_neighboring_cells(
     for (i, delta) in DELTA.iter().enumerate() {
         neighbor_flags[i] = false;
         let coord = [px + delta[0], py + delta[1]];
-        let Some(new) = list.pathfinder.index(coord[0], coord[1]) else {
+        let Some(new) = list.pathfinder.on(parent_layer, coord[0], coord[1]) else {
             continue;
         };
         let pf = &list.pathfinder;
-        let not_zone_passable = !pf.is_passable(coord[0], coord[1]);
+        let not_zone_passable =
+            pf.layer_of(new) == LAYER_GROUND && !pf.is_passable(coord[0], coord[1]);
         if s.is_human {
             let [lo, hi] = pf.logical_extent;
             if coord[0] < lo[0] || coord[1] < lo[1] || coord[0] > hi[0] || coord[1] > hi[1] {
@@ -1731,10 +1957,10 @@ fn examine_neighboring_cells(
         }
         let mut movement_valid = true;
         let mut dozer_hack = false;
-        if !valid_movement_cell(&pf.cells[new], pf.ignore_obstacle, s.crusher, s.surfaces) {
+        if !valid_movement_cell(pf.c(new), pf.ignore_obstacle, s.crusher, s.surfaces) {
             movement_valid = false;
-            if is_kind_of(thing, "DOZER") && pf.cells[new].kind == CellType::Obstacle {
-                let obstacle = pf.cells[new].info.map_or(INVALID_ID, |i| i.obstacle);
+            if is_kind_of(thing, "DOZER") && pf.c(new).kind == CellType::Obstacle {
+                let obstacle = pf.c(new).info.map_or(INVALID_ID, |i| i.obstacle);
                 if let Some(obstacle) = list.find(obstacle) {
                     if relationship(list, ctx, s.object, obstacle) != Relationship::Enemies {
                         movement_valid = true;
@@ -1752,17 +1978,19 @@ fn examine_neighboring_cells(
         let mut info = Movement::default();
         let dx = (coord[0] - start[0]).abs();
         let dy = (coord[1] - start[1]).abs();
-        if !check_for_movement(list, ctx, s, coord, false, &mut info) || info.enemy_fixed {
+        if !check_for_movement(list, ctx, s, parent_layer, coord, false, &mut info)
+            || info.enemy_fixed
+        {
             if !list.pathfinder.is_tunneling {
                 continue;
             }
             movement_valid = false;
         }
         let pf = &mut list.pathfinder;
-        if movement_valid && !pf.cells[new].pinched {
+        if movement_valid && !pf.c(new).pinched {
             pf.is_tunneling = false;
         }
-        if pf.cells[new].info.is_none() {
+        if pf.c(new).info.is_none() {
             if !pf.allocate(new) {
                 return Ok(cell_count);
             }
@@ -1772,8 +2000,8 @@ fn examine_neighboring_cells(
         if info.ally_moving && dx < 10 && dy < 10 {
             new_cost += 3 * COST_DIAGONAL;
         }
-        let pinched = pf.cells[new].pinched;
-        if pf.cells[new].kind == CellType::Cliff && !pinched {
+        let pinched = pf.c(new).pinched;
+        if pf.c(new).kind == CellType::Cliff && !pinched {
             let height = |c: [i32; 2]| {
                 let (x, y) = (
                     c[0] as f32 * PATHFIND_CELL_SIZE_F,
@@ -1798,11 +2026,11 @@ fn examine_neighboring_cells(
         if not_zone_passable {
             new_cost += 100 * COST_ORTHOGONAL;
         }
-        if pf.cells[new].kind == CellType::Obstacle {
+        if pf.c(new).kind == CellType::Obstacle {
             new_cost += 100 * COST_ORTHOGONAL;
         }
         if pf.is_tunneling
-            && !valid_movement_cell(&pf.cells[new], pf.ignore_obstacle, s.crusher, s.surfaces)
+            && !valid_movement_cell(pf.c(new), pf.ignore_obstacle, s.crusher, s.surfaces)
         {
             new_cost += 10 * COST_ORTHOGONAL;
         }
@@ -1831,6 +2059,7 @@ fn examine_cell_on_line(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     s: &Searcher,
+    layer: u8,
     from: Option<[i32; 2]>,
     to: [i32; 2],
     goal: usize,
@@ -1842,15 +2071,16 @@ fn examine_cell_on_line(
         return 0;
     };
     let pf = &list.pathfinder;
-    let (from, at) = (pf.at(from[0], from[1]), pf.at(to[0], to[1]));
-    if !valid_movement_cell(&pf.cells[at], pf.ignore_obstacle, s.crusher, s.surfaces) {
+    let on = |c: [i32; 2]| pf.on(layer, c[0], c[1]).expect("a cell on the line");
+    let (from, at) = (on(from), on(to));
+    if !valid_movement_cell(pf.c(at), pf.ignore_obstacle, s.crusher, s.surfaces) {
         return 1;
     }
-    if !pf.is_passable(to[0], to[1]) {
+    if pf.layer_of(at) == LAYER_GROUND && !pf.is_passable(to[0], to[1]) {
         return 1;
     }
     let on_list = pf.on_list(at);
-    if pf.cells[at].pinched {
+    if pf.c(at).pinched {
         return 1;
     }
     if s.is_human {
@@ -1860,12 +2090,13 @@ fn examine_cell_on_line(
         }
     }
     let mut info = Movement::default();
-    if !check_for_movement(list, ctx, s, to, false, &mut info) || info.enemy_fixed {
+    let from_layer = pf.layer_of(from);
+    if !check_for_movement(list, ctx, s, from_layer, to, false, &mut info) || info.enemy_fixed {
         return 1;
     }
     let pf = &mut list.pathfinder;
     let new_cost = (pf.info(from).cost_so_far as f32 + 0.5 * COST_ORTHOGONAL as f32) as u32;
-    if pf.cells[at].kind == CellType::Cliff || info.ally_fixed_count != 0 {
+    if pf.c(at).kind == CellType::Cliff || info.ally_fixed_count != 0 {
         return 1;
     }
     if !pf.allocate(at) {
@@ -1904,21 +2135,23 @@ fn build_actual_path(
     blocked: bool,
 ) -> io::Result<Path> {
     let pf = &list.pathfinder;
-    if let Some(parent) = pf.cells[goal].info.and_then(|i| i.path_parent) {
-        if pf.cells[goal].pinched && !pf.cells[parent].pinched {
+    if let Some(parent) = pf.c(goal).info.and_then(|i| i.path_parent) {
+        if pf.c(goal).pinched && !pf.c(parent).pinched {
             goal = parent;
         }
     }
     let mut path = Path::default();
-    prepend_cells(list, ctx, &mut path, from, goal, center);
+    prepend_cells(list, ctx, &mut path, from, goal, center)?;
     optimize(list, ctx, object, surfaces, &mut path, blocked)?;
     Ok(path)
 }
 
-/// `Path::optimize` on the ground layer: from each anchor, the farthest
-/// node (before the last, and not past one that cannot be optimized)
-/// back toward it that it can reach in a passable line, or over a cliff
-/// that is not pinched, or by a straight run of steps along an axis or
+/// `Path::optimize`: from each anchor, the farthest node (before the
+/// last, not past one that cannot be optimized, nor more than three steps
+/// past a change of layer, the first change setting the layer the lines
+/// are looked at on, though not from the first anchor) back toward it
+/// that it can reach in a passable line, or over a cliff that is not
+/// pinched, or by a straight run of steps along an axis or
 /// diagonal, becomes its next optimized node; otherwise the next node
 /// does.
 fn optimize(
@@ -1932,21 +2165,47 @@ fn optimize(
     let mut anchor = path.first().expect("a node");
     let last = path.last().expect("a node");
     let pos = |path: &Path, n: usize| path.nodes[n].position;
+    const ALLOWED_STEPS: i32 = 3;
+    let first_layer = path.nodes[anchor].layer;
+    let mut first_node = true;
     while anchor != last {
         let mut optimized_segment = false;
+        let mut layer = path.nodes[anchor].layer;
+        let mut cur_layer = layer;
+        let mut count = 0;
         let mut node = path.nodes[anchor].next.expect("a next node");
         while let Some(next) = path.nodes[node].next {
+            count += 1;
+            if cur_layer == LAYER_GROUND {
+                if path.nodes[node].layer != cur_layer {
+                    layer = path.nodes[node].layer;
+                    if count > ALLOWED_STEPS {
+                        break;
+                    }
+                }
+            } else if path.nodes[next].layer != cur_layer && count > ALLOWED_STEPS {
+                break;
+            }
+            cur_layer = path.nodes[node].layer;
             if !path.nodes[node].can_optimize {
                 break;
             }
             node = next;
         }
+        if first_node {
+            layer = first_layer;
+            first_node = false;
+        }
         while node != anchor {
             let (a, n) = (pos(path, anchor), pos(path, node));
-            let mut passable = is_line_passable(list, ctx, object, surfaces, a, n, blocked, false)?;
+            let mut passable =
+                is_line_passable(list, ctx, object, surfaces, layer, a, n, blocked, false)?;
             let (cell, overflow) = world_to_cell(list, n);
             if !overflow {
-                let c = list.pathfinder.cell(cell[0], cell[1]).expect("a cell");
+                let c = list
+                    .pathfinder
+                    .cell_on(layer, cell[0], cell[1])
+                    .expect("a cell");
                 if c.kind == CellType::Cliff && !c.pinched {
                     passable = true;
                 }

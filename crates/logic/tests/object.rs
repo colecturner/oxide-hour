@@ -3097,8 +3097,8 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
     assert!(!destination::adjust_to_possible_destination(&list, &ctx, second, &mut dest).unwrap());
     assert_eq!(dest, [-30.0, 55.0, 0.0]);
     // Cells off the map cannot be claimed.
-    assert!(!destination::check_destination(&list, &ctx, second, [-1, 5], 0, true).unwrap());
-    assert!(destination::check_destination(&list, &ctx, second, [0, 5], 0, true).unwrap());
+    assert!(!destination::check_destination(&list, &ctx, second, [-1, 5], 0, 0, true).unwrap());
+    assert!(destination::check_destination(&list, &ctx, second, [0, 5], 0, 0, true).unwrap());
 }
 
 #[test]
@@ -3331,6 +3331,144 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
     assert_eq!(state.move_out_of_way, [0, 0]);
     assert!(!state.can_path_through_units);
     assert!(state.movement_complete || !state.is_moving);
+}
+
+#[test]
+fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiState, CommandSource, ModuleState};
+    use iron_dunes_logic::object::{set_position, LAYER_GROUND};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    // A low, level deck, which blocks the ground under it, along y = 205.
+    let bridge = Bridge::new(
+        b"Deck".to_vec(),
+        BridgeInfo {
+            from: [200.0, 205.0, 1.0],
+            to: [400.0, 205.0, 1.0],
+            bridge_width: 40.0,
+            from_left: [200.0, 225.0, 1.0],
+            from_right: [200.0, 185.0, 1.0],
+            to_left: [400.0, 225.0, 1.0],
+            to_right: [400.0, 185.0, 1.0],
+        },
+    );
+    list.bridges.push(bridge);
+    let deck = list.pathfinder.add_bridge(0);
+    list.bridges[0].layer = deck;
+    assert_ne!(deck, LAYER_GROUND);
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    assert_eq!(list.pathfinder.zones.unknown, None);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let mover = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    set_position(&mut list, &ctx, mover, [125.0, 205.0, 0.0]).unwrap();
+    let module = pathfind::ai_module(&list, mover).unwrap();
+    let ai = |list: &ObjectList, at: usize| -> AiState {
+        match &list.objects[at].modules[module].state {
+            ModuleState::Ai(ai) => ai.as_ref().clone(),
+            _ => unreachable!(),
+        }
+    };
+    let layers = |state: &AiState| -> Vec<u8> {
+        let path = state.path.as_ref().expect("a path");
+        let mut layers = Vec::new();
+        let mut node = path.first();
+        while let Some(n) = node {
+            layers.push(path.nodes[n].layer);
+            node = path.nodes[n].next;
+        }
+        layers
+    };
+
+    // Up onto the deck from the ground: it starts on the ground and ends
+    // on the deck, at the deck's height.
+    ai_move_to_position(
+        &mut list,
+        &ctx,
+        mover,
+        module,
+        [305.0, 205.0, 1.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    let state = ai(&list, mover);
+    let on_path = layers(&state);
+    assert_eq!(on_path.first(), Some(&LAYER_GROUND));
+    assert_eq!(on_path.last(), Some(&deck));
+    let path = state.path.as_ref().unwrap();
+    assert_eq!(path.nodes[path.last().unwrap()].position[2], 1.0);
+
+    // Off the deck past its far end: it starts on the deck, and ends on
+    // the ground. The hierarchical search starts from the bridge's ends.
+    let leaver = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    set_position(&mut list, &ctx, leaver, [315.0, 205.0, 1.0]).unwrap();
+    iron_dunes_logic::object::set_layer(&mut list, &ctx, leaver, deck).unwrap();
+    ai_move_to_position(
+        &mut list,
+        &ctx,
+        leaver,
+        module,
+        [505.0, 205.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    let state = ai(&list, leaver);
+    let on_path = layers(&state);
+    assert_eq!(on_path.first(), Some(&deck));
+    assert_eq!(on_path.last(), Some(&LAYER_GROUND));
+    let path = state.path.as_ref().unwrap();
+    assert_eq!(path.nodes[path.last().unwrap()].position[2], 0.0);
 }
 
 #[test]

@@ -16,11 +16,12 @@ use super::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::{AiState, ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+};
 use crate::partition::{real_to_int, real_to_int_floor};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::{PlayerType, Relationship};
-use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use std::io;
@@ -81,13 +82,15 @@ pub(crate) fn world_to_cell(list: &ObjectList, pos: [f32; 3]) -> ([i32; 2], bool
     (cell, overflow)
 }
 
-/// `Pathfinder::adjustCoordToCell` on the ground layer: the middle of the
-/// cell, or near its corner, on the ground.
+/// `Pathfinder::adjustCoordToCell`: the middle of the cell, or near its
+/// corner, at the layer's height.
 pub(crate) fn adjust_coord_to_cell(
+    list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     cell: [i32; 2],
     center: bool,
-) -> [f32; 3] {
+    layer: u8,
+) -> io::Result<[f32; 3]> {
     let to_world = |v: i32| {
         if center {
             (v as f32 + 0.5) * PATHFIND_CELL_SIZE_F
@@ -98,7 +101,7 @@ pub(crate) fn adjust_coord_to_cell(
         }
     };
     let (x, y) = (to_world(cell[0]), to_world(cell[1]));
-    [x, y, ground_height(ctx.terrain, x, y)]
+    Ok([x, y, crate::ai::layer_height(list, ctx, x, y, layer)?])
 }
 
 /// `Object::canCrushOrSquish(TEST_CRUSH_OR_SQUISH)`: an unmanned
@@ -149,8 +152,7 @@ fn can_crush_or_squish_test(
     squishable || crusher > thing.crushable_level
 }
 
-/// `Pathfinder::checkDestination` on the ground layer: whether the unit
-/// can claim the cells around one. An aircraft that adjusts its
+/// `Pathfinder::checkDestination`: whether the unit can claim the cells around one. An aircraft that adjusts its
 /// destination minds only other aircraft's goals; others need cells on
 /// the map, passable, and not an ally's goal, nor an enemy's it stands
 /// on, unless it can crush the enemy; the cells of the AI's ignored
@@ -160,6 +162,7 @@ pub fn check_destination(
     ctx: &NewObjectContext<'_>,
     object: usize,
     cell: [i32; 2],
+    layer: u8,
     radius: i32,
     center: bool,
 ) -> io::Result<bool> {
@@ -170,7 +173,7 @@ pub fn check_destination(
         ai(list, object).is_some_and(|ai| is_aircraft_that_adjusts_destination(ctx, ai));
     for i in cell[0] - radius..cell[0] + above {
         for j in cell[1] - radius..cell[1] + above {
-            let Some(c) = list.pathfinder.cell(i, j) else {
+            let Some(c) = list.pathfinder.cell_on(layer, i, j) else {
                 return Ok(false);
             };
             if check_for_aircraft {
@@ -232,7 +235,7 @@ pub(crate) fn known_zones(list: &ObjectList) -> io::Result<()> {
     }
 }
 
-/// `Pathfinder::checkForPossible` on the ground layer: a passable cell in
+/// `Pathfinder::checkForPossible`: a passable cell in
 /// the zone (its terrain zone for a unit starting in an obstacle) moves
 /// the destination there, whether or not the unit can claim it.
 #[allow(clippy::too_many_arguments)]
@@ -244,14 +247,15 @@ fn check_for_possible(
     center: bool,
     surfaces: u32,
     cell: [i32; 2],
+    layer: u8,
     dest: &mut [f32; 3],
     starting_in_obstacle: bool,
-) -> bool {
-    let Some(goal) = list.pathfinder.cell(cell[0], cell[1]) else {
-        return false;
+) -> io::Result<bool> {
+    let Some(goal) = list.pathfinder.cell_on(layer, cell[0], cell[1]) else {
+        return Ok(false);
     };
     if is_impassable(goal.kind) {
-        return false;
+        return Ok(false);
     }
     let zones = &list.pathfinder.zones;
     let mut zone = zones.effective_zone(surfaces, crusher, goal.zone);
@@ -259,14 +263,13 @@ fn check_for_possible(
         zone = zones.effective_terrain_zone(zone);
     }
     if zone != from_zone {
-        return false;
+        return Ok(false);
     }
-    *dest = adjust_coord_to_cell(ctx, cell, center);
-    true
+    *dest = adjust_coord_to_cell(list, ctx, cell, center, layer)?;
+    Ok(true)
 }
 
-/// `Pathfinder::adjustToPossibleDestination` on the ground layer: the
-/// destination stands if the unit can claim it and it is in the unit's
+/// `Pathfinder::adjustToPossibleDestination`: the destination stands if the unit can claim it and it is in the unit's
 /// zone (for its locomotors' surfaces, as a crusher if it is one; from
 /// an obstacle, its terrain zone's). Otherwise the cells around it are
 /// tried in a square spiral (right, down, then two left and up, and so
@@ -291,12 +294,13 @@ pub fn adjust_to_possible_destination(
     if overflow {
         return Ok(false);
     }
+    let destination_layer = layer_for_destination(list, ctx, *dest)?;
     let pathfinder = &list.pathfinder;
     let goal = *pathfinder
-        .cell(goal_cell[0], goal_cell[1])
+        .cell_on(destination_layer, goal_cell[0], goal_cell[1])
         .expect("a clipped cell");
     let (start, _) = world_to_cell(list, o.position);
-    let Some(parent) = pathfinder.cell(start[0], start[1]) else {
+    let Some(parent) = pathfinder.cell_on(o.layer, start[0], start[1]) else {
         return Ok(false);
     };
     let crusher = ctx.things.templates[o.template].crusher_level > 0;
@@ -309,7 +313,17 @@ pub fn adjust_to_possible_destination(
         zone1 = zones.effective_zone(surfaces, crusher, zone1);
     }
     let zone2 = zones.effective_zone(surfaces, crusher, goal.zone);
-    if zone1 == zone2 && check_destination(list, ctx, object, goal_cell, radius, center)? {
+    if zone1 == zone2
+        && check_destination(
+            list,
+            ctx,
+            object,
+            goal_cell,
+            destination_layer,
+            radius,
+            center,
+        )?
+    {
         return Ok(true);
     }
     let mut limit = MAX_CELLS_TO_TRY;
@@ -334,10 +348,21 @@ pub fn adjust_to_possible_destination(
                     center,
                     surfaces,
                     [i, j],
+                    destination_layer,
                     dest,
                     is_obstacle,
-                );
-                if possible && check_destination(list, ctx, object, [i, j], radius, center)? {
+                )?;
+                if possible
+                    && check_destination(
+                        list,
+                        ctx,
+                        object,
+                        [i, j],
+                        destination_layer,
+                        radius,
+                        center,
+                    )?
+                {
                     return Ok(true);
                 }
             }
@@ -349,19 +374,20 @@ pub fn adjust_to_possible_destination(
     Ok(false)
 }
 
-/// `Pathfinder::validMovementPosition` at a point on the ground layer
+/// `Pathfinder::validMovementPosition` at a point on a layer
 /// (`REAL_TO_INT`, truncating, of the point over the cell size): a cell
 /// on the map that is the obstacle the pathfinder ignores, or whose type
 /// the surfaces cross.
 pub(crate) fn valid_movement_position(
     list: &ObjectList,
     crusher: bool,
+    layer: u8,
     surfaces: u32,
     pos: [f32; 3],
 ) -> bool {
     let x = real_to_int(pos[0] / PATHFIND_CELL_SIZE_F);
     let y = real_to_int(pos[1] / PATHFIND_CELL_SIZE_F);
-    let Some(cell) = list.pathfinder.cell(x, y) else {
+    let Some(cell) = list.pathfinder.cell_on(layer, x, y) else {
         return false;
     };
     if is_obstacle_present(cell, list.pathfinder.ignore_obstacle) {
@@ -374,33 +400,36 @@ pub(crate) fn valid_movement_position(
     valid_surfaces_for_cell_type(cell.kind) & surfaces != 0
 }
 
-/// `Pathfinder::getClippedCell` on the ground layer.
-fn clipped_cell(list: &ObjectList, pos: [f32; 3]) -> PathfindCell {
+/// `Pathfinder::getClippedCell`.
+fn clipped_cell(list: &ObjectList, layer: u8, pos: [f32; 3]) -> PathfindCell {
     let (cell, _) = world_to_cell(list, pos);
     *list
         .pathfinder
-        .cell(cell[0], cell[1])
+        .cell_on(layer, cell[0], cell[1])
         .expect("a clipped cell")
 }
 
-/// `Pathfinder::clientSafeQuickDoesPathExist` on the ground layer:
-/// whether the terrain joins the two points for the surfaces, the goal
+/// `Pathfinder::clientSafeQuickDoesPathExist`, on the layers at the two
+/// points: whether the terrain joins the two points for the surfaces, the goal
 /// being passable and not a cliff. Through an obstacle at either end,
 /// the zones are compared as terrain; from an obstacle whose zone is not
 /// known yet, a path is taken to exist.
 pub(crate) fn client_safe_quick_does_path_exist(
     list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
     surfaces: u32,
     from: [f32; 3],
     to: [f32; 3],
-) -> bool {
-    if !valid_movement_position(list, false, surfaces, to) {
-        return false;
+) -> io::Result<bool> {
+    let destination_layer = layer_for_destination(list, ctx, to)?;
+    if !valid_movement_position(list, false, destination_layer, surfaces, to) {
+        return Ok(false);
     }
-    let parent = clipped_cell(list, from);
-    let goal = clipped_cell(list, to);
+    let from_layer = layer_for_destination(list, ctx, from)?;
+    let parent = clipped_cell(list, from_layer, from);
+    let goal = clipped_cell(list, destination_layer, to);
     if goal.kind == CellType::Cliff {
-        return false;
+        return Ok(false);
     }
     let zones = &list.pathfinder.zones;
     let mut zone1 = zones.effective_zone(surfaces, false, parent.zone);
@@ -408,7 +437,7 @@ pub(crate) fn client_safe_quick_does_path_exist(
     if parent.kind == CellType::Obstacle {
         terrain = true;
         if zone1 == UNINITIALIZED_ZONE {
-            return true;
+            return Ok(true);
         }
     }
     let mut zone2 = zones.effective_zone(surfaces, false, goal.zone);
@@ -424,28 +453,30 @@ pub(crate) fn client_safe_quick_does_path_exist(
         zone1 = as_terrain(parent.zone);
         zone2 = as_terrain(goal.zone);
     }
-    zone1 == zone2
+    Ok(zone1 == zone2)
 }
 
-/// `Pathfinder::clientSafeQuickDoesPathExistForUI` on the ground layer:
-/// like [`client_safe_quick_does_path_exist`], but the zones are always
+/// `Pathfinder::clientSafeQuickDoesPathExistForUI`: like [`client_safe_quick_does_path_exist`], but the zones are always
 /// compared as terrain, and either unknown zone means a path may exist.
 pub(crate) fn client_safe_quick_does_path_exist_for_ui(
     list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
     surfaces: u32,
     from: [f32; 3],
     to: [f32; 3],
-) -> bool {
-    let parent = clipped_cell(list, from);
-    let goal = clipped_cell(list, to);
+) -> io::Result<bool> {
+    let destination_layer = layer_for_destination(list, ctx, to)?;
+    let from_layer = layer_for_destination(list, ctx, from)?;
+    let parent = clipped_cell(list, from_layer, from);
+    let goal = clipped_cell(list, destination_layer, to);
     if goal.kind == CellType::Cliff {
-        return false;
+        return Ok(false);
     }
     let zones = &list.pathfinder.zones;
     if zones.effective_zone(surfaces, false, parent.zone) == UNINITIALIZED_ZONE
         || zones.effective_zone(surfaces, false, goal.zone) == UNINITIALIZED_ZONE
     {
-        return true;
+        return Ok(true);
     }
     let as_terrain = |zone: u16| {
         let zone = zones.effective_terrain_zone(zone);
@@ -453,11 +484,10 @@ pub(crate) fn client_safe_quick_does_path_exist_for_ui(
         zones.effective_terrain_zone(zone)
     };
     let zone1 = as_terrain(parent.zone);
-    zone1 == UNINITIALIZED_ZONE || zone1 == as_terrain(goal.zone)
+    Ok(zone1 == UNINITIALIZED_ZONE || zone1 == as_terrain(goal.zone))
 }
 
-/// `Pathfinder::checkForAdjust` on the ground layer, with no group
-/// destination: a cell on the map, not a cliff, within the logical
+/// `Pathfinder::checkForAdjust`, with no group destination: a cell on the map, not a cliff, within the logical
 /// extent for a human player's unit, that the unit can claim and reach
 /// (from where it is, or from the destination when it cannot reach
 /// that) becomes the destination.
@@ -468,11 +498,12 @@ fn check_for_adjust(
     object: usize,
     is_human: bool,
     cell: [i32; 2],
+    layer: u8,
     radius: i32,
     center: bool,
     dest: &mut [f32; 3],
 ) -> io::Result<bool> {
-    let Some(c) = list.pathfinder.cell(cell[0], cell[1]) else {
+    let Some(c) = list.pathfinder.cell_on(layer, cell[0], cell[1]) else {
         return Ok(false);
     };
     if c.kind == CellType::Cliff {
@@ -484,19 +515,24 @@ fn check_for_adjust(
             return Ok(false);
         }
     }
-    if !check_destination(list, ctx, object, cell, radius, center)? {
+    if !check_destination(list, ctx, object, cell, layer, radius, center)? {
         return Ok(false);
     }
-    let adjusted = adjust_coord_to_cell(ctx, cell, center);
+    let on = list
+        .pathfinder
+        .cell_layer(layer, cell[0], cell[1])
+        .expect("a cell on the map");
+    let adjusted = adjust_coord_to_cell(list, ctx, cell, center, on)?;
     let o = &list.objects[object];
     let reachable = if is_kind_of(&ctx.things.templates[o.template], "AIRCRAFT") {
         true
     } else {
         let surfaces = ai(list, object).map_or(0, |ai| ai.locomotor_set.valid_surfaces);
         let from = o.position;
-        let path_exists = client_safe_quick_does_path_exist(list, surfaces, from, *dest);
-        client_safe_quick_does_path_exist(list, surfaces, from, adjusted)
-            || (!path_exists && client_safe_quick_does_path_exist(list, surfaces, *dest, adjusted))
+        let path_exists = client_safe_quick_does_path_exist(list, ctx, surfaces, from, *dest)?;
+        client_safe_quick_does_path_exist(list, ctx, surfaces, from, adjusted)?
+            || (!path_exists
+                && client_safe_quick_does_path_exist(list, ctx, surfaces, *dest, adjusted)?)
     };
     if reachable {
         *dest = adjusted;
@@ -504,8 +540,7 @@ fn check_for_adjust(
     Ok(reachable)
 }
 
-/// `Pathfinder::adjustDestination` on the ground layer, with no group
-/// destination: projectiles go anywhere; otherwise the destination's
+/// `Pathfinder::adjustDestination`, with no group destination: projectiles go anywhere; otherwise the destination's
 /// cell, then a square spiral of up to 400 cells around it, for one
 /// `check_for_adjust` takes. A computer player's unit may leave the
 /// logical extent.
@@ -529,7 +564,18 @@ pub fn adjust_destination(
         adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
     let ([mut i, mut j], _) = world_to_cell(list, adjust);
-    if check_for_adjust(list, ctx, object, is_human, [i, j], radius, center, dest)? {
+    let layer = layer_for_destination(list, ctx, *dest)?;
+    if check_for_adjust(
+        list,
+        ctx,
+        object,
+        is_human,
+        [i, j],
+        layer,
+        radius,
+        center,
+        dest,
+    )? {
         return Ok(true);
     }
     let mut limit = MAX_CELLS_TO_TRY;
@@ -545,7 +591,17 @@ pub fn adjust_destination(
                 i += step[0];
                 j += step[1];
                 limit -= 1;
-                if check_for_adjust(list, ctx, object, is_human, [i, j], radius, center, dest)? {
+                if check_for_adjust(
+                    list,
+                    ctx,
+                    object,
+                    is_human,
+                    [i, j],
+                    layer,
+                    radius,
+                    center,
+                    dest,
+                )? {
                     return Ok(true);
                 }
             }
@@ -564,7 +620,7 @@ pub(crate) fn snap_position(
     ctx: &NewObjectContext<'_>,
     object: usize,
     pos: [f32; 3],
-) -> [f32; 3] {
+) -> io::Result<[f32; 3]> {
     let (_, center) = radius_and_center(&list.objects[object].geometry);
     let mut adjust = pos;
     if !center {
@@ -572,11 +628,10 @@ pub(crate) fn snap_position(
         adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
     let (cell, _) = world_to_cell(list, adjust);
-    adjust_coord_to_cell(ctx, cell, center)
+    adjust_coord_to_cell(list, ctx, cell, center, LAYER_GROUND)
 }
 
-/// `Pathfinder::snapClosestGoalPosition` on the ground layer: the
-/// destination goes to its cell, then to the first cell around it (by
+/// `Pathfinder::snapClosestGoalPosition`: the destination goes to its cell, then to the first cell around it (by
 /// column) the unit can claim; failing that, a unit claiming a single
 /// cell takes the first around it that is no one else's goal, then the
 /// first no one stands on as their goal.
@@ -593,16 +648,17 @@ pub fn snap_closest_goal_position(
         adjust[0] += PATHFIND_CELL_SIZE_F / 2.0;
         adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
+    let layer = layer_for_destination(list, ctx, *pos)?;
     let (cell, _) = world_to_cell(list, adjust);
-    *pos = adjust_coord_to_cell(ctx, cell, center);
-    if check_destination(list, ctx, object, cell, radius, center)? {
+    *pos = adjust_coord_to_cell(list, ctx, cell, center, LAYER_GROUND)?;
+    if check_destination(list, ctx, object, cell, layer, radius, center)? {
         return Ok(());
     }
     let around =
         || (cell[0] - 1..cell[0] + 2).flat_map(|i| (cell[1] - 1..cell[1] + 2).map(move |j| [i, j]));
     for c in around() {
-        if check_destination(list, ctx, object, c, radius, center)? {
-            *pos = adjust_coord_to_cell(ctx, c, center);
+        if check_destination(list, ctx, object, c, layer, radius, center)? {
+            *pos = adjust_coord_to_cell(list, ctx, c, center, layer)?;
             return Ok(());
         }
     }
@@ -611,18 +667,18 @@ pub fn snap_closest_goal_position(
     }
     let id = o.id;
     for c in around() {
-        if let Some(cell) = list.pathfinder.cell(c[0], c[1]) {
+        if let Some(cell) = list.pathfinder.cell_on(layer, c[0], c[1]) {
             let goal = cell.goal_unit();
             if goal == INVALID_ID || goal == id {
-                *pos = adjust_coord_to_cell(ctx, c, center);
+                *pos = adjust_coord_to_cell(list, ctx, c, center, layer)?;
                 return Ok(());
             }
         }
     }
     for c in around() {
-        if let Some(cell) = list.pathfinder.cell(c[0], c[1]) {
+        if let Some(cell) = list.pathfinder.cell_on(layer, c[0], c[1]) {
             if cell.flags != CellFlags::UnitPresentFixed {
-                *pos = adjust_coord_to_cell(ctx, c, center);
+                *pos = adjust_coord_to_cell(list, ctx, c, center, layer)?;
                 return Ok(());
             }
         }

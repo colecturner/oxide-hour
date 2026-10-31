@@ -214,6 +214,16 @@ impl Pathfinder {
         Some(LAYER_GROUND)
     }
 
+    /// `getCell`: the cell at a place of a layer, its own or the ground's.
+    pub(crate) fn cell_on(&self, layer: u8, x: i32, y: i32) -> Option<&PathfindCell> {
+        let on = self.cell_layer(layer, x, y)?;
+        if on == LAYER_GROUND {
+            return self.cell(x, y);
+        }
+        let layer = &self.layers[on as usize];
+        Some(&layer.cells[layer.at(x - layer.origin[0], y - layer.origin[1])])
+    }
+
     /// The cell at a place of a layer that [`Self::cell_layer`] found.
     fn get_on(&mut self, on: u8, x: i32, y: i32) -> &mut PathfindCell {
         if on == LAYER_GROUND {
@@ -1337,7 +1347,7 @@ pub(crate) fn goal_position(
     if x < 0 || y < 0 {
         return None;
     }
-    Some(destination::adjust_coord_to_cell(ctx, [x, y], center))
+    destination::adjust_coord_to_cell(list, ctx, [x, y], center, LAYER_GROUND).ok()
 }
 
 fn unsupported(message: &str) -> io::Error {
