@@ -2880,6 +2880,8 @@ An object's `CreateCrateDie` leaves the crates it qualifies for near where it di
 
 A weapon with a `RequestAssistRange` asks the shooter's kind nearby for help: `AssistedTargetingUpdate` locks the helper's weapon temporarily and limits its attack to its assisting clip, with its feedback lasers. A temporary weapon lock holds the weapon choice until the clip reloads, and an attack ends once its shot limit is spent.
 
+A train's caboose at the end of a line that does not loop is destroyed.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

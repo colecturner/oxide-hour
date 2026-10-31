@@ -355,7 +355,7 @@ fn update_car(
         let mut pull = r.pull.clone();
         update_position_track_distance(list, ctx, object, r, &conductor, &mut pull)?;
         r.pull = pull;
-        pull_trailer(list, ctx, r)?;
+        pull_trailer(list, ctx, object, r)?;
     } else if r.wants_to_be_lead_carriage <= FRAMES_UNPULLED_LONG_ENOUGH_TO_UNHITCH {
         r.wants_to_be_lead_carriage += 1;
     }
@@ -363,10 +363,11 @@ fn update_car(
 }
 
 /// The trailer's `getPulled` with the car's pull, or with no trailer the
-/// car is the caboose (and at the end of a line would be destroyed).
+/// car is the caboose, destroyed at the end of its line.
 fn pull_trailer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
+    object: usize,
     r: &mut Railroad,
 ) -> io::Result<()> {
     match list.find(r.trailer_id) {
@@ -378,9 +379,7 @@ fn pull_trailer(
         None => {
             r.trailer_id = INVALID_ID;
             if r.end_of_line {
-                return Err(unsupported(
-                    "destroying a train car at the end of its line is not ported",
-                ));
+                crate::destroy::destroy_object(list, ctx, object)?;
             }
         }
     }
@@ -409,7 +408,7 @@ fn get_pulled(
         let mut pull = r.pull.clone();
         update_position_track_distance(list, ctx, object, &mut r, info, &mut pull)?;
         r.pull = pull;
-        pull_trailer(list, ctx, &mut r)
+        pull_trailer(list, ctx, object, &mut r)
     })();
     put(list, object, module, r);
     result
