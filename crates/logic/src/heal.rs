@@ -8,7 +8,9 @@ use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::partition::{center_distance_sqr_2d, objects_in_range_of_position};
 use crate::player::PlayerType;
 use crate::player::Relationship;
@@ -21,6 +23,7 @@ use iron_dunes_data::module::{
 use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND, WEAPON_BONUS_FIELD_NAMES};
 use std::io;
 
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
@@ -30,9 +33,7 @@ const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 /// scan needs an AI and is over unless the body (an inactive one has no
 /// health) is at most the never heal fraction of its maximum; then the
 /// unit, if idle, looks for the closest heal pad whose centre is in its
-/// scan range. Being told to get healed at one is not ported, so finding
-/// any is an error: without one, the search finds nothing whatever order
-/// the partition visits objects in.
+/// scan range, and enters one it can get healed at.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -71,23 +72,57 @@ pub(crate) fn update(
     if health > max_health * data.never_heal || !idle {
         return Ok(UPDATE_SLEEP_NONE);
     }
-    // scanClosestTarget: the closest heal pad whose centre is in range.
+    // scanClosestTarget: the closest heal pad whose centre is in range,
+    // the first found of those as close.
     let pos = list.objects[object].position;
-    let heal_pad = objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))?
-        .into_iter()
-        .any(|other| {
-            is_kind_of(
-                &ctx.things.templates[list.objects[other].template],
-                "HEAL_PAD",
-            )
-        });
-    if heal_pad {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a hurt unit getting healed at a heal pad is not ported",
-        ));
+    let mut best: Option<(usize, f32)> = None;
+    for other in objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))? {
+        if !is_kind_of(
+            &ctx.things.templates[list.objects[other].template],
+            "HEAL_PAD",
+        ) {
+            continue;
+        }
+        let dist = center_distance_sqr_2d(list, object, other);
+        if best.is_none_or(|(_, closest)| dist < closest) {
+            best = Some((other, dist));
+        }
+    }
+    let Some((heal_pad, _)) = best else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    if can_get_healed_at(list, ctx, object, heal_pad, health, max_health) {
+        let module = crate::pathfind::ai_module(list, object).expect("an AI module");
+        crate::ai::moving::ai_get_healed(
+            list,
+            ctx,
+            object,
+            module,
+            heal_pad,
+            crate::module::CommandSource::Ai,
+        )?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `ActionManager::canGetHealedAt`, for the AI's command (so no shroud
+/// stops it): infantry at an allied heal pad, neither under construction
+/// nor sold nor dead, with health to gain.
+fn can_get_healed_at(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    heal_pad: usize,
+    health: f32,
+    max_health: f32,
+) -> bool {
+    let (o, pad) = (&list.objects[object], &list.objects[heal_pad]);
+    relationship(list, ctx, object, heal_pad) == Relationship::Allies
+        && !pad.effectively_dead
+        && o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
+        && pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
+        && is_kind_of(&ctx.things.templates[o.template], "INFANTRY")
+        && health != max_health
 }
 
 /// `CountermeasuresBehavior::update`: the dead, and those whose upgrade

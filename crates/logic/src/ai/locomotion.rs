@@ -12,9 +12,9 @@ use crate::art::Matrix3D;
 use crate::body::damage_state;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
-    surface, Locomotor, DOING_THREE_POINT_TURN, DONUT_TIME_DELAY_FRAMES, IS_BRAKING,
-    MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS, NO_SLOW_DOWN_AS_APPROACHING_DEST, OFFSET_INCREASING,
-    ULTRA_ACCURATE,
+    surface, Locomotor, ALLOW_INVALID_POSITION, DOING_THREE_POINT_TURN, DONUT_TIME_DELAY_FRAMES,
+    IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS, NO_SLOW_DOWN_AS_APPROACHING_DEST,
+    OFFSET_INCREASING, ULTRA_ACCURATE,
 };
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -28,9 +28,6 @@ use crate::terrain::ground_height;
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use iron_dunes_map::map_object::normalize_angle;
 use std::io;
-
-/// `Locomotor::LocoFlag`'s `ALLOW_INVALID_POSITION`.
-const ALLOW_INVALID_POSITION: u32 = 1 << 1;
 
 /// `OBJECT_STATUS_BRAKING` and `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
 const OBJECT_STATUS_BRAKING: u128 = 1 << 15;

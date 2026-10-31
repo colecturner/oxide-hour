@@ -19,6 +19,7 @@ pub(crate) const DONUT_TIME_DELAY_FRAMES: u32 = 75;
 
 /// `Locomotor::LocoFlag` bits.
 pub const IS_BRAKING: u32 = 1 << 0;
+pub const ALLOW_INVALID_POSITION: u32 = 1 << 1;
 pub const MAINTAIN_POS_IS_VALID: u32 = 1 << 2;
 pub const PRECISE_Z_POS: u32 = 1 << 3;
 pub const NO_SLOW_DOWN_AS_APPROACHING_DEST: u32 = 1 << 4;

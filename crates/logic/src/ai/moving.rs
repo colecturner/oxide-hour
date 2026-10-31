@@ -13,14 +13,18 @@
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
-use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
+use crate::locomotor::{
+    surface, ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D,
+    ULTRA_ACCURATE,
+};
 use crate::module::{
-    AiStateId, AttackMoveToState, CommandSource, FollowPathState, FollowWaypointPathState,
-    LocomotorGoalType, ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE,
-    IDLE_COUNTDOWN_DELAY,
+    AiStateId, AttackMoveToState, CommandSource, EnterState, FollowPathState,
+    FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState, MoveToState,
+    FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::destination::{
     adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
@@ -38,8 +42,10 @@ use crate::physics::is_doing_ground_movement;
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::controlling_player;
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::thing::GEOMETRY_BOX;
 use std::io;
 
 /// `OBJECT_STATUS_IMMOBILE`, `OBJECT_STATUS_PARACHUTING` and
@@ -61,6 +67,31 @@ const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `ATTACK_CLOSE_ENOUGH_CELLS`.
 const ATTACK_RETRY_COUNT: i32 = 5;
 const ATTACK_CLOSE_ENOUGH_CELLS: i32 = 8;
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+
+/// `KINDOFMASK_FS`, the faction structures.
+const FACTION_STRUCTURES: [&str; 14] = [
+    "FS_FACTORY",
+    "FS_BASE_DEFENSE",
+    "FS_TECHNOLOGY",
+    "FS_SUPPLY_DROPZONE",
+    "FS_SUPERWEAPON",
+    "FS_BLACK_MARKET",
+    "FS_SUPPLY_CENTER",
+    "FS_STRATEGY_CENTER",
+    "FS_FAKE",
+    "FS_INTERNET_CENTER",
+    "FS_ADVANCED_TECH",
+    "FS_BARRACKS",
+    "FS_WARFACTORY",
+    "FS_AIRFIELD",
+];
+
+/// `DISABLED_HELD` and `DISABLED_SUBDUED`.
+const DISABLED_HELD: u32 = 3;
+const DISABLED_SUBDUED: u32 = 10;
 
 /// `AI_ALERT` and `AI_AGGRESSIVE`, the attitudes that make a computer
 /// player's move an attack move.
@@ -615,6 +646,227 @@ fn ai_attack_move_to_position(
     Ok(())
 }
 
+/// `aiGetHealed` through `aiDoCommand` as an idle unit's mood is checked:
+/// `privateGetHealed`, whose checks the caller made, goes on to
+/// `aiEnter`, `privateEnter`, which an immobile or disabled object
+/// ignores and a unit that may enter obeys: its machine clears, the goal
+/// object is set, the command's source kept, and it enters `AI_ENTER`.
+/// `AIEnterState::onEnter`: not if it may not (with the capacity now
+/// checked), which is not ported; the pathfinder ignores the goal, and
+/// the locomotor may stand where it may not otherwise, heading for the
+/// goal's position without adjusting it.
+pub(crate) fn ai_get_healed(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    heal_pad: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+        return Err(unsupported(&format!(
+            "a unit with {} entering a heal pad is not ported",
+            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+        )));
+    }
+    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    if !can_enter_heal_contain(list, ctx, object, heal_pad)? {
+        return Ok(());
+    }
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_path.clear();
+    wake_up_now(list, ctx, object, module);
+    let (goal_id, goal) = (list.objects[heal_pad].id, list.objects[heal_pad].position);
+    ai_mut(list, object, module).last_command_source = source;
+    // setGoalObject: the machine's goal position follows it.
+    let m = machine(list, object, module);
+    m.goal_position = goal;
+    m.sleep_till = 0;
+    if !can_enter_heal_contain(list, ctx, object, heal_pad)? {
+        return Err(unsupported("a unit failing to enter is not ported"));
+    }
+    let state = ai_mut(list, object, module);
+    state.ignore_obstacle = goal_id;
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags |= ALLOW_INVALID_POSITION;
+    }
+    let mut move_to = new_move_to(list, object, module, goal, false);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    machine(list, object, module).state = AiStateId::Enter(EnterState {
+        move_to,
+        goal: goal_id,
+    });
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `ActionManager::canEnterObject` on a `HealContain`, from the AI: not
+/// the dead, nor what is under construction or sold; no mob, cargo plane,
+/// structure or immobile object, nor at what a microwave tank subdues.
+/// A unit with a crate's collide module may want to collide with the
+/// goal instead, which is not ported. A unit must be hurt, and at
+/// another player's pad, one empty of others and not a faction structure;
+/// then it must be transportable, and of a kind and a relationship
+/// (`OpenContain::isValidContainerFor`) the pad lets in.
+fn can_enter_heal_contain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+) -> io::Result<bool> {
+    let (o, pad) = (&list.objects[object], &list.objects[target]);
+    let (thing, pad_thing) = (
+        &ctx.things.templates[o.template],
+        &ctx.things.templates[pad.template],
+    );
+    if object == target
+        || pad.effectively_dead
+        || o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
+        || is_kind_of(thing, "IGNORED_IN_GUI")
+        || is_kind_of(thing, "MOB_NEXUS")
+        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
+        || pad.disabled_mask & (1 << DISABLED_SUBDUED) != 0
+        || is_kind_of(thing, "STRUCTURE")
+        || is_kind_of(thing, "IMMOBILE")
+    {
+        return Ok(false);
+    }
+    if thing
+        .behavior_modules
+        .iter()
+        .any(|m| m.name.ends_with(b"CrateCollide"))
+    {
+        return Err(unsupported(
+            "a unit with a crate's collide module entering is not ported",
+        ));
+    }
+    let Some(open) = (0..pad.modules.len()).find_map(|m| match module_data(list, ctx, target, m) {
+        Some(ModuleData::HealContain(d)) => Some(&d.open),
+        _ => None,
+    }) else {
+        return Err(unsupported(
+            "entering anything but a heal pad is not ported",
+        ));
+    };
+    if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
+        ModuleState::ActiveBody(body) => Some(body),
+        _ => None,
+    }) {
+        if body.current_health == body.max_health {
+            return Ok(false);
+        }
+    }
+    let fs = FACTION_STRUCTURES.iter().any(|k| is_kind_of(pad_thing, k));
+    if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
+        let occupied = list.objects.iter().any(|x| {
+            x.contained_by == Some(target)
+                && !is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
+        });
+        if occupied || fs {
+            return Ok(false);
+        }
+    }
+    if thing.transport_slot_count == 0
+        || thing.kind_of & open.allow_inside_kind_of == 0
+        || thing.kind_of & open.forbid_inside_kind_of != 0
+    {
+        return Ok(false);
+    }
+    Ok(match relationship(list, ctx, object, target) {
+        Relationship::Allies => open.allow_allies_inside,
+        Relationship::Enemies => open.allow_enemies_inside,
+        Relationship::Neutral => open.allow_neutral_inside,
+    })
+}
+
+/// `AIEnterState::update`: without its goal, or when it may no longer
+/// enter (attacking an enemy that took the goal is not ported), it fails;
+/// a goal carried in the air leaves it too. Held, it has entered. It heads
+/// for the goal, and arriving (a goal in the air is waited for) a unit
+/// close enough is put inside, which is not ported. Either way the state
+/// goes idle ([`exit_enter`]).
+pub(crate) fn update_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let AiStateId::Enter(state) = &machine(list, object, module).state else {
+        unreachable!("an enter state");
+    };
+    let goal_id = state.goal;
+    let Some(goal) = list.find(goal_id) else {
+        exit_enter(list, ctx, object, module);
+        return Ok(());
+    };
+    let above = |list: &ObjectList, at: usize| {
+        let [x, y, z] = list.objects[at].position;
+        z - ground_height(ctx.terrain, x, y) > 0.0
+    };
+    let goal_above = above(list, goal);
+    let self_above = above(list, object);
+    if list.objects[goal].contained_by.is_some() && goal_above && !self_above {
+        exit_enter(list, ctx, object, module);
+        return Ok(());
+    }
+    let position = list.objects[goal].position;
+    internal(list, object, module).goal_position = position;
+    if !can_enter_heal_contain(list, ctx, object, goal)? {
+        if relationship(list, ctx, object, goal) == Relationship::Enemies {
+            return Err(unsupported(
+                "attacking the enemy holding what a unit would enter is not ported",
+            ));
+        }
+        exit_enter(list, ctx, object, module);
+        return Ok(());
+    }
+    if list.objects[object].disabled_mask & (1 << DISABLED_HELD) != 0 {
+        exit_enter(list, ctx, object, module);
+        return Ok(());
+    }
+    if !update_internal_move_to(list, ctx, object, module)? || (goal_above && !self_above) {
+        return Ok(());
+    }
+    let (o, g) = (&list.objects[object], &list.objects[goal]);
+    let (dx, dy) = (o.position[0] - g.position[0], o.position[1] - g.position[1]);
+    let radius = if g.geometry.geometry_type == GEOMETRY_BOX {
+        g.geometry.minor_radius
+    } else {
+        g.geometry.major_radius
+    };
+    if dx * dx + dy * dy < radius * radius {
+        return Err(unsupported("a unit entering a heal pad is not ported"));
+    }
+    exit_enter(list, ctx, object, module);
+    Ok(())
+}
+
+/// The enter state ending ([`exit_move_to_idle`]), `AIEnterState::onExit`
+/// no longer ignoring the goal and the locomotor valid only where it was.
+fn exit_enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize, module: usize) {
+    let state = ai_mut(list, object, module);
+    state.ignore_obstacle = INVALID_ID;
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags &= !ALLOW_INVALID_POSITION;
+    }
+    exit_move_to_idle(list, ctx, object, module);
+}
+
 /// `AIAttackMoveToState::update`: a jet out of ammunition would go back
 /// to reload, which is not ported. With its attack machine idle, a crate
 /// it made would be picked up, but `checkForCrateToPickup` forgets the
@@ -931,6 +1183,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => &mut state.move_to,
+        AiStateId::Enter(state) => &mut state.move_to,
         AiStateId::Idle | AiStateId::Dead => unreachable!("a move state"),
     }
 }

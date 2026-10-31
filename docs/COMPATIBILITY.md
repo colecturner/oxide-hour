@@ -2823,9 +2823,11 @@ A slave spawned on a bridge leaves onto the spawner's layer, at that layer's hei
 
 Allies move out of a unit's way (`moveAllies`, `moveAlliesAwayFromDestination`, and a vehicle's or deadlocked unit's collision): `getMoveAwayFromPath` searches for the nearest cell clear of the paths, from the start's quirked indexes for a unit between cells, and the unit follows it in the machine's temporary `AI_MOVE_OUT_OF_THE_WAY` state for at most ten seconds, whose `onExit` also loses a path just found when it replaces a temporary state already there. As in retail, clearing the machine leaves the temporary state alone. Not ported: a jet's rules, the other AI modules moving away, and moving away on a bridge's layer.
 
-On the stock maps, 168 run frames 0 and 1 of their objects' and players'
+A computer player's hurt, idle infantry enters the closest heal pad it may (`canGetHealedAt`, `canEnterObject` on a `HealContain`, `AIEnterState`), which the search ignores as an obstacle. A pad that stops taking it sends it idle. Not ported: arriving inside (`addToContain` and `HealContain::update`), other containers, and a unit with a crate's collide module.
+
+On the stock maps, 169 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1). Collisions only
+others stop at the first thing not ported: a search onto a bridge's layer (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

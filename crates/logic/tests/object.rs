@@ -186,6 +186,33 @@ Object Smuggler
     BlackMarketCheckDelay = 1000
   End
 End
+Object HealPad
+  KindOf = HEAL_PAD STRUCTURE
+  Behavior = HealContain ModuleTag_Contain
+    TimeForFullHeal = 30
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 20.0
+  GeometryMinorRadius = 20.0
+End
+Object HurtSoldier
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 50
+  End
+  Behavior = AutoFindHealingUpdate ModuleTag_Heal
+    ScanRate = 100
+    ScanRange = 300
+    NeverHeal = 0.85
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Medic
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
@@ -3304,6 +3331,112 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
     assert_eq!(state.move_out_of_way, [0, 0]);
     assert!(!state.can_path_through_units);
     assert!(state.movement_complete || !state.is_moving);
+}
+
+#[test]
+fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::player::PlayerType;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1].player_type = PlayerType::Computer;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let pad_template = data.things.find_index(b"HealPad").unwrap();
+    let soldier_template = data.things.find_index(b"HurtSoldier").unwrap();
+    let pad = new_object(&mut list, &mut ctx, pad_template, player, 0).unwrap();
+    let soldier = new_object(&mut list, &mut ctx, soldier_template, player, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, pad, [205.0, 205.0, 0.0]).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, soldier, [105.0, 205.0, 0.0]).unwrap();
+    let module = pathfind::ai_module(&list, soldier).unwrap();
+    let ai = |list: &ObjectList| -> AiState {
+        match &list.objects[soldier].modules[module].state {
+            ModuleState::Ai(ai) => ai.as_ref().clone(),
+            _ => unreachable!(),
+        }
+    };
+
+    // Its first scan, on frame 1, enters the pad, ignored as an obstacle
+    // and heading for its position; the path follows that frame.
+    let pad_id = list.objects[pad].id;
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    let state = ai(&list);
+    let machine = state.machine.as_ref().unwrap();
+    let AiStateId::Enter(enter) = &machine.state else {
+        panic!("not entering: {:?}", machine.state);
+    };
+    assert_eq!(enter.goal, pad_id);
+    assert_eq!(enter.move_to.goal_position, [205.0, 205.0, 0.0]);
+    assert!(!enter.move_to.adjusts_destination);
+    assert_eq!(machine.goal_position, [205.0, 205.0, 0.0]);
+    assert_eq!(state.ignore_obstacle, pad_id);
+    assert_eq!(state.last_command_source, CommandSource::Ai);
+    assert!(state.is_moving() && state.path.is_some());
+    let current = state.current_locomotor.unwrap();
+    assert_ne!(
+        state.locomotor_set.locomotors[current].flags
+            & iron_dunes_logic::locomotor::ALLOW_INVALID_POSITION,
+        0
+    );
+
+    // A pad being sold turns it away: it goes idle, no longer ignoring the
+    // pad, and may stand only where it may.
+    list.objects[pad].status |= 1 << 19;
+    let err = update_objects(&mut list, &mut ctx);
+    assert!(err.is_ok(), "{err:?}");
+    let state = ai(&list);
+    assert!(state.is_idle() && !state.is_moving());
+    assert_eq!(state.ignore_obstacle, 0);
+    assert_eq!(
+        state.locomotor_set.locomotors[current].flags
+            & iron_dunes_logic::locomotor::ALLOW_INVALID_POSITION,
+        0
+    );
 }
 
 #[test]

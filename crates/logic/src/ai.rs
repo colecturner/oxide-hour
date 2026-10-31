@@ -559,6 +559,10 @@ fn update_state_machine(
             moving::update_attack_move_to(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::Enter(_) => {
+            moving::update_enter(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::Dead => {
             dead_update(list, ctx, object, module);
             return Ok(None);

@@ -531,8 +531,19 @@ pub enum AiStateId {
     FollowWaypointPath(FollowWaypointPathState),
     /// `AI_ATTACK_MOVE_TO`.
     AttackMoveTo(AttackMoveToState),
+    /// `AI_ENTER`.
+    Enter(EnterState),
     /// `AI_DEAD`.
     Dead,
+}
+
+/// `AIEnterState`, an `AIInternalMoveToState`, with the machine's goal
+/// object it heads for. Only a Chinook looks at a container's wanters, so
+/// `m_entryToClear` is not kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnterState {
+    pub move_to: MoveToState,
+    pub goal: crate::object::ObjectId,
 }
 
 /// `AIAttackMoveToState`, an `AIMoveToState`: the source of the command
