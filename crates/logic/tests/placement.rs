@@ -1099,8 +1099,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         [
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a search onto a bridge's layer is not ported", 1),
-            ("a slave leaving onto a bridge is not ported", 1),
-            ("moving an ally out of a path's way is not ported", 1),
+            ("moving an ally out of a path's way is not ported", 2),
         ]
     );
     Ok(())

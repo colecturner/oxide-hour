@@ -592,8 +592,8 @@ fn reserve_door(
 }
 
 /// `SpawnPointProductionExitUpdate::exitObjectViaDoor`: the slave takes
-/// the first free spot, on the ground there, facing the bone's way and
-/// on the spawner's layer; it is added to the pathfinder's map and held
+/// the first free spot, on the spawner's layer there, facing the bone's
+/// way; it is added to the pathfinder's map and held
 /// in place.
 fn exit_via_door(
     list: &mut ObjectList,
@@ -603,9 +603,6 @@ fn exit_via_door(
     made: usize,
 ) -> io::Result<()> {
     let layer = list.objects[object].layer;
-    if layer != crate::object::LAYER_GROUND {
-        return Err(unsupported("a slave leaving onto a bridge is not ported"));
-    }
     let id = list.objects[made].id;
     let exit = spawn_point_exit(list, object, module);
     let count = exit.points.len();
@@ -615,7 +612,7 @@ fn exit_via_door(
     let [x, y] = exit.points[spot];
     let angle = exit.angles[spot];
     exit.occupiers[spot] = id;
-    let pos = [x, y, ground_height(ctx.terrain, x, y)];
+    let pos = [x, y, crate::ai::layer_height(list, ctx, x, y, layer)?];
     set_position(list, ctx, made, pos)?;
     set_orientation(list, ctx, made, angle)?;
     list.objects[made].layer = layer;

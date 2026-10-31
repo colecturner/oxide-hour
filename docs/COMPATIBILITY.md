@@ -2819,9 +2819,11 @@ An idle SpectreGunshipUpdate runs every frame and does nothing else until its po
 
 A computer player's alert or aggressive unit (not a mob member) turns a move into an attack move (`AIAttackMoveToState`): it looks for a mood target every frame, retries a move ending more than eight cells short after three seconds' sleep, and goes idle within eight cells of its path's goal. Not ported: the mood target search that attacks, finding a new path after that sleep, and a jet's attack move.
 
+A slave spawned on a bridge leaves onto the spawner's layer, at that layer's height.
+
 On the stock maps, 166 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), a slave leaving onto a bridge (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), moving an ally out of a path's way (2). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
