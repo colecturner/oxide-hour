@@ -4183,11 +4183,17 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
 /// A gatherer forced to want supplies runs back and forth from a warehouse
 /// to a center until the warehouse is empty, and then has nothing to do.
 fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
+    gather_a_warehouse_dry_as(template, iron_dunes_logic::player::PlayerType::Computer)
+}
+
+fn gather_a_warehouse_dry_as(
+    template: &[u8],
+    player_type: iron_dunes_logic::player::PlayerType,
+) -> (u32, AiState) {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::module::SupplyTruckState;
     use iron_dunes_logic::object::{set_position, INVALID_ID};
     use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::player::PlayerType;
     use iron_dunes_logic::terrain::Terrain;
     use iron_dunes_logic::upgrade::on_build_complete;
     use iron_dunes_map::height_map::WorldHeightMap;
@@ -4206,7 +4212,7 @@ fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
     let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
-    players.players[1].player_type = PlayerType::Computer;
+    players.players[1].player_type = player_type;
     let start_money = players.players[1].money;
     let team = players.players[1].default_team;
     let mut random = Random::new(1);
@@ -4276,6 +4282,10 @@ fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
             break;
         }
     }
+    if player_type == iron_dunes_logic::player::PlayerType::Human {
+        assert_eq!(most_boxes, 0);
+        return (ctx.players.players[1].money - start_money, state(&list));
+    }
     assert_eq!(most_boxes, 2);
     assert!(paid);
     for at in [stash, depot] {
@@ -4305,6 +4315,15 @@ fn a_supply_truck_gathers_a_warehouse_dry_and_goes_idle() {
     assert_eq!(state.number_boxes, 0);
     assert!(!state.force_wanting);
     assert_eq!(state.supply_truck, Some(SupplyTruckState::Idle));
+}
+
+#[test]
+fn a_human_players_truck_does_not_seek_a_shrouded_warehouse() {
+    // Nothing here looks, so all of it is shrouded for the player.
+    let (paid, state) =
+        gather_a_warehouse_dry_as(b"Hauler", iron_dunes_logic::player::PlayerType::Human);
+    assert_eq!(paid, 0);
+    assert_eq!(state.number_boxes, 0);
 }
 
 #[test]

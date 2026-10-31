@@ -10,8 +10,8 @@
 //!
 //! Possible collisions are checked, and handed to the objects' collide
 //! modules (see [`crate::collide`]). The objects' cached shroudedness, which
-//! the cells' shroud changes invalidate, is not kept: nothing that reads it
-//! is ported. The display and radar's shroud are client state.
+//! the cells' shroud changes invalidate, is worked out when asked for. The
+//! display and radar's shroud are client state.
 use crate::collide::{collides_with, on_collide, CollideLocAndNormal, OBJECT_STATUS_NO_COLLISIONS};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
@@ -919,6 +919,69 @@ pub(crate) fn relationship_to_default_team(
         }
         None => Relationship::Neutral,
     }
+}
+
+/// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_SHROUDED` for the
+/// viewer's controlling player: every cell the object is on is shrouded, or
+/// it is off the map, or the cells are at best fogged and a ghost object
+/// (only what is immobile and not drawn by default has one) shows no such
+/// thing in fog. Whether the player ever saw another's building, which
+/// decides whether it shows in fog, is not kept, and not ported.
+pub(crate) fn is_shrouded_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    viewer: usize,
+    object: usize,
+) -> io::Result<bool> {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+        return Ok(false);
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return Ok(false);
+    };
+    if !pm.updated_since_last_reset {
+        return Ok(false);
+    }
+    if data.cells.is_empty() {
+        return Ok(true);
+    }
+    let player = crate::upgrade::controlling_player(list, ctx, viewer);
+    let status = |cell: &usize| pm.cells[*cell].shroud_status(player);
+    if data
+        .cells
+        .iter()
+        .all(|c| status(c) == CellShroudStatus::Shrouded)
+    {
+        return Ok(true);
+    }
+    if data
+        .cells
+        .iter()
+        .any(|c| status(c) == CellShroudStatus::Clear)
+    {
+        return Ok(false);
+    }
+    let immobile = is_kind_of(thing, "IMMOBILE");
+    let ghost = immobile
+        && !thing
+            .draw_modules
+            .iter()
+            .any(|d| d.name == b"W3DDefaultDraw");
+    if !ghost {
+        return Ok(false);
+    }
+    if crate::contain::relationship(list, ctx, viewer, object) == Relationship::Neutral {
+        return Ok(!immobile);
+    }
+    if is_kind_of(thing, "MINE") {
+        return Ok(true);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "whether a player ever saw a fogged building is not ported",
+    ))
 }
 
 /// `Object::getShroudClearingRange`: a structure being built sees only

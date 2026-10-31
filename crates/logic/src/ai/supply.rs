@@ -36,10 +36,6 @@ const REGROUP_SUCCESS_DISTANCE_SQUARED: f32 = 225.0;
 /// `FindPositionOptions`' default `maxZDelta`.
 const ANY_Z_DELTA: f32 = 1e10;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 /// `StateReturnType`, of those a truck's state returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -250,8 +246,7 @@ fn find_closest_by_kind_of(
 /// `ActionManager::canTransferSuppliesAt`, for a supply dock's object:
 /// not the dead, under construction or sold; a warehouse with boxes, and
 /// not an enemy's; a center of the same player, for a truck with boxes.
-/// A human player's truck also shuns what is shrouded, which is not
-/// ported.
+/// A human player's truck also shuns what is shrouded.
 fn can_transfer_supplies_at(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -281,10 +276,10 @@ fn can_transfer_supplies_at(
         return Ok(false);
     }
     let player = controlling_player(list, ctx, object);
-    if ctx.players.players[player].player_type == PlayerType::Human {
-        return Err(unsupported(
-            "a human player's supply search through the shroud is not ported",
-        ));
+    if ctx.players.players[player].player_type == PlayerType::Human
+        && crate::partition::is_shrouded_for(list, ctx, object, dest)?
+    {
+        return Ok(false);
     }
     Ok(true)
 }

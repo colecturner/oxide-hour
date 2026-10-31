@@ -2866,6 +2866,8 @@ Damage modules now hear of a new damage state: bone effects restart their timers
 
 Object creation lists make their objects as retail does (their dispositions, forces, spin, health and veterancy, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. Containers, spread formations, payload deliveries, attacks and the map-edge OCL stop with an unsupported error.
 
+A human player's truck now shuns what is shrouded, worked out from the cells each object covers; whether a player ever saw a fogged building is the one part of that status not kept, and stops with an unsupported error.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only
