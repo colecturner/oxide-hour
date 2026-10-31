@@ -893,13 +893,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
             ("an AI player's dozer placing a structure is not ported", 7),
+            (
+                "firing a damaged object's continuous weapon is not ported",
+                1
+            ),
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
-            (
-                "moving a FOUR_WHEELS locomotor toward a position is not ported",
-                1
-            ),
             ("moving an ally out of a path's way is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",

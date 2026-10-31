@@ -23,6 +23,8 @@ pub const MAINTAIN_POS_IS_VALID: u32 = 1 << 2;
 pub const PRECISE_Z_POS: u32 = 1 << 3;
 pub const NO_SLOW_DOWN_AS_APPROACHING_DEST: u32 = 1 << 4;
 pub const ULTRA_ACCURATE: u32 = 1 << 6;
+pub const MOVING_BACKWARDS: u32 = 1 << 7;
+pub const DOING_THREE_POINT_TURN: u32 = 1 << 8;
 pub const IS_CLOSE_ENOUGH_DIST_3D: u32 = 1 << 10;
 pub const OFFSET_INCREASING: u32 = 1 << 11;
 
