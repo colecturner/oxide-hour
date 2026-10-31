@@ -73,10 +73,10 @@ pub(crate) fn next_mood_target(
     object: usize,
     module: usize,
     called_during_idle: bool,
-) -> io::Result<()> {
+) -> io::Result<Option<usize>> {
     let o = &list.objects[object];
     if o.effectively_dead || o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
-        return Ok(());
+        return Ok(None);
     }
     let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update);
     let data = data.expect("AI module data");
@@ -85,23 +85,23 @@ pub(crate) fn next_mood_target(
         data.mood_attack_check_rate as i32,
     );
     if called_during_idle && acquire & AAS_IDLE == 0 {
-        return Ok(());
+        return Ok(None);
     }
     if called_during_idle
         && o.status & OBJECT_STATUS_STEALTHED != 0
         && acquire & AAS_IDLE_STEALTHED == 0
     {
         if o.contained_by.is_none() {
-            return Ok(());
+            return Ok(None);
         }
         if !is_passenger_allowed_to_fire(list, ctx, o.contained_by.expect("contained"), None)? {
-            return Ok(());
+            return Ok(None);
         }
     }
     let now = ctx.frame;
     let state = ai_mut(list, object, module);
     if now < state.next_mood_check_time {
-        return Ok(());
+        return Ok(None);
     }
     let mut next = now.wrapping_add_signed(check_rate);
     if state.randomly_offset_mood_check {
@@ -113,7 +113,7 @@ pub(crate) fn next_mood_target(
 
     let mut range = mood_vision_range(list, ctx, object, module)?;
     if range <= 0.0 {
-        return Ok(());
+        return Ok(None);
     }
     if let Some(container) = list.objects[object].contained_by {
         range += bounding_circle_radius(&list.objects[container].geometry);
@@ -123,7 +123,7 @@ pub(crate) fn next_mood_target(
     if !is_human && ai(list, object, module).attitude == AI_PASSIVE {
         let o = &list.objects[object];
         let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
-            return Ok(());
+            return Ok(None);
         };
         if DAMAGE_TYPE_NAMES[body.last_damage_type] != "HEALING" {
             if list.find(body.last_damage_source).is_some() {
@@ -131,14 +131,11 @@ pub(crate) fn next_mood_target(
                     "a passive unit attacking whoever damaged it is not ported",
                 ));
             }
-            return Ok(());
+            return Ok(None);
         }
     }
     let attack_buildings = acquire & AAS_IDLE_ATTACK_BUILDINGS != 0;
-    if find_closest_enemy(list, ctx, object, range, attack_buildings, is_human)?.is_some() {
-        return Err(unsupported("attacking a mood target is not ported"));
-    }
-    Ok(())
+    find_closest_enemy(list, ctx, object, range, attack_buildings, is_human)
 }
 
 /// `AI::getAdjustedVisionRangeForObject` with `AI_VISIONFACTOR_OWNERTYPE`
@@ -170,7 +167,7 @@ fn mood_vision_range(
 
 /// The templates of the weapons in the object's current weapon set, by
 /// slot. A weapon's own state is not needed to see what it can reach.
-fn current_weapons<'a>(
+pub(super) fn current_weapons<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
     object: usize,
@@ -262,7 +259,7 @@ fn find_closest_enemy(
 
 /// The top of an object's geometry, where its eyes are
 /// (`GeometryInfo::getMaxHeightAbovePosition`).
-fn eyes(list: &ObjectList, object: usize) -> [f32; 3] {
+pub(super) fn eyes(list: &ObjectList, object: usize) -> [f32; 3] {
     let o = &list.objects[object];
     let [x, y, z] = o.position;
     let above = if GEOMETRY_NAMES[o.geometry.geometry_type] == "SPHERE" {
@@ -311,7 +308,7 @@ fn has_line_of_sight(
 
 /// `Weapon::isWithinAttackRange` of an object, measured 2D between
 /// bounding spheres. A bridge's two attack points are not ported.
-fn is_within_attack_range(
+pub(super) fn is_within_attack_range(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
@@ -334,7 +331,7 @@ fn is_within_attack_range(
 /// `Object::getAbleToAttackSpecificObject` for a new target from the AI,
 /// as `PartitionFilterPossibleToAttack` asks: whether it is possible, now
 /// or after moving. (A masked victim is the enclosed kind of passenger.)
-fn is_able_to_attack_specific_object(
+pub(super) fn is_able_to_attack_specific_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
@@ -369,7 +366,11 @@ fn is_able_to_attack_specific_object(
 }
 
 /// `getVictimAntiMask`.
-fn victim_anti_mask(list: &ObjectList, ctx: &NewObjectContext<'_>, victim: usize) -> u32 {
+pub(super) fn victim_anti_mask(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    victim: usize,
+) -> u32 {
     let v = &list.objects[victim];
     let thing = &ctx.things.templates[v.template];
     let is = |kind: &str| is_kind_of(thing, kind);
@@ -476,13 +477,13 @@ fn is_able_to_use_weapon_against(
 }
 
 /// `Weapon::isPitchLimited`.
-fn is_pitch_limited(weapon: &WeaponTemplate) -> bool {
+pub(super) fn is_pitch_limited(weapon: &WeaponTemplate) -> bool {
     weapon.min_target_pitch > -PI || weapon.max_target_pitch < PI
 }
 
 /// `Weapon::isWithinTargetPitch`: always for a contact or unlimited weapon
 /// or a small height difference. The geometry's pitches are not ported.
-fn is_within_target_pitch(
+pub(super) fn is_within_target_pitch(
     list: &ObjectList,
     source: usize,
     victim: usize,
@@ -498,7 +499,7 @@ fn is_within_target_pitch(
 
 /// `Weapon::estimateWeaponDamage` and `WeaponTemplate::estimateWeaponTemplateDamage`.
 /// (No weapon runs out of ammo yet.)
-fn estimate_weapon_damage(
+pub(super) fn estimate_weapon_damage(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,

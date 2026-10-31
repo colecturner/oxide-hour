@@ -275,6 +275,7 @@ Object Picket
   KindOf = INFANTRY
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100.0
+    InitialHealth = 100.0
   End
   VisionRange = 50.0
   WeaponSet
@@ -3878,8 +3879,21 @@ fn look_for_a_mood_target(
     other: &[u8],
     distance: f32,
 ) -> (u32, bool, std::io::Result<()>) {
+    let (next, offset, result, _) = run_a_mood_search(unit, player_type, other, distance, true);
+    (next, offset, result)
+}
+
+/// Runs 50 frames, or until an attack starts if `stop_at_attack` (an error
+/// saying so), and gives the enemy's health and whether it died too.
+fn run_a_mood_search(
+    unit: &[u8],
+    player_type: iron_dunes_logic::player::PlayerType,
+    other: &[u8],
+    distance: f32,
+    stop_at_attack: bool,
+) -> (u32, bool, std::io::Result<()>, (f32, bool)) {
     use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::module::{AiStateId, ModuleState};
     use iron_dunes_logic::player::Relationship;
     use iron_dunes_logic::terrain::Terrain;
     use iron_dunes_logic::{partition, pathfind};
@@ -3952,15 +3966,46 @@ fn look_for_a_mood_target(
         if result.is_err() {
             break;
         }
+        let ModuleState::Ai(state) = &list.objects[picket].modules[module].state else {
+            unreachable!();
+        };
+        let machine = state.machine.as_ref().unwrap();
+        if stop_at_attack && matches!(machine.state, AiStateId::Attack(_)) {
+            result = Err(std::io::Error::other("attacking a mood target"));
+            break;
+        }
     }
     let ModuleState::Ai(state) = &list.objects[picket].modules[module].state else {
         unreachable!();
     };
+    let enemy = &list.objects[enemy];
     (
         state.next_mood_check_time,
         state.randomly_offset_mood_check,
         result,
+        (
+            iron_dunes_logic::body::health(enemy),
+            enemy.effectively_dead,
+        ),
     )
+}
+
+#[test]
+fn a_unit_shoots_the_mood_target_it_finds_until_it_dies() {
+    use iron_dunes_logic::player::PlayerType;
+    // Ten shots of 10 kill it within the 50 frames; the unit is left idle.
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"Picket", PlayerType::Human, b"Picket", 40.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 0.0);
+    assert!(dead);
+    // Passive to one that cannot reach it: out of its weapon's range, an
+    // enemy out of sight is not looked for.
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"Picket", PlayerType::Computer, b"Picket", 150.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    assert!(!dead);
 }
 
 #[test]
@@ -3978,7 +4023,7 @@ fn a_mood_check_comes_at_the_check_rate_and_finds_no_one_out_of_range() {
 #[test]
 fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     use iron_dunes_logic::player::PlayerType;
-    let judged = "attacking a mood target is not ported";
+    let judged = "attacking a mood target";
     #[track_caller]
     fn err(result: std::io::Result<()>) -> String {
         result.unwrap_err().to_string()
@@ -3997,7 +4042,7 @@ fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     assert_eq!(err(result), judged);
     // A passenger looks as far as its weapon, if its transport lets it.
     let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 55.0);
-    assert_eq!(err(result), judged);
+    assert_eq!(err(result), "a rider's fire point is not ported");
     let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 150.0);
     assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"ClosedBus", PlayerType::Human, b"Picket", 55.0);

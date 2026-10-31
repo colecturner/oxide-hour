@@ -975,7 +975,9 @@ pub(crate) fn update_attack_move_to(
     if thing.behavior_modules[i].name == b"JetAIUpdate" {
         return Err(unsupported("a jet's attack move is not ported"));
     }
-    super::mood::next_mood_target(list, ctx, object, module, false)?;
+    if super::mood::next_mood_target(list, ctx, object, module, false)?.is_some() {
+        return Err(unsupported("an attack move's mood target is not ported"));
+    }
     let AiStateId::AttackMoveTo(state) = &machine(list, object, module).state else {
         unreachable!("an attack move");
     };
@@ -1042,6 +1044,12 @@ pub(crate) fn exit_state_to_clear(
         AiStateId::Idle => Ok(()),
         AiStateId::FollowPath(_) => {
             exit_follow_path(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
+        AiStateId::Attack(_) => {
+            super::attack::exit_attack(list, object, module);
+            let state = ai_mut(list, object, module);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
@@ -1316,7 +1324,9 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::AttackMoveTo(state) => &mut state.move_to,
         AiStateId::Enter(state) => &mut state.move_to,
         AiStateId::Dock(state) => &mut state.move_to,
-        AiStateId::Idle | AiStateId::Dead => unreachable!("a move state"),
+        AiStateId::Idle | AiStateId::Dead | AiStateId::Attack(_) => {
+            unreachable!("a move state")
+        }
     }
 }
 

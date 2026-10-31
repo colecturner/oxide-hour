@@ -107,6 +107,8 @@ pub struct Object {
     /// `m_curWeaponSetFlags`, bits indexed by `WEAPON_SET_NAMES`, and
     /// `m_weaponBonusCondition`, by `WEAPON_BONUS_NAMES`.
     pub weapon_set_flags: u32,
+    /// `m_weaponSet`.
+    pub weapon_set: crate::weapon::WeaponSet,
     pub weapon_bonus_condition: u32,
     /// The drawable's `NIGHT` and `SNOW` model conditions: the art's
     /// [`crate::art::ArtLibrary::time_and_weather`] as it is made, then
@@ -458,6 +460,7 @@ pub fn new_object(
         veterancy_level: 0,
         experience: 0,
         weapon_set_flags: changes.weapon_set_flags,
+        weapon_set: crate::weapon::WeaponSet::default(),
         weapon_bonus_condition: 0,
         time_and_weather: ctx.art.map_or(0, |art| art.borrow().time_and_weather),
         module_conditions: 0,

@@ -468,6 +468,8 @@ pub struct AiState {
     /// `m_ignoreObstacleID`: the object the unit paths and collides
     /// through, as it leaves it.
     pub ignore_obstacle: crate::object::ObjectId,
+    /// `m_currentVictimID`.
+    pub current_victim: crate::object::ObjectId,
     /// `m_ignoreCollisionsUntil`: the frame until which its collisions
     /// leave it alone.
     pub ignore_collisions_until: u32,
@@ -591,12 +593,34 @@ pub enum AiStateId {
     FollowWaypointPath(FollowWaypointPathState),
     /// `AI_ATTACK_MOVE_TO`.
     AttackMoveTo(AttackMoveToState),
+    /// `AI_ATTACK_OBJECT`.
+    Attack(Box<AttackState>),
     /// `AI_ENTER`.
     Enter(EnterState),
     /// `AI_DOCK`.
     Dock(Box<DockState>),
     /// `AI_DEAD`.
     Dead,
+}
+
+/// `AIAttackState` with its `AttackStateMachine`: the state it is in, the
+/// machine's goal object, the victim's team and first position, and
+/// `AIAttackAimAtTargetState`'s parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackState {
+    pub stage: AttackStage,
+    pub goal: crate::object::ObjectId,
+    pub victim_team: Option<usize>,
+    pub original_victim_pos: [f32; 3],
+    pub can_turn_in_place: bool,
+    pub set_locomotor: bool,
+}
+
+/// The states of `AttackStateMachine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttackStage {
+    Aim,
+    Fire,
 }
 
 /// `AIDockState` with its `AIDockMachine`: the state it is in and the
@@ -870,6 +894,7 @@ impl AiState {
             locomotor_goal: LocomotorGoalType::None,
             bump_speed_limit: FAST_AS_POSSIBLE,
             ignore_obstacle: crate::object::INVALID_ID,
+            current_victim: crate::object::INVALID_ID,
             move_out_of_way: [crate::object::INVALID_ID; 2],
             ignore_collisions_until: 0,
             can_path_through_units: false,

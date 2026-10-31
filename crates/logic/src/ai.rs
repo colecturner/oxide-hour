@@ -8,6 +8,7 @@
 //! unit does on finding something to do (fleeing a repulsor, attacking
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
+pub mod attack;
 pub mod docking;
 pub mod dozer;
 pub mod jet;
@@ -526,7 +527,10 @@ fn check_for_idle_mood_target(
     if mood_action_adjustment_ignores_all(list, ctx, object, module) {
         return Ok(());
     }
-    mood::next_mood_target(list, ctx, object, module, true)
+    if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true)? {
+        attack::ai_attack_object(list, ctx, object, module, enemy)?;
+    }
+    Ok(())
 }
 
 /// `AIStateMachine::updateStateMachine`: a temporary state updates in
@@ -560,6 +564,10 @@ fn update_state_machine(
     match machine.state {
         AiStateId::MoveTo(_) => {
             moving::update_move_to(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::Attack(_) => {
+            attack::update_attack(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::ReturnToDeadAirfield(_) => {
@@ -638,7 +646,10 @@ fn idle_update(
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
         && !mood_action_adjustment_ignores_all(list, ctx, object, module)
     {
-        mood::next_mood_target(list, ctx, object, module, true)?;
+        if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true)? {
+            attack::ai_attack_object(list, ctx, object, module, enemy)?;
+            return Ok(0);
+        }
     }
     let ai = ai_mut(list, object, module);
     if ai.next_mood_check_time > now {

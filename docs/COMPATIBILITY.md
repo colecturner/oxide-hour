@@ -2844,6 +2844,8 @@ A mob member catches up with its nexus, on its panic or wander locomotors, or di
 
 A train brakes to a stop at a station, a wall on the pathfinder while it waits, and leaves again (`makeAWallOutOfThisTrain`, its riders disembarking not ported). A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps, with no test of their own.
 
+A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). Turning to aim, chasing a victim, a turret's aim, fire points and the firing tracker are not ported.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

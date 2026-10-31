@@ -35,6 +35,7 @@ pub(crate) const BONUS_DAMAGE: usize = 0;
 const BONUS_RADIUS: usize = 1;
 pub(crate) const BONUS_RANGE: usize = 2;
 const BONUS_RATE_OF_FIRE: usize = 3;
+pub(crate) const BONUS_PRE_ATTACK: usize = 4;
 
 /// `WeaponAffectsMaskType`.
 const WEAPON_AFFECTS_SELF: u32 = 1 << 0;
@@ -52,6 +53,7 @@ fn unsupported(message: &str) -> io::Error {
 /// `WeaponStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeaponStatus {
+    PreAttack,
     ReadyToFire,
     OutOfAmmo,
     BetweenFiringShots,
@@ -68,6 +70,18 @@ pub struct Weapon {
     pub when_we_can_fire_again: u32,
     pub when_last_reload_started: u32,
     pub last_fire_frame: u32,
+    /// `m_whenPreAttackFinished`.
+    pub pre_attack_finished_frame: u32,
+}
+
+/// `WeaponSet`, as it is first looked at: the template set in use, its
+/// weapons, and the current one's slot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WeaponSet {
+    pub made: bool,
+    pub set: Option<usize>,
+    pub weapons: [Option<Weapon>; 3],
+    pub current: usize,
 }
 
 impl Weapon {
@@ -86,6 +100,7 @@ impl Weapon {
             when_we_can_fire_again: now,
             when_last_reload_started: now,
             last_fire_frame: 0,
+            pre_attack_finished_frame: 0,
         }
     }
 
@@ -99,8 +114,12 @@ impl Weapon {
         }
     }
 
-    /// `getStatus`: ready, or out of ammo, once its time has come.
-    fn get_status(&mut self, now: u32) -> WeaponStatus {
+    /// `getStatus`: in its pre-attack delay, then ready, or out of ammo,
+    /// once its time has come.
+    pub(crate) fn get_status(&mut self, now: u32) -> WeaponStatus {
+        if now < self.pre_attack_finished_frame {
+            return WeaponStatus::PreAttack;
+        }
         if now >= self.when_we_can_fire_again {
             self.status = if self.ammo_in_clip > 0 {
                 WeaponStatus::ReadyToFire
@@ -342,6 +361,79 @@ fn force_fire_weapon(
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.when_last_reload_started = now;
     weapon.when_we_can_fire_again = now.wrapping_add_signed(delay);
+    Ok(())
+}
+
+/// `Weapon::fireWeapon` at an object, from its weapon set
+/// (`privateFireWeapon`): the shot, one less in the clip, and a wait for
+/// the next, or for its reload (`reloadWithBonus`); a clip that does not
+/// reload is out of ammo. A weapon sharing its reload with the set shares
+/// its wait. Deploying, disarming and requesting assistance are not ported.
+pub(crate) fn fire_weapon_at_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    slot: usize,
+    victim: usize,
+) -> io::Result<()> {
+    let weapons = ctx.weapons;
+    let key = list.objects[object].weapon_set.weapons[slot]
+        .as_ref()
+        .expect("a weapon to fire")
+        .template;
+    let template = weapons.get(key).expect("a weapon's template");
+    check_fire(template)?;
+    if template.request_assist_range > 0.0 {
+        return Err(unsupported(
+            "a weapon's request for assistance is not ported",
+        ));
+    }
+    if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
+        return Err(unsupported("a deploying or disarming shot is not ported"));
+    }
+    let bonus = compute_bonus(list, ctx, object, template)?;
+    fire_at_object(list, ctx, object, template, victim, &bonus)?;
+    let now = ctx.frame;
+    let delay = delay_between_shots(ctx, template, &bonus);
+    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+    let share = {
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        o.weapon_set
+            .set
+            .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+    };
+    let set = &mut list.objects[object].weapon_set;
+    let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
+    weapon.last_fire_frame = now;
+    weapon.ammo_in_clip -= 1;
+    let (status, frame) = if weapon.ammo_in_clip <= 0 {
+        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+            weapon.ammo_in_clip = if template.clip_size > 0 {
+                template.clip_size
+            } else {
+                i32::MAX
+            };
+            weapon.when_last_reload_started = now;
+            (WeaponStatus::ReloadingClip, now.wrapping_add(reload))
+        } else {
+            (WeaponStatus::OutOfAmmo, 0x7fff_ffff)
+        }
+    } else {
+        weapon.when_last_reload_started = now;
+        (
+            WeaponStatus::BetweenFiringShots,
+            now.wrapping_add_signed(delay),
+        )
+    };
+    weapon.status = status;
+    weapon.when_we_can_fire_again = frame;
+    if share && status != WeaponStatus::OutOfAmmo {
+        for weapon in set.weapons.iter_mut().flatten() {
+            weapon.status = status;
+            weapon.when_we_can_fire_again = frame;
+        }
+    }
     Ok(())
 }
 
