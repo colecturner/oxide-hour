@@ -1046,7 +1046,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_943, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 247_716, 139_419, 169_255)
+        (637_964, 247_759, 139_419, 169_212)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -1086,23 +1086,27 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7754, 3));
+    assert_eq!((off_map, hordes), (7754, 4));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 143);
+    assert_eq!(updated, 145);
     assert_eq!(
         blocked,
         [
-            ("FireWeaponUpdate", 6),
+            (
+                "ConvertToHijackedVehicleCrateCollide's onCollide is not ported",
+                2
+            ),
+            ("MissileLauncherBuildingUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a move turned into an attack move is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
             ("a unit's quick path in a clear line is not ported", 1),
-            ("an AI player's dozer placing a structure is not ported", 9),
+            ("an AI player's dozer placing a structure is not ported", 10),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1

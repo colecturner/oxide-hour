@@ -398,6 +398,7 @@ pub fn new_object(
         origin_surfaces: list.pathfinder.valid_surfaces_at(0.0, 0.0),
         special_powers: ctx.special_powers,
         status,
+        weapons: ctx.weapons,
     };
     let mut changes = ObjectChanges::default();
     for (i, nugget) in modules.iter().enumerate() {

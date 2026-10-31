@@ -122,6 +122,11 @@ pub enum ModuleState {
         enemy_near: bool,
         enemy_scan_delay: u32,
     },
+    /// `FireWeaponUpdate`'s `m_weapon` and `m_initialDelayFrame`.
+    FireWeapon {
+        weapon: Option<crate::weapon::Weapon>,
+        initial_delay_frame: u32,
+    },
     /// `PilotFindVehicleUpdate`'s `m_didMoveToBase`.
     PilotFindVehicle {
         did_move_to_base: bool,
@@ -902,6 +907,7 @@ pub(crate) struct BehaviorRefs<'a> {
     pub special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
     /// The status the object is made with.
     pub status: u128,
+    pub weapons: &'a iron_dunes_data::weapon::WeaponStore,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -1289,6 +1295,14 @@ impl Module {
                 });
                 ModuleState::Scheduled
             }
+            // FireWeaponUpdate.cpp: its weapon, loaded.
+            ModuleData::FireWeaponUpdate(d) => ModuleState::FireWeapon {
+                weapon: d
+                    .weapon
+                    .and_then(|key| refs.weapons.get(key))
+                    .map(|template| crate::weapon::Weapon::loaded(template, now)),
+                initial_delay_frame: now + d.initial_delay_frames,
+            },
             // PilotFindVehicleUpdate.cpp: wakes next frame.
             ModuleData::PilotFindVehicleUpdate(_) => {
                 wake(UPDATE_SLEEP_NONE);

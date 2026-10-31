@@ -3046,5 +3046,21 @@
     "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/BridgeBehavior.h",
     "snapshot": "community-BridgeBehavior.h",
     "sha256": "f4cf39eba352dba0657f36a7e9bb566d3e5750c5ff2fcdb176d64719d2222fd0"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp",
+    "snapshot": "ea-FireWeaponUpdate.cpp",
+    "sha256": "f4dbdaa6371f07d52266fd373629dcebba9dc4d36cb719f5863ec05d691a6424"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp",
+    "snapshot": "community-FireWeaponUpdate.cpp",
+    "sha256": "1953107fb738e66ed7b7301cd8748b80ce324cc3077e1fe26016ff546c32dd5f"
   }
 ]

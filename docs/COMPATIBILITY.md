@@ -2792,9 +2792,11 @@ Landmark bridges now make their four towers and take a pathfinding layer, wall p
 
 Gates narrow only with a drawable, which the stock ones have; a pilot entering a vehicle is not ported. An empty container's stealth check reads past its list in the original, taken as nothing.
 
-On the stock maps, 143 run frames 0 and 1 of their objects' and players'
+Weapons fired without a target deal their radius damage at once, through the bodies' damage; killing with it, subdual, projectiles, lasers, scatter, clips emptying and contained firers' bonuses are not ported.
+
+On the stock maps, 145 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: an AI player's dozer placing a structure (9), FireWeaponUpdate, whose update is not ported (6), a point defense laser's firing (3), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), a unit's quick path in a clear line (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: an AI player's dozer placing a structure (10), a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), a unit's quick path in a clear line (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

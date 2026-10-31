@@ -30,7 +30,7 @@ use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
-const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
+pub(crate) const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
 /// `Locomotor`'s `MOVING_BACKWARDS` flag.
 const MOVING_BACKWARDS: u32 = 1 << 7;
 /// `LOGICFRAMES_PER_SECOND`.

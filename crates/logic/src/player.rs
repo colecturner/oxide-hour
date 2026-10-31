@@ -105,6 +105,10 @@ pub struct Player {
     pub mp_start_index: i32,
     /// `m_playerRelations`, by player index.
     pub relations: BTreeMap<usize, Relationship>,
+    /// `m_attackedBy`, the players who have attacked this one.
+    pub attacked_by: std::collections::BTreeSet<usize>,
+    /// `m_attackedFrame`.
+    pub attacked_frame: u32,
     /// Indexes into [`TeamFactory::prototypes`].
     pub team_prototypes: Vec<usize>,
     /// An index into [`TeamFactory::teams`].
@@ -169,6 +173,8 @@ impl Player {
             is_preorder: false,
             mp_start_index: 0,
             relations: BTreeMap::new(),
+            attacked_by: std::collections::BTreeSet::new(),
+            attacked_frame: 0,
             team_prototypes: Vec::new(),
             default_team: None,
             build_list: Vec::new(),

@@ -13,7 +13,7 @@ use crate::module::{ModuleState, ObjectChanges};
 use crate::object::{NewObjectContext, Object, ObjectList};
 use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::module::ActiveBodyModuleData;
+use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData};
 use iron_dunes_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
 use std::io;
 
@@ -384,6 +384,197 @@ fn adjust_damage(
         return amount;
     }
     (amount * armor.damage_coefficient[damage_type]).max(0.0)
+}
+
+/// What `attemptDamage` reads of a `DamageInfo`.
+pub(crate) struct DamageInfo {
+    /// An index into [`DAMAGE_TYPE_NAMES`].
+    pub damage_type: usize,
+    /// The damage's source.
+    pub source: Option<usize>,
+    pub amount: f32,
+}
+
+/// Damage modules whose damage callback does something, which is not
+/// ported.
+const ON_DAMAGE_MODULES: [&[u8]; 12] = [
+    b"AutoHealBehavior",
+    b"BridgeBehavior",
+    b"MinefieldBehavior",
+    b"FireWeaponWhenDamagedBehavior",
+    b"SupplyWarehouseCripplingBehavior",
+    b"OverchargeBehavior",
+    b"PoisonedBehavior",
+    b"SpawnBehavior",
+    b"BridgeTowerBehavior",
+    b"GarrisonContain",
+    b"FlammableUpdate",
+    b"BaseRegenerateUpdate",
+];
+
+/// `YELLOW_DAMAGE_PERCENT`.
+const YELLOW_DAMAGE_PERCENT: f32 = 0.25;
+
+/// `isFactionStructure`: any of the `KINDOFMASK_FS` kinds.
+fn is_faction_structure(thing: &ThingTemplate) -> bool {
+    use iron_dunes_data::thing::KIND_OF_NAMES;
+    KIND_OF_NAMES
+        .iter()
+        .enumerate()
+        .any(|(bit, name)| name.starts_with("FS_") && thing.kind_of & (1 << bit) != 0)
+}
+
+/// `Object::attemptDamage` with `ActiveBody::attemptDamage`: an inactive
+/// body has no health, and an indestructible or dead one takes none. The
+/// armor scales the amount; healing is passed on; subdual damage on a body
+/// that cannot be subdued does nothing. A positive amount lowers the
+/// health and is remembered as the last damage (within a frame of the
+/// last, only one from a known attacker that is a unit or faction
+/// structure replaces another's), its attacker's player attacks the
+/// object's. Damage modules hear of it. A quarter-health drop draws for the
+/// fear sound. Any damage at all scares a repulsable object. The
+/// damage effects and sounds are the client's; no player retaliates (only
+/// a human one with retaliation on, which a message from the client turns
+/// on after the game starts). Damage killing it, a hive or undead body's
+/// own handling, killing a pilot or garrison, status damage, damage
+/// modifiers from battle plans and subdual damage are not ported.
+pub(crate) fn attempt_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let unsupported =
+        |message: &str| io::Error::new(io::ErrorKind::Unsupported, message.to_owned());
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let Some(module) = o.body else {
+        return Ok(());
+    };
+    let name = match o.modules[module].kind {
+        crate::module::ModuleKind::Behavior(i) => thing.behavior_modules[i].name.as_slice(),
+        crate::module::ModuleKind::Helper(_) => b"",
+    };
+    if name == b"HiveStructureBody" || name == b"UndeadBody" {
+        return Err(unsupported("damaging a hive or undead body is not ported"));
+    }
+    let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
+    let ModuleState::ActiveBody(state) = &o.modules[module].state else {
+        if type_name == "HEALING" {
+            return Err(unsupported("healing through damage is not ported"));
+        }
+        return Ok(());
+    };
+    if state.indestructible || o.effectively_dead {
+        return Ok(());
+    }
+    let mut amount = info.amount;
+    if name == b"HighlanderBody" && type_name != "UNRESISTABLE" {
+        amount = amount.min(state.current_health - 1.0);
+    }
+    let amount = adjust_damage(
+        thing,
+        ctx.armors,
+        state.armor_set_flags,
+        info.damage_type,
+        amount,
+    );
+    match type_name {
+        "HEALING" => return attempt_healing(list, ctx, object, info.amount, info.source),
+        "KILL_PILOT" | "KILL_GARRISONED" | "STATUS" => {
+            return Err(unsupported(
+                "killing a pilot or garrison, or status damage, is not ported",
+            ));
+        }
+        _ => {}
+    }
+    if type_name.starts_with("SUBDUAL_") {
+        let Some(data) = crate::upgrade::module_data(list, ctx, object, module) else {
+            return Ok(());
+        };
+        let cap = match data {
+            ModuleData::ActiveBody(d) => d.subdual_damage_cap,
+            _ => 0.0,
+        };
+        if cap <= 0.0 {
+            return Ok(());
+        }
+        return Err(unsupported("subdual damage is not ported"));
+    }
+    if amount > 0.0 {
+        let old_state = state.damage_state;
+        let names: Vec<&[u8]> = thing
+            .behavior_modules
+            .iter()
+            .map(|m| m.name.as_slice())
+            .collect();
+        let source_id = info
+            .source
+            .map_or(crate::object::INVALID_ID, |s| list.objects[s].id);
+        let frame = ctx.frame;
+        let replaces = {
+            let (stamp, last) = (state.last_damage_timestamp, state.last_damage_source);
+            if stamp != frame && stamp != frame.wrapping_sub(1) {
+                true
+            } else {
+                match info.source {
+                    None => false,
+                    Some(source) => {
+                        list.find(last).is_none() || {
+                            let t = &ctx.things.templates[list.objects[source].template];
+                            is_kind_of(t, "VEHICLE")
+                                || is_kind_of(t, "INFANTRY")
+                                || is_faction_structure(t)
+                        }
+                    }
+                }
+            }
+        };
+        let o = &mut list.objects[object];
+        internal_change_health(o, thing, &ctx.body, -amount);
+        let body = active_body(o).expect("an active body");
+        if replaces {
+            body.last_damage_source = source_id;
+            body.last_damage_type = info.damage_type;
+            body.last_damage_timestamp = frame;
+        }
+        let (prev, cur, max) = (body.prev_health, body.current_health, body.max_health);
+        let new_state = body.damage_state;
+        let last_source = body.last_damage_source;
+        // Notify the player that they have been attacked by this player.
+        if let Some(attacker) = list.find(last_source) {
+            let attacker = crate::upgrade::controlling_player(list, ctx, attacker);
+            let player = crate::upgrade::controlling_player(list, ctx, object);
+            let player = &mut ctx.players.players[player];
+            player.attacked_by.insert(attacker);
+            player.attacked_frame = frame;
+        }
+        if cur < prev && names.iter().any(|n| ON_DAMAGE_MODULES.contains(n)) {
+            return Err(unsupported(
+                "a damage module's damage callback is not ported",
+            ));
+        }
+        if new_state != old_state && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
+            return Err(unsupported(
+                "a damage module's damage state callback is not ported",
+            ));
+        }
+        if prev / max > YELLOW_DAMAGE_PERCENT && cur / max < YELLOW_DAMAGE_PERCENT && cur > 0.0 {
+            ctx.random.inclusive_i32(0, 99);
+        }
+        if cur <= 0.0 && prev > 0.0 {
+            return Err(unsupported("damage killing an object is not ported"));
+        }
+    }
+    if ctx.enable_repulsors
+        && is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "CAN_BE_REPULSED",
+        )
+    {
+        list.objects[object].status |= crate::physics::OBJECT_STATUS_REPULSOR;
+    }
+    Ok(())
 }
 
 /// Damage modules whose healing callback does something, which is not

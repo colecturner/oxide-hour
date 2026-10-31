@@ -43,3 +43,4 @@ pub mod terrain;
 pub mod topple;
 pub mod update;
 pub mod upgrade;
+pub mod weapon;

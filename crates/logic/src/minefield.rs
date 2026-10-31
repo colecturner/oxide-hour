@@ -45,6 +45,8 @@ pub struct MinefieldGlobals {
     /// `m_MultipleFactory`: how much each further factory shortens a
     /// unit's build time, unless zero.
     pub multiple_factory: f32,
+    /// `m_weaponBonusSet`.
+    pub weapon_bonus_set: iron_dunes_data::weapon::WeaponBonusSet,
 }
 
 impl MinefieldGlobals {
@@ -56,6 +58,7 @@ impl MinefieldGlobals {
             structure_stiffness: global.structure_stiffness,
             movement_penalty_damage_state: global.movement_penalty_damage_state as u8,
             multiple_factory: global.multiple_factory,
+            weapon_bonus_set: global.weapon_bonus_set,
         }
     }
 }
