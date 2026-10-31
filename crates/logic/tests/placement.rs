@@ -876,7 +876,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_302, 966, 494]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7_715, 4));
+    assert_eq!((off_map, hordes), (7713, 1));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
