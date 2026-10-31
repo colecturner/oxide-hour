@@ -1093,7 +1093,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 154);
+    assert_eq!(updated, 156);
     assert_eq!(
         blocked,
         [
@@ -1106,7 +1106,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a move turned into an attack move is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
-            ("a unit's quick path in a clear line is not ported", 1),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
@@ -1114,10 +1113,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
-            (
-                "moving a unit with WorkerAIUpdate, to a position, is not ported",
-                1
-            ),
             ("moving an ally out of a path's way is not ported", 1),
         ]
     );

@@ -59,11 +59,14 @@ const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 const AI_ALERT: i32 = 1;
 const AI_AGGRESSIVE: i32 = 2;
 
-/// The AI modules whose moves are ported: the base module, and the
-/// supply truck's (whose commands are the base's but docking) and the
-/// transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 3] = [
+/// The AI modules whose moves are ported: the base module, the dozer's
+/// and worker's (a move from anyone but the player leaves their tasks be),
+/// and the supply truck's (whose commands are the base's but docking) and
+/// the transport's, which only adds attack orders for its passengers.
+const MOVING_AI_MODULES: [&[u8]; 5] = [
     b"AIUpdateInterface",
+    b"DozerAIUpdate",
+    b"WorkerAIUpdate",
     b"SupplyTruckAIUpdate",
     b"TransportAIUpdate",
 ];
@@ -1092,9 +1095,9 @@ pub(crate) fn do_pathfind(
 /// destination the unit can stand on. An ultra-accurate locomotor ends
 /// the path exactly at the destination. The locomotor heads along the
 /// path, and allies blocking it are moved out of the way. A unit that
-/// flies, or one off the map going off it, or one going part of the way
-/// in a clear line, would take a straight path, which is not ported; a
-/// unit leaving its factory through other units takes one
+/// flies, or one off the map going off it, would take a straight path,
+/// which is not ported; one going part of the way in a clear line takes
+/// one too ([`compute_quick_path`]), as does a unit leaving its factory through other units takes one
 /// ([`compute_quick_path`]), moving allies away along it. A unit with
 /// no path takes the closest one, its requested destination moving to
 /// that path's end, and tries again later. The pathfinder ignores the
@@ -1147,9 +1150,8 @@ fn compute_path(
     if !state.is_final_goal
         && is_line_passable(list, ctx, object, surfaces, pos, destination, false, true)?
     {
-        return Err(unsupported(
-            "a unit's quick path in a clear line is not ported",
-        ));
+        // As in the original, the ignored obstacle stays set.
+        return compute_quick_path(list, ctx, object, module, destination);
     }
     let thing = &ctx.things.templates[list.objects[object].template];
     let crusher = thing.crusher_level > 0;

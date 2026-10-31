@@ -2796,9 +2796,11 @@ Weapons fired without a target deal their radius damage at once, through the bod
 
 A computer player's dozer places its structure where the build list says or wiggled out from there, paying for it and flattening the ground; the dozer's build task itself is not ported, nor is a dozer building walls.
 
-On the stock maps, 154 run frames 0 and 1 of their objects' and players'
+Dozers and workers obey moves from the AI; a move part of the way along a clear line takes a quick path.
+
+On the stock maps, 156 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), a unit's quick path in a clear line (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving a unit with WorkerAIUpdate, to a position, (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
