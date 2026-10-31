@@ -287,6 +287,15 @@ fn update_module(
             *enemy_scan_delay = delay;
             Ok(UPDATE_SLEEP_NONE)
         }
+        // SpectreGunshipUpdate.cpp: dead, it sleeps forever. No special power
+        // starts it yet, so it stays idle, every frame; its decals are the
+        // client's.
+        Some(ModuleData::SpectreGunshipUpdate(_)) => {
+            if list.objects[at.object].effectively_dead {
+                return Ok(UPDATE_SLEEP_FOREVER);
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         // SpectreGunshipDeploymentUpdate.cpp: sold, being built or dead,
         // it sleeps forever; otherwise it waits for its special power,
         // every frame.
