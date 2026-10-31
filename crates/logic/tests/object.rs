@@ -157,6 +157,32 @@ Object Glider
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object MobNexus
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnTemplateName = MobMember
+    OneShot = Yes
+  End
+  Behavior = SupplyCenterProductionExitUpdate ModuleTag_Exit
+    UnitCreatePoint = X:30 Y:0 Z:0
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object MobMember
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = MobMemberSlavedUpdate ModuleTag_Mob
+    MustCatchUpRadius = 0
+  End
+  Locomotor = SET_NORMAL Legs
+  Locomotor = SET_PANIC Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object DeckCarrier
   KindOf = FS_AIRFIELD
   Behavior = FlightDeckBehavior ModuleTag_Deck
@@ -1748,6 +1774,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
             frames_to_wait: wait,
             personal_color: color,
             is_self_tasking: false,
+            catch_up_crisis_timer: 0,
             slaver: iron_dunes_logic::object::INVALID_ID,
         }
     );
@@ -5907,12 +5934,35 @@ fn a_healthy_self_healer_sleeps_until_damaged() {
 }
 
 #[test]
-fn healing_a_hurt_self_healer_is_not_ported() {
-    let result = run_frames(b"HurtMedkit", 32, |_, _, _| {});
-    assert_eq!(
-        result.map_err(|(_, e)| e),
-        Err("healing an object is not ported".to_owned())
-    );
+fn a_hurt_self_healer_heals_at_its_delay() {
+    // 5 at each pulse, 30 frames apart, the first up to 30 frames out.
+    use iron_dunes_logic::body::health;
+    run_frames(b"HurtMedkit", 90, |list, made, frame| {
+        let healed = health(&list.objects[made]) - 50.0;
+        assert_eq!(healed % 5.0, 0.0);
+        if frame == 90 {
+            assert!((10.0..=15.0).contains(&healed), "{healed}");
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_mob_member_too_far_from_its_nexus_runs_back() {
+    run_frames(b"MobNexus", 40, |list, made, frame| {
+        let id = list.objects[made].id;
+        let Some(member) = list.objects.iter().position(|o| o.producer == id) else {
+            assert!(frame < 5, "no member by frame {frame}");
+            return;
+        };
+        if frame == 40 {
+            // Its first task, within 21 frames, finds the nexus standing.
+            let state = last_ai(&list.objects[member]);
+            assert_eq!(state.current_locomotor_set, Some(4));
+            assert!(state.is_moving);
+        }
+    })
+    .unwrap();
 }
 
 #[test]

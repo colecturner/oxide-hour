@@ -2840,9 +2840,11 @@ A dozer's task machine now builds. `DozerActionPickActionPosState` to `DozerActi
 
 A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet allowed to fly goes back to its first position once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`), with `findSuitableAirfield` finding no airfield; landing at one is not ported.
 
-On the stock maps, 161 run the first three frames of their objects' and players'
+A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`); its own attacks are not ported. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
+
+On the stock maps, 167 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a mob member's tasks (5), a jet's landing at an airfield (1), a winged aircraft's destination clear of tall buildings (1), healing an object (1), a train stopping at a station (1). Collisions only
+others stop at the first thing not ported: a jet's landing at an airfield (1), a winged aircraft's destination clear of tall buildings (1), a train stopping at a station (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

@@ -5,6 +5,7 @@
 //! `CleanupHazardUpdate`, a unit cleaning up toxins and radiation.
 
 use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
+use crate::body::attempt_healing;
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
@@ -14,6 +15,7 @@ use crate::object::{
 use crate::partition::{center_distance_sqr_2d, objects_in_range_of_position};
 use crate::player::PlayerType;
 use crate::player::Relationship;
+use crate::propaganda::attempt_healing_from_sole_benefactor;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{
@@ -173,12 +175,11 @@ fn health(list: &ObjectList, object: usize) -> (f32, f32) {
 /// otherwise sleeps forever until damaged; with a radius it finds such
 /// living allies within it across the ground, then sleeps its delay, or
 /// forever if it heals in a single burst; either way only objects on the
-/// map exactly when it is. Healing (with the body's damage state and the
-/// damage modules told) is not ported, so any object to heal is an
-/// error.
+/// map exactly when it is. Each is healed: within a radius from this
+/// healer alone for its delay.
 pub(crate) fn update_auto_heal(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &AutoHealBehaviorModuleData,
@@ -205,34 +206,57 @@ pub(crate) fn update_auto_heal(
             && kind_of & data.forbidden_kind_of == 0
             && health < max_health
     };
-    let found = if data.affects_whole_player {
+    let to_heal: Vec<usize> = if data.affects_whole_player {
         let player = controlling_player(list, ctx, object);
-        (0..list.objects.len()).any(|other| {
-            list.is_live(other) && controlling_player(list, ctx, other) == player && healable(other)
-        })
+        (0..list.objects.len())
+            .filter(|&other| {
+                list.is_live(other)
+                    && controlling_player(list, ctx, other) == player
+                    && healable(other)
+            })
+            .collect()
     } else if data.radius == 0.0 {
         let (health, max_health) = health(list, object);
         if health >= max_health {
             return Ok(UPDATE_SLEEP_FOREVER);
         }
-        true
+        vec![object]
     } else {
         let [x, y, _] = list.objects[object].position;
         let registered = |other: usize| list.partition.data.get(other).is_some_and(Option::is_some);
-        (0..list.objects.len()).any(|other| {
-            let [ox, oy, _] = list.objects[other].position;
-            let (dx, dy) = (ox - x, oy - y);
-            registered(other)
-                && dx * dx + dy * dy <= data.radius * data.radius
-                && relationship(list, ctx, object, other) == Relationship::Allies
-                && healable(other)
-        })
+        (0..list.objects.len())
+            .filter(|&other| {
+                let [ox, oy, _] = list.objects[other].position;
+                let (dx, dy) = (ox - x, oy - y);
+                registered(other)
+                    && dx * dx + dy * dy <= data.radius * data.radius
+                    && relationship(list, ctx, object, other) == Relationship::Allies
+                    && healable(other)
+            })
+            .collect()
     };
-    if found {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "healing an object is not ported",
-        ));
+    let amount = data.healing_amount as f32;
+    for other in to_heal {
+        if data.radius == 0.0 {
+            attempt_healing(list, ctx, other, amount, Some(object))?;
+        } else {
+            attempt_healing_from_sole_benefactor(
+                list,
+                ctx,
+                other,
+                amount,
+                object,
+                data.healing_delay,
+            )?;
+        }
+        let now = ctx.frame;
+        let ModuleState::AutoHeal {
+            soonest_heal_frame, ..
+        } = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("an AutoHealBehavior");
+        };
+        *soonest_heal_frame = now + data.healing_delay;
     }
     Ok(
         if !data.affects_whole_player && data.radius != 0.0 && data.single_burst {

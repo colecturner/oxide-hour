@@ -245,7 +245,7 @@ fn has_any_damage_weapon(list: &ObjectList, ctx: &NewObjectContext<'_>, object: 
 /// stack: once the last benefactor's time is up (after its frame), or
 /// from the same one, the source becomes its benefactor for `duration`
 /// frames and heals it ([`attempt_healing`]).
-fn attempt_healing_from_sole_benefactor(
+pub(crate) fn attempt_healing_from_sole_benefactor(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

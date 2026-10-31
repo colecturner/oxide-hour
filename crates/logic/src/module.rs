@@ -154,6 +154,8 @@ pub enum ModuleState {
         /// Red, green and blue, each from 0.2 to 0.4.
         personal_color: [f32; 3],
         is_self_tasking: bool,
+        /// `m_catchUpCrisisTimer`.
+        catch_up_crisis_timer: u32,
         /// `m_slaver`, set as it is enslaved.
         slaver: crate::object::ObjectId,
     },
@@ -778,6 +780,8 @@ pub enum TurretState {
 /// `LOCOMOTORSET_TAXIING`.
 pub(crate) const LOCOMOTORSET_NORMAL: usize = 0;
 const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
+pub(crate) const LOCOMOTORSET_WANDER: usize = 3;
+pub(crate) const LOCOMOTORSET_PANIC: usize = 4;
 pub(crate) const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
@@ -1388,6 +1392,7 @@ impl Module {
                     frames_to_wait,
                     personal_color,
                     is_self_tasking: false,
+                    catch_up_crisis_timer: 0,
                     slaver: crate::object::INVALID_ID,
                 }
             }

@@ -8,16 +8,19 @@
 //! the exit that puts them at the art's spawn points; and `SlavedUpdate`,
 //! a slave's side.
 
-use crate::ai::moving::ai_follow_path;
+use crate::ai::ai;
+use crate::ai::moving::{ai_follow_path, ai_move_to_position, locomotor_distance_to_goal};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms, Matrix3D};
 use crate::body;
 use crate::contain::relationship;
-use crate::module::{CommandSource, ModuleState};
+use crate::module::{
+    CommandSource, ModuleState, LOCOMOTORSET_NORMAL, LOCOMOTORSET_PANIC, LOCOMOTORSET_WANDER,
+};
 use crate::object::{
     new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
     ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::pathfind::{add_object_to_pathfind_map, ai_module};
+use crate::pathfind::{add_object_to_pathfind_map, ai_module, goal_position, PATHFIND_CELL_SIZE_F};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::Relationship;
 use crate::properties::{set_disabled, DISABLED_HELD};
@@ -806,9 +809,15 @@ pub(crate) fn update_slaved(
 /// gone is killed (its slaved effects are the client's).
 /// With both AIs (and drawables, which every member has), a member with
 /// the player upgrade weapon set drops its weapon A model conditions;
-/// then it waits 16 frames between its tasks: catching up with a mob it
-/// is too far from, wandering with it, or attacking with it, which are
-/// not ported.
+/// then it waits 16 frames between its tasks, needing a locomotor. Too
+/// far from the nexus it catches up, on its panic locomotors or its
+/// wander ones if ahead, heading for the nexus's goal unless near it
+/// already, or the nexus itself when that stands still or its goal is
+/// near the map's origin; critically far, it may give up and die, and
+/// first heads straight for the nexus. Moving with the mob, it may change
+/// its locomotors. Standing, it stops when the nexus idles. No one has a
+/// victim yet, as an attack is not ported, nor a member a mood target of
+/// its own, when told to do something by other than the AI.
 pub(crate) fn update_mob_member(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -846,5 +855,139 @@ pub(crate) fn update_mob_member(
         return Ok(UPDATE_SLEEP_NONE);
     }
     *frames_to_wait = 0;
-    Err(unsupported("a mob member's tasks are not ported"))
+    let Some(my_ai) = ai_module(list, object) else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    let Some(master_ai) = ai_module(list, master) else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    if ai(list, object, my_ai).current_locomotor.is_none() {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let Some(ModuleData::MobMemberSlavedUpdate(data)) = module_data(list, ctx, object, module)
+    else {
+        unreachable!("a MobMemberSlavedUpdate module");
+    };
+    let (must_catch_up_radius, squirrelliness, bail_time) = (
+        data.must_catch_up_radius as f32,
+        data.squirrelliness_ratio,
+        data.catch_up_crisis_bail_time,
+    );
+    let master_distance = locomotor_distance_to_goal(list, ctx, master, master_ai)?;
+    let my_distance = locomotor_distance_to_goal(list, ctx, object, my_ai)?;
+    let (a, b) = (list.objects[object].position, list.objects[master].position);
+    let distance_sqr = (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
+    let master_position = b;
+    let master_is_moving = ai(list, master, master_ai).is_moving();
+    if distance_sqr > must_catch_up_radius * must_catch_up_radius {
+        if master_is_moving {
+            let set = if master_distance > my_distance {
+                LOCOMOTORSET_WANDER
+            } else {
+                LOCOMOTORSET_PANIC
+            };
+            choose_locomotor_set(list, ctx, object, my_ai, set);
+            let new = goal_position(list, ctx, master).unwrap_or([0.0; 3]);
+            if length(new) < 1.0 {
+                ai_move_to_position(list, ctx, object, my_ai, master_position, CommandSource::Ai)?;
+            } else {
+                let mine = goal_position(list, ctx, object).unwrap_or([0.0; 3]);
+                let delta = [mine[0] - new[0], mine[1] - new[1], mine[2] - new[2]];
+                if length(delta) > 5.0 * PATHFIND_CELL_SIZE_F {
+                    ai_move_to_position(list, ctx, object, my_ai, new, CommandSource::Ai)?;
+                }
+            }
+        } else {
+            choose_locomotor_set(list, ctx, object, my_ai, LOCOMOTORSET_PANIC);
+            ai_move_to_position(list, ctx, object, my_ai, master_position, CommandSource::Ai)?;
+        }
+        if distance_sqr > (must_catch_up_radius * 3.0) * (must_catch_up_radius * 3.0) {
+            let ModuleState::MobMemberSlaved {
+                catch_up_crisis_timer,
+                ..
+            } = &mut list.objects[object].modules[module].state
+            else {
+                unreachable!("a MobMemberSlavedUpdate module");
+            };
+            *catch_up_crisis_timer += 1;
+            let timer = *catch_up_crisis_timer;
+            if timer > bail_time {
+                crate::death::kill(list, ctx, object)?;
+                return Ok(UPDATE_SLEEP_NONE);
+            } else if timer > bail_time / 3 {
+                ai_move_to_position(list, ctx, object, my_ai, master_position, CommandSource::Ai)?;
+            }
+        }
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let ModuleState::MobMemberSlaved {
+        catch_up_crisis_timer,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a MobMemberSlavedUpdate module");
+    };
+    *catch_up_crisis_timer = 0;
+    if ai(list, object, my_ai).is_moving() {
+        match ctx.random.inclusive_i32(0, 10) {
+            1 => choose_locomotor_set(list, ctx, object, my_ai, LOCOMOTORSET_WANDER),
+            2 => choose_locomotor_set(list, ctx, object, my_ai, LOCOMOTORSET_PANIC),
+            3 => choose_locomotor_set(list, ctx, object, my_ai, LOCOMOTORSET_NORMAL),
+            _ => {}
+        }
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let has_spawner = (0..list.objects[master].modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, master, m),
+            Some(ModuleData::SpawnBehavior(_))
+        )
+    });
+    if !has_spawner {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if ai(list, master, master_ai).is_idle() {
+        crate::ai_player::ai_idle(list, ctx, object)?;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    // maySpawnSelfTaskAI, with the mob's last command from the AI and a
+    // count of those self tasking, only matters to one told otherwise.
+    if squirrelliness != 0.0
+        && ai(list, master, master_ai).last_command_source == CommandSource::Ai
+        && ai(list, object, my_ai).last_command_source != CommandSource::Ai
+    {
+        return Err(unsupported("a mob member's own mood target is not ported"));
+    }
+    let ModuleState::MobMemberSlaved {
+        is_self_tasking, ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a MobMemberSlavedUpdate module");
+    };
+    *is_self_tasking = false;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+fn length([x, y, z]: [f32; 3]) -> f32 {
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// `AIUpdateInterface::chooseLocomotorSet`.
+fn choose_locomotor_set(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    set: usize,
+) {
+    let [x, y, _] = list.objects[object].position;
+    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+    let Some(data) = module_data(list, ctx, object, module).and_then(|d| d.ai_update()) else {
+        unreachable!("an AI module");
+    };
+    let now = ctx.frame;
+    let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    state.choose_locomotor_set(data, set, ctx.locomotors, now, ctx.random, surfaces);
 }

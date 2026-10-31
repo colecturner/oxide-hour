@@ -377,22 +377,96 @@ fn enter_follow_path(
 }
 
 /// `AIFollowPathState::update`: the machine's goal is the point it heads
-/// for, and the move updates ([`update_move_to`]'s internal part); a
-/// move that ends, which would go on to the next point, is not ported.
+/// for, and the move updates ([`update_move_to`]'s internal part). A move
+/// that ends goes on to the next point (one that failed tries its point
+/// again, up to its retries), skipping those within a cell of the unit,
+/// with the obstacle it left no longer ignored. Past the last, it is done;
+/// otherwise the move starts afresh, the last point's destination adjusted
+/// if the unit is on the ground (failing there, it stops).
 pub(crate) fn update_follow_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
     let goal = internal(list, object, module).goal_position;
     machine(list, object, module).goal_position = goal;
-    if update_internal_move_to(list, ctx, object, module)? {
-        return Err(unsupported(
-            "a path followed to the end of its leg is not ported",
-        ));
+    let status = internal_move_status(list, ctx, object, module)?;
+    if status == MoveStatus::Continue {
+        return Ok(UPDATE_SLEEP_NONE);
     }
+    let path = machine(list, object, module).goal_path.clone();
+    let [x, y, _] = list.objects[object].position;
+    let AiStateId::FollowPath(state) = &mut machine(list, object, module).state else {
+        unreachable!("a followed path");
+    };
+    if status == MoveStatus::Failed && state.retry_count > 0 {
+        state.retry_count -= 1;
+    } else {
+        state.index += 1;
+    }
+    let mut index = state.index as usize;
+    while let Some(pos) = path.get(index) {
+        let (dx, dy) = (pos[0] - x, pos[1] - y);
+        if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
+            break;
+        }
+        index += 1;
+    }
+    state.index = index as i32;
+    let adjust_final = state.adjust_final;
+    ai_mut(list, object, module).ignore_obstacle = crate::object::INVALID_ID;
+    let Some(&pos) = path.get(index) else {
+        exit_follow_path(ai_mut(list, object, module));
+        enter_idle(list, ctx, object, module);
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    starting_move(ai_mut(list, object, module));
+    let mut goal = pos;
+    let adjusts = if let Some(next) = path.get(index + 1) {
+        let (dx, dy) = (next[0] - pos[0], next[1] - pos[1]);
+        let mut offset = (dx * dx + dy * dy).sqrt();
+        if path.get(index + 2).is_some() {
+            offset += 4.0 * PATHFIND_CELL_SIZE_F;
+        }
+        ai_mut(list, object, module).path_extra_distance = offset;
+        false
+    } else {
+        let adjusts =
+            adjust_final && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
+        if adjusts {
+            if !adjust_destination(list, ctx, object, &mut goal)? {
+                exit_follow_path(ai_mut(list, object, module));
+                enter_idle(list, ctx, object, module);
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+            let layer = layer_for_destination(list, ctx, goal)?;
+            update_goal(list, ctx, object, goal, layer)?;
+        }
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if is_kind_of(thing, "PROJECTILE") {
+            return Err(unsupported(
+                "a missile's precise height on its path is not ported",
+            ));
+        }
+        adjusts
+    };
+    let state = internal(list, object, module);
+    state.goal_position = goal;
+    state.adjusts_destination = adjusts;
+    state.waiting_for_path = true;
+    request_path(list, ctx, object, module, goal, adjusts)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIFollowPathState::onExit`: the move ends, and it no longer paths
+/// through units nor keeps a precise height.
+fn exit_follow_path(state: &mut crate::module::AiState) {
+    ending_move(state);
+    state.can_path_through_units = false;
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags &= !crate::locomotor::PRECISE_Z_POS;
+    }
 }
 
 /// `StateMachine::internalSetState(AI_MOVE_TO)` with
@@ -966,6 +1040,11 @@ pub(crate) fn exit_state_to_clear(
     }
     match machine.state {
         AiStateId::Idle => Ok(()),
+        AiStateId::FollowPath(_) => {
+            exit_follow_path(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
         AiStateId::MoveTo(_) | AiStateId::ReturnToDeadAirfield(_) => {
             ending_move(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
@@ -1493,7 +1572,7 @@ fn is_same_position(ours: [f32; 3], prev: [f32; 3], cur: [f32; 3]) -> bool {
 /// path's end in 3D. An aircraft, a hovercraft and a unit with extra
 /// distance to go take the flight's distance, no more than the straight
 /// distance in 2D.
-fn locomotor_distance_to_goal(
+pub(crate) fn locomotor_distance_to_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
