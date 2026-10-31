@@ -135,6 +135,28 @@ Object Hoverer
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Locomotor Wing
+  Surfaces = AIR
+  Appearance = WINGS
+  ZAxisBehavior = ABSOLUTE_HEIGHT
+  PreferredHeight = 10
+  Lift = 3600
+  Speed = 30
+  MinSpeed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 90
+End
+Object Glider
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 2
+  End
+  Locomotor = SET_NORMAL Wing
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Fighter
   Behavior = JetAIUpdate ModuleTag_AI
     ReturnToBaseIdleTime = 1000
@@ -4347,6 +4369,35 @@ fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
         unported,
         (31, "a jet returning to base is not ported".to_owned())
     );
+}
+
+#[test]
+fn a_winged_unit_above_the_terrain_circles_its_position() {
+    // Lifted off, it flies at its least speed (a unit a frame, or up to
+    // twice that on diagonals, where retail's forward speed reads low) and
+    // keeps turning.
+    let last = std::cell::Cell::new(0.0);
+    run_frames(b"Glider", 60, |list, made, frame| {
+        let o = &list.objects[made];
+        let p = o
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Physics(p) => Some(p.as_ref().clone()),
+                _ => None,
+            })
+            .unwrap();
+        if frame == 0 {
+            assert_eq!(o.position, [0.0, 0.0, 0.0]);
+        }
+        if frame > 30 {
+            let speed = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]).sqrt();
+            assert!((0.9..2.2).contains(&speed), "speed {speed} on {frame}");
+            assert_ne!(o.orientation, last.get(), "turning on {frame}");
+        }
+        last.set(o.orientation);
+    })
+    .unwrap();
 }
 
 #[test]

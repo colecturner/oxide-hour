@@ -2828,9 +2828,11 @@ The pathfinder's searches now cross bridge and wall layers: a search steps betwe
 
 Computer players buy the sciences of a skill set from frame 2 on (`doUpgradesAndSkills`): a skirmish player picks one of its side's sets at random, and others take the first. A science wakes the special powers of the player's objects that need it, ready at once (`Player::addScience`, `onSpecialPowerCreation`), and powers sharing a timer now use the player's (`getOrStartSpecialPowerReadyFrame`). The script engine's notice of a science is not ported, as scripts are not.
 
-On the stock maps, 108 run the first three frames of their objects' and players'
+A winged unit above the terrain with no goal circles the position it holds (`maintainCurrentPositionWings`), aiming across its circling radius at its least speed; `moveTowardsPositionWings` is `moveTowardsPositionOther`, since `CIRCLE_FOR_LANDING` is off.
+
+On the stock maps, 120 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: circling a winged object over its position (24), a worker forced to want supplies (10), an assault transport's passengers becoming members (7), a jet's airfield parking place (7), a dozer's build task (7), a mob member's tasks (4), a jet returning to base (2), stealth while riders may be attacking (1). Collisions only
+others stop at the first thing not ported: a worker forced to want supplies (16), a dozer's build task (10), an assault transport's passengers becoming members (8), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), stealth while riders may be attacking (1), LifetimeUpdate's update (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

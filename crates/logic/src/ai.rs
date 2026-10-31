@@ -855,10 +855,9 @@ fn do_locomotor(
 /// locomotor stops braking. Legs, climbers, wheels, motorcycles, treads
 /// and other locomotors only stop turning and stop a moving object
 /// (none is moving yet); the first five then need no calling. Hover and
-/// wings hold only while still. Then the height behavior lifts the
+/// wings hold only while still, or wings above the terrain circle. Then the height behavior lifts the
 /// object toward its preferred height (over the surface or absolute),
-/// as a motive force. Thrust, and stopping or circling a moving object,
-/// are not ported.
+/// as a motive force. Thrust, and stopping a moving object, are not ported.
 fn maintain_current_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -918,9 +917,7 @@ fn maintain_current_position(
         "WINGS" => {
             let ground = ground_height(ctx.terrain, pos[0], pos[1]);
             if motive && pos[2] - ground > 0.0 {
-                return Err(unsupported(
-                    "circling a winged object over its position is not ported",
-                ));
+                locomotion::circle_over_position(list, ctx, object, module, current, p)?;
             }
             true
         }

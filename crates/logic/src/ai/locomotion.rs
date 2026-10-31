@@ -38,6 +38,10 @@ const MAX_BRAKING_FACTOR: f32 = 5.0;
 
 /// `PI` (`BaseType.h`).
 const PI: f32 = std::f32::consts::PI;
+/// `BIGNUM` (`always.h`).
+const BIGNUM: f32 = 99999.0;
+/// `isNearlyZero`'s `TINY_EPSILON`.
+const TINY_EPSILON: f32 = 0.001;
 
 /// `PhysicsTurningType`.
 pub const TURN_NONE: i8 = 0;
@@ -484,8 +488,9 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
-            // Hover's over-water flag only changes the model condition.
-            "HOVER" | "OTHER" => move_towards_position_other(
+            // Hover's over-water flag only changes the model condition,
+            // and wings have no more than the 2D part.
+            "HOVER" | "OTHER" | "WINGS" => move_towards_position_other(
                 list,
                 ctx,
                 object,
@@ -804,6 +809,60 @@ fn move_towards_position_wheels(
         apply_motive_force(list, ctx, object, p, force);
     }
     Ok(())
+}
+
+/// `Locomotor::calcMinTurnRadius`: the least speed over the turn rate.
+fn calc_min_turn_radius(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+    let turn_rate = max_turn_rate(ctx, locomotor, damage);
+    if turn_rate > 0.0 {
+        template(ctx, locomotor).min_speed / turn_rate
+    } else {
+        BIGNUM
+    }
+}
+
+/// `Locomotor::maintainCurrentPositionWings`, for a motive object above
+/// the terrain: it aims across the circle around the position it holds,
+/// at the least speed, its circling radius (or failing that the tightest
+/// it can turn) from the position, a negative radius turning it the
+/// other way.
+pub(crate) fn circle_over_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+) -> io::Result<()> {
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let loco = template(ctx, &locomotor);
+    let mut turn_radius = loco.circling_radius;
+    if turn_radius == 0.0 {
+        turn_radius = calc_min_turn_radius(ctx, &locomotor, damage_state(list, object));
+    }
+    let o = &list.objects[object];
+    let maintain = locomotor.maintain_pos;
+    let (dx, dy) = (maintain[0] - o.position[0], maintain[1] - o.position[1]);
+    let mut angle = if dx.abs() < TINY_EPSILON && dy.abs() < TINY_EPSILON {
+        o.orientation
+    } else {
+        atan2(dy, dx)
+    };
+    let mut aim_dir = PI - PI / 8.0;
+    if turn_radius < 0.0 {
+        turn_radius = -turn_radius;
+        aim_dir = -aim_dir;
+    }
+    angle += aim_dir;
+    let desired = [
+        maintain[0] + (f64::from(angle).cos() as f32) * turn_radius,
+        maintain[1] + (f64::from(angle).sin() as f32) * turn_radius,
+        maintain[2],
+    ];
+    let min_speed = loco.min_speed;
+    move_towards_position_other(
+        list, ctx, object, module, current, p, desired, 0.0, min_speed,
+    )
 }
 
 /// `Locomotor::moveTowardsPositionOther`: the object turns toward the
