@@ -513,7 +513,7 @@ fn check_for_idle_mood_target(
     if mood_action_adjustment_ignores_all(list, ctx, object, module) {
         return Ok(());
     }
-    next_mood_target(list, ctx, object, module)
+    next_mood_target(list, ctx, object, module, true)
 }
 
 /// `StateMachine::updateStateMachine`: asleep, it sleeps on (the idle,
@@ -545,6 +545,10 @@ fn update_state_machine(
         }
         AiStateId::FollowWaypointPath(_) => {
             moving::update_follow_waypoint_path(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::AttackMoveTo(_) => {
+            moving::update_attack_move_to(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Dead => {
@@ -599,7 +603,7 @@ fn idle_update(
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
         && !mood_action_adjustment_ignores_all(list, ctx, object, module)
     {
-        next_mood_target(list, ctx, object, module)?;
+        next_mood_target(list, ctx, object, module, true)?;
     }
     let ai = ai_mut(list, object, module);
     if ai.next_mood_check_time > now {
@@ -682,12 +686,14 @@ fn mood_action_adjustment_ignores_all(
 /// dead, those using an ability, or modules that do not acquire enemies
 /// while idle; no team targets anything as a game starts. Before the
 /// next mood check, none; at it, the search (drawing a random offset for
-/// the check after) is not ported, nor is a stealthed unit's.
-fn next_mood_target(
+/// the check after) is not ported, nor is a stealthed unit's. Only an
+/// idle unit's call looks at the idle acquiring and stealth.
+pub(crate) fn next_mood_target(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
+    called_during_idle: bool,
 ) -> io::Result<()> {
     let o = &list.objects[object];
     if o.effectively_dead || o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
@@ -695,10 +701,10 @@ fn next_mood_target(
     }
     let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update);
     let data = data.expect("AI module data");
-    if data.auto_acquire_enemies_when_idle & AAS_IDLE == 0 {
+    if called_during_idle && data.auto_acquire_enemies_when_idle & AAS_IDLE == 0 {
         return Ok(());
     }
-    if o.status & OBJECT_STATUS_STEALTHED != 0 {
+    if called_during_idle && o.status & OBJECT_STATUS_STEALTHED != 0 {
         return Err(unsupported(
             "a stealthed unit's mood targeting is not ported",
         ));

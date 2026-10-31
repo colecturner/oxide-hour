@@ -514,8 +514,22 @@ pub enum AiStateId {
     MoveTo(MoveToState),
     FollowPath(FollowPathState),
     FollowWaypointPath(FollowWaypointPathState),
+    /// `AI_ATTACK_MOVE_TO`.
+    AttackMoveTo(AttackMoveToState),
     /// `AI_DEAD`.
     Dead,
+}
+
+/// `AIAttackMoveToState`, an `AIMoveToState`: the source of the command
+/// it restores after an attack, the retries of a move ending short, and
+/// the frame it may move again after one. Its attack machine stays idle
+/// until a unit attacks, which is not ported.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackMoveToState {
+    pub move_to: MoveToState,
+    pub command_source: CommandSource,
+    pub retry_count: i32,
+    pub frame_to_sleep_until: u32,
 }
 
 /// `AIFollowWaypointPathState`, an `AIInternalMoveToState`, for

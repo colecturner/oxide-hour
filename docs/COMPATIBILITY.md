@@ -2598,8 +2598,7 @@ same order.
    targeting height. Only the base and
    transport AI modules move; a busy unit's temporary move, a player's
    command, a flying unit's quick path (or one off the map, or part of
-   the way in a clear line), a repath within three frames, an alert or
-   aggressive computer unit's attack move, an immobile unit's failure,
+   the way in a clear line), a repath within three frames, an immobile unit's failure,
    clipping a path to the map, a hierarchical path across a bridge,
    patching a stuck unit's path,
    moving allies out of a path's way, a move that found no path, finding
@@ -2656,7 +2655,7 @@ same order.
    unit moving on the ground) only at the path's last waypoint (no link
    that does not lead back, `hasNextWaypoint`). Not ported: a map with
    wall pieces (whose layer a waypoint may be on), a goal off the map, a
-   missile's precise height, a move turned into an attack move, an end
+   missile's precise height, an end
    that cannot be reached, and going on to the next waypoint.
    `RailedTransportAIUpdate`, every frame, finds its paths first
    (`loadWaypointData`: in each of 32 slots, the first waypoints named
@@ -2818,9 +2817,11 @@ Physics now applies friction, bounces with a bounce force, and deals falling dam
 
 An idle SpectreGunshipUpdate runs every frame and does nothing else until its power, not yet ported, starts it.
 
+A computer player's alert or aggressive unit (not a mob member) turns a move into an attack move (`AIAttackMoveToState`): it looks for a mood target every frame, retries a move ending more than eight cells short after three seconds' sleep, and goes idle within eight cells of its path's goal. Not ported: the mood target search that attacks, finding a new path after that sleep, and a jet's attack move.
+
 On the stock maps, 166 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), a slave leaving onto a bridge (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

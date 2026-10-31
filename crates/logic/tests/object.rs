@@ -3075,6 +3075,120 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
 }
 
 #[test]
+fn a_computer_players_alert_move_turns_into_an_attack_move() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::player::PlayerType;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1].player_type = PlayerType::Computer;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let made = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[made].position = [101.3, 57.8, 0.0];
+    let module = pathfind::ai_module(&list, made).unwrap();
+    let ai = |list: &ObjectList| match &list.objects[made].modules[module].state {
+        ModuleState::Ai(ai) => ai.as_ref().clone(),
+        _ => unreachable!(),
+    };
+    let ModuleState::Ai(state) = &mut list.objects[made].modules[module].state else {
+        unreachable!();
+    };
+    state.attitude = 1;
+
+    ai_move_to_position(
+        &mut list,
+        &ctx,
+        made,
+        module,
+        [73.0, 42.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    let state = ai(&list).machine.unwrap();
+    assert!(matches!(state.state, AiStateId::MoveTo(_)));
+
+    // Its first update, on frame 1, enters the attack move, heading for
+    // the goal the move had, with its retries, from the AI; the old
+    // state's update goes on, and the path asked for again is found on
+    // that frame, after the updates.
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    let state = ai(&list);
+    let machine = state.machine.clone().unwrap();
+    let AiStateId::AttackMoveTo(attack) = machine.state else {
+        panic!("not attack moving: {:?}", machine.state);
+    };
+    assert_eq!(machine.goal_position, attack.move_to.goal_position);
+    assert_eq!(attack.retry_count, 5);
+    assert_eq!(attack.frame_to_sleep_until, 0);
+    assert_eq!(attack.command_source, CommandSource::Ai);
+    assert_eq!(state.last_command_source, CommandSource::Ai);
+    assert!(state.is_moving());
+    assert!(list.pathfinder.queue.is_empty());
+    assert!(!state.waiting_for_path);
+    assert_eq!(state.path_timestamp, 1);
+
+    // The next update takes that path, still an attack move.
+    let err = update_objects(&mut list, &mut ctx);
+    assert!(err.is_ok(), "{err:?}");
+    let machine = ai(&list).machine.unwrap();
+    let AiStateId::AttackMoveTo(attack) = machine.state else {
+        panic!("not attack moving: {:?}", machine.state);
+    };
+    assert!(!attack.move_to.waiting_for_path);
+    assert_eq!(
+        attack.move_to.path_goal_position,
+        attack.move_to.goal_position
+    );
+}
+
+#[test]
 fn a_move_waits_for_the_path_the_pathfinder_finds() {
     use iron_dunes_logic::ai::moving::ai_move_to_position;
     use iron_dunes_logic::frame::update_objects;

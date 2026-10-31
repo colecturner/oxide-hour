@@ -15,8 +15,9 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{
-    AiStateId, CommandSource, FollowPathState, FollowWaypointPathState, LocomotorGoalType,
-    ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    AiStateId, AttackMoveToState, CommandSource, FollowPathState, FollowWaypointPathState,
+    LocomotorGoalType, ModuleKind, ModuleState, MoveToState, FAST_AS_POSSIBLE,
+    IDLE_COUNTDOWN_DELAY,
 };
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -53,6 +54,11 @@ const LOGICFRAMES_PER_SECOND: u32 = 30;
 
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
+
+/// `AIAttackMoveToState::ATTACK_RETRY_COUNT` and
+/// `ATTACK_CLOSE_ENOUGH_CELLS`.
+const ATTACK_RETRY_COUNT: i32 = 5;
+const ATTACK_CLOSE_ENOUGH_CELLS: i32 = 8;
 
 /// `AI_ALERT` and `AI_AGGRESSIVE`, the attitudes that make a computer
 /// player's move an attack move.
@@ -479,8 +485,10 @@ fn request_path(
 }
 
 /// `AIMoveToState::update`: a computer player's alert or aggressive
-/// unit would turn the move into an attack move, and a missile chase its
-/// goal, which are not ported. Then `AIInternalMoveToState::update`:
+/// unit turns the move into an attack move ([`ai_attack_move_to_position`]),
+/// and the old state, whose result the machine ignores for the state that
+/// changed, updates on once more; a missile would chase its goal, which is
+/// not ported. Then `AIInternalMoveToState::update`:
 /// waiting, the state notes the frame and continues while the AI waits.
 /// A wait that ended without a path fails, which is not ported; with
 /// one, the state stops waiting, keeps the goal the path is for, claims
@@ -502,22 +510,142 @@ pub(crate) fn update_move_to(
     module: usize,
 ) -> io::Result<u32> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    let mob_member = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI");
-    let attitude = ai(list, object, module).attitude;
-    if !mob_member
-        && is_computer_controlled(list, ctx, object)
-        && (attitude == AI_ALERT || attitude == AI_AGGRESSIVE)
-    {
-        return Err(unsupported(
-            "a move turned into an attack move is not ported",
-        ));
-    }
     if is_kind_of(thing, "PROJECTILE") {
         return Err(unsupported("a missile's move is not ported"));
+    }
+    if move_becomes_attack_move(list, ctx, object, module) {
+        let goal = internal(list, object, module).clone();
+        let source = CommandSource::Ai;
+        ai_attack_move_to_position(list, ctx, object, module, goal.goal_position, source)?;
+        if !matches!(machine(list, object, module).state, AiStateId::MoveTo(_)) {
+            let entered = std::mem::replace(
+                &mut machine(list, object, module).state,
+                AiStateId::MoveTo(goal),
+            );
+            let result = update_internal_move_to(list, ctx, object, module);
+            machine(list, object, module).state = entered;
+            result?;
+            return Ok(UPDATE_SLEEP_NONE);
+        }
     }
     if update_internal_move_to(list, ctx, object, module)? {
         exit_move_to_idle(list, ctx, object, module);
     }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIUpdateInterface::aiAttackMoveToPosition`, through `aiDoCommand`,
+/// from the AI on a unit moving: the dead, and a computer player's units
+/// asleep, ignore it, and an immobile or disabled object stays. Then
+/// `privateAttackMoveToPosition`: the machine is cleared
+/// (`AIInternalMoveToState::onExit` ends the move, and an ultra-accurate
+/// unit's final position is only for a saved game), its goal set where
+/// it is told, the command's source kept, and it enters
+/// `AI_ATTACK_MOVE_TO`. The current weapon's shots are left unlimited,
+/// as they are until an attack limits them. The other AI modules' attack
+/// moves are not ported.
+fn ai_attack_move_to_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+        return Err(unsupported(&format!(
+            "a unit with {} attack moving is not ported",
+            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+        )));
+    }
+    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    let state = ai_mut(list, object, module);
+    state.movement_complete = true;
+    state.is_moving = false;
+    // AIStateMachine::clear: StateMachine::clear and internalClear.
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_path.clear();
+    wake_up_now(list, ctx, object, module);
+    machine(list, object, module).goal_position = pos;
+    ai_mut(list, object, module).last_command_source = source;
+    machine(list, object, module).sleep_till = 0;
+    let mut move_to = new_move_to(list, object, module, pos, true);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    machine(list, object, module).state = AiStateId::AttackMoveTo(AttackMoveToState {
+        move_to,
+        command_source: source,
+        retry_count: ATTACK_RETRY_COUNT,
+        frame_to_sleep_until: 0,
+    });
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIAttackMoveToState::update`: a jet out of ammunition would go back
+/// to reload, which is not ported. With its attack machine idle, a crate
+/// it made would be picked up, but `checkForCrateToPickup` forgets the
+/// crate before finding it, so none ever is; its mood target comes next
+/// (attacking one is not ported). A move sleeping after ending short
+/// waits, and would then find a new path, which is not ported. The move
+/// updates; arriving within eight cells of the goal its path was found
+/// for, or out of retries, it succeeds and goes idle, and otherwise it
+/// retries after sleeping three seconds, in which it could still attack.
+pub(crate) fn update_attack_move_to(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if thing.behavior_modules[i].name == b"JetAIUpdate" {
+        return Err(unsupported("a jet's attack move is not ported"));
+    }
+    crate::ai::next_mood_target(list, ctx, object, module, false)?;
+    let AiStateId::AttackMoveTo(state) = &machine(list, object, module).state else {
+        unreachable!("an attack move");
+    };
+    if state.frame_to_sleep_until > now {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if state.frame_to_sleep_until == now {
+        return Err(unsupported(
+            "an attack move finding a new path after sleeping is not ported",
+        ));
+    }
+    if !update_internal_move_to(list, ctx, object, module)? {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let [x, y, _] = list.objects[object].position;
+    let AiStateId::AttackMoveTo(state) = &mut machine(list, object, module).state else {
+        unreachable!("an attack move");
+    };
+    let goal = state.move_to.path_goal_position;
+    let (dx, dy) = (x - goal[0], y - goal[1]);
+    let close = ATTACK_CLOSE_ENOUGH_CELLS as f32 * PATHFIND_CELL_SIZE_F;
+    if state.retry_count < 1 || dx * dx + dy * dy < close * close {
+        exit_move_to_idle(list, ctx, object, module);
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    state.retry_count -= 1;
+    state.frame_to_sleep_until = now + 3 * LOGICFRAMES_PER_SECOND;
     Ok(UPDATE_SLEEP_NONE)
 }
 
@@ -777,6 +905,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::MoveTo(state) => state,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
+        AiStateId::AttackMoveTo(state) => &mut state.move_to,
         AiStateId::Idle | AiStateId::Dead => unreachable!("a move state"),
     }
 }
