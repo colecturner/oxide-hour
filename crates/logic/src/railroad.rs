@@ -15,6 +15,7 @@ use crate::object::{
     INVALID_ID,
 };
 use crate::partition::{closest_object_to_position, handle_partition_cell_maintenance};
+use crate::pathfind::wall_from_footprint;
 use crate::physics::{physics, unit_direction_2d, Physics};
 use crate::player::Relationship;
 use crate::terrain::ground_height;
@@ -204,9 +205,9 @@ fn ends_with(name: &[u8], suffix: &[u8]) -> bool {
 /// track ([`load_track_data`]) and, with one, makes its carriages
 /// ([`create_carriages`]), once. Without a track it waits. A locomotive
 /// accelerates (by the push start, then its acceleration, up to its top
-/// speed), brakes toward a station and waits there; stopping makes the
-/// train a wall on the pathfinder, which is not ported, nor are leaving a
-/// station and letting its riders off. A car unpulled long enough leads.
+/// speed), brakes toward a station and waits there, the train a wall on
+/// the pathfinder until it leaves; a train stopped to let its riders off
+/// tells them, which is not ported. A car unpulled long enough leads.
 /// The lead coasts (by its friction) unless it is the locomotive,
 /// advances along the track (wrapping a looping one), finds its hitch's
 /// position there, is pulled to it and pulls its trailer ([`get_pulled`]);
@@ -236,6 +237,52 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// The car's trailer, by its own `RailroadBehavior`.
+fn trailer_of(list: &ObjectList, object: usize) -> ObjectId {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Railroad(r) => Some(r.trailer_id),
+            _ => None,
+        })
+        .unwrap_or(crate::object::INVALID_ID)
+}
+
+/// `RailroadBehavior::makeAWallOutOfThisTrain`, this car (whose state is
+/// out of its module, in `r`) and down the train.
+fn make_a_wall(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    r: &Railroad,
+    on: bool,
+) {
+    wall_from_footprint(list, ctx, object, on);
+    let mut trailer = r.trailer_id;
+    while let Some(car) = list.find(trailer) {
+        wall_from_footprint(list, ctx, car, on);
+        trailer = trailer_of(list, car);
+    }
+}
+
+/// `RailroadBehavior::disembark`, down the train: its riders ordered out
+/// of each car, which is not ported, so an empty train alone stops here.
+fn disembark(list: &ObjectList, object: usize, r: &Railroad) -> io::Result<()> {
+    let mut car = Some(object);
+    let mut trailer = r.trailer_id;
+    while let Some(c) = car {
+        if list.objects.iter().any(|o| o.contained_by == Some(c)) {
+            return Err(unsupported("a train's riders disembarking is not ported"));
+        }
+        car = list.find(trailer);
+        if let Some(next) = car {
+            trailer = trailer_of(list, next);
+        }
+    }
+    Ok(())
+}
+
 fn update_car(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -258,13 +305,23 @@ fn update_car(
             ConductorState::ApplyBrakes => {
                 r.conductor.speed *= d.braking;
                 if r.conductor.speed.abs() < 0.1 {
-                    return Err(unsupported(
-                        "a train stopping at a station, a wall on the pathfinder, is not ported",
-                    ));
+                    r.conductor.speed = 0.0;
+                    r.wait_at_station_timer = d.wait_at_station_time as i32;
+                    r.conductor_state = ConductorState::WaitAtStation;
+                    make_a_wall(list, ctx, object, r, true);
+                    if r.disembark {
+                        disembark(list, object, r)?;
+                        r.disembark = false;
+                    }
                 }
             }
             ConductorState::WaitAtStation => {
-                return Err(unsupported("a train waiting at a station is not ported"));
+                r.wait_at_station_timer -= 1;
+                if r.wait_at_station_timer <= 0 && !r.held {
+                    r.conductor_state = ConductorState::Accelerate;
+                    r.conductor.speed = 0.05 * r.conductor.direction;
+                    make_a_wall(list, ctx, object, r, false);
+                }
             }
             ConductorState::Accelerate => {
                 r.conductor.speed += 0.02 * r.conductor.direction;

@@ -931,6 +931,19 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
         .internal_classify_footprint(&footprint, ctx.frame, true);
 }
 
+/// `createAWallFromMyFootprint` or `removeWallFromMyFootprint`: an object
+/// that moves treated for a time as an obstacle.
+pub(crate) fn wall_from_footprint(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    on: bool,
+) {
+    let footprint = object_footprint(list, ctx, object);
+    list.pathfinder
+        .internal_classify_footprint(&footprint, ctx.frame, on);
+}
+
 /// `removeObjectFromPathfindMap` (`classifyObjectFootprint`, removing):
 /// mines, projectiles and bridge towers were never added; a fence that
 /// is not a defensive wall gives up its line. Any other object leaves

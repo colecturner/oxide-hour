@@ -2842,9 +2842,11 @@ A jet with a space reserved on its carrier taxis, healing while idle there at th
 
 A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`); its own attacks are not ported. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
 
-On the stock maps, 167 run the first three frames of their objects' and players'
+A train brakes to a stop at a station, a wall on the pathfinder while it waits, and leaves again (`makeAWallOutOfThisTrain`, its riders disembarking not ported). A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps, with no test of their own.
+
+On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a jet's landing at an airfield (1), a winged aircraft's destination clear of tall buildings (1), a train stopping at a station (1). Collisions only
+others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

@@ -1104,26 +1104,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (8169, 15));
+    assert_eq!((off_map, hordes), (8195, 15));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 167);
+    assert_eq!(updated, 169);
     assert_eq!(
         blocked,
-        [
-            ("a jet's landing at an airfield is not ported", 1),
-            (
-                "a train stopping at a station, a wall on the pathfinder, is not ported",
-                1
-            ),
-            (
-                "a winged aircraft's destination clear of tall buildings is not ported",
-                1
-            ),
-        ]
+        [("a jet's landing at an airfield is not ported", 1)]
     );
     Ok(())
 }

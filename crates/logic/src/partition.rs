@@ -1311,6 +1311,25 @@ pub(crate) fn closest_object_to_position(
     Ok(found.last().copied())
 }
 
+/// `getClosestObject` from a position, `FROM_BOUNDINGSPHERE_2D`.
+pub(crate) fn closest_object_to_position_by_sphere(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::BoundingSphere2d,
+        false,
+        allow,
+    )?;
+    Ok(found.last().copied())
+}
+
 /// `iterateObjectsInRange` from an object: the objects within range the
 /// filters allow, in the order the search finds them (the callers here
 /// do not depend on the iterator's sort).

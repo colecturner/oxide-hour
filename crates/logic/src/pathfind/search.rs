@@ -27,7 +27,7 @@ use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     LAYER_WALL,
 };
-use crate::partition::real_to_int_floor;
+use crate::partition::{closest_object_to_position_by_sphere, real_to_int_floor};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::{ground_height, line_in_region};
 use crate::upgrade::controlling_player;
@@ -823,12 +823,42 @@ fn segment_intersects_tall_building(
     Ok(None)
 }
 
+/// `Pathfinder::circleClipsTallBuilding`, ignoring no building: the
+/// destination moves out, normal to the flight, from the closest building
+/// aircraft path around within the circle's radius, and once more from
+/// another such building close to where that puts it.
+fn circle_clips_tall_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    to: [f32; 3],
+    circle_radius: f32,
+) -> io::Result<[f32; 3]> {
+    let is_tall = |other: usize| {
+        let thing = &ctx.things.templates[list.objects[other].template];
+        Ok(is_kind_of(thing, "AIRCRAFT_PATH_AROUND"))
+    };
+    let Some(tall) = closest_object_to_position_by_sphere(list, to, circle_radius, is_tall)? else {
+        return Ok(to);
+    };
+    let offset = |building: usize, to: [f32; 3]| {
+        let building = &list.objects[building];
+        let radius = crate::minefield::bounding_circle_radius(&building.geometry)
+            + 2.0 * PATHFIND_CELL_SIZE_F;
+        normal_radial_offset(from, to, building.position, circle_radius + radius)
+    };
+    let adjusted = offset(tall, to);
+    match closest_object_to_position_by_sphere(list, adjusted, circle_radius, is_tall)? {
+        Some(other) if other != tall => Ok(offset(other, adjusted)),
+        _ => Ok(adjusted),
+    }
+}
+
 /// `Pathfinder::getAircraftPath`: a straight line to the destination at
 /// its height, jogging around tall buildings, at most twenty times. The
-/// path's segments are its optimized links. A winged aircraft, which
-/// would move its destination off the tall buildings its circling
-/// clips, is not ported, nor a Chinook's combat drop, the only way of
-/// ignoring a building.
+/// path's segments are its optimized links. A winged aircraft moves its
+/// destination off the tall buildings its circling clips. A Chinook's
+/// combat drop, the only way of ignoring a building, is not ported.
 pub(crate) fn aircraft_path(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -836,11 +866,12 @@ pub(crate) fn aircraft_path(
     wings: bool,
     to: [f32; 3],
 ) -> io::Result<Path> {
-    if wings {
-        return Err(unsupported(
-            "a winged aircraft's destination clear of tall buildings is not ported",
-        ));
-    }
+    let to = if wings {
+        let from = list.objects[object].position;
+        circle_clips_tall_building(list, ctx, from, to, 100.0)?
+    } else {
+        to
+    };
     let mut path = Path {
         cpop_countdown: super::path::MAX_CPOP,
         ..Path::default()
