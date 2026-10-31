@@ -8,8 +8,10 @@
 //! unit does on finding something to do (fleeing a repulsor, attacking
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
+pub mod docking;
 pub mod locomotion;
 pub mod moving;
+pub mod supply;
 
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -123,6 +125,16 @@ pub(crate) fn update(
     }
     if ai(list, object, module).movement_complete {
         complete_movement(list, ctx, object, module)?;
+    }
+    let queue_frame = ai(list, object, module).queue_for_path_frame;
+    if queue_frame != 0 {
+        if ctx.frame >= queue_frame {
+            let id = list.objects[object].id;
+            crate::pathfind::queue_for_path(list, id);
+            ai_mut(list, object, module).queue_for_path_frame = 0;
+        } else {
+            sleep = sleep.min(queue_frame - ctx.frame);
+        }
     }
     let o = &list.objects[object];
     if !o.effectively_dead && o.disabled_mask & DISABLED_STOPS_TARGETING == 0 {
@@ -563,6 +575,10 @@ fn update_state_machine(
             moving::update_enter(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::Dock(_) => {
+            docking::update_dock(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::Dead => {
             dead_update(list, ctx, object, module);
             return Ok(None);
@@ -853,11 +869,12 @@ fn do_locomotor(
 /// `Locomotor::locoUpdate_maintainCurrentPosition`: the position to hold
 /// is where the object first held; the donut timer restarts and the
 /// locomotor stops braking. Legs, climbers, wheels, motorcycles, treads
-/// and other locomotors only stop turning and stop a moving object
-/// (none is moving yet); the first five then need no calling. Hover and
+/// and other locomotors only stop turning and stop a moving object;
+/// the first five then need no calling. Hover and
 /// wings hold only while still, or wings above the terrain circle. Then the height behavior lifts the
 /// object toward its preferred height (over the surface or absolute),
-/// as a motive force. Thrust, and stopping a moving object, are not ported.
+/// as a motive force. Thrust, and stopping a hovering object, are not
+/// ported.
 fn maintain_current_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -886,23 +903,24 @@ fn maintain_current_position(
     };
     let motive = physics.motive_force_expires > now;
     let moving_2d = physics.vel[0] != 0.0 || physics.vel[1] != 0.0;
-    // Each sets physics' turning to none, as it already is (only moving
-    // turns).
-    let mut requires_constant_calling = match APPEARANCE_NAMES[loco.appearance] {
-        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => {
-            if motive {
-                return Err(unsupported("stopping a moving object is not ported"));
-            }
-            false
-        }
-        // maintainCurrentPositionOther: a motive object has its velocity
-        // scrubbed.
-        "OTHER" => {
-            if motive {
-                return Err(unsupported("stopping a moving object is not ported"));
-            }
-            true
-        }
+    // Each sets physics' turning to none.
+    let appearance = APPEARANCE_NAMES[loco.appearance];
+    let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state else {
+        unreachable!("a physics module");
+    };
+    physics.turning = 0;
+    // maintainCurrentPositionOther, which legs, wheels and treads also
+    // use: a motive object has its velocity scrubbed.
+    if matches!(
+        appearance,
+        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" | "OTHER"
+    ) && motive
+    {
+        locomotion::scrub_velocity_2d(physics, 0.0);
+    }
+    let mut requires_constant_calling = match appearance {
+        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" => false,
+        "OTHER" => true,
         // maintainCurrentPositionHover: a motive object brakes toward its
         // least speed, unless its forward speed is already within it (as
         // with no speed across the ground).
@@ -1298,43 +1316,37 @@ pub(crate) fn update_worker(
     if list.objects[object].effectively_dead {
         return Ok(UPDATE_SLEEP_NONE);
     }
-    if ai(list, object, module).force_wanting {
-        return Err(unsupported(
-            "a worker forced to want supplies is not ported",
-        ));
+    // The worker machine; its states' exits, of another signature than
+    // the base's, never run.
+    let wants = supply::worker_wants_supply_truck(list, object, module);
+    let state = ai_mut(list, object, module);
+    if !state.worker_as_supply_truck && wants {
+        state.worker_as_supply_truck = true;
+    } else if state.worker_as_supply_truck
+        && !wants
+        && state.supply_truck == Some(SupplyTruckState::Busy)
+    {
+        state.worker_as_supply_truck = false;
     }
-    dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+    if ai(list, object, module).worker_as_supply_truck {
+        supply::update_machine(list, ctx, object, module)?;
+        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    } else {
+        dozer_primary_idle(list, ctx, object, module, data.bored_time)?;
+    }
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// `SupplyTruckAIUpdate::update`: the supply truck machine, then the AI
-/// update, sleeping the least of the two, which is never longer than
-/// the next frame. Busy, it turns idle once the AI is (and not while the
-/// AI does anything else; nothing docks yet); idle, a truck forced to
-/// want supplies would start wanting them (not ported), and one whose AI
-/// is busy turns busy. The idle state's entry tells only a worker.
+/// `SupplyTruckAIUpdate::update`: the supply truck machine
+/// ([`supply::update_machine`]), then the AI update, sleeping the least of
+/// the two, which is never longer than the next frame.
 pub(crate) fn update_supply_truck(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
-    let state = ai_mut(list, object, module);
-    let (ai_idle, forced) = (state.is_idle(), state.force_wanting);
-    let machine = state.supply_truck.as_mut().expect("a supply truck machine");
-    if *machine == SupplyTruckState::Busy && ai_idle {
-        *machine = SupplyTruckState::Idle;
-    }
-    if *machine == SupplyTruckState::Idle {
-        if forced {
-            return Err(unsupported(
-                "a supply truck forced to want supplies is not ported",
-            ));
-        }
-        if !ai_idle {
-            *machine = SupplyTruckState::Busy;
-        }
-    }
+    supply::update_machine(list, ctx, object, module)?;
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
 }

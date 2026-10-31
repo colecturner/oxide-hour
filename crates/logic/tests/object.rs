@@ -182,6 +182,62 @@ Object Worker
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Locomotor Wheels
+  Surfaces = GROUND
+  Speed = 30
+  MinSpeed = 1
+  Acceleration = 100
+  Braking = 100
+  TurnRate = 360
+  MinTurnSpeed = 0
+  Appearance = FOUR_WHEELS
+End
+Object Hauler
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = SupplyTruckAIUpdate ModuleTag_AI
+    MaxBoxes = 2
+    SupplyWarehouseActionDelay = 3
+    SupplyWarehouseScanDistance = 300
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Laborer
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = WorkerAIUpdate ModuleTag_AI
+    MaxBoxes = 2
+    BoredTime = 100000
+    SupplyWarehouseActionDelay = 3
+    SupplyWarehouseScanDistance = 300
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Stash
+  Behavior = SupplyWarehouseCreate ModuleTag_Create
+  End
+  Behavior = SupplyWarehouseDockUpdate ModuleTag_Dock
+    NumberApproachPositions = 2
+    StartingBoxes = 3
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 15.0
+End
+Object Depot
+  Behavior = SupplyCenterCreate ModuleTag_Create
+  End
+  Behavior = SupplyCenterDockUpdate ModuleTag_Dock
+    NumberApproachPositions = 2
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 15.0
+End
 Object Truck
   Behavior = SupplyTruckAIUpdate ModuleTag_AI
   End
@@ -1034,6 +1090,7 @@ fn new_object_follows_the_original() {
         frame: 7,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1166,6 +1223,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1217,6 +1275,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1262,6 +1321,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1367,6 +1427,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1433,6 +1494,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1546,6 +1608,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1627,6 +1690,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         frame: 4,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1736,6 +1800,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         frame: 3,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1800,6 +1865,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1903,6 +1969,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -1976,6 +2043,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2108,6 +2176,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2171,6 +2240,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2232,6 +2302,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2319,6 +2390,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2388,6 +2460,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2489,6 +2562,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         frame: 2,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2586,6 +2660,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2687,6 +2762,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2839,6 +2915,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2983,6 +3060,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3104,6 +3182,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3185,6 +3264,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3291,6 +3371,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3435,6 +3516,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3519,6 +3601,140 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
     assert_eq!(path.nodes[path.last().unwrap()].position[2], 0.0);
 }
 
+/// A gatherer forced to want supplies runs back and forth from a warehouse
+/// to a center until the warehouse is empty, and then has nothing to do.
+fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::SupplyTruckState;
+    use iron_dunes_logic::object::{set_position, INVALID_ID};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::player::PlayerType;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::upgrade::on_build_complete;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    players.players[1].player_type = PlayerType::Computer;
+    let start_money = players.players[1].money;
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let mut make = |list: &mut ObjectList, name: &[u8], at: [f32; 3]| {
+        let thing = data.things.find_index(name).unwrap();
+        let made = new_object(list, &mut ctx, thing, team, 0).unwrap();
+        set_position(list, &ctx, made, at).unwrap();
+        made
+    };
+    let stash = make(&mut list, b"Stash", [150.0, 200.0, 0.0]);
+    let depot = make(&mut list, b"Depot", [300.0, 200.0, 0.0]);
+    let gatherer = make(&mut list, template, [220.0, 150.0, 0.0]);
+    on_build_complete(&mut list, depot, &mut ctx).unwrap();
+    let module = pathfind::ai_module(&list, gatherer).unwrap();
+    let ModuleState::Ai(ai) = &mut list.objects[gatherer].modules[module].state else {
+        unreachable!();
+    };
+    ai.force_wanting = true;
+    let state = |list: &ObjectList| -> AiState {
+        match &list.objects[gatherer].modules[module].state {
+            ModuleState::Ai(ai) => ai.as_ref().clone(),
+            _ => unreachable!(),
+        }
+    };
+    let mut most_boxes = 0;
+    let mut paid = false;
+    for _ in 0..3000 {
+        let result = update_objects(&mut list, &mut ctx);
+        assert!(result.is_ok(), "{result:?}");
+        most_boxes = most_boxes.max(state(&list).number_boxes);
+        let money = ctx.players.players[1].money;
+        // Paid for two boxes on the way, before the last box is fetched.
+        paid = paid || money == start_money + 200;
+        let now = state(&list);
+        if money == start_money + 300
+            && now.is_idle()
+            && now.supply_truck == Some(SupplyTruckState::Idle)
+        {
+            break;
+        }
+    }
+    assert_eq!(most_boxes, 2);
+    assert!(paid);
+    for at in [stash, depot] {
+        let module = (0..list.objects[at].modules.len())
+            .find(|&m| matches!(list.objects[at].modules[m].state, ModuleState::Dock(_)))
+            .unwrap();
+        let ModuleState::Dock(dock) = &list.objects[at].modules[module].state else {
+            unreachable!();
+        };
+        assert_eq!(dock.active_docker, INVALID_ID);
+        assert!(dock
+            .approach_position_owners
+            .iter()
+            .all(|&o| o == INVALID_ID));
+        if dock.is_warehouse {
+            assert_eq!(dock.boxes_stored, 0);
+        }
+    }
+    (ctx.players.players[1].money - start_money, state(&list))
+}
+
+#[test]
+fn a_supply_truck_gathers_a_warehouse_dry_and_goes_idle() {
+    use iron_dunes_logic::module::SupplyTruckState;
+    let (paid, state) = gather_a_warehouse_dry(b"Hauler");
+    assert_eq!(paid, 300);
+    assert_eq!(state.number_boxes, 0);
+    assert!(!state.force_wanting);
+    assert_eq!(state.supply_truck, Some(SupplyTruckState::Idle));
+}
+
+#[test]
+fn a_worker_gathers_a_warehouse_dry_and_acts_as_a_dozer_again() {
+    let (paid, state) = gather_a_warehouse_dry(b"Laborer");
+    assert_eq!(paid, 300);
+    assert_eq!(state.number_boxes, 0);
+    assert!(!state.worker_as_supply_truck);
+}
+
 #[test]
 fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
     use iron_dunes_logic::frame::update_objects;
@@ -3557,6 +3773,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3663,6 +3880,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3824,6 +4042,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3919,6 +4138,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 40,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3987,6 +4207,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         frame: 0,
         base_regen_health_percent_per_second: 0.02,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4093,6 +4314,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4181,6 +4403,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             frame: 0,
             base_regen_health_percent_per_second: 0.0,
             force_idle_frames: 0,
+            base_value_per_supply_box: 100,
             upgrades: &data.upgrades,
             commands: &data.commands,
             ai_data: &data.ai_data,
@@ -4274,6 +4497,7 @@ fn run_frames_with_art(
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5006,6 +5230,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5100,6 +5325,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5179,6 +5405,7 @@ fn tunnels_join_their_players_tunnel_system() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5259,6 +5486,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5428,6 +5656,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5705,6 +5934,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,

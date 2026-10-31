@@ -58,7 +58,7 @@ const OBJECT_STATUS_RIDER8: u128 = 1 << 37;
 const MIN_REPATH_TIME: u32 = 10;
 
 /// `LOGICFRAMES_PER_SECOND`.
-const LOGICFRAMES_PER_SECOND: u32 = 30;
+pub(super) const LOGICFRAMES_PER_SECOND: u32 = 30;
 
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
@@ -111,7 +111,11 @@ const MOVING_AI_MODULES: [&[u8]; 5] = [
 ];
 
 /// The machine of an AI module with one.
-fn machine(list: &mut ObjectList, object: usize, module: usize) -> &mut crate::module::AiMachine {
+pub(super) fn machine(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> &mut crate::module::AiMachine {
     ai_mut(list, object, module)
         .machine
         .as_mut()
@@ -154,7 +158,11 @@ pub(crate) fn wake_up_now(
 
 /// The mood matrix's controller: a computer player's unit has a mood,
 /// a human player's does not.
-fn is_computer_controlled(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+pub(super) fn is_computer_controlled(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
     let player = controlling_player(list, ctx, object);
     ctx.players.players[player].player_type == PlayerType::Computer
 }
@@ -410,7 +418,7 @@ fn enter_move_to(
 }
 
 /// An `AIInternalMoveToState` heading for `goal`, as its `onEnter` starts.
-fn new_move_to(
+pub(super) fn new_move_to(
     list: &mut ObjectList,
     object: usize,
     module: usize,
@@ -436,7 +444,7 @@ fn new_move_to(
 /// or snaps to the nearest goal, and is claimed. The path is requested;
 /// the state stops at the path's end and goes as fast as possible. The
 /// moving and climbing model conditions are the drawable's, not kept.
-fn internal_on_enter(
+pub(super) fn internal_on_enter(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -526,9 +534,16 @@ fn request_path(
     let state = ai_mut(list, object, module);
     state.waiting_for_path = true;
     if state.path_timestamp > ctx.frame.wrapping_sub(3) {
-        return Err(unsupported(
-            "asking for a path again within three frames is not ported",
-        ));
+        // Asking very quickly can spin: it waits a second, and a stuck
+        // unit with a path ignores collisions for two.
+        state.queue_for_path_frame = ctx.frame + LOGICFRAMES_PER_SECOND;
+        if state.path.is_some() && state.is_blocked_and_stuck {
+            state.ignore_collisions_until = ctx.frame + 2 * LOGICFRAMES_PER_SECOND;
+            state.blocked_frames = 0;
+            state.is_blocked = false;
+            state.is_blocked_and_stuck = false;
+        }
+        return Ok(());
     }
     let id = list.objects[object].id;
     queue_for_path(list, id);
@@ -935,12 +950,28 @@ fn exit_move_to_idle(
     object: usize,
     module: usize,
 ) {
+    ending_move(ai_mut(list, object, module));
+    enter_idle(list, ctx, object, module);
+}
+
+/// `AIUpdateInterface::friend_endingMove`.
+pub(super) fn ending_move(ai: &mut crate::module::AiState) {
+    ai.movement_complete = true;
+    ai.is_moving = false;
+}
+
+/// `internalSetState(AI_IDLE)` with `AIIdleState::onEnter`; see
+/// [`exit_move_to_idle`].
+pub(super) fn enter_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
     let now = ctx.frame;
     let offset = ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
     let force_idle_frames = ctx.force_idle_frames;
     let ai = ai_mut(list, object, module);
-    ai.movement_complete = true;
-    ai.is_moving = false;
     ai.reset_next_mood_check_time(now, force_idle_frames);
     let machine = ai.machine.as_mut().expect("a machine");
     machine.sleep_till = 0;
@@ -1184,18 +1215,41 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => &mut state.move_to,
         AiStateId::Enter(state) => &mut state.move_to,
+        AiStateId::Dock(state) => &mut state.move_to,
         AiStateId::Idle | AiStateId::Dead => unreachable!("a move state"),
     }
 }
 
-/// `AIInternalMoveToState::update`: see [`update_move_to`]. Whether the
-/// move has arrived (`STATE_SUCCESS`).
+/// `StateReturnType`, of those the internal move returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MoveStatus {
+    Continue,
+    Arrived,
+    Failed,
+}
+
+/// [`internal_move_status`] for states whose move failing is not ported.
+/// Whether the move has arrived.
 fn update_internal_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
+    match internal_move_status(list, ctx, object, module)? {
+        MoveStatus::Continue => Ok(false),
+        MoveStatus::Arrived => Ok(true),
+        MoveStatus::Failed => Err(unsupported("a move that found no path is not ported")),
+    }
+}
+
+/// `AIInternalMoveToState::update`: see [`update_move_to`].
+pub(super) fn internal_move_status(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<MoveStatus> {
     let now = ctx.frame;
     let (waiting, retry_path) = {
         let ai = ai(list, object, module);
@@ -1210,13 +1264,13 @@ fn update_internal_move_to(
     if state.waiting_for_path {
         state.path_timestamp = now;
         if waiting {
-            return Ok(false);
+            return Ok(MoveStatus::Continue);
         }
         let Some((last, last_layer)) = last else {
             if temporary {
-                return Ok(true);
+                return Ok(MoveStatus::Arrived);
             }
-            return Err(unsupported("a move that found no path is not ported"));
+            return Ok(MoveStatus::Failed);
         };
         state.waiting_for_path = false;
         state.path_goal_position = state.goal_position;
@@ -1249,20 +1303,24 @@ fn update_internal_move_to(
         && (force_recompute
             || !is_same_position(pos, state.path_goal_position, state.goal_position))
     {
-        if !temporary {
-            return Err(unsupported(
-                "finding a moving unit's path again is not ported",
-            ));
-        }
-        // AIMoveOutOfTheWayState::computePath: the path it has stays, a
-        // stuck unit pathing through units from now on.
         state.waiting_for_path = true;
-        let ai_state = ai_mut(list, object, module);
-        if ai_state.is_blocked_and_stuck {
-            ai_state.can_path_through_units = true;
+        if temporary {
+            // AIMoveOutOfTheWayState::computePath: the path it has stays, a
+            // stuck unit pathing through units from now on.
+            let ai_state = ai_mut(list, object, module);
+            if ai_state.is_blocked_and_stuck {
+                ai_state.can_path_through_units = true;
+            }
+        } else {
+            // computePath.
+            let (goal, adjusts) = (state.goal_position, state.adjusts_destination);
+            let adjusts = adjusts && list.objects[object].status & OBJECT_STATUS_PARACHUTING == 0;
+            request_path(list, ctx, object, module, goal, adjusts)?;
+            starting_move(ai_mut(list, object, module));
         }
+        let ai_state = ai_mut(list, object, module);
         if ai_state.path.is_none() {
-            return Ok(false);
+            return Ok(MoveStatus::Continue);
         }
         ai_state.locomotor_goal = LocomotorGoalType::PositionOnPath;
     }
@@ -1270,7 +1328,7 @@ fn update_internal_move_to(
     let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
     let state = ai(list, object, module);
     let Some(current) = state.current_locomotor else {
-        return Ok(false);
+        return Ok(MoveStatus::Continue);
     };
     if dist < state.locomotor_set.locomotors[current].close_enough_dist {
         if is_doing_ground_movement(list, ctx, object, state)? {
@@ -1278,15 +1336,15 @@ fn update_internal_move_to(
             let goal = path.nodes[path.last().expect("a node")].position;
             let delta = [pos[0] - goal[0], pos[1] - goal[1]];
             if (delta[0] * delta[0] + delta[1] * delta[1]).sqrt() > 4.0 * PATHFIND_CELL_SIZE_F {
-                return Ok(false);
+                return Ok(MoveStatus::Continue);
             }
         }
         if adjusts {
             ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
         }
-        return Ok(true);
+        return Ok(MoveStatus::Arrived);
     }
-    Ok(false)
+    Ok(MoveStatus::Continue)
 }
 
 /// `AIUpdateInterface::doLocomotor` with a goal on the path: a unit

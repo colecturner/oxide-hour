@@ -182,18 +182,15 @@ fn update_module(
         // drawable's bones). A tunnel's system heals no one either, and
         // no tunnel has been damaged to remember its attacker by. It
         // updates every frame.
-        // DockUpdate.cpp (SupplyCenterDockUpdate adds only a debug
-        // check): a dock with no active docker, and not crippled, lets in
-        // the first docker to reach its approach position. Docking and
-        // crippling are not ported, so no dock has either yet; a railed
-        // transport's dock (RailedTransportDockUpdate.cpp) unloads only
-        // once told to, which nothing does yet.
-        Some(
-            ModuleData::SupplyWarehouseDockUpdate(_)
-            | ModuleData::SupplyCenterDockUpdate(_)
-            | ModuleData::RepairDockUpdate(_)
-            | ModuleData::RailedTransportDockUpdate(_),
-        ) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::SupplyWarehouseDockUpdate(_) | ModuleData::SupplyCenterDockUpdate(_)) => {
+            Ok(crate::dock::update(list, at.object, at.module))
+        }
+        // Nothing docks at a repair dock yet; a railed transport's dock
+        // (RailedTransportDockUpdate.cpp) unloads only once told to, which
+        // nothing does yet.
+        Some(ModuleData::RepairDockUpdate(_) | ModuleData::RailedTransportDockUpdate(_)) => {
+            Ok(UPDATE_SLEEP_NONE)
+        }
         Some(ModuleData::FlightDeckBehavior(d)) => {
             crate::flight_deck::update(list, ctx, at.object, at.module, d)
         }

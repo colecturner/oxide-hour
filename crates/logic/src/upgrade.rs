@@ -436,7 +436,8 @@ pub(crate) fn grant_upgrade(
 }
 
 /// `onBuildComplete` of an object's create modules, for map objects made
-/// as if built: each runs once. Only `GrantUpgradeCreate`'s is ported.
+/// as if built: each runs once. Only `GrantUpgradeCreate`'s and
+/// `SupplyCenterCreate`'s, adding it to every player's manager, are ported.
 pub fn on_build_complete(
     list: &mut ObjectList,
     object: usize,
@@ -453,6 +454,15 @@ pub fn on_build_complete(
             continue;
         }
         *need_to_run_on_build_complete = false;
+        let o = &list.objects[object];
+        if let crate::module::ModuleKind::Behavior(i) = o.modules[module].kind {
+            if ctx.things.templates[o.template].behavior_modules[i].name == b"SupplyCenterCreate" {
+                let id = o.id;
+                for player in &mut ctx.players.players {
+                    player.supply_centers.push(id);
+                }
+            }
+        }
         if let Some(ModuleData::GrantUpgradeCreate(d)) = module_data(list, ctx, object, module) {
             grant_upgrade(list, object, &d.upgrade_name, ctx)?;
         }

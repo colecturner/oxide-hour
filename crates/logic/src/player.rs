@@ -93,6 +93,10 @@ pub struct Player {
     pub money: u32,
     /// `ScoreKeeper::m_totalMoneyEarned`.
     pub money_earned: i32,
+    /// `ResourceGatheringManager::m_supplyWarehouses`.
+    pub supply_warehouses: Vec<crate::object::ObjectId>,
+    /// `ResourceGatheringManager::m_supplyCenters`.
+    pub supply_centers: Vec<crate::object::ObjectId>,
     pub handicap: Handicap,
     pub display_name: Vec<u16>,
     pub name: Vec<u8>,
@@ -165,6 +169,8 @@ impl Player {
             night_color: 0,
             money: 0,
             money_earned: 0,
+            supply_warehouses: Vec::new(),
+            supply_centers: Vec::new(),
             handicap: NEW_HANDICAP,
             display_name: Vec::new(),
             name: Vec::new(),
@@ -347,6 +353,8 @@ impl Player {
         self.list_in_score_screen = true;
         // m_scoreKeeper.reset.
         self.money_earned = 0;
+        self.supply_warehouses.clear();
+        self.supply_centers.clear();
         self.player_type = PlayerType::Computer;
         self.template = template.map(|(index, _)| index);
         match template {

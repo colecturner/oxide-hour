@@ -18,6 +18,7 @@ pub mod demo_trap;
 pub mod deposit;
 pub mod destroy;
 pub mod dict;
+pub mod dock;
 pub mod flammable;
 pub mod flight_deck;
 pub mod frame;

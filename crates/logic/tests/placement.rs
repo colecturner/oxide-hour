@@ -157,6 +157,7 @@ fn placement_follows_the_original() {
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -441,6 +442,7 @@ End
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -646,6 +648,7 @@ End
         frame: 0,
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
+        base_value_per_supply_box: 100,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -898,6 +901,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     .global_data
                     .base_regen_health_percent_per_second,
                 force_idle_frames: data.ai_data.force_idle_frames_count,
+                base_value_per_supply_box: data.global_data.base_value_per_supply_box,
                 upgrades: &data.upgrades,
                 commands: &data.commands,
                 ai_data: &data.ai_data,
@@ -1060,7 +1064,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_943, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 361_678, 25_513, 169_199)
+        (637_964, 363_754, 25_513, 167_123)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
@@ -1106,7 +1110,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 120);
+    assert_eq!(updated, 135);
     assert_eq!(
         blocked,
         [
@@ -1115,10 +1119,9 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a jet returning to base is not ported", 2),
             ("a jet's airfield parking place is not ported", 7),
             ("a mob member's tasks are not ported", 5),
-            ("a worker forced to want supplies is not ported", 16),
             (
                 "an assault transport's passengers becoming members is not ported",
-                8
+                9
             ),
             ("stealth while riders may be attacking is not ported", 1),
         ]

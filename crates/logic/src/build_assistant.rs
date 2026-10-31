@@ -393,7 +393,7 @@ fn try_position(
     dist: f32,
     angle: f32,
     max_z_delta: f32,
-    source: usize,
+    source: Option<usize>,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
         dist * angle.cos() + center[0],
@@ -425,10 +425,13 @@ fn try_position(
     };
     if potential_collisions(list, geometry, pos, angle, true)?
         .into_iter()
-        .any(|them| them != source)
+        .any(|them| Some(them) != source)
     {
         return Ok(None);
     }
+    let Some(source) = source else {
+        return Ok(Some(pos));
+    };
     let o = &list.objects[source];
     if let Some(module) = ai_module(list, source) {
         if let ModuleState::Ai(ai) = &o.modules[module].state {
@@ -447,7 +450,8 @@ fn try_position(
 }
 
 /// `PartitionManager::findPositionAround`, from no minimum radius and with
-/// a random start angle, for a source that must be able to path there:
+/// a random start angle, perhaps for a source that must be able to path
+/// there (and is itself in nobody's way):
 /// off the map, the center itself; otherwise rings outward, each from the
 /// start angle out to both sides, until a spot is found.
 pub(crate) fn find_position_around(
@@ -456,7 +460,7 @@ pub(crate) fn find_position_around(
     center: [f32; 3],
     max_radius: f32,
     max_z_delta: f32,
-    source: usize,
+    source: Option<usize>,
 ) -> io::Result<Option<[f32; 3]>> {
     /// `ringSpacing`.
     const RING_SPACING: f32 = 5.0;

@@ -1863,10 +1863,8 @@ same order.
    condition; one not from a player (a player's is an error) and neither
    repairing nor resuming construction goes to the base AI, and it
    carries no boxes to drop for clearing mines. `SupplyTruckAIUpdate`
-   runs its supply truck machine, then the AI update, every frame: busy,
-   it turns idle once the AI is; idle, it turns busy while the AI is
-   not, and forced to want supplies it would start wanting them (an
-   error; nothing forces it busy, and it is not docking). Its commands
+   runs its supply truck machine, then the AI update, every frame (nothing
+   forces it busy). Its commands
    are the base AI's. `ChinookAIUpdate`, flying with no airfield
    for healing, pending command, objects waiting to enter or exit or
    victim, neither lands nor takes off, makes no rotor wash (only near
@@ -2830,9 +2828,11 @@ Computer players buy the sciences of a skill set from frame 2 on (`doUpgradesAnd
 
 A winged unit above the terrain with no goal circles the position it holds (`maintainCurrentPositionWings`), aiming across its circling radius at its least speed; `moveTowardsPositionWings` is `moveTowardsPositionOther`, since `CIRCLE_FOR_LANDING` is off.
 
-On the stock maps, 120 run the first three frames of their objects' and players'
+Supply trucks and workers forced to want supplies gather and deliver: `SupplyTruckStateMachine` and `WorkerStateMachine`, the players' `ResourceGatheringManager` lists (filled by `SupplyWarehouseCreate` and `SupplyCenterCreate`), `DockUpdate`'s approach queue and bones, the whole `AIDockMachine`, and the warehouse's and center's actions (boxes, the worker shoes boost, money). A unit asking for a path within three frames of its last waits a second (`setQueueForPathTime`), a moving unit finds a new path when blocked or its goal moves (`computePath`), and a stopping unit on legs, wheels or treads has its velocity scrubbed. Not ported: a Chinook's dock, a human player's supply search through the shroud, the stealth a stealthed center grants, preferred docks, and a dying or commanded unit leaving its dock.
+
+On the stock maps, 135 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a worker forced to want supplies (16), a dozer's build task (10), an assault transport's passengers becoming members (8), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), stealth while riders may be attacking (1), LifetimeUpdate's update (1). Collisions only
+others stop at the first thing not ported: a dozer's build task (10), an assault transport's passengers becoming members (9), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), LifetimeUpdate (1), stealth while riders may be attacking (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

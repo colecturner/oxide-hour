@@ -834,7 +834,11 @@ fn build_object_now_with_dozer(
 /// sleeping units ignore it; others enter the idle state anew, drawing
 /// the sleep offset. Stopping another state is not ported, and nothing
 /// that builds has riders to tell.
-fn ai_idle(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) -> io::Result<()> {
+pub(crate) fn ai_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
     let computer = {
         let player = controlling_player(list, ctx, object);
         ctx.players.players[player].ai.is_some()
@@ -952,8 +956,8 @@ fn new_build_task(
         theirs[1] + v[1] * scale * radius,
         theirs[2] + v[2] * scale * radius,
     ];
-    let position =
-        find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, dozer)?.unwrap_or(working);
+    let position = find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, Some(dozer))?
+        .unwrap_or(working);
     let dozer_id = list.objects[dozer].id;
     list.objects[target].builder = dozer_id;
     let target_id = list.objects[target].id;
@@ -1028,9 +1032,9 @@ pub(crate) fn calc_cost_to_build(
 
 /// `AIPlayer::findDozer`: of the player's dozers (with a dozer AI), an
 /// idle one closest to the place, in the object list's order. All of
-/// them are idle (their tasks are not ported), and no worker is ferrying
-/// supplies until it docks (not ported) or is forced to want them (an
-/// error when it updates). With no dozer at all, the player queues one.
+/// them are idle (their tasks are not ported), so a worker ferrying
+/// supplies or forced to want them is left alone. With no dozer at all,
+/// the player queues one.
 fn find_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1058,7 +1062,10 @@ fn find_dozer(
         if state.dozer.is_none() {
             continue;
         }
-        if state.supply_truck.is_some() && state.force_wanting {
+        if state.supply_truck.is_some()
+            && (crate::ai::supply::is_currently_ferrying_supplies(state.supply_truck)
+                || state.force_wanting)
+        {
             continue;
         }
         need_dozer = false;

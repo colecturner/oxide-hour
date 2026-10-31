@@ -249,6 +249,8 @@ pub struct NewObjectContext<'a> {
     pub base_regen_health_percent_per_second: f32,
     /// `AIData`'s `ForceIdleMSEC`, in frames.
     pub force_idle_frames: u32,
+    /// `GlobalData::m_baseValuePerSupplyBox`.
+    pub base_value_per_supply_box: i32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
     /// The control bar's command buttons and sets.
@@ -567,6 +569,13 @@ pub fn new_object(
     // ThingFactory::newObject: each create module's onCreate, then
     // initObject, which runs the upgrade modules.
     for nugget in modules {
+        // SupplyWarehouseCreate::onCreate: warehouses are never built.
+        if nugget.name == b"SupplyWarehouseCreate" {
+            let id = list.objects[index].id;
+            for player in &mut ctx.players.players {
+                player.supply_warehouses.push(id);
+            }
+        }
         match &things.module_data[nugget.data].data {
             ModuleData::GrantUpgradeCreate(d) => {
                 let building = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;

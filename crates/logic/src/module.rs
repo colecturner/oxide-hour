@@ -250,7 +250,10 @@ pub enum ModuleState {
         extend_done_frame: u32,
         extend_complete: bool,
     },
-    /// A create module's `CreateModule` part: `GrantUpgradeCreate`.
+    /// `DockUpdate` on a supply warehouse or center.
+    Dock(Box<crate::dock::Dock>),
+    /// A create module's `CreateModule` part: `GrantUpgradeCreate` and
+    /// `SupplyCenterCreate`.
     Create {
         need_to_run_on_build_complete: bool,
     },
@@ -457,6 +460,11 @@ pub struct AiState {
     /// A supply truck's or worker's `m_forcePending`
     /// (`setForceWantingState`): set as a supply center puts it out.
     pub force_wanting: bool,
+    /// A supply truck's or worker's `m_numberBoxes`.
+    pub number_boxes: i32,
+    /// `WorkerStateMachine`'s state: `AS_SUPPLY_TRUCK` rather than the
+    /// default `AS_DOZER`.
+    pub worker_as_supply_truck: bool,
     /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
     /// as made, the only status ported; it has no pending command nor
     /// airfield for healing.
@@ -466,13 +474,14 @@ pub struct AiState {
     pub assault_transport: Option<bool>,
 }
 
-/// `SupplyTruckStateMachine`'s current state, of those ported: busy, its
-/// default, then idle once the AI is. Nothing forces it busy, wanting
-/// supplies is not ported, and it carries no boxes.
+/// `SupplyTruckStateMachine`'s current state: busy, its default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupplyTruckState {
     Busy,
     Idle,
+    Wanting,
+    Regrouping,
+    Docking,
 }
 
 /// `ChinookFlightStatus`, of those ported.
@@ -533,8 +542,37 @@ pub enum AiStateId {
     AttackMoveTo(AttackMoveToState),
     /// `AI_ENTER`.
     Enter(EnterState),
+    /// `AI_DOCK`.
+    Dock(Box<DockState>),
     /// `AI_DEAD`.
     Dead,
+}
+
+/// `AIDockState` with its `AIDockMachine`: the state it is in and the
+/// machine's goal object and `m_approachPosition`, with the parts of its
+/// states: the current move, `AIDockWaitForClearanceState`'s `m_enterFrame`
+/// and `AIDockProcessDockState`'s `m_nextDockActionFrame`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockState {
+    pub stage: DockStage,
+    pub goal: crate::object::ObjectId,
+    pub approach_position: i32,
+    pub move_to: MoveToState,
+    pub enter_frame: u32,
+    pub next_dock_action_frame: u32,
+}
+
+/// The states of `AIDockMachine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockStage {
+    Approach,
+    WaitForClearance,
+    AdvancePosition,
+    MoveToEntry,
+    MoveToDock,
+    ProcessDock,
+    MoveToExit,
+    MoveToRally,
 }
 
 /// `AIEnterState`, an `AIInternalMoveToState`, with the machine's goal
@@ -784,6 +822,8 @@ impl AiState {
             flight_deck: None,
             supply_truck: None,
             force_wanting: false,
+            number_boxes: 0,
+            worker_as_supply_truck: false,
             chinook: None,
             assault_transport: None,
         };
@@ -1444,6 +1484,16 @@ impl Module {
             ModuleData::GrantUpgradeCreate(_) => ModuleState::Create {
                 need_to_run_on_build_complete: true,
             },
+            // SupplyCenterCreate.cpp: known to the players as it is built.
+            _ if nugget.name == b"SupplyCenterCreate" => ModuleState::Create {
+                need_to_run_on_build_complete: true,
+            },
+            ModuleData::SupplyWarehouseDockUpdate(d) => ModuleState::Dock(Box::new(
+                crate::dock::Dock::new(&d.dock, true, d.starting_boxes),
+            )),
+            ModuleData::SupplyCenterDockUpdate(d) => {
+                ModuleState::Dock(Box::new(crate::dock::Dock::new(&d.dock, false, 0)))
+            }
             // BaseRenerateUpdate.cpp: never, without base regeneration.
             _ if nugget.name == b"BaseRegenerateUpdate" => {
                 wake(if refs.base_regen_health_percent_per_second == 0.0 {
