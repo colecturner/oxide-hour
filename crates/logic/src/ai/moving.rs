@@ -1095,8 +1095,8 @@ pub(crate) fn do_pathfind(
 /// destination the unit can stand on. An ultra-accurate locomotor ends
 /// the path exactly at the destination. The locomotor heads along the
 /// path, and allies blocking it are moved out of the way. A unit that
-/// flies, or one off the map going off it, would take a straight path,
-/// which is not ported; one going part of the way in a clear line takes
+/// flies, or one off the map going off it, cannot search and takes a
+/// straight path ([`compute_quick_path`]); one going part of the way in a clear line takes
 /// one too ([`compute_quick_path`]), as does a unit leaving its factory through other units takes one
 /// ([`compute_quick_path`]), moving allies away along it. A unit with
 /// no path takes the closest one, its requested destination moving to
@@ -1122,9 +1122,7 @@ fn compute_path(
     let inside = |p: [f32; 3]| 0.0 < p[0] && p[0] < hi[0] && 0.0 < p[1] && p[1] < hi[1];
     let pos = list.objects[object].position;
     if !inside(destination) && !inside(pos) {
-        return Err(unsupported(
-            "the quick path of a unit off the map is not ported",
-        ));
+        return compute_quick_path(list, ctx, object, module, destination);
     }
     let state = ai(list, object, module);
     let exiting = matches!(
