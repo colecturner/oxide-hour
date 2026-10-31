@@ -905,7 +905,7 @@ pub(crate) fn update_attack_move_to(
     if thing.behavior_modules[i].name == b"JetAIUpdate" {
         return Err(unsupported("a jet's attack move is not ported"));
     }
-    crate::ai::next_mood_target(list, ctx, object, module, false)?;
+    super::mood::next_mood_target(list, ctx, object, module, false)?;
     let AiStateId::AttackMoveTo(state) = &machine(list, object, module).state else {
         unreachable!("an attack move");
     };

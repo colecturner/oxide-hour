@@ -10,6 +10,7 @@
 //! move only as far as waiting for its path ([`moving`]).
 pub mod docking;
 pub mod locomotion;
+pub mod mood;
 pub mod moving;
 pub mod supply;
 
@@ -515,15 +516,15 @@ fn turn_towards_pitch(
 /// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target,
 /// unless its mood ignores everything while idle.
 fn check_for_idle_mood_target(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
     if mood_action_adjustment_ignores_all(list, ctx, object, module) {
         return Ok(());
     }
-    next_mood_target(list, ctx, object, module, true)
+    mood::next_mood_target(list, ctx, object, module, true)
 }
 
 /// `AIStateMachine::updateStateMachine`: a temporary state updates in
@@ -631,7 +632,7 @@ fn idle_update(
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
         && !mood_action_adjustment_ignores_all(list, ctx, object, module)
     {
-        next_mood_target(list, ctx, object, module, true)?;
+        mood::next_mood_target(list, ctx, object, module, true)?;
     }
     let ai = ai_mut(list, object, module);
     if ai.next_mood_check_time > now {
@@ -708,41 +709,6 @@ fn mood_action_adjustment_ignores_all(
     let player = controlling_player(list, ctx, object);
     ctx.players.players[player].player_type != PlayerType::Human
         && ai(list, object, module).attitude == AI_SLEEP
-}
-
-/// `getNextMoodTarget(calledByAI, calledDuringIdle)`: no target for the
-/// dead, those using an ability, or modules that do not acquire enemies
-/// while idle; no team targets anything as a game starts. Before the
-/// next mood check, none; at it, the search (drawing a random offset for
-/// the check after) is not ported, nor is a stealthed unit's. Only an
-/// idle unit's call looks at the idle acquiring and stealth.
-pub(crate) fn next_mood_target(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-    called_during_idle: bool,
-) -> io::Result<()> {
-    let o = &list.objects[object];
-    if o.effectively_dead || o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
-        return Ok(());
-    }
-    let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update);
-    let data = data.expect("AI module data");
-    if called_during_idle && data.auto_acquire_enemies_when_idle & AAS_IDLE == 0 {
-        return Ok(());
-    }
-    if called_during_idle && o.status & OBJECT_STATUS_STEALTHED != 0 {
-        return Err(unsupported(
-            "a stealthed unit's mood targeting is not ported",
-        ));
-    }
-    if ctx.frame < ai(list, object, module).next_mood_check_time {
-        return Ok(());
-    }
-    Err(unsupported(
-        "searching for a mood target, a partition query, is not ported",
-    ))
 }
 
 /// `chooseGoodLocomotorFromCurrentSet`, with the current locomotor

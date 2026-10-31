@@ -219,6 +219,32 @@ Object Laborer
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Picket
+  KindOf = INFANTRY
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object Pacifist
+  KindOf = INFANTRY
+  VisionRange = 50.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object Outhouse
+  KindOf = STRUCTURE
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Stash
   Behavior = SupplyWarehouseCreate ModuleTag_Create
   End
@@ -3339,11 +3365,10 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
     assert!(!state.waiting_for_path);
     assert_eq!(state.path_timestamp, 1);
 
-    // Its next update looks for a mood target every frame, a search
-    // that is not ported yet.
-    let err = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    assert!(err.to_string().contains("mood target"), "{err}");
+    // Its next update looks for a mood target every frame and finds no
+    // one to attack.
+    let err = update_objects(&mut list, &mut ctx);
+    assert!(err.is_ok(), "{err:?}");
 }
 
 #[test]
@@ -3745,6 +3770,131 @@ fn a_worker_gathers_a_warehouse_dry_and_acts_as_a_dozer_again() {
     assert_eq!(paid, 300);
     assert_eq!(state.number_boxes, 0);
     assert!(!state.worker_as_supply_truck);
+}
+
+/// Stands `unit` of the player, with the given type, near an enemy `other`
+/// `distance` away, and runs 50 frames: the unit's next mood check and how
+/// the frames went.
+fn look_for_a_mood_target(
+    unit: &[u8],
+    player_type: iron_dunes_logic::player::PlayerType,
+    other: &[u8],
+    distance: f32,
+) -> (u32, bool, std::io::Result<()>) {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    players.players[1].player_type = player_type;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let template = data.things.find_index(unit).unwrap();
+    let picket = new_object(&mut list, &mut ctx, template, mine, 0).unwrap();
+    let template = data.things.find_index(other).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, template, theirs, 0).unwrap();
+    let at = [100.0 + distance, 100.0, 0.0];
+    iron_dunes_logic::object::set_position(&mut list, &ctx, picket, [100.0, 100.0, 0.0]).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, enemy, at).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = pathfind::ai_module(&list, picket).unwrap();
+    let mut result = Ok(());
+    for _ in 0..50 {
+        result = update_objects(&mut list, &mut ctx);
+        if result.is_err() {
+            break;
+        }
+    }
+    let ModuleState::Ai(state) = &list.objects[picket].modules[module].state else {
+        unreachable!();
+    };
+    (
+        state.next_mood_check_time,
+        state.randomly_offset_mood_check,
+        result,
+    )
+}
+
+#[test]
+fn a_mood_check_comes_at_the_check_rate_and_finds_no_one_out_of_range() {
+    use iron_dunes_logic::player::PlayerType;
+    let (next, offset, result) =
+        look_for_a_mood_target(b"Picket", PlayerType::Computer, b"Picket", 150.0);
+    assert!(result.is_ok(), "{result:?}");
+    // The check after the last in 50 frames, every 20 after the first
+    // offset by at most half that.
+    assert!((50..=80).contains(&next), "{next}");
+    assert!(!offset);
+}
+
+#[test]
+fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
+    use iron_dunes_logic::player::PlayerType;
+    let judged = "judging an enemy in mood range by the attack filters is not ported";
+    let err = |result: std::io::Result<()>| result.unwrap_err().to_string();
+
+    // An armed unit reaches an enemy soldier in range.
+    let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Human, b"Picket", 40.0);
+    assert_eq!(err(result), judged);
+    // Nothing to attack with, nothing to look for.
+    let (.., result) = look_for_a_mood_target(b"Pacifist", PlayerType::Human, b"Picket", 40.0);
+    assert!(result.is_ok(), "{result:?}");
+    // Only a computer player acquires any enemy building.
+    let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Human, b"Outhouse", 40.0);
+    assert!(result.is_ok(), "{result:?}");
+    let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Computer, b"Outhouse", 40.0);
+    assert_eq!(err(result), judged);
 }
 
 #[test]

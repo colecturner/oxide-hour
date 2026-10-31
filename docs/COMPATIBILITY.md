@@ -2832,6 +2832,8 @@ Supply trucks and workers forced to want supplies gather and deliver: `SupplyTru
 
 An assault transport's passengers become its members, allowed to chase (wounded ones to be healed, later ones new). `LifetimeUpdate` kills its object when its time is up. A stealthy container stays hidden while no rider attacks.
 
+The mood target search (`getNextMoodTarget`) sets the next mood check at the unit's check rate, drawing the random offset on the first check after a reset, takes the mood's range, and looks for the closest enemy with `findClosestEnemy`: nothing if `Object::isAbleToAttack` says no, then the filters for live enemies on the same side of the map's edge and for the buildings a unit does not acquire. An enemy past those needs the attack filters (weapon ranges, line of sight, fog), which are not ported.
+
 On the stock maps, 145 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a dozer's build task (10), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), a train stopping at a station, a wall on the pathfinder (1). Collisions only
