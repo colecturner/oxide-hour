@@ -1115,6 +1115,28 @@ pub(crate) fn boundary_distance_3d(
 
 /// `distCalcProc_BoundaryAndBoundary_3D` from a position, which has no
 /// geometry.
+/// `getGoalDistanceSquared` with `distCalcProc_BoundaryAndBoundary_2D`: the
+/// squared distance between the objects' bounding circles, were the first at
+/// `pos`.
+pub(crate) fn boundary_distance_2d_at(list: &ObjectList, a: usize, pos: [f32; 3], b: usize) -> f32 {
+    let ob = &list.objects[b];
+    let dx = ob.position[0] - pos[0];
+    let dy = ob.position[1] - pos[1];
+    let actual = dx * dx + dy * dy;
+    let total =
+        bounding_circle_radius(&list.objects[a].geometry) + bounding_circle_radius(&ob.geometry);
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        }
+    } else {
+        actual
+    }
+}
+
 pub(crate) fn boundary_distance_2d_from(
     list: &ObjectList,
     pos: [f32; 3],

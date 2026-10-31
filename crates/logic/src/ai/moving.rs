@@ -18,7 +18,7 @@ use crate::locomotor::{
     ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiStateId, AttackMoveToState, CommandSource, EnterState, FollowPathState,
+    AiStateId, AttackMoveToState, AttackStage, CommandSource, EnterState, FollowPathState,
     FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState, MoveToState,
     FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
@@ -27,7 +27,8 @@ use crate::object::{
     LAYER_WALL, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::destination::{
-    adjust_destination, snap_closest_goal_position, valid_movement_position, world_to_cell,
+    adjust_destination, adjust_to_possible_destination, snap_closest_goal_position,
+    valid_movement_position, world_to_cell,
 };
 use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
 use crate::pathfind::path::{Path, PointOnPath};
@@ -50,7 +51,7 @@ use std::io;
 
 /// `OBJECT_STATUS_IMMOBILE`, `OBJECT_STATUS_PARACHUTING` and
 /// `OBJECT_STATUS_RIDER8`.
-const OBJECT_STATUS_IMMOBILE: u128 = 1 << 42;
+pub(super) const OBJECT_STATUS_IMMOBILE: u128 = 1 << 42;
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
 const OBJECT_STATUS_RIDER8: u128 = 1 << 37;
 
@@ -532,7 +533,7 @@ pub(super) fn internal_on_enter(
 
 /// [`internal_on_enter`] up to `computePath`: whether the destination may
 /// be adjusted.
-fn internal_on_enter_before_path(
+pub(super) fn internal_on_enter_before_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -565,7 +566,7 @@ fn internal_on_enter_before_path(
 }
 
 /// [`internal_on_enter`] after `computePath`.
-fn internal_on_enter_after_path(list: &mut ObjectList, object: usize, module: usize) {
+pub(super) fn internal_on_enter_after_path(list: &mut ObjectList, object: usize, module: usize) {
     let ai_state = ai_mut(list, object, module);
     ai_state.path_extra_distance = 0.0;
     ai_state.desired_speed = FAST_AS_POSSIBLE;
@@ -584,7 +585,7 @@ fn starting_move(ai: &mut crate::module::AiState) {
 /// any other waits while the pathfinder queues it, and one asking again
 /// within three frames of its last path would wait a second, which is
 /// not ported.
-fn request_path(
+pub(super) fn request_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -595,6 +596,8 @@ fn request_path(
     let state = ai_mut(list, object, module);
     state.requested_destination = destination;
     state.is_final_goal = is_final_goal;
+    state.is_attack_path = false;
+    state.requested_victim = INVALID_ID;
     let air = crate::locomotor::surface("AIR");
     if ai(list, object, module).locomotor_set.valid_surfaces & air != 0
         && !is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
@@ -1049,7 +1052,7 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::Attack(_) => {
-            super::attack::exit_attack(list, ctx, object, module);
+            super::attack::exit_attack(list, ctx, object, module)?;
             let state = ai_mut(list, object, module);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -1325,7 +1328,11 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::AttackMoveTo(state) => &mut state.move_to,
         AiStateId::Enter(state) => &mut state.move_to,
         AiStateId::Dock(state) => &mut state.move_to,
-        AiStateId::Idle | AiStateId::Dead | AiStateId::Attack(_) => {
+        AiStateId::Attack(state) => match state.stage {
+            AttackStage::Pursue => &mut state.pursue_move,
+            _ => &mut state.approach_move,
+        },
+        AiStateId::Idle | AiStateId::Dead => {
             unreachable!("a move state")
         }
     }
@@ -1371,6 +1378,7 @@ pub(super) fn internal_move_status(
         (node.position, node.layer)
     });
     let temporary = machine(list, object, module).temporary.is_some();
+    let attacking = matches!(machine(list, object, module).state, AiStateId::Attack(_));
     let state = internal(list, object, module);
     if state.waiting_for_path {
         state.path_timestamp = now;
@@ -1414,6 +1422,16 @@ pub(super) fn internal_move_status(
         && (force_recompute
             || !is_same_position(pos, state.path_goal_position, state.goal_position))
     {
+        if attacking && !temporary {
+            if !super::chase::compute_path_of_current_stage(list, ctx, object, module)? {
+                return Ok(MoveStatus::Failed);
+            }
+            if ai(list, object, module).path.is_none() {
+                return Ok(MoveStatus::Continue);
+            }
+            ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionOnPath;
+            return arrival(list, ctx, object, module, pos);
+        }
         state.waiting_for_path = true;
         if temporary {
             // AIMoveOutOfTheWayState::computePath: the path it has stays, a
@@ -1435,6 +1453,17 @@ pub(super) fn internal_move_status(
         }
         ai_state.locomotor_goal = LocomotorGoalType::PositionOnPath;
     }
+    arrival(list, ctx, object, module, pos)
+}
+
+/// The end of `AIInternalMoveToState::update`: has it arrived?
+fn arrival(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+) -> io::Result<MoveStatus> {
     let adjusts = internal(list, object, module).adjusts_destination;
     let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
     let state = ai(list, object, module);
@@ -1567,7 +1596,7 @@ pub(crate) fn locomotor_on_path(
 
 /// `isSamePosition`: the goal moved by no more than a tenth of the
 /// distance from the unit to it, in 2D.
-fn is_same_position(ours: [f32; 3], prev: [f32; 3], cur: [f32; 3]) -> bool {
+pub(super) fn is_same_position(ours: [f32; 3], prev: [f32; 3], cur: [f32; 3]) -> bool {
     let diff = [cur[0] - prev[0], cur[1] - prev[1]];
     let to_target = [cur[0] - ours[0], cur[1] - ours[1]];
     let tolerance_sqr =
@@ -1702,7 +1731,9 @@ fn object_interacts_with_bridge_layer(
 /// the unit: a unit still waiting computes its path to the destination
 /// it asked for (no safe, approach or attack path is ever asked for),
 /// claims the path's end if that is its final goal and it moves on the
-/// ground, waits again if it is to queue later, and otherwise wakes.
+/// ground, waits again if it is to queue later, and otherwise wakes. An
+/// attack path settled claims its end and stays one; otherwise it paths
+/// near the victim, which it now ignores as an obstacle.
 pub(crate) fn do_pathfind(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1713,7 +1744,27 @@ pub(crate) fn do_pathfind(
         return Ok(());
     }
     ai_mut(list, object, module).waiting_for_path = false;
-    let destination = ai(list, object, module).requested_destination;
+    let mut destination = ai(list, object, module).requested_destination;
+    if ai(list, object, module).is_attack_path {
+        let requested = ai(list, object, module).requested_victim;
+        let victim = list.find(requested);
+        if super::chase::compute_attack_path(list, ctx, object, module, victim, destination)? {
+            if let Some(path) = &ai(list, object, module).path {
+                let last = &path.nodes[path.last().expect("a node")];
+                let (position, layer) = (last.position, last.layer);
+                update_goal(list, ctx, object, position, layer)?;
+            }
+            return Ok(());
+        }
+        ai_mut(list, object, module).is_attack_path = false;
+        if let Some(victim) = victim {
+            destination = list.objects[victim].position;
+            adjust_to_possible_destination(list, ctx, object, &mut destination)?;
+            let state = ai_mut(list, object, module);
+            state.requested_destination = destination;
+            state.ignore_obstacle = requested;
+        }
+    }
     compute_path(list, ctx, object, module, destination)?;
     let state = ai(list, object, module);
     if state.is_final_goal && is_doing_ground_movement(list, ctx, object, state)? {
@@ -1746,7 +1797,7 @@ pub(crate) fn do_pathfind(
 /// no path takes the closest one, its requested destination moving to
 /// that path's end, and tries again later. The pathfinder ignores the
 /// unit's ignored obstacle for the search.
-fn compute_path(
+pub(super) fn compute_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1977,7 +2028,7 @@ pub(crate) fn is_moving_away_from(state: &crate::module::AiState, id: ObjectId) 
 }
 
 /// `AIUpdateInterface::destroyPath`.
-fn destroy_path(state: &mut crate::module::AiState) {
+pub(super) fn destroy_path(state: &mut crate::module::AiState) {
     state.path = None;
     state.waiting_for_path = false;
     state.locomotor_goal = LocomotorGoalType::None;
@@ -2137,7 +2188,7 @@ pub(crate) fn update_temporary_state(
 /// the first, move out of the way: not infantry by infantry, nor vehicles
 /// by infantry unless the path is blocked, nor the one it ignores, nor
 /// allies moving, attacking, busy or using an ability.
-fn move_allies(
+pub(super) fn move_allies(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

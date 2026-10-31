@@ -154,6 +154,25 @@ fn forward_speed_2d(list: &ObjectList, object: usize, physics: &Physics) -> f32 
     }
 }
 
+/// [`forward_speed_2d`] of an object's physics module.
+pub(super) fn forward_speed_of(list: &ObjectList, object: usize, p: usize) -> f32 {
+    forward_speed_2d(list, object, physics(list, object, p))
+}
+
+/// `AIUpdateInterface::getCurLocomotorSpeed`.
+pub(super) fn current_locomotor_speed(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> f32 {
+    let state = super::ai(list, object, module);
+    state.current_locomotor.map_or(0.0, |current| {
+        let damage = damage_state(list, object);
+        max_speed(ctx, &state.locomotor_set.locomotors[current], damage)
+    })
+}
+
 /// `PhysicsBehavior::scrubVelocity2D`: the speed across the ground cut
 /// to the desired one, or stopped below a thousandth.
 pub(crate) fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {

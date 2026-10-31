@@ -1,17 +1,18 @@
 //! `AIAttackState` (AIStates.cpp) with its `AttackStateMachine`, attacking
 //! an object: the weapon chosen each frame by `WeaponSet`, the aim and the
-//! shot, a weapon on a turret left to the turret. A unit out of range goes
-//! after its victim, and a weapon fired from inside a container aims its
-//! own way, which are not ported. `addTargeter` only matters to a jet,
+//! shot, a weapon on a turret left to the turret, and a unit out of range
+//! going after its victim ([`chase`]). A weapon fired from inside a
+//! container aims its own way, which is not ported. `addTargeter` only matters to a jet,
 //! whose attackers miss after it has attacked, and the `FiringTracker`'s
 //! continuous fire is not kept.
 
+use super::chase;
 use super::mood::{
     current_weapons, estimate_weapon_damage, eyes, is_able_to_attack,
     is_able_to_attack_specific_object, is_pitch_limited, is_within_attack_range,
     is_within_target_pitch, victim_anti_mask,
 };
-use super::moving::{enter_idle, exit_state_to_clear};
+use super::moving::{enter_idle, exit_state_to_clear, new_move_to};
 use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::death::status_bit;
@@ -40,7 +41,7 @@ pub(super) enum Step {
     Failure,
 }
 
-fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mut AttackState {
+pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mut AttackState {
     match &mut ai_mut(list, object, module)
         .machine
         .as_mut()
@@ -178,7 +179,7 @@ pub(super) fn choose_best_weapon(
 /// `CMD_DEFAULT_SWITCH_WEAPON`, the bit in a weapon set's sources.
 const CMD_DEFAULT_SWITCH_WEAPON: u32 = 1 << 4;
 
-fn current_template<'a>(
+pub(super) fn current_template<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
     object: usize,
@@ -230,7 +231,7 @@ pub(crate) fn ai_attack_object(
             Ok(())
         }
         Step::Success | Step::Failure => {
-            exit_attack(list, ctx, object, module);
+            exit_attack(list, ctx, object, module)?;
             enter_idle(list, ctx, object, module);
             Ok(())
         }
@@ -249,6 +250,8 @@ fn on_enter(
     let position = list
         .find(goal)
         .map_or([0.0; 3], |v| list.objects[v].position);
+    let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
+    let approach_move = pursue_move.clone();
     ai_mut(list, object, module)
         .machine
         .as_mut()
@@ -260,6 +263,13 @@ fn on_enter(
         original_victim_pos: position,
         can_turn_in_place: false,
         set_locomotor: false,
+        pursue_move,
+        approach_move,
+        initial_pursue: true,
+        initial_approach: true,
+        prev_victim_pos: [0.0; 3],
+        approach_timestamp: 0,
+        stop_if_in_range: false,
     }));
     if !mood_allows_attack(list, ctx, object, module) {
         return Ok(Step::Success);
@@ -304,7 +314,9 @@ fn init_sub_state(
 /// `AttackStateMachine`: aim succeeds into firing and fails out of the
 /// machine; firing goes back to aim either way. Continuing, a unit out of
 /// range or wanting to squish its victim chases it, and one unable to
-/// attack leaves.
+/// attack leaves. The chase pursues, then approaches, which succeeds back
+/// into aim and fails out of the machine. An immobile unit's chase fails;
+/// one riding a mobile object, which only waits, is not ported.
 fn sub_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -315,13 +327,22 @@ fn sub_transitions(
     for _ in 0..20 {
         let stage = attack(list, object, module).stage;
         match (step, stage) {
+            (Step::Continue, AttackStage::Pursue | AttackStage::Approach) => {
+                return Ok(Step::Continue);
+            }
             (Step::Continue, _) => {
                 let goal = attack(list, object, module).goal;
                 if out_of_weapon_range(list, ctx, object, module, goal)?
                     || want_to_squish_target(list, ctx, object, module)
                 {
-                    exit_sub_state(list, object, module);
-                    return chase_target(list, ctx, object);
+                    exit_sub_state(list, ctx, object, module)?;
+                    chase_target(list, ctx, object)?;
+                    if is_immobile(list, ctx, object) {
+                        return Ok(Step::Failure);
+                    }
+                    attack(list, object, module).stage = AttackStage::Pursue;
+                    step = chase::enter_pursue(list, ctx, object, module)?;
+                    continue;
                 }
                 if cannot_possibly_attack(list, ctx, object, module)? {
                     return Ok(Step::Failure);
@@ -329,14 +350,24 @@ fn sub_transitions(
                 return Ok(Step::Continue);
             }
             (Step::Success, AttackStage::Aim) => {
-                exit_sub_state(list, object, module);
+                exit_sub_state(list, ctx, object, module)?;
                 step = enter_fire(list, ctx, object, module)?;
             }
             (Step::Failure, AttackStage::Aim) => return Ok(Step::Failure),
             (_, AttackStage::Fire) => {
-                exit_sub_state(list, object, module);
+                exit_sub_state(list, ctx, object, module)?;
                 step = enter_aim(list, ctx, object, module)?;
             }
+            (_, AttackStage::Pursue) => {
+                exit_sub_state(list, ctx, object, module)?;
+                attack(list, object, module).stage = AttackStage::Approach;
+                step = chase::enter_approach(list, ctx, object, module)?;
+            }
+            (Step::Success, AttackStage::Approach) => {
+                exit_sub_state(list, ctx, object, module)?;
+                step = enter_aim(list, ctx, object, module)?;
+            }
+            (Step::Failure, AttackStage::Approach) => return Ok(Step::Failure),
         }
     }
     Ok(Step::Failure)
@@ -366,24 +397,41 @@ fn want_to_squish_target(
         && !is_kind_of(thing, "DONT_AUTO_CRUSH_INFANTRY")
 }
 
-/// `CHASE_TARGET`: the immobile's `FailureState` leaves the machine; going
-/// after a victim is not ported.
-fn chase_target(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Step> {
-    let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "IMMOBILE") {
-        return Ok(Step::Failure);
-    }
-    Err(unsupported("a unit going after its victim is not ported"))
+fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "IMMOBILE",
+    )
 }
 
-/// `AIAttackAimAtTargetState::onExit` or `AIAttackFireWeaponState::onExit`.
-fn exit_sub_state(list: &mut ObjectList, object: usize, module: usize) {
+/// The kinds of `CHASE_TARGET`'s state not ported.
+fn chase_target(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if !is_kind_of(thing, "IMMOBILE")
+        && is_kind_of(thing, "PORTABLE_STRUCTURE")
+        && is_kind_of(thing, "CAN_ATTACK")
+    {
+        return Err(unsupported("a rider's wait to chase is not ported"));
+    }
+    Ok(())
+}
+
+/// The current state's `onExit` in the `AttackStateMachine`.
+fn exit_sub_state(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
     let stage = attack(list, object, module).stage;
     let o = &mut list.objects[object];
     match stage {
         AttackStage::Aim => o.status &= !status_bit("IS_AIMING_WEAPON"),
         AttackStage::Fire => exit_fire_weapon(list, object),
+        AttackStage::Pursue => chase::exit_pursue(list, object, module),
+        AttackStage::Approach => chase::exit_approach(list, ctx, object, module)?,
     }
+    Ok(())
 }
 
 /// `AIAttackFireWeaponState::onExit`.
@@ -417,7 +465,7 @@ pub(super) fn is_owners_weapon_on_turret(
 }
 
 /// `AIUpdateInterface::getWhichTurretForCurWeapon`.
-fn turret_for_current_weapon(
+pub(super) fn turret_for_current_weapon(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -500,7 +548,7 @@ fn reloads_automatically(weapon: &WeaponTemplate) -> bool {
 }
 
 /// `WeaponTemplate::isContactWeapon`.
-fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
+pub(super) fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
     weapon.attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
 }
 
@@ -689,21 +737,23 @@ pub(super) fn out_of_weapon_range(
     if !is_contact_weapon(weapon)
         && on_ground
         && !significantly_above
-        && is_attack_view_blocked(list, ctx, object, victim)?
+        && is_attack_view_blocked_at(list, ctx, object, o.position, victim, v.position)?
     {
         return Ok(true);
     }
     Ok(!is_within_attack_range(list, ctx, object, victim, weapon)?)
 }
 
-/// `Pathfinder::isAttackViewBlockedByObstacle`: only for those that need
-/// the sight, the terrain from the top of a mobile attacker to the
-/// victim's center, then the obstacles along the line.
-fn is_attack_view_blocked(
+/// `Pathfinder::isAttackViewBlockedByObstacle`, were the attacker at `at`:
+/// only for those that need the sight, the terrain from the top of a mobile
+/// attacker to the victim's center, then the obstacles along the line.
+pub(crate) fn is_attack_view_blocked_at(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
+    at: [f32; 3],
     victim: usize,
+    victim_pos: [f32; 3],
 ) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
     if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
@@ -718,12 +768,13 @@ fn is_attack_view_blocked(
             } else {
                 z + v.geometry.height * 0.5
             };
-            if !terrain.is_clear_line_of_sight(eyes(list, object), [x, y, center]) {
+            let above = eyes(list, object)[2] - list.objects[object].position[2];
+            if !terrain.is_clear_line_of_sight([at[0], at[1], at[2] + above], [x, y, center]) {
                 return Ok(true);
             }
         }
     }
-    is_view_blocked_by_obstacle(list, object, victim)
+    is_view_blocked_by_obstacle(list, object, at, victim, victim_pos)
 }
 
 /// `cannotPossiblyAttackObject`, continuing its target.
@@ -749,7 +800,7 @@ pub(super) fn update_attack(
 ) -> io::Result<()> {
     let step = attack_step(list, ctx, object, module)?;
     if step != Step::Continue {
-        exit_attack(list, ctx, object, module);
+        exit_attack(list, ctx, object, module)?;
         enter_idle(list, ctx, object, module);
     }
     Ok(())
@@ -787,6 +838,8 @@ fn attack_step(
             let goal = attack(list, object, module).goal;
             fire_weapon(list, ctx, object, module, goal, None)?
         }
+        AttackStage::Pursue => chase::update_pursue(list, ctx, object, module)?,
+        AttackStage::Approach => chase::update_approach(list, ctx, object, module)?,
     };
     sub_transitions(list, ctx, object, module, step)
 }
@@ -797,8 +850,8 @@ pub(super) fn exit_attack(
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-) {
-    exit_sub_state(list, object, module);
+) -> io::Result<()> {
+    exit_sub_state(list, ctx, object, module)?;
     let o = &mut list.objects[object];
     o.status &= !(status_bit("IS_FIRING_WEAPON")
         | status_bit("IS_AIMING_WEAPON")
@@ -808,4 +861,5 @@ pub(super) fn exit_attack(
     for slot in 0..2 {
         set_turret_target(list, ctx, object, module, slot, None);
     }
+    Ok(())
 }

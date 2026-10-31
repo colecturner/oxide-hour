@@ -287,6 +287,30 @@ Object Picket
   End
   Locomotor = SET_NORMAL Legs
 End
+Object Chaser
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1800
+    End
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Wheels
+End
 Object QuickGunTower
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -3936,6 +3960,19 @@ fn run_a_mood_search(
     distance: f32,
     stop_at_attack: bool,
 ) -> (u32, bool, std::io::Result<()>, (f32, bool)) {
+    run_a_mood_search_for(50, None, unit, player_type, other, distance, stop_at_attack)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_a_mood_search_for(
+    frames: u32,
+    attitude: Option<i32>,
+    unit: &[u8],
+    player_type: iron_dunes_logic::player::PlayerType,
+    other: &[u8],
+    distance: f32,
+    stop_at_attack: bool,
+) -> (u32, bool, std::io::Result<()>, (f32, bool)) {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::module::{AiStateId, ModuleState};
     use iron_dunes_logic::player::Relationship;
@@ -4004,8 +4041,14 @@ fn run_a_mood_search(
     iron_dunes_logic::object::set_position(&mut list, &ctx, enemy, at).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, picket).unwrap();
+    if let Some(attitude) = attitude {
+        let ModuleState::Ai(state) = &mut list.objects[picket].modules[module].state else {
+            unreachable!();
+        };
+        state.attitude = attitude;
+    }
     let mut result = Ok(());
-    for _ in 0..50 {
+    for _ in 0..frames {
         result = update_objects(&mut list, &mut ctx);
         if result.is_err() {
             break;
@@ -4064,6 +4107,37 @@ fn a_turret_turns_to_its_victim_before_it_fires() {
     // A quarter turn away at a degree a second, no shot in 50 frames.
     let (.., result, (health, dead)) =
         run_a_mood_search(b"SlowGunTower", PlayerType::Human, b"Picket", 40.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    assert!(!dead);
+}
+
+#[test]
+fn a_computers_unit_goes_after_a_victim_out_of_its_range() {
+    use iron_dunes_logic::player::PlayerType;
+    // A computer's unit sees it and walks into range to kill it.
+    let (.., result, (health, dead)) = run_a_mood_search_for(
+        400,
+        Some(0),
+        b"Chaser",
+        PlayerType::Computer,
+        b"Picket",
+        110.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 0.0);
+    assert!(dead);
+    // A player's unit does not leave its place for what it picks out itself.
+    let (.., result, (health, dead)) = run_a_mood_search_for(
+        400,
+        None,
+        b"Chaser",
+        PlayerType::Human,
+        b"Picket",
+        110.0,
+        false,
+    );
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(health, 100.0);
     assert!(!dead);

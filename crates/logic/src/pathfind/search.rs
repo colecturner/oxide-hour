@@ -19,6 +19,10 @@ use super::{
     ai_module, radius_and_center, unsupported, valid_surfaces_for_cell_type, CellFlags, CellType,
     PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F,
 };
+use crate::ai::attack::is_attack_view_blocked_at;
+use crate::ai::chase::{
+    attack_distance, is_goal_pos_within_attack_range, is_significantly_above_terrain,
+};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
@@ -31,6 +35,7 @@ use crate::partition::{closest_object_to_position_by_sphere, real_to_int_floor};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::{ground_height, line_in_region};
 use crate::upgrade::controlling_player;
+use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `COST_ORTHOGONAL` and `COST_DIAGONAL`.
@@ -695,14 +700,16 @@ fn slaver_id(list: &ObjectList, object: usize) -> ObjectId {
 pub(crate) fn is_view_blocked_by_obstacle(
     list: &ObjectList,
     attacker: usize,
+    attacker_pos: [f32; 3],
     victim: usize,
+    victim_pos: [f32; 3],
 ) -> io::Result<bool> {
     let (a, v) = (&list.objects[attacker], &list.objects[victim]);
     if a.layer != LAYER_GROUND || v.layer != LAYER_GROUND {
         return Err(unsupported("a view across layers is not ported"));
     }
-    let (start, _) = world_to_cell(list, a.position);
-    let (end, _) = world_to_cell(list, v.position);
+    let (start, _) = world_to_cell(list, attacker_pos);
+    let (end, _) = world_to_cell(list, victim_pos);
     let pathfinder = &list.pathfinder;
     let victim_cell = pathfinder.cell(end[0], end[1]);
     let victim_cell_obstacle = victim_cell.map_or(INVALID_ID, |c| {
@@ -1250,8 +1257,16 @@ pub(crate) fn find_closest_path(
         }
         if !found_goal {
             check_change_layers(&mut list.pathfinder, parent);
-            count +=
-                examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
+            count += examine_neighboring_cells(
+                list,
+                ctx,
+                &s,
+                downhill_only,
+                parent,
+                Some(goal),
+                start,
+                0,
+            )?;
         }
     }
     if let Some(closest) = closest {
@@ -1270,6 +1285,244 @@ pub(crate) fn find_closest_path(
     pf.release(goal);
     pf.clean_open_and_closed_lists();
     Ok(None)
+}
+
+/// `ATTACK_CELL_LIMIT`: an attack path is a rather expensive search.
+const ATTACK_CELL_LIMIT: i32 = 2500;
+
+/// `Pathfinder::findAttackPath`: a short path to a place the unit can attack
+/// its victim from. First a couple of cells straight at the victim. Then a
+/// search over the blocks of the hierarchical path to as near the victim as
+/// it goes, for the first cell the unit can claim that is in range and in
+/// view, never its own. A vehicle stops short of what blocks the last dozen
+/// cells of the way. A victim high above the terrain needs no view.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn find_attack_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    from: [f32; 3],
+    victim: usize,
+    victim_pos: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<Option<Path>> {
+    known_zones(list)?;
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let crusher = thing.crusher_level > 0;
+    let layer = o.layer;
+    let (radius, center) = radius_and_center(&o.geometry);
+    // Quick check: see if moving a couple of cells toward the victim will do.
+    let cur = o.position;
+    let goal_pos = list.objects[victim].position;
+    let mut delta = [goal_pos[0] - cur[0], goal_pos[1] - cur[1]];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+    if length != 0.0 {
+        delta = [delta[0] / length, delta[1] / length];
+    }
+    delta = [
+        delta[0] * PATHFIND_CELL_SIZE_F,
+        delta[1] * PATHFIND_CELL_SIZE_F,
+    ];
+    for i in 1..10 {
+        let step = i as f32 * 0.5;
+        let test = [cur[0] + delta[0] * step, cur[1] + delta[1] * step, cur[2]];
+        let (xy, _) = world_to_cell(list, test);
+        let Some(cell) = list.pathfinder.on(layer, xy[0], xy[1]) else {
+            break;
+        };
+        let pf = &list.pathfinder;
+        if !valid_movement_cell(pf.c(cell), pf.ignore_obstacle, crusher, surfaces)
+            || !check_destination(list, ctx, object, xy, layer, radius, center)?
+        {
+            break;
+        }
+        if !is_goal_pos_within_attack_range(list, ctx, object, test, victim, weapon)?
+            || is_attack_view_blocked_at(list, ctx, object, test, victim, victim_pos)?
+        {
+            continue;
+        }
+        let mut path = Path {
+            cpop_countdown: super::path::MAX_CPOP,
+            ..Path::default()
+        };
+        path.prepend_node(test, layer);
+        path.prepend_node(cur, layer);
+        let first = path.first().expect("a node");
+        let next = path.nodes[first].next;
+        path.set_next_optimized(first, next);
+        return Ok(Some(path));
+    }
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    list.pathfinder.set_all_passable(false);
+    if find_hierarchical_path(
+        list, ctx, is_human, surfaces, from, victim_pos, crusher, true,
+    )?
+    .is_none()
+    {
+        list.pathfinder.set_all_passable(true);
+    }
+    let attack_distance = attack_distance(list, ctx, object, victim, weapon)? as i32
+        + 3 * PATHFIND_CELL_SIZE_F as i32;
+    let mut obj_pos = list.objects[object].position;
+    if center {
+        obj_pos[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        obj_pos[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let (start, _) = world_to_cell(list, obj_pos);
+    let start_cell = list
+        .pathfinder
+        .on(layer, start[0], start[1])
+        .expect("a clipped cell");
+    if !list.pathfinder.allocate(start_cell) {
+        return Ok(None);
+    }
+    list.pathfinder.start_pathfind(start_cell, None);
+    let (victim_xy, _) = world_to_cell(list, goal_pos);
+    let Some(goal) = list.pathfinder.on(LAYER_GROUND, victim_xy[0], victim_xy[1]) else {
+        return Ok(None);
+    };
+    if goal != start_cell && !list.pathfinder.allocate(goal) {
+        return Ok(None);
+    }
+    list.pathfinder.open_list = Some(start_cell);
+    list.pathfinder.closed_list = None;
+    let s = Searcher {
+        object,
+        ignore: ignored_obstacle(list, object),
+        surfaces,
+        crusher,
+        is_human,
+        radius,
+        center,
+    };
+    let check_los = !is_significantly_above_terrain(list, ctx, victim);
+    let release = |pf: &mut Pathfinder| {
+        if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+            pf.release(goal);
+        }
+        pf.clean_open_and_closed_lists();
+    };
+    let mut count = 0;
+    while let Some(mut parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        let xy = list.pathfinder.xy(parent);
+        let on = list.pathfinder.layer_of(parent);
+        let cell_center = adjust_coord_to_cell(list, ctx, xy, center, on)?;
+        if is_goal_pos_within_attack_range(list, ctx, object, cell_center, victim, weapon)?
+            && check_destination(list, ctx, object, xy, on, radius, center)?
+        {
+            let mut blocked = check_los
+                && is_attack_view_blocked_at(list, ctx, object, cell_center, victim, victim_pos)?;
+            if parent == start_cell {
+                blocked = true;
+            } else {
+                let (dx, dy) = (cell_center[0] - obj_pos[0], cell_center[1] - obj_pos[1]);
+                let half = PATHFIND_CELL_SIZE_F * 0.5;
+                if dx * dx + dy * dy < half * half {
+                    blocked = true;
+                }
+            }
+            if !blocked {
+                list.pathfinder.put_on_closed_list(parent);
+                if is_kind_of(thing, "VEHICLE") {
+                    parent = strip_blocked_end(list, ctx, &s, parent);
+                }
+                let path =
+                    build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
+                release(&mut list.pathfinder);
+                return Ok(Some(path));
+            }
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        if count < ATTACK_CELL_LIMIT {
+            check_change_layers(&mut list.pathfinder, parent);
+            count += examine_neighboring_cells(
+                list,
+                ctx,
+                &s,
+                false,
+                parent,
+                Some(goal),
+                start,
+                attack_distance,
+            )?;
+        }
+    }
+    list.pathfinder.is_tunneling = false;
+    release(&mut list.pathfinder);
+    Ok(None)
+}
+
+/// The end of a vehicle's attack path: back along the last dozen cells, past
+/// the last one it cannot use, with its full radius past one blocked. A unit
+/// standing idle there does not count, as it will move away.
+fn strip_blocked_end(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    parent: usize,
+) -> usize {
+    let mut last_blocked = None;
+    let mut cur = Some(parent);
+    let mut use_large_radius = false;
+    let mut limit = 12;
+    while let Some(at) = cur {
+        limit -= 1;
+        if limit < 0 {
+            break;
+        }
+        let pf = &list.pathfinder;
+        let probe = Searcher {
+            object: s.object,
+            ignore: s.ignore,
+            surfaces: s.surfaces,
+            crusher: s.crusher,
+            is_human: s.is_human,
+            radius: if use_large_radius { s.radius } else { 0 },
+            center: if use_large_radius { s.center } else { true },
+        };
+        let unit_idle = pf.c(at).info.is_some_and(|info| {
+            list.find(info.pos_unit).is_some_and(|unit| {
+                ai_module(list, unit).is_some_and(|m| {
+                    matches!(
+                        &list.objects[unit].modules[m].state,
+                        ModuleState::Ai(state) if state.is_idle()
+                    )
+                })
+            })
+        });
+        let mut info = Movement::default();
+        let movable = check_for_movement(
+            list,
+            ctx,
+            &probe,
+            pf.layer_of(at),
+            pf.xy(at),
+            false,
+            &mut info,
+        );
+        let by_allies = !unit_idle && (info.ally_fixed_count > 0 || info.ally_goal);
+        if !movable || info.enemy_fixed || by_allies {
+            last_blocked = Some(at);
+            use_large_radius = true;
+        } else {
+            use_large_radius = false;
+        }
+        cur = pf.c(at).info.and_then(|i| i.path_parent);
+    }
+    last_blocked.map_or(parent, |blocked| {
+        list.pathfinder
+            .c(blocked)
+            .info
+            .and_then(|i| i.path_parent)
+            .unwrap_or(blocked)
+    })
 }
 
 /// `Pathfinder::internal_findHierarchicalPath`: an A* search from the
@@ -1840,7 +2093,7 @@ fn internal_find_path(
         }
         list.pathfinder.put_on_closed_list(parent);
         check_change_layers(&mut list.pathfinder, parent);
-        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
+        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start, 0)?;
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
@@ -1966,7 +2219,7 @@ pub(crate) fn get_move_away_from_path(
         }
         list.pathfinder.put_on_closed_list(parent);
         check_change_layers(&mut list.pathfinder, parent);
-        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, None, start)?;
+        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, None, start, 0)?;
     }
     let pf = &mut list.pathfinder;
     pf.start_alias = None;
@@ -1983,6 +2236,7 @@ pub(crate) fn get_move_away_from_path(
 /// cell, allies standing in it or moving near the start, a block not
 /// marked passable, or an obstacle. With no goal, no line is tried and
 /// no cost remains. The count of cells newly given infos.
+#[allow(clippy::too_many_arguments)]
 fn examine_neighboring_cells(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1991,11 +2245,14 @@ fn examine_neighboring_cells(
     parent: usize,
     goal: Option<usize>,
     start: [i32; 2],
+    attack_distance: i32,
 ) -> io::Result<i32> {
     let thing = &ctx.things.templates[list.objects[s.object].template];
     let can_path_through_units = ai_can_path_through_units(list, s.object);
     let parent_layer = list.pathfinder.layer_of(parent);
-    if let Some(goal) = goal.filter(|_| !list.pathfinder.is_tunneling && !downhill_only) {
+    if let Some(goal) =
+        goal.filter(|_| attack_distance == 0 && !list.pathfinder.is_tunneling && !downhill_only)
+    {
         let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
         let mut cells = Vec::new();
         // The line's cells are visited in order; each is examined as the
@@ -2115,6 +2372,21 @@ fn examine_neighboring_cells(
             new_cost += 3 * COST_DIAGONAL;
         }
         let mut cost_remaining = goal.map_or(0, |goal| pf.cost_to_goal(new, goal));
+        if let (Some(goal), true) = (goal, attack_distance != 0) {
+            // Near enough to shoot costs nothing more, and an ally's goal
+            // is worth going around.
+            let [gx, gy] = pf.xy(goal);
+            let (dx, dy) = (coord[0] - gx, coord[1] - gy);
+            let cost = (COST_ORTHOGONAL as f32 * ((dx * dx + dy * dy) as f32).sqrt()) as i32;
+            cost_remaining = (cost - attack_distance / 2).max(0) as u32;
+            if info.ally_goal {
+                new_cost += if is_kind_of(thing, "VEHICLE") {
+                    3 * COST_ORTHOGONAL
+                } else {
+                    COST_ORTHOGONAL
+                };
+            }
+        }
         if not_zone_passable {
             new_cost += 100 * COST_ORTHOGONAL;
         }

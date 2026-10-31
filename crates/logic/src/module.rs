@@ -450,6 +450,9 @@ pub struct AiState {
     pub waiting_for_path: bool,
     pub requested_destination: [f32; 3],
     pub is_final_goal: bool,
+    /// `m_isAttackPath` and `m_requestedVictimID`.
+    pub is_attack_path: bool,
+    pub requested_victim: crate::object::ObjectId,
     pub path_timestamp: u32,
     pub queue_for_path_frame: u32,
     /// `m_desiredSpeed` and `m_pathExtraDistance`.
@@ -614,6 +617,16 @@ pub struct AttackState {
     pub original_victim_pos: [f32; 3],
     pub can_turn_in_place: bool,
     pub set_locomotor: bool,
+    /// The internal moves of `AIAttackPursueTargetState` and
+    /// `AIAttackApproachTargetState`, and their `m_isInitialApproach`.
+    pub pursue_move: MoveToState,
+    pub approach_move: MoveToState,
+    pub initial_pursue: bool,
+    pub initial_approach: bool,
+    /// Their `m_prevVictimPos`, `m_approachTimestamp` and `m_stopIfInRange`.
+    pub prev_victim_pos: [f32; 3],
+    pub approach_timestamp: u32,
+    pub stop_if_in_range: bool,
 }
 
 /// The states of `AttackStateMachine`.
@@ -621,6 +634,8 @@ pub struct AttackState {
 pub enum AttackStage {
     Aim,
     Fire,
+    Pursue,
+    Approach,
 }
 
 /// `AIDockState` with its `AIDockMachine`: the state it is in and the
@@ -906,6 +921,8 @@ impl AiState {
             waiting_for_path: false,
             requested_destination: [0.0; 3],
             is_final_goal: false,
+            is_attack_path: false,
+            requested_victim: crate::object::INVALID_ID,
             path_timestamp: 0,
             queue_for_path_frame: 0,
             desired_speed: FAST_AS_POSSIBLE,

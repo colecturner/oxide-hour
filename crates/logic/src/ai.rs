@@ -9,6 +9,7 @@
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
 pub mod attack;
+pub mod chase;
 pub mod docking;
 pub mod dozer;
 pub mod jet;

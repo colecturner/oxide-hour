@@ -303,7 +303,8 @@ fn has_line_of_sight(
             return Ok(false);
         }
     }
-    Ok(!is_view_blocked_by_obstacle(list, me, other)?)
+    let (at, to) = (list.objects[me].position, list.objects[other].position);
+    Ok(!is_view_blocked_by_obstacle(list, me, at, other, to)?)
 }
 
 /// `Weapon::isWithinAttackRange` of an object, measured 2D between
