@@ -17,7 +17,7 @@ use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, AttackStage, AttackState, CommandSource};
+use crate::module::{AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType};
 use crate::object::{find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::can_crush_or_squish;
 use crate::pathfind::search::is_view_blocked_by_obstacle;
@@ -426,7 +426,13 @@ fn exit_sub_state(
     let stage = attack(list, object, module).stage;
     let o = &mut list.objects[object];
     match stage {
-        AttackStage::Aim => o.status &= !status_bit("IS_AIMING_WEAPON"),
+        AttackStage::Aim => {
+            o.status &= !status_bit("IS_AIMING_WEAPON");
+            let state = attack(list, object, module);
+            if state.can_turn_in_place && state.set_locomotor {
+                ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+            }
+        }
         AttackStage::Fire => exit_fire_weapon(list, object),
         AttackStage::Pursue => chase::exit_pursue(list, object, module),
         AttackStage::Approach => chase::exit_approach(list, ctx, object, module)?,
@@ -554,8 +560,9 @@ pub(super) fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
 
 /// `AIAttackAimAtTargetState::update`: a weapon on a turret that turns is
 /// the turret's to aim, and the body never succeeds with it; otherwise,
-/// facing its victim, it succeeds. Turning to it is not ported; a held unit
-/// whose victim leaves its range fails.
+/// facing its victim, it succeeds. It turns in place to it, or heads for it
+/// (keeping that goal after, so as not to wiggle). A held unit whose victim
+/// leaves its range fails.
 fn update_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -578,10 +585,25 @@ fn update_aim(
     const REL_THRESH: f32 = 0.035;
     let rel = relative_angle_2d(&list.objects[object], list.objects[victim].position);
     let aim_delta = weapon.aim_delta.max(REL_THRESH);
+    if attack(list, object, module).can_turn_in_place {
+        if rel.abs() > aim_delta {
+            let desired = list.objects[object].orientation + rel;
+            ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::Angle(desired);
+            attack(list, object, module).set_locomotor = true;
+        }
+    } else {
+        let position = list.objects[victim].position;
+        ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionExplicit(position);
+    }
     if rel.abs() < aim_delta {
         return Ok(Step::Success);
     }
-    Err(unsupported("a unit turning to aim is not ported"))
+    if list.objects[object].disabled_mask & (1 << crate::properties::DISABLED_HELD) != 0
+        && !is_within_attack_range(list, ctx, object, victim, weapon)?
+    {
+        return Ok(Step::Failure);
+    }
+    Ok(Step::Continue)
 }
 
 fn enter_fire(

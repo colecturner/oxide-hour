@@ -770,10 +770,14 @@ pub struct MoveToState {
 }
 
 /// `LocomotorGoalType`, of those ported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LocomotorGoalType {
     None,
     PositionOnPath,
+    /// `POSITION_EXPLICIT`, with `m_locomotorGoalData`.
+    PositionExplicit([f32; 3]),
+    /// `ANGLE`, with `m_locomotorGoalData.x`.
+    Angle(f32),
 }
 
 /// `CommandSourceType`.

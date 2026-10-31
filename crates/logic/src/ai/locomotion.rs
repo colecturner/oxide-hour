@@ -335,29 +335,47 @@ fn rotate_obj_around_loco_pivot(
     Ok((turn, rel_angle))
 }
 
-/// `Locomotor::locoUpdate_moveTowardsAngle` with no least speed: the
-/// object turns toward a point far off at the angle, and physics notes
-/// the turn; then the height behavior. A locomotor with a least speed
-/// moves toward that point instead, which is not ported.
-fn move_towards_angle(
+/// `Locomotor::locoUpdate_moveTowardsAngle`: with no physics, nothing. With
+/// a least speed, the object moves at it in that direction. With none, it
+/// turns toward a point far off at the angle, and physics notes the turn;
+/// then the height behavior.
+pub(super) fn move_towards_angle(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
     current: usize,
-    p: usize,
     goal_angle: f32,
 ) -> io::Result<()> {
+    let Some(p) = physics_module(list, ctx, object) else {
+        return Ok(());
+    };
     let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
     locomotor.flags &= !MAINTAIN_POS_IS_VALID;
     let locomotor = locomotor.clone();
     if physics(list, object, p).flags & IS_STUNNED != 0 {
         return Ok(());
     }
-    if template(ctx, &locomotor).min_speed > 0.0 {
-        return Err(unsupported(
-            "a locomotor's least speed toward an angle is not ported",
-        ));
+    let min_speed = template(ctx, &locomotor).min_speed;
+    if min_speed > 0.0 {
+        let pos = list.objects[object].position;
+        let desired = [
+            pos[0] + goal_angle.cos() * min_speed * 2.0,
+            pos[1] + goal_angle.sin() * min_speed * 2.0,
+            pos[2],
+        ];
+        let mut blocked = false;
+        return move_towards_position(
+            list,
+            ctx,
+            object,
+            module,
+            current,
+            desired,
+            99999.0,
+            min_speed,
+            &mut blocked,
+        );
     }
     let pos = list.objects[object].position;
     let desired = [
@@ -610,7 +628,7 @@ fn move_towards_position_legs(
         desired_angle = normalize_angle(desired_angle + locomotor.angle_offset)?;
     }
     let rel_angle = normalize_angle(desired_angle - angle)?;
-    move_towards_angle(list, ctx, object, module, current, p, desired_angle)?;
+    move_towards_angle(list, ctx, object, module, current, desired_angle)?;
     let quarter_pi = PI / 4.0;
     let mut angle_coeff = rel_angle.abs() / quarter_pi;
     if angle_coeff > 1.0 {

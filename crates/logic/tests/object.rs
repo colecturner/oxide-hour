@@ -311,6 +311,55 @@ Object Chaser
   End
   Locomotor = SET_NORMAL Wheels
 End
+Locomotor Spinner
+  Surfaces = GROUND
+  Speed = 30
+  Acceleration = 100
+  Braking = 100
+  TurnRate = 90
+  MinTurnSpeed = 0
+  Appearance = TREADS
+End
+Object InPlaceTurner
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Object WideTurner
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Wheels
+End
 Object QuickGunTower
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -4110,6 +4159,31 @@ fn a_turret_turns_to_its_victim_before_it_fires() {
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(health, 100.0);
     assert!(!dead);
+}
+
+#[test]
+fn a_unit_turns_to_its_victim_before_it_fires() {
+    use iron_dunes_logic::player::PlayerType;
+    for turner in [&b"InPlaceTurner"[..], &b"WideTurner"[..]] {
+        // Behind it, the shots wait for the half turn.
+        let (.., result, (health, dead)) =
+            run_a_mood_search_for(10, None, turner, PlayerType::Human, b"Picket", -40.0, false);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(health, 100.0);
+        assert!(!dead);
+        let (.., result, (health, dead)) = run_a_mood_search_for(
+            300,
+            None,
+            turner,
+            PlayerType::Human,
+            b"Picket",
+            -40.0,
+            false,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(health, 0.0);
+        assert!(dead);
+    }
 }
 
 #[test]

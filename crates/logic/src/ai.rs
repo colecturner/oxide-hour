@@ -1081,6 +1081,14 @@ fn do_locomotor(
             LocomotorGoalType::PositionOnPath => {
                 return moving::locomotor_on_path(list, ctx, object, module, current, blocked);
             }
+            LocomotorGoalType::PositionExplicit(goal) => {
+                return moving::locomotor_explicit(
+                    list, ctx, object, module, current, goal, blocked,
+                );
+            }
+            LocomotorGoalType::Angle(angle) => {
+                return moving::locomotor_angle(list, ctx, object, module, current, angle, blocked);
+            }
             LocomotorGoalType::None => {}
         }
     }

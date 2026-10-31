@@ -2850,6 +2850,8 @@ A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states
 
 A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a position and an aircraft's approach are not ported.
 
+A unit whose weapon is not on a turret turns to its victim before firing: in place, as `setLocomotorGoalOrientation`, or heading for it if its locomotor has a least speed, as `setLocomotorGoalPositionExplicit`.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

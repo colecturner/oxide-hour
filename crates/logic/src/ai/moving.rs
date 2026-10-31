@@ -1566,7 +1566,6 @@ pub(crate) fn locomotor_on_path(
         }
     }
     let on_path_dist = dist + state.path_extra_distance;
-    let airborne_targeting_height = template.airborne_targeting_height;
     super::locomotion::move_towards_position(
         list,
         ctx,
@@ -1578,11 +1577,72 @@ pub(crate) fn locomotor_on_path(
         speed,
         &mut blocked,
     )?;
+    finish_locomotor(list, ctx, object, module, current, blocked)
+}
+
+/// `AIUpdateInterface::doLocomotor` with an explicit goal: toward it, at the
+/// desired speed within the locomotor's top speed for the body's damage.
+pub(crate) fn locomotor_explicit(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    goal: [f32; 3],
+    mut blocked: bool,
+) -> io::Result<u32> {
+    let max = super::locomotion::current_locomotor_speed(list, ctx, object, module);
+    let mut speed = ai(list, object, module).desired_speed;
+    if speed == FAST_AS_POSSIBLE || speed > max {
+        speed = max;
+    }
+    super::locomotion::move_towards_position(
+        list,
+        ctx,
+        object,
+        module,
+        current,
+        goal,
+        0.0,
+        speed,
+        &mut blocked,
+    )?;
+    finish_locomotor(list, ctx, object, module, current, blocked)
+}
+
+/// `AIUpdateInterface::doLocomotor` with an angle for a goal.
+pub(crate) fn locomotor_angle(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    angle: f32,
+    blocked: bool,
+) -> io::Result<u32> {
+    super::locomotion::move_towards_angle(list, ctx, object, module, current, angle)?;
+    finish_locomotor(list, ctx, object, module, current, blocked)
+}
+
+/// The end of `AIUpdateInterface::doLocomotor` with a goal: a unit no longer
+/// blocked counts one blocked frame at most, and the object is an airborne
+/// target above its locomotor's height.
+fn finish_locomotor(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    blocked: bool,
+) -> io::Result<u32> {
     let state = ai_mut(list, object, module);
     if !blocked && state.blocked_frames > 1 {
         state.blocked_frames = 1;
     }
     state.cur_max_blocked_speed = FAST_AS_POSSIBLE;
+    let locomotor = &state.locomotor_set.locomotors[current];
+    let airborne_targeting_height =
+        ctx.locomotors.templates[&locomotor.template].airborne_targeting_height;
     let [x, y, z] = list.objects[object].position;
     let height = z - ground_height(ctx.terrain, x, y);
     let o = &mut list.objects[object];
