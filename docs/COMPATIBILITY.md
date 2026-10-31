@@ -2872,6 +2872,8 @@ A Chinook, still always flying, gathers supplies as a truck does when its contai
 
 A kill now brings skill points (with ranks, their purchase points and sciences), any bounty and experience as retail reckons them. A projectile that clears a garrison explodes normally, because nothing can enter a garrison yet.
 
+A move that finds no path now ends as retail's state machines end it. A unit reaching a waypoint goes on to a random next one, then idles at the end of the path; the waypoint noted for the scripts is not kept.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

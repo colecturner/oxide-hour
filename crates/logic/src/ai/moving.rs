@@ -15,7 +15,7 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D,
-    ULTRA_ACCURATE,
+    PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
     AiStateId, AttackMoveToState, AttackStage, CommandSource, EnterState, FollowPathState,
@@ -1437,11 +1437,14 @@ fn enter_follow_waypoint_path(
 /// `AIFollowWaypointPathState::update`: asleep, it counts down. The
 /// machine's goal is its waypoint; a move that would become an attack
 /// move is not ported. Then the move updates ([`update_move_to`]'s
-/// internal part); a move that ends, which would go on to the next
-/// waypoint, is not ported.
+/// internal part). A move that ends goes on to a random next waypoint,
+/// its goal computed as on entering, the last one to be adjusted to a
+/// place it can reach; with no next waypoint or none reachable, the unit
+/// goes idle. The waypoint it completed, and those noted for it, are the
+/// scripts'.
 pub(crate) fn update_follow_waypoint_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
@@ -1459,12 +1462,81 @@ pub(crate) fn update_follow_waypoint_path(
             "a waypoint path turned into an attack move is not ported",
         ));
     }
-    if update_internal_move_to(list, ctx, object, module)? {
-        return Err(unsupported(
-            "a waypoint path reaching its waypoint is not ported",
-        ));
+    if !update_internal_move_to(list, ctx, object, module)? {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
+        unreachable!("a follow waypoint path state");
+    };
+    let prior = state.prior_waypoint;
+    let next = next_waypoint(ctx, current, prior);
+    let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
+        unreachable!("a follow waypoint path state");
+    };
+    state.prior_waypoint = Some(current);
+    state.current_waypoint = next;
+    let Some(next) = next else {
+        exit_follow_waypoint_path(list, ctx, object, module);
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    let (goal, adjusts) = compute_waypoint_goal(list, ctx, object, module, next, Some(current))?;
+    ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, next);
+    let mut goal = goal;
+    if adjusts
+        && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
+        && !adjust_destination(list, ctx, object, &mut goal)?
+    {
+        exit_follow_waypoint_path(list, ctx, object, module);
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
+        unreachable!("a follow waypoint path state");
+    };
+    state.move_to.goal_position = goal;
+    state.move_to.adjusts_destination = adjusts;
+    state.move_to.waiting_for_path = true;
+    starting_move(ai_mut(list, object, module));
+    request_path(list, ctx, object, module, goal, adjusts)?;
+    if adjusts {
+        update_goal(list, ctx, object, goal, LAYER_GROUND)?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIFollowWaypointPathState::getNextWaypoint`: a random link, not the one
+/// it came by.
+fn next_waypoint(
+    ctx: &mut NewObjectContext<'_>,
+    current: usize,
+    prior: Option<usize>,
+) -> Option<usize> {
+    if !has_next_waypoint(ctx, current, prior) {
+        return None;
+    }
+    let links = &waypoints(ctx)[current].links;
+    let count = links.len() as i32;
+    let which = match links.iter().position(|&link| Some(link) == prior) {
+        Some(skip) => match ctx.random.inclusive_i32(0, count - 2) {
+            which if which as usize == skip => count - 1,
+            which => which,
+        },
+        None => ctx.random.inclusive_i32(0, count - 1),
+    };
+    Some(links[which as usize])
+}
+
+/// The machine going idle, with `AIFollowWaypointPathState::onExit`.
+fn exit_follow_waypoint_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags &= !(PRECISE_Z_POS | ULTRA_ACCURATE);
+    }
+    exit_move_to_idle(list, ctx, object, module);
 }
 
 /// The machine's `AIInternalMoveToState`: of the temporary state if it
@@ -1500,19 +1572,16 @@ pub(super) enum MoveStatus {
     Failed,
 }
 
-/// [`internal_move_status`] for states whose move failing is not ported.
-/// Whether the move has arrived.
+/// [`internal_move_status`] for states that go on alike whether the move
+/// arrived or failed (these states' failure and success both go to idle or
+/// their next step): whether it has ended.
 fn update_internal_move_to(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
-    match internal_move_status(list, ctx, object, module)? {
-        MoveStatus::Continue => Ok(false),
-        MoveStatus::Arrived => Ok(true),
-        MoveStatus::Failed => Err(unsupported("a move that found no path is not ported")),
-    }
+    Ok(internal_move_status(list, ctx, object, module)? != MoveStatus::Continue)
 }
 
 /// `AIInternalMoveToState::update`: see [`update_move_to`].
