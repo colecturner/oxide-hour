@@ -235,6 +235,9 @@ fn update_module(
         Some(ModuleData::StealthDetectorUpdate(d)) => {
             stealth::update_detector(list, ctx, at.object, d)
         }
+        Some(ModuleData::DumbProjectileBehavior(d)) => {
+            crate::projectile::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
         // BridgeBehavior.cpp: only a bridge that has died (its death frame
         // set in onDie, which is not ported) launches its timed effects
@@ -706,6 +709,7 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     crate::destroy::process_destroy_list(list, ctx)?;
+    crate::weapon::update_delayed_damage(list, ctx)?;
     ctx.frame += 1;
     Ok(())
 }

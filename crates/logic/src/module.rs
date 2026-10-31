@@ -134,8 +134,8 @@ pub enum ModuleState {
     /// `FireWeaponWhenDamagedBehavior`'s reaction and continuous weapons,
     /// each by the body's damage state.
     FireWhenDamaged {
-        reaction: [Option<crate::weapon::Weapon>; 4],
-        continuous: [Option<crate::weapon::Weapon>; 4],
+        reaction: Box<[Option<crate::weapon::Weapon>; 4]>,
+        continuous: Box<[Option<crate::weapon::Weapon>; 4]>,
     },
     /// `PilotFindVehicleUpdate`'s `m_didMoveToBase`.
     PilotFindVehicle {
@@ -270,6 +270,7 @@ pub enum ModuleState {
     Transport(Box<TransportContain>),
     GenerateMinefield(Box<GenerateMinefield>),
     Minefield(Box<Minefield>),
+    DumbProjectile(Box<crate::projectile::DumbProjectile>),
     Physics(Box<Physics>),
     AutoDeposit(AutoDeposit),
     Ocl(OclUpdate),
@@ -1558,18 +1559,18 @@ impl Module {
                     UPDATE_SLEEP_FOREVER
                 });
                 ModuleState::FireWhenDamaged {
-                    reaction: [
+                    reaction: Box::new([
                         reloading(d.reaction_weapon_pristine),
                         reloading(d.reaction_weapon_damaged),
                         reloading(d.reaction_weapon_really_damaged),
                         reloading(d.reaction_weapon_rubble),
-                    ],
-                    continuous: [
+                    ]),
+                    continuous: Box::new([
                         reloading(d.continuous_weapon_pristine),
                         reloading(d.continuous_weapon_damaged),
                         reloading(d.continuous_weapon_really_damaged),
                         reloading(d.continuous_weapon_rubble),
-                    ],
+                    ]),
                 }
             }
             // FireWeaponUpdate.cpp: its weapon, loaded.
@@ -1640,6 +1641,11 @@ impl Module {
                     UPDATE_SLEEP_NONE
                 });
                 ModuleState::Scheduled
+            }
+            // DumbProjectileBehavior.cpp: it must not sleep.
+            ModuleData::DumbProjectileBehavior(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::DumbProjectile(Box::default())
             }
             // MinefieldBehavior.cpp: the AI may not attack a mine.
             ModuleData::MinefieldBehavior(d) => {

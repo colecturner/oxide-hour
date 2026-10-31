@@ -165,6 +165,8 @@ pub struct ObjectList {
     pub partition: PartitionManager,
     /// The pathfinder's ground cells, made by [`pathfind::new_map`].
     pub pathfinder: Pathfinder,
+    /// `WeaponStore::m_weaponDDI`, oldest first.
+    pub delayed_damage: Vec<crate::weapon::DelayedDamage>,
     /// The terrain logic's bridges, in the order they were added: the
     /// original's list is this reversed, as each joins its front.
     pub bridges: Vec<crate::terrain::Bridge>,
@@ -194,6 +196,7 @@ impl Default for ObjectList {
             registered: Vec::new(),
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
+            delayed_damage: Vec::new(),
             bridges: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),
             auto_deposit_boost_upgrade: None,

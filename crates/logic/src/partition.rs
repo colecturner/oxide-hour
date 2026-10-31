@@ -358,6 +358,46 @@ impl PartitionManager {
     }
 
     /// `worldToCell`.
+    /// `estimateTerrainExtremesAlongLine` for the highest ground, by
+    /// `iterateCellsAlongLine` (Bresenham's): `None` if no cell on the
+    /// line is on the map.
+    pub(crate) fn highest_terrain_along_line(&self, pos: [f32; 3], other: [f32; 3]) -> Option<f32> {
+        let start = self.world_to_cell(pos[0], pos[1]);
+        let end = self.world_to_cell(other[0], other[1]);
+        let delta = ((end.0 - start.0).abs(), (end.1 - start.1).abs());
+        let (mut x, mut y) = start;
+        let mut inc1 = (
+            if end.0 >= start.0 { 1 } else { -1 },
+            if end.1 >= start.1 { 1 } else { -1 },
+        );
+        let mut inc2 = inc1;
+        let (den, mut num, numadd, numpixels) = if delta.0 >= delta.1 {
+            inc1.0 = 0;
+            inc2.1 = 0;
+            (delta.0, delta.0 / 2, delta.1, delta.0)
+        } else {
+            inc2.0 = 0;
+            inc1.1 = 0;
+            (delta.1, delta.1 / 2, delta.0, delta.1)
+        };
+        let mut highest = None;
+        for _ in 0..=numpixels {
+            if let Some(cell) = self.cell_at(x, y) {
+                let z = self.cells[cell].hi_z;
+                highest = Some(highest.map_or(z, |h: f32| if z > h { z } else { h }));
+            }
+            num += numadd;
+            if num >= den {
+                num -= den;
+                x += inc1.0;
+                y += inc1.1;
+            }
+            x += inc2.0;
+            y += inc2.1;
+        }
+        highest
+    }
+
     pub fn world_to_cell(&self, x: f32, y: f32) -> (i32, i32) {
         (
             real_to_int_floor(x * self.cell_size_inv),
@@ -1118,6 +1158,25 @@ pub(crate) fn boundary_distance_3d(
 /// `getGoalDistanceSquared` with `distCalcProc_BoundaryAndBoundary_2D`: the
 /// squared distance between the objects' bounding circles, were the first at
 /// `pos`.
+/// The squared distance, by boundaries in two dimensions, of an object from
+/// a position.
+pub(crate) fn boundary_distance_2d_to_position(list: &ObjectList, a: usize, pos: [f32; 3]) -> f32 {
+    let o = &list.objects[a];
+    let (dx, dy) = (o.position[0] - pos[0], o.position[1] - pos[1]);
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&o.geometry);
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        }
+    } else {
+        actual
+    }
+}
+
 pub(crate) fn boundary_distance_2d_at(list: &ObjectList, a: usize, pos: [f32; 3], b: usize) -> f32 {
     let ob = &list.objects[b];
     let dx = ob.position[0] - pos[0];

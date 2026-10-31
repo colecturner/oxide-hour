@@ -128,6 +128,26 @@ impl Matrix3D {
         }
     }
 
+    /// `Matrix3D::Pre_Rotate_Y`, the translation rotated with the rest.
+    pub fn pre_rotate_y_all(&mut self, theta: f32) {
+        let (c, s) = (theta.cos(), theta.sin());
+        for j in 0..4 {
+            let (a, b) = (self.0[0][j], self.0[2][j]);
+            self.0[0][j] = c * a + s * b;
+            self.0[2][j] = -s * a + c * b;
+        }
+    }
+
+    /// `Matrix3D::Pre_Rotate_Z`, the translation rotated with the rest.
+    pub fn pre_rotate_z_all(&mut self, theta: f32) {
+        let (c, s) = (theta.cos(), theta.sin());
+        for j in 0..4 {
+            let (a, b) = (self.0[0][j], self.0[1][j]);
+            self.0[0][j] = c * a - s * b;
+            self.0[1][j] = s * a + c * b;
+        }
+    }
+
     pub fn pre_rotate_y(&mut self, theta: f32) {
         let (c, s) = (theta.cos(), theta.sin());
         for j in 0..3 {
@@ -318,6 +338,9 @@ pub struct ArtLibrary {
     /// Each model's pristine bones by its upper-case name, scale and
     /// public bone names.
     bones: HashMap<BonesKey, PristineBones>,
+    /// The bones cached from a sub-object on the root bone, by model's
+    /// upper-case name: `findPristineBone` finds them with an index of 0.
+    root_sub_objects: HashMap<Vec<u8>, Vec<Vec<u8>>>,
 }
 
 /// A model's pristine bones, lower-case names in the order they were
@@ -341,6 +364,7 @@ impl ArtLibrary {
             trees: HashMap::new(),
             meshes: HashMap::new(),
             bones: HashMap::new(),
+            root_sub_objects: HashMap::new(),
         }
     }
 
@@ -605,15 +629,22 @@ impl ArtLibrary {
                 .position(|p| p.name.eq_ignore_ascii_case(name))
                 .filter(|&i| i != 0)
         };
+        // `Get_Sub_Object_By_Name`, its transform being its bone's.
         let sub_object = |name: &[u8]| {
-            hlod.lods.iter().flatten().chain(&hlod.aggregates).any(|s| {
-                let suffix = match s.name.iter().position(|&b| b == b'.') {
-                    Some(dot) => &s.name[dot + 1..],
-                    None => &s.name[..],
-                };
-                s.name.eq_ignore_ascii_case(name) || suffix.eq_ignore_ascii_case(name)
-            })
+            hlod.lods
+                .iter()
+                .flatten()
+                .chain(&hlod.aggregates)
+                .find(|s| {
+                    let suffix = match s.name.iter().position(|&b| b == b'.') {
+                        Some(dot) => &s.name[dot + 1..],
+                        None => &s.name[..],
+                    };
+                    s.name.eq_ignore_ascii_case(name) || suffix.eq_ignore_ascii_case(name)
+                })
+                .map(|s| s.bone_index as usize)
         };
+        let mut root_sub_objects = Vec::new();
         for name in names {
             if name.is_empty() || name.eq_ignore_ascii_case(b"None") {
                 continue;
@@ -640,14 +671,30 @@ impl ArtLibrary {
                 found = true;
             }
             if !found {
-                let numbered = format!("{}01", String::from_utf8_lossy(&lower)).into_bytes();
-                if sub_object(&lower) || sub_object(&numbered) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "a bone found as a model's sub-object is not ported",
-                    ));
+                let mut wanted = vec![lower.clone()];
+                wanted
+                    .extend((1..=99).map(|n| {
+                        format!("{}{n:02}", String::from_utf8_lossy(&lower)).into_bytes()
+                    }));
+                for (at, name) in wanted.into_iter().enumerate() {
+                    let Some(bone) = sub_object(&name) else {
+                        if at == 0 {
+                            continue;
+                        }
+                        break;
+                    };
+                    let m = *pose.get(bone).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "a sub-object past the bones")
+                    })?;
+                    if bone == 0 {
+                        root_sub_objects.push(name.clone());
+                    }
+                    add(&mut bones, name, m);
                 }
             }
+        }
+        if !root_sub_objects.is_empty() {
+            self.root_sub_objects.insert(upper, root_sub_objects);
         }
         Ok(bones)
     }
@@ -701,27 +748,7 @@ pub(crate) fn pristine_bone_transforms(
         let Some(state) = find_best_info(draw, condition) else {
             continue;
         };
-        let in_final_frame = state.flags & PRISTINE_BONE_POS_IN_FINAL_FRAME != 0;
-        let anim = state
-            .animations
-            .first()
-            .map(|a| (a.name.as_slice(), in_final_frame));
-        let mut names: Vec<Vec<u8>> = art.standard_public_bones.clone();
-        let mut publics = state.public_bones.clone();
-        for bone in &draw.extra_public_bones {
-            let lower = bone.to_ascii_lowercase();
-            if !bone.is_empty() && !bone.eq_ignore_ascii_case(b"None") && !publics.contains(&lower)
-            {
-                publics.push(lower);
-            }
-        }
-        names.extend(publics);
-        let bones = art.pristine_bones(
-            &state.model_name,
-            thing.asset_scale,
-            anim,
-            names.iter().map(Vec::as_slice),
-        )?;
+        let bones = state_bones(&mut art, thing.asset_scale, draw, state)?;
         let lower = prefix.to_ascii_lowercase();
         let end = if start == 0 { 0 } else { 99 };
         for i in start..=end {
@@ -740,6 +767,202 @@ pub(crate) fn pristine_bone_transforms(
         }
     }
     Ok(out)
+}
+
+/// The bones a state caches (`validateCachedBones`): the standard public
+/// ones, then the state's and the module's extras.
+fn state_bones(
+    art: &mut ArtLibrary,
+    scale: f32,
+    draw: &W3DModelDrawModuleData,
+    state: &ModelConditionInfo,
+) -> io::Result<PristineBones> {
+    let in_final_frame = state.flags & PRISTINE_BONE_POS_IN_FINAL_FRAME != 0;
+    let anim = state
+        .animations
+        .first()
+        .map(|a| (a.name.as_slice(), in_final_frame));
+    let mut names: Vec<Vec<u8>> = art.standard_public_bones.clone();
+    let mut publics = state.public_bones.clone();
+    for bone in &draw.extra_public_bones {
+        let lower = bone.to_ascii_lowercase();
+        if !bone.is_empty() && !bone.eq_ignore_ascii_case(b"None") && !publics.contains(&lower) {
+            publics.push(lower);
+        }
+    }
+    names.extend(publics);
+    let bones = art.pristine_bones(
+        &state.model_name,
+        scale,
+        anim,
+        names.iter().map(Vec::as_slice),
+    )?;
+    Ok(bones.clone())
+}
+
+/// The bones of a model on its root bone, which do not count as found.
+fn root_bones<'a>(art: &'a ArtLibrary, state: &ModelConditionInfo) -> &'a [Vec<u8>] {
+    let name = state.model_name.to_ascii_uppercase();
+    art.root_sub_objects.get(&name).map_or(&[], Vec::as_slice)
+}
+
+/// `ModelConditionInfo::validateWeaponBarrelInfo` for a slot: each barrel's
+/// launch transform, identity without a launch bone. The bones are tried
+/// numbered from 01 until none of them is found (a muzzle flash reuses the
+/// last fire bone), then under their plain names.
+fn weapon_barrels(
+    bones: &PristineBones,
+    roots: &[Vec<u8>],
+    state: &ModelConditionInfo,
+    wslot: usize,
+) -> Vec<Matrix3D> {
+    let (fx, recoil, flash, launch) = (
+        &state.weapon_fire_fx_bone[wslot],
+        &state.weapon_recoil_bone[wslot],
+        &state.weapon_muzzle_flash[wslot],
+        &state.weapon_launch_bone[wslot],
+    );
+    let mut barrels = Vec::new();
+    if fx.is_empty() && recoil.is_empty() && flash.is_empty() && launch.is_empty() {
+        return barrels;
+    }
+    let find = |name: &[u8], suffix: &str| {
+        if name.is_empty() {
+            return None;
+        }
+        let mut wanted = name.to_vec();
+        wanted.extend_from_slice(suffix.as_bytes());
+        bones.iter().find(|(n, _)| *n == wanted).map(|(_, m)| *m)
+    };
+    let index = |name: &[u8], suffix: &str| {
+        let mut wanted = name.to_vec();
+        wanted.extend_from_slice(suffix.as_bytes());
+        find(name, suffix).is_some() && !roots.contains(&wanted)
+    };
+    let mut previous_fx = false;
+    for i in 1..=99 {
+        let suffix = format!("{i:02}");
+        let has_recoil = index(recoil, &suffix);
+        let has_flash = index(flash, &suffix);
+        let mut has_fx = index(fx, &suffix);
+        if !fx.is_empty() && !has_fx && has_flash {
+            has_fx = previous_fx;
+        }
+        let launch_bone = find(launch, &suffix);
+        if !has_fx && !has_recoil && !has_flash && !index(launch, &suffix) {
+            break;
+        }
+        barrels.push(launch_bone.unwrap_or(Matrix3D::IDENTITY));
+        previous_fx = has_fx;
+    }
+    if barrels.is_empty() {
+        let launch_bone = find(launch, "");
+        if index(fx, "") || index(recoil, "") || index(flash, "") || launch_bone.is_some() {
+            barrels.push(launch_bone.unwrap_or(Matrix3D::IDENTITY));
+        }
+    }
+    barrels
+}
+
+/// `Drawable::getBarrelCount`: the first model draw's count that is not
+/// zero, for the state the drawable's condition picks.
+pub(crate) fn barrel_count(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    wslot: usize,
+) -> io::Result<usize> {
+    let Some(art) = ctx.art else {
+        return Ok(0);
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let condition = model_condition(list, ctx, object)?;
+    let mut art = art.borrow_mut();
+    for nugget in &thing.draw_modules {
+        let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
+            continue;
+        };
+        let Some(state) = find_best_info(draw, condition) else {
+            continue;
+        };
+        let bones = state_bones(&mut art, thing.asset_scale, draw, state)?;
+        let count = weapon_barrels(&bones, root_bones(&art, state), state, wslot).len();
+        if count != 0 {
+            return Ok(count);
+        }
+    }
+    Ok(0)
+}
+
+/// A launch transform and its turret's turn and pitch bones' positions.
+pub(crate) type LaunchOffset = (Matrix3D, [f32; 3], [f32; 3]);
+
+/// `Drawable::getProjectileLaunchOffset`: from the first model draw with a
+/// barrel in the slot (an out of range barrel being the first), its launch
+/// transform, with the turret's art angle and pitch and the bone the module
+/// is attached to, and the turret's turn and pitch bones' positions.
+pub(crate) fn projectile_launch_offset(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    wslot: usize,
+    barrel: usize,
+    turret: Option<usize>,
+) -> io::Result<Option<LaunchOffset>> {
+    let Some(library) = ctx.art else {
+        return Ok(None);
+    };
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let condition = model_condition(list, ctx, object)?;
+    for nugget in &thing.draw_modules {
+        let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
+            continue;
+        };
+        let Some(state) = find_best_info(draw, condition) else {
+            continue;
+        };
+        let bones = state_bones(&mut library.borrow_mut(), thing.asset_scale, draw, state)?;
+        let barrels = weapon_barrels(&bones, root_bones(&library.borrow(), state), state, wslot);
+        let Some(first) = barrels.first() else {
+            continue;
+        };
+        let mut launch = *barrels.get(barrel).unwrap_or(first);
+        if let Some(tur) = turret {
+            launch.pre_rotate_z_all(state.turrets[tur].art_angle);
+            launch.pre_rotate_y_all(-state.turrets[tur].art_pitch);
+        }
+        if !draw.attach_to_drawable_bone.is_empty() {
+            let pivot =
+                pristine_bone_transforms(list, ctx, object, &draw.attach_to_drawable_bone, 0, 1)?;
+            if let Some(pivot) = pivot.first() {
+                let mut pivot = *pivot;
+                pivot.pre_rotate_z_all(o.orientation);
+                let offset = pivot.translation();
+                for (row, off) in launch.0.iter_mut().zip(offset) {
+                    row[3] += off;
+                }
+            }
+        }
+        let (mut turn, mut pitch) = ([0.0; 3], [0.0; 3]);
+        if let Some(tur) = turret {
+            let info = &state.turrets[tur];
+            let position = |key| {
+                let name = ctx.name_keys.key_to_name(key)?;
+                let lower = name.to_ascii_lowercase();
+                let (_, m) = bones.iter().find(|(n, _)| *n == lower)?;
+                Some(m.translation())
+            };
+            if let Some(p) = position(info.angle_key) {
+                turn = p;
+            }
+            if let Some(p) = position(info.pitch_key) {
+                pitch = p;
+            }
+        }
+        return Ok(Some((launch, turn, pitch)));
+    }
+    Ok(None)
 }
 
 /// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.

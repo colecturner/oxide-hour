@@ -59,7 +59,7 @@ pub const IS_STUNNED: u32 = 0x0800;
 pub const ALLOW_COLLIDE_FORCE: u32 = 0x0020;
 
 /// The modules with a `ProjectileUpdateInterface`.
-const PROJECTILE_MODULES: [&[u8]; 3] = [
+pub(crate) const PROJECTILE_MODULES: [&[u8]; 3] = [
     b"DumbProjectileBehavior",
     b"MissileAIUpdate",
     b"NeutronMissileUpdate",
@@ -575,22 +575,15 @@ fn process_collision(
 /// acceleration over the mass, waking physics.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     other: usize,
 ) -> io::Result<()> {
-    let o = &list.objects[object];
-    let template = &ctx.things.templates[o.template];
-    let nuggets = &template.behavior_modules;
-    let projectile = is_kind_of(template, "PROJECTILE")
-        && o.modules.iter().any(|m| match m.kind {
-            ModuleKind::Behavior(i) => PROJECTILE_MODULES.contains(&nuggets[i].name.as_slice()),
-            _ => false,
-        });
-    if projectile {
-        return Err(unsupported("a projectile's collisions are not ported"));
+    if let Some(pui) = crate::projectile::pui(list, ctx, object) {
+        return crate::projectile::handle_collision(list, ctx, object, pui, Some(other));
     }
+    let o = &list.objects[object];
     let them = &list.objects[other];
     if them.contained_by == Some(object) || o.contained_by == Some(other) {
         return Ok(());
@@ -799,9 +792,58 @@ fn attempt_no_crush_damage(
     Ok(())
 }
 
+/// `setPitchRate`, `setYawRate` and `setRollRate`, in that order.
+pub(crate) fn set_pitch_yaw_roll_rates(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    [pitch, yaw, roll]: [f32; 3],
+) {
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    p.pitch_rate = pitch;
+    p.yaw_rate = yaw;
+    p.roll_rate = roll;
+    if pitch != 0.0 || yaw != 0.0 || roll != 0.0 {
+        p.flags |= HAS_PITCHROLLYAW;
+    } else {
+        p.flags &= !HAS_PITCHROLLYAW;
+    }
+}
+
+/// `transferVelocityTo` and `setIgnoreCollisionsWith`, from a launcher to
+/// its projectile.
+pub(crate) fn launch_from(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    projectile: usize,
+    launcher: usize,
+) {
+    let (Some(from), Some(to)) = (
+        physics_module(list, ctx, launcher),
+        physics_module(list, ctx, projectile),
+    ) else {
+        return;
+    };
+    let ModuleState::Physics(p) = &list.objects[launcher].modules[from].state else {
+        unreachable!("a physics module");
+    };
+    let vel = p.vel;
+    let id = list.objects[launcher].id;
+    let ModuleState::Physics(p) = &mut list.objects[projectile].modules[to].state else {
+        unreachable!("a physics module");
+    };
+    for (v, add) in p.vel.iter_mut().zip(vel) {
+        *v += add;
+    }
+    p.vel_mag = INVALID_VEL_MAG;
+    p.ignore_collisions_with = id;
+}
+
 /// `GeometryInfo::getCenterPosition`: a sphere's center is its position,
 /// others' are half their height above.
-fn center_position(o: &Object) -> [f32; 3] {
+pub(crate) fn center_position(o: &Object) -> [f32; 3] {
     let mut center = o.position;
     if GEOMETRY_NAMES[o.geometry.geometry_type] != "SPHERE" {
         center[2] += o.geometry.height * 0.5;
@@ -1258,6 +1300,12 @@ pub(crate) fn update(
             && o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0
         {
             return Err(unsupported("a parachute landing is not ported"));
+        }
+        // A projectile handles the ground itself.
+        if o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0 {
+            if let Some(pui) = crate::projectile::pui(list, ctx, object) {
+                crate::projectile::handle_collision(list, ctx, object, pui, None)?;
+            }
         }
     }
     if let Some(amount) = falling_damage {

@@ -37,6 +37,7 @@ pub mod physics;
 pub mod player;
 pub mod poison;
 pub mod production;
+pub mod projectile;
 pub mod propaganda;
 pub mod properties;
 pub mod railroad;

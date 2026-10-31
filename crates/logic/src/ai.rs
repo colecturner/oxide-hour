@@ -1522,6 +1522,26 @@ fn closest_repulsor(
     })
 }
 
+/// `AIUpdateInterface::getWhichTurretForWeaponSlot`: the first turret with
+/// the weapon slot, its angle and its pitch.
+pub(crate) fn turret_for_weapon_slot(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    wslot: usize,
+) -> Option<(usize, f32, f32)> {
+    let module = crate::pathfind::ai_module(list, object)?;
+    let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update)?;
+    let state = ai(list, object, module);
+    (0..2).find_map(|slot| {
+        let turret = state.turrets[slot].as_ref()?;
+        let on = data.turrets[slot]
+            .as_ref()
+            .is_some_and(|t| t.weapon_slots & (1 << wslot) != 0);
+        on.then_some((slot, turret.angle, turret.pitch))
+    })
+}
+
 /// `DozerAIUpdate::update`: the AI update (its sleep ignored), then for a
 /// living dozer with no task, the mine clearing weapon set flag, and its
 /// primary machine ([`dozer::update_primary`]). It runs every frame.

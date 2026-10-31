@@ -3,16 +3,17 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Weapon`: a weapon's ammunition and timing, and firing one without a
-//! target. Its shot, for now, is one dealing its damage around the firer
-//! at once; projectiles, lasers, scatter, delayed damage and the rest are
-//! errors. Fire effects and recoil are the client's. The barrels only
-//! choose where those appear, so they are not kept.
+//! target. Fire effects and recoil are the client's; the barrels matter
+//! only to where a projectile starts.
+use crate::art::{object_transform, Matrix3D};
 use crate::body::{self, DamageInfo};
 use crate::contain::relationship;
+use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
-    new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -26,6 +27,7 @@ use iron_dunes_data::module::{
 };
 use iron_dunes_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_BONUS_FIELD_NAMES, WEAPON_BONUS_NAMES,
+    WEAPON_COLLIDE_MASK_NAMES,
 };
 use std::f32::consts::PI;
 use std::io;
@@ -72,6 +74,10 @@ pub struct Weapon {
     pub last_fire_frame: u32,
     /// `m_whenPreAttackFinished`.
     pub pre_attack_finished_frame: u32,
+    /// `m_curBarrel`.
+    pub cur_barrel: usize,
+    /// `m_numShotsForCurBarrel`.
+    pub num_shots_for_cur_barrel: i32,
 }
 
 /// `WeaponSet`, as it is first looked at: the template set in use, its
@@ -101,6 +107,8 @@ impl Weapon {
             when_last_reload_started: now,
             last_fire_frame: 0,
             pre_attack_finished_frame: 0,
+            cur_barrel: 0,
+            num_shots_for_cur_barrel: template.shots_per_barrel,
         }
     }
 
@@ -140,9 +148,20 @@ pub(crate) fn compute_bonus(
     object: usize,
     template: &WeaponTemplate,
 ) -> io::Result<WeaponBonus> {
+    compute_bonus_with(list, ctx, object, template, 0)
+}
+
+/// `Weapon::computeBonus`, with extra bonus conditions.
+fn compute_bonus_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    template: &WeaponTemplate,
+    extra_flags: u32,
+) -> io::Result<WeaponBonus> {
     let o = &list.objects[object];
     let mut bonus = [1.0; WEAPON_BONUS_FIELD_NAMES.len()];
-    let mut flags = o.weapon_bonus_condition;
+    let mut flags = o.weapon_bonus_condition | extra_flags;
     if let Some(container) = o.contained_by {
         flags |= crate::contain::weapon_bonus_passed_to_passengers(list, ctx, container);
     }
@@ -345,9 +364,18 @@ fn force_fire_weapon(
         .template;
     let template = weapons.get(key).expect("a weapon's template");
     check_fire(template)?;
+    if !template.projectile_name.is_empty() {
+        return Err(unsupported(
+            "a module's weapon firing a projectile is not ported",
+        ));
+    }
     let bonus = compute_bonus(list, ctx, object, template)?;
     let pos = list.objects[object].position;
-    fire_at_position(list, ctx, object, template, pos, &bonus)?;
+    let shot = Shot {
+        ignore_ranges: true,
+        ..Shot::new(&bonus)
+    };
+    fire_template(list, ctx, object, template, None, pos, &shot)?;
 
     let now = ctx.frame;
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
@@ -392,7 +420,29 @@ pub(crate) fn fire_weapon_at_object(
         return Err(unsupported("a deploying or disarming shot is not ported"));
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
-    fire_at_object(list, ctx, object, template, victim, &bonus)?;
+    let barrels = crate::art::barrel_count(list, ctx, object, slot)?;
+    let weapon = list.objects[object].weapon_set.weapons[slot]
+        .as_mut()
+        .expect("a weapon to fire");
+    if weapon.cur_barrel >= barrels {
+        weapon.cur_barrel = 0;
+        weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+    }
+    let shot = Shot {
+        wslot: slot,
+        barrel: weapon.cur_barrel,
+        ..Shot::new(&bonus)
+    };
+    let pos = list.objects[victim].position;
+    fire_template(list, ctx, object, template, Some(victim), pos, &shot)?;
+    let weapon = list.objects[object].weapon_set.weapons[slot]
+        .as_mut()
+        .expect("a weapon to fire");
+    weapon.num_shots_for_cur_barrel -= 1;
+    if weapon.num_shots_for_cur_barrel <= 0 {
+        weapon.cur_barrel += 1;
+        weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+    }
     let now = ctx.frame;
     let delay = delay_between_shots(ctx, template, &bonus);
     let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
@@ -449,12 +499,48 @@ pub(crate) fn fire_temp_weapon_at_object(
     target: usize,
 ) -> io::Result<()> {
     check_fire(template)?;
-    if template.clip_size == 1 {
-        return Err(unsupported("a weapon emptying its clip is not ported"));
-    }
     let bonus = compute_bonus(list, ctx, source, template)?;
-    fire_at_object(list, ctx, source, template, target, &bonus)?;
-    delay_between_shots(ctx, template, &bonus);
+    let pos = list.objects[target].position;
+    fire_template(
+        list,
+        ctx,
+        source,
+        template,
+        Some(target),
+        pos,
+        &Shot::new(&bonus),
+    )?;
+    after_temp_shot(ctx, template, &bonus);
+    Ok(())
+}
+
+/// What a thrown away weapon's `privateFireWeapon` does after its shot that
+/// matters: a clip of one is empty, to reload at no cost (or be out of
+/// ammo); otherwise the delay is drawn.
+fn after_temp_shot(ctx: &mut NewObjectContext<'_>, template: &WeaponTemplate, bonus: &WeaponBonus) {
+    if template.clip_size != 1 {
+        delay_between_shots(ctx, template, bonus);
+    }
+}
+
+/// `WeaponStore::handleProjectileDetonation`: a weapon made, loaded and
+/// fired where its projectile is.
+pub(crate) fn handle_projectile_detonation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    template: &WeaponTemplate,
+    source: usize,
+    pos: [f32; 3],
+    extra_flags: u32,
+) -> io::Result<()> {
+    check_fire(template)?;
+    let bonus = compute_bonus_with(list, ctx, source, template, extra_flags)?;
+    let shot = Shot {
+        is_projectile_detonation: true,
+        ..Shot::new(&bonus)
+    };
+    fire_template(list, ctx, source, template, None, pos, &shot)?;
+    after_temp_shot(ctx, template, &bonus);
     Ok(())
 }
 
@@ -480,82 +566,276 @@ pub(crate) fn fire_temp_weapon_at_position(
     pos: [f32; 3],
 ) -> io::Result<()> {
     check_fire(template)?;
-    if template.clip_size == 1 {
-        return Err(unsupported("a weapon emptying its clip is not ported"));
-    }
     let bonus = compute_bonus(list, ctx, source, template)?;
-    fire_at_position(list, ctx, source, template, pos, &bonus)?;
-    delay_between_shots(ctx, template, &bonus);
+    fire_template(list, ctx, source, template, None, pos, &Shot::new(&bonus))?;
+    after_temp_shot(ctx, template, &bonus);
     Ok(())
 }
 
-/// What `fireWeaponTemplate` cannot do yet: a fire object creation list,
-/// scatter and a projectile.
-fn check_template(template: &WeaponTemplate) -> io::Result<()> {
-    if template.fire_ocl_names.iter().any(|n| !n.is_empty()) {
-        return Err(unsupported(
-            "a weapon's fire object creation list is not ported",
-        ));
+/// What a shot of `fireWeaponTemplate` is, besides its victim.
+struct Shot<'a> {
+    wslot: usize,
+    barrel: usize,
+    bonus: &'a WeaponBonus,
+    is_projectile_detonation: bool,
+    ignore_ranges: bool,
+}
+
+impl<'a> Shot<'a> {
+    fn new(bonus: &'a WeaponBonus) -> Self {
+        Self {
+            wslot: 0,
+            barrel: 0,
+            bonus,
+            is_projectile_detonation: false,
+            ignore_ranges: false,
+        }
     }
-    if template.scatter_radius > 0.0 {
-        return Err(unsupported("a weapon's scatter radius is not ported"));
-    }
-    if !template.projectile_name.is_empty() {
-        return Err(unsupported("firing a projectile is not ported"));
+}
+
+/// `WeaponStore::setDelayedDamage`'s `WeaponDelayedDamageInfo`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DelayedDamage {
+    weapon: NameKey,
+    pos: [f32; 3],
+    frame: u32,
+    source: ObjectId,
+    victim: ObjectId,
+    bonus: WeaponBonus,
+}
+
+/// `WeaponStore::update`: the damage now due, in the order it was fired.
+pub(crate) fn update_delayed_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let mut i = 0;
+    while i < list.delayed_damage.len() {
+        if ctx.frame < list.delayed_damage[i].frame {
+            i += 1;
+            continue;
+        }
+        let shot = list.delayed_damage.remove(i);
+        let template = ctx.weapons.get(shot.weapon).expect("a weapon's template");
+        deal_damage(
+            list,
+            ctx,
+            shot.source,
+            template,
+            shot.pos,
+            shot.victim,
+            &shot.bonus,
+        )?;
     }
     Ok(())
 }
 
-/// `WeaponTemplate::fireWeaponTemplate` at an object. Out of range (or
-/// inside its minimum range), it does not fire. A laser (`createLaser`, on
-/// the firer's default team, at the firer's position; the beam is the
-/// client's) hits at once, as does a shot that takes under a frame to
-/// arrive; a later hit, a bridge's attack points and inaccuracy against
-/// infantry are not ported.
-fn fire_at_object(
+/// `WeaponTemplate::fireWeaponTemplate`: out of range (or inside its
+/// minimum range) it does not fire. The fire object creation lists and a
+/// bridge's attack points are not ported. A scatter (or inaccuracy against
+/// infantry) picks a random point on the ground around the target for a
+/// projectile or a laser. With no projectile, or for a projectile's
+/// detonation, a laser (on the firer's default team, at the firer; the
+/// beam is the client's) hits at once, as does a shot that takes under a
+/// frame to arrive, a later one being remembered; otherwise a projectile
+/// is launched. A jet's sneaky offset is never set, as nothing sets it.
+fn fire_template(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     source: usize,
     template: &WeaponTemplate,
-    target: usize,
-    bonus: &WeaponBonus,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    shot: &Shot<'_>,
 ) -> io::Result<()> {
-    let target_thing = &ctx.things.templates[list.objects[target].template];
-    if is_kind_of(target_thing, "BRIDGE") {
-        return Err(unsupported("firing at a bridge is not ported"));
+    let bonus = shot.bonus;
+    let source_id = list.objects[source].id;
+    let source_pos = list.objects[source].position;
+    let dist_sqr = match victim {
+        Some(v) => {
+            if is_kind_of(&ctx.things.templates[list.objects[v].template], "BRIDGE") {
+                return Err(unsupported("firing at a bridge is not ported"));
+            }
+            partition::boundary_distance_2d(list, source, v, f32::MAX).1
+        }
+        None => partition::boundary_distance_2d_to_position(list, source, victim_pos),
+    };
+    if !shot.ignore_ranges && !template.leech_range_weapon {
+        let range =
+            (template.attack_range * bonus[BONUS_RANGE] - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
+        if dist_sqr > range * range {
+            return Ok(());
+        }
     }
-    let (_, dist_sqr) = partition::boundary_distance_2d(list, source, target, f32::MAX);
-    let range = (template.attack_range * bonus[BONUS_RANGE] - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
-    if dist_sqr > range * range {
-        return Ok(());
+    if !shot.ignore_ranges {
+        let minimum = template.minimum_attack_range;
+        if dist_sqr < minimum * minimum && !shot.is_projectile_detonation {
+            return Ok(());
+        }
     }
-    let minimum = template.minimum_attack_range;
-    if dist_sqr < minimum * minimum {
-        return Ok(());
-    }
-    check_template(template)?;
-    if template.infantry_inaccuracy_dist > 0.0 && is_kind_of(target_thing, "INFANTRY") {
+    let ocls = if shot.is_projectile_detonation {
+        &template.projectile_detonation_ocl_names
+    } else {
+        &template.fire_ocl_names
+    };
+    if ocls.iter().any(|n| !n.is_empty()) {
         return Err(unsupported(
-            "a weapon's inaccuracy against infantry is not ported",
+            "a weapon's fire object creation list is not ported",
         ));
     }
-    let (from, to) = (list.objects[source].position, list.objects[target].position);
-    let pos = to;
-    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let victim_pos = victim.map_or(victim_pos, |v| list.objects[v].position);
+    let mut destination = victim_pos;
+    let mut scatter = 0.0;
+    let victim_is = |list: &ObjectList, kind: &str| {
+        victim.is_some_and(|v| is_kind_of(&ctx.things.templates[list.objects[v].template], kind))
+    };
+    let inaccurate = template.infantry_inaccuracy_dist > 0.0 && victim_is(list, "INFANTRY");
+    if template.scatter_radius > 0.0 || inaccurate {
+        scatter = template.scatter_radius;
+        let mut target_layer = crate::object::LAYER_GROUND;
+        if let Some(v) = victim {
+            if victim_is(list, "STRUCTURE") {
+                destination = crate::physics::center_position(&list.objects[v]);
+            }
+            if inaccurate {
+                scatter += template.infantry_inaccuracy_dist;
+            }
+            target_layer = list.objects[v].layer;
+        }
+        scatter = ctx.random.real_f32(0.0, scatter);
+        let angle = ctx.random.real_f32(0.0, 2.0 * PI);
+        destination[0] += scatter * angle.cos();
+        destination[1] += scatter * angle.sin();
+        destination[2] =
+            crate::ai::layer_height(list, ctx, destination[0], destination[1], target_layer)?;
+    }
+    if !template.projectile_name.is_empty() && !shot.is_projectile_detonation {
+        let target = if scatter > 0.0 { None } else { victim };
+        return launch_projectile(
+            list,
+            ctx,
+            source,
+            template,
+            target,
+            destination,
+            victim,
+            shot,
+        );
+    }
     let at_self = template.damage_dealt_at_self_position;
-    let victim = (!at_self).then_some(target);
+    let damage_id = match victim {
+        Some(v) if !at_self => list.objects[v].id,
+        _ => INVALID_ID,
+    };
     if !template.laser_name.is_empty() {
+        let (primary, secondary) = (
+            template.primary_damage_radius * bonus[BONUS_RADIUS],
+            template.secondary_damage_radius * bonus[BONUS_RADIUS],
+        );
+        let mut id = damage_id;
+        if scatter <= primary || scatter <= secondary {
+            if let Some(v) = victim {
+                destination = list.objects[v].position;
+            }
+        } else {
+            id = INVALID_ID;
+        }
         create_laser(list, ctx, source, template)?;
-        return deal_damage(list, ctx, source, template, pos, victim, bonus);
+        return deal_damage(list, ctx, source_id, template, destination, id, bonus);
     }
-    if length / template.weapon_speed >= 1.0 {
-        return Err(unsupported("a weapon's delayed damage is not ported"));
+    let d = [
+        victim_pos[0] - source_pos[0],
+        victim_pos[1] - source_pos[1],
+        victim_pos[2] - source_pos[2],
+    ];
+    let delay = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / template.weapon_speed;
+    let damage_pos = if at_self { source_pos } else { victim_pos };
+    if delay < 1.0 {
+        return deal_damage(list, ctx, source_id, template, damage_pos, damage_id, bonus);
     }
-    let pos = if at_self { from } else { pos };
-    deal_damage(list, ctx, source, template, pos, victim, bonus)
+    list.delayed_damage.push(DelayedDamage {
+        weapon: template.name_key,
+        pos: damage_pos,
+        frame: ctx.frame + delay.ceil() as u32,
+        source: source_id,
+        victim: damage_id,
+        bonus: *bonus,
+    });
+    Ok(())
 }
 
+/// The projectile part of `fireWeaponTemplate`: on the firer's default
+/// team, made by it, launched by the module with a
+/// `ProjectileUpdateInterface`, or, with none, put at the destination.
+/// `original` is the victim a missile's countermeasures would look at.
+/// Battle plans, a stream and a special power's completion are not
+/// ported, nor is launching anything but a dumb projectile.
+#[allow(clippy::too_many_arguments)]
+fn launch_projectile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+    target: Option<usize>,
+    destination: [f32; 3],
+    original: Option<usize>,
+    shot: &Shot<'_>,
+) -> io::Result<()> {
+    let Some(plan) = ctx.things.find_index(&template.projectile_name) else {
+        return Err(unsupported("a weapon's missing projectile is not ported"));
+    };
+    if !template.projectile_stream_name.is_empty() {
+        return Err(unsupported("a weapon's projectile stream is not ported"));
+    }
+    let player = controlling_player(list, ctx, source);
+    let team = ctx.players.players[player].default_team;
+    let projectile = new_object(list, ctx, plan, team, 0)?;
+    list.objects[projectile].producer = list.objects[source].id;
+    let completion = |list: &ObjectList, object: usize| {
+        ctx.things.templates[list.objects[object].template]
+            .behavior_modules
+            .iter()
+            .any(|b| b.name == b"SpecialPowerCompletionDie")
+    };
+    if completion(list, source) || completion(list, projectile) {
+        return Err(unsupported(
+            "a projectile's special power completion is not ported",
+        ));
+    }
+    let launch_transform = calc_projectile_launch_position(list, ctx, source, shot)?;
+    match crate::projectile::projectile_module(list, ctx, projectile) {
+        Some(module) => {
+            let data = crate::upgrade::module_data(list, ctx, projectile, module);
+            let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data
+            else {
+                return Err(unsupported("launching a missile is not ported"));
+            };
+            crate::projectile::launch(
+                list,
+                ctx,
+                projectile,
+                module,
+                data,
+                target,
+                destination,
+                source,
+                template,
+                &launch_transform,
+            )?;
+        }
+        None => set_position(list, ctx, projectile, destination)?,
+    }
+    let thing = &ctx.things.templates[list.objects[projectile].template];
+    if is_kind_of(thing, "SMALL_MISSILE") {
+        if let Some(v) = original {
+            let nuggets = &ctx.things.templates[list.objects[v].template].behavior_modules;
+            if nuggets.iter().any(|b| b.name == b"CountermeasuresBehavior") {
+                return Err(unsupported("a missile's countermeasures are not ported"));
+            }
+        }
+    }
+    Ok(())
+}
 /// `Weapon::createLaser`: a thing on the firer's default team, at the
 /// firer. Its `LaserUpdate` is the drawable's.
 fn create_laser(
@@ -574,41 +854,25 @@ fn create_laser(
     set_position(list, ctx, laser, pos)
 }
 
-/// `WeaponTemplate::fireWeaponTemplate` at the firer's own position: no
-/// target to scatter from, no way to go, so the damage comes at once.
-/// A laser with no target is not ported.
-fn fire_at_position(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    template: &WeaponTemplate,
-    pos: [f32; 3],
-    bonus: &WeaponBonus,
-) -> io::Result<()> {
-    check_template(template)?;
-    if !template.laser_name.is_empty() {
-        return Err(unsupported("firing a laser is not ported"));
-    }
-    deal_damage(list, ctx, object, template, pos, None, bonus)
-}
-
 /// `WeaponTemplate::dealDamageInternal` around a position: each object
 /// within the damage radius (bounding spheres, in three dimensions) the
 /// weapon affects takes the primary damage within the primary radius and
 /// the secondary beyond. With no radius, only the primary victim is hit,
 /// at the primary damage. The primary victim's position replaces the one
 /// given, and the weapon's mask of what it affects does not apply to it. A
-/// source that has died is not ported, nor are historic bonuses, killing
-/// itself, directional damage and shock waves.
+/// source that is gone is free of those masks. Historic bonuses, killing
+/// itself, directional damage and shock waves are not ported.
 fn deal_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    source: usize,
+    source: ObjectId,
     template: &WeaponTemplate,
     pos: [f32; 3],
-    primary_victim: Option<usize>,
+    primary_victim: ObjectId,
     bonus: &WeaponBonus,
 ) -> io::Result<()> {
+    let source = list.find(source);
+    let primary_victim = list.find(primary_victim);
     if template.historic_bonus_count > 0 {
         return Err(unsupported("a weapon's historic bonus is not ported"));
     }
@@ -638,10 +902,10 @@ fn deal_damage(
         } else {
             secondary
         };
-        if Some(victim) == primary_victim {
+        let Some(source) = source.filter(|_| Some(victim) != primary_victim) else {
             deal(list, ctx, source, template, victim, amount)?;
             continue;
-        }
+        };
         // Should objects ever damage themselves? Few weapons allow it.
         if affects & WEAPON_AFFECTS_SELF == 0
             && (victim == source || list.objects[source].producer == list.objects[victim].id)
@@ -670,17 +934,17 @@ fn deal_damage(
         if affects & required == 0 {
             continue;
         }
-        deal(list, ctx, source, template, victim, amount)?;
+        deal(list, ctx, Some(source), template, victim, amount)?;
     }
     Ok(())
 }
 
-/// The damage of one victim. A projectile's damage would be its launcher's,
-/// which is not ported.
+/// The damage of one victim. A projectile's damage is its launcher's, much
+/// more useful to the AI.
 fn deal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    source: usize,
+    source: Option<usize>,
     template: &WeaponTemplate,
     victim: usize,
     amount: f32,
@@ -691,11 +955,11 @@ fn deal(
     if template.shock_wave_amount > 0.0 {
         return Err(unsupported("a weapon's shock wave is not ported"));
     }
-    if is_kind_of(
-        &ctx.things.templates[list.objects[source].template],
-        "PROJECTILE",
-    ) {
-        return Err(unsupported("damage dealt by a projectile is not ported"));
+    let mut source = source;
+    if let Some(from) = source {
+        if let Some(pui) = crate::projectile::pui(list, ctx, from) {
+            source = list.find(crate::projectile::launcher_of(list, from, pui)?);
+        }
     }
     body::attempt_damage(
         list,
@@ -705,8 +969,134 @@ fn deal(
             damage_type: template.damage_type,
             death_type: template.death_type,
             kill: false,
-            source: Some(source),
+            source,
             amount,
         },
     )
+}
+
+/// `WeaponTemplate::shouldProjectileCollideWith`: its intended victim,
+/// always; never its launcher or what holds it; never what is already
+/// burned by fire or a beam; never an airfield whose reserved plane is the
+/// victim; otherwise as the weapon's collide mask says.
+pub(crate) fn should_projectile_collide_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    template: &WeaponTemplate,
+    launcher: Option<usize>,
+    projectile: usize,
+    other: usize,
+    intended_victim: ObjectId,
+) -> io::Result<bool> {
+    let them = &list.objects[other];
+    if intended_victim == them.id {
+        return Ok(true);
+    }
+    if let Some(launcher) = launcher {
+        if launcher == other || list.objects[launcher].contained_by == Some(other) {
+            return Ok(false);
+        }
+    }
+    if matches!(
+        DAMAGE_TYPE_NAMES[template.damage_type],
+        "FLAME" | "PARTICLE_BEAM"
+    ) && them.status & status_bit("BURNED") != 0
+    {
+        return Ok(false);
+    }
+    let thing = &ctx.things.templates[them.template];
+    if is_kind_of(thing, "FS_AIRFIELD") {
+        return Err(unsupported(
+            "a projectile passing an airfield's parked plane is not ported",
+        ));
+    }
+    let bit = |name: &str| {
+        let index = WEAPON_COLLIDE_MASK_NAMES.iter().position(|&n| n == name);
+        1 << index.expect("a known collide mask")
+    };
+    let mut required = match relationship(list, ctx, projectile, other) {
+        Relationship::Allies => bit("ALLIES"),
+        Relationship::Enemies => bit("ENEMIES"),
+        Relationship::Neutral => 0,
+    };
+    if is_kind_of(thing, "STRUCTURE") {
+        required |=
+            if controlling_player(list, ctx, other) == controlling_player(list, ctx, projectile) {
+                bit("CONTROLLED_STRUCTURES")
+            } else {
+                bit("STRUCTURES")
+            };
+    }
+    for (kind, mask) in [
+        ("SHRUBBERY", "SHRUBBERY"),
+        ("PROJECTILE", "PROJECTILES"),
+        ("SMALL_MISSILE", "SMALL_MISSILES"),
+        ("BALLISTIC_MISSILE", "BALLISTIC_MISSILES"),
+    ] {
+        if is_kind_of(thing, kind) {
+            required |= bit(mask);
+        }
+    }
+    if thing.fence_width > 0.0 {
+        required |= bit("WALLS");
+    }
+    Ok(template.collide_mask & required != 0)
+}
+
+/// `Weapon::calcProjectileLaunchPosition`: the launch bone's transform (from
+/// the launcher itself if it has none), turned and pitched with its turret,
+/// in the world. A launcher in a container is not ported.
+fn calc_projectile_launch_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    launcher: usize,
+    shot: &Shot<'_>,
+) -> io::Result<Matrix3D> {
+    if list.objects[launcher].contained_by.is_some() {
+        return Err(unsupported("a rider's projectile launch is not ported"));
+    }
+    let turret = crate::ai::turret_for_weapon_slot(list, ctx, launcher, shot.wslot);
+    let offset = crate::art::projectile_launch_offset(
+        list,
+        ctx,
+        launcher,
+        shot.wslot,
+        shot.barrel,
+        turret.map(|(slot, ..)| slot),
+    )?;
+    let (mut attach, turn_pos, pitch_pos) =
+        offset.unwrap_or((Matrix3D::IDENTITY, [0.0; 3], [0.0; 3]));
+    if let Some((_, turret_angle, turret_pitch)) = turret {
+        let mut pitch = Matrix3D::IDENTITY;
+        pitch.translate(pitch_pos);
+        pitch.pre_rotate_y(-turret_pitch);
+        pitch.translate(pitch_pos.map(|c| -c));
+        let mut turn = Matrix3D::IDENTITY;
+        turn.translate(turn_pos);
+        turn.pre_rotate_z(turret_angle);
+        turn.translate(turn_pos.map(|c| -c));
+        let tmp = attach;
+        attach = Matrix3D::multiply(&turn, &pitch);
+        attach.post_mul(&tmp);
+    }
+    Ok(Matrix3D::multiply(
+        &object_transform(list, ctx, launcher)?,
+        &attach,
+    ))
+}
+
+/// `Weapon::positionProjectileForLaunch`: at the launch transform,
+/// its experience going to the launcher, its launcher's velocity added and
+/// the launcher not collided with.
+pub(crate) fn position_projectile_for_launch(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    projectile: usize,
+    launcher: usize,
+    transform: &Matrix3D,
+) -> io::Result<()> {
+    crate::object::set_transform_matrix(list, ctx, projectile, transform)?;
+    list.objects[projectile].experience_sink = list.objects[launcher].id;
+    crate::physics::launch_from(list, ctx, projectile, launcher);
+    Ok(())
 }

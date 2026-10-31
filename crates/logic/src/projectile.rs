@@ -1,0 +1,524 @@
+// Based on EA's DumbProjectileBehavior.cpp, BezierSegment.cpp and
+// BezFwdIterator.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `DumbProjectileBehavior`: a shell that follows a Bezier curve from its
+//! launcher to its target, a step a frame, and detonates at the end of it
+//! or on what it hits. Its effects are the client's.
+use crate::art::Matrix3D;
+use crate::body::{self, DamageInfo};
+use crate::collide::OBJECT_STATUS_NO_COLLISIONS;
+use crate::destroy::destroy_object;
+use crate::game_logic::is_kind_of;
+use crate::module::ModuleState;
+use crate::object::{
+    set_position, set_transform_matrix, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+    LAYER_GROUND,
+};
+use crate::physics::{self, PROJECTILE_MODULES};
+use crate::update::UPDATE_SLEEP_NONE;
+use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
+use iron_dunes_core::name_key::NameKey;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use iron_dunes_data::module::DumbProjectileBehaviorModuleData;
+use iron_dunes_data::weapon::WeaponTemplate;
+use std::f32::consts::PI;
+use std::io;
+
+/// `USUAL_TOLERANCE` of `BezierSegment::getApproximateLength`.
+const USUAL_TOLERANCE: f32 = 1.0;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message)
+}
+
+/// `DumbProjectileBehavior`'s members.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DumbProjectile {
+    pub launcher: ObjectId,
+    pub victim: ObjectId,
+    /// `m_detonationWeaponTmpl`'s name.
+    pub detonation_weapon: Option<NameKey>,
+    pub lifespan_frame: u32,
+    pub flight_path: Vec<[f32; 3]>,
+    pub flight_path_segments: i32,
+    pub flight_path_speed: f32,
+    pub flight_path_start: [f32; 3],
+    pub flight_path_end: [f32; 3],
+    pub current_flight_path_step: i32,
+    pub extra_bonus_flags: u32,
+    pub has_detonated: bool,
+}
+
+/// `Coord3D::length`.
+fn length(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// `Vector3::Normalize`: a zero vector stays as it is.
+pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if len2 == 0.0 {
+        return v;
+    }
+    let inverse = 1.0 / len2.sqrt();
+    v.map(|c| c * inverse)
+}
+
+/// `BezierSegment::splitSegmentAtT`, at the middle.
+fn split_segment(p: &[[f32; 3]; 4]) -> ([[f32; 3]; 4], [[f32; 3]; 4]) {
+    const T: f32 = 0.5;
+    let along = |a: [f32; 3], b: [f32; 3]| {
+        let d = sub(b, a);
+        [d[0] * T + a[0], d[1] * T + a[1], d[2] * T + a[2]]
+    };
+    let (p0p1, p1p2, p2p3) = (along(p[0], p[1]), along(p[1], p[2]), along(p[2], p[3]));
+    let (left, right) = (along(p0p1, p1p2), along(p1p2, p2p3));
+    let middle = evaluate_at(p, T);
+    ([p[0], p0p1, left, middle], [middle, right, p2p3, p[3]])
+}
+
+/// `BezierSegment::evaluateBezSegmentAtT`.
+fn evaluate_at(p: &[[f32; 3]; 4], t: f32) -> [f32; 3] {
+    let v = [t * t * t, t * t, t, 1.0];
+    let result = [
+        -v[0] + v[1] * 3.0 + v[2] * -3.0 + v[3],
+        v[0] * 3.0 + v[1] * -6.0 + v[2] * 3.0,
+        v[0] * -3.0 + v[1] * 3.0,
+        v[0],
+    ];
+    let mut out = [0.0; 3];
+    for (axis, o) in out.iter_mut().enumerate() {
+        *o = p[0][axis] * result[0]
+            + p[1][axis] * result[1]
+            + p[2][axis] * result[2]
+            + p[3][axis] * result[3];
+    }
+    out
+}
+
+/// `BezierSegment::getApproximateLength`.
+fn approximate_length(p: &[[f32; 3]; 4], tolerance: f32) -> f32 {
+    let length0 = length(sub(p[3], p[0]));
+    let length1 = length(sub(p[1], p[0])) + length(sub(p[2], p[1])) + length(sub(p[3], p[2]));
+    if length1 - length0 > tolerance {
+        let (a, b) = split_segment(p);
+        return approximate_length(&a, tolerance) + approximate_length(&b, tolerance);
+    }
+    (length0 + length1) / 2.0
+}
+
+/// `BezierSegment::getSegmentPoints`, by `BezFwdIterator`. With a single
+/// step the iterator never starts, and its point is the origin.
+fn segment_points(p: &[[f32; 3]; 4], steps: i32) -> Vec<[f32; 3]> {
+    let mut out = Vec::with_capacity(steps.max(0) as usize);
+    if steps <= 0 {
+        return out;
+    }
+    if steps == 1 {
+        out.push([0.0; 3]);
+        return out;
+    }
+    let d = 1.0 / (steps - 1) as f32;
+    let d2 = d * d;
+    let d3 = d * d2;
+    let (mut current, mut dq, mut ddq, mut dddq) = (p[0], [0.0; 3], [0.0; 3], [0.0; 3]);
+    for axis in 0..3 {
+        let [x, y, z, w] = [p[0][axis], p[1][axis], p[2][axis], p[3][axis]];
+        let a = -x + y * 3.0 + z * -3.0 + w;
+        let b = x * 3.0 + y * -6.0 + z * 3.0;
+        let c = x * -3.0 + y * 3.0;
+        dq[axis] = a * d3 + b * d2 + c * d;
+        ddq[axis] = 6.0 * a * d3 + 2.0 * b * d2;
+        dddq[axis] = 6.0 * a * d3;
+    }
+    for _ in 0..steps {
+        out.push(current);
+        for axis in 0..3 {
+            current[axis] += dq[axis];
+            dq[axis] += ddq[axis];
+            ddq[axis] += dddq[axis];
+        }
+    }
+    out
+}
+
+/// `Matrix3D::buildTransformMatrix`: the x axis along a unit direction.
+pub(crate) fn build_transform_matrix(pos: [f32; 3], dir: [f32; 3]) -> Matrix3D {
+    let len2 = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+    let (sinp, cosp) = (dir[2], len2);
+    let (siny, cosy) = if len2 != 0.0 {
+        (dir[1] / len2, dir[0] / len2)
+    } else {
+        (0.0, 1.0)
+    };
+    let mut m = Matrix3D::IDENTITY;
+    m.translate(pos);
+    // Rotate_Z( siny, cosy ) and Rotate_Y( -sinp, cosp ).
+    for row in &mut m.0 {
+        let (t1, t2) = (row[0], row[1]);
+        row[0] = cosy * t1 + siny * t2;
+        row[1] = -siny * t1 + cosy * t2;
+    }
+    let s = -sinp;
+    for row in &mut m.0 {
+        let (t1, t2) = (row[0], row[2]);
+        row[0] = cosp * t1 - s * t2;
+        row[2] = s * t1 + cosp * t2;
+    }
+    m
+}
+
+fn dumb(list: &ObjectList, object: usize, module: usize) -> &DumbProjectile {
+    let ModuleState::DumbProjectile(state) = &list.objects[object].modules[module].state else {
+        unreachable!("a dumb projectile");
+    };
+    state
+}
+
+fn dumb_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut DumbProjectile {
+    let ModuleState::DumbProjectile(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a dumb projectile");
+    };
+    state
+}
+
+/// The module of the object with a `ProjectileUpdateInterface`, if any:
+/// the first of its behaviors to have one.
+pub(crate) fn projectile_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    o.modules.iter().position(|m| match m.kind {
+        crate::module::ModuleKind::Behavior(i) => {
+            PROJECTILE_MODULES.contains(&nuggets[i].name.as_slice())
+        }
+        crate::module::ModuleKind::Helper(_) => false,
+    })
+}
+
+/// `ProjectileUpdateInterface::projectileGetLauncherID`.
+pub(crate) fn launcher_of(list: &ObjectList, object: usize, module: usize) -> io::Result<ObjectId> {
+    match &list.objects[object].modules[module].state {
+        ModuleState::DumbProjectile(state) => Ok(state.launcher),
+        _ => Err(unsupported("a missile's launcher is not ported")),
+    }
+}
+
+/// `projectileLaunchAtObjectOrPosition`, with its launch transform.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn launch(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &DumbProjectileBehaviorModuleData,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    launcher: usize,
+    template: &WeaponTemplate,
+    transform: &Matrix3D,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let extra_bonus_flags = list.objects[launcher].weapon_bonus_condition;
+    let launcher_id = list.objects[launcher].id;
+    let victim_id = victim.map_or(INVALID_ID, |v| list.objects[v].id);
+    let state = dumb_mut(list, object, module);
+    state.launcher = launcher_id;
+    state.extra_bonus_flags = extra_bonus_flags;
+    state.victim = victim_id;
+    state.detonation_weapon = Some(template.name_key);
+    state.lifespan_frame = now + data.max_lifespan;
+    crate::weapon::position_projectile_for_launch(list, ctx, object, launcher, transform)?;
+    fire_at_object_or_position(
+        list, ctx, object, module, data, victim, victim_pos, template,
+    )
+}
+
+/// `projectileFireAtObjectOrPosition`: an object is aimed at at its
+/// center, not the ground part.
+#[allow(clippy::too_many_arguments)]
+fn fire_at_object_or_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &DumbProjectileBehaviorModuleData,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    let weapon_speed = template.weapon_speed;
+    let target = victim.map_or(victim_pos, |v| physics::center_position(&list.objects[v]));
+    let start = list.objects[object].position;
+    let speed = if template.scale_weapon_speed {
+        // Some weapons want to scale their start speed to the range.
+        let (dx, dy) = (target[0] - start[0], target[1] - start[1]);
+        let range = (dx * dx + dy * dy).sqrt();
+        let (min_range, max_range) = (template.minimum_attack_range, template.attack_range);
+        let ratio = (range - min_range) / (max_range - min_range);
+        ratio * (weapon_speed - template.min_weapon_speed) + template.min_weapon_speed
+    } else {
+        weapon_speed
+    };
+    if data.tumble_randomly {
+        if let Some(p) = physics::physics_module(list, ctx, object) {
+            let rates = [
+                ctx.random.real_f32(-1.0 / PI, 1.0 / PI),
+                ctx.random.real_f32(-1.0 / PI, 1.0 / PI),
+                ctx.random.real_f32(-1.0 / PI, 1.0 / PI),
+            ];
+            physics::set_pitch_yaw_roll_rates(list, object, p, rates);
+        }
+    }
+    let state = dumb_mut(list, object, module);
+    state.flight_path_speed = speed;
+    state.flight_path_start = start;
+    state.flight_path_end = target;
+    if !calc_flight_path(list, object, module, data, true) {
+        // Can only fail if wildly incorrect points.
+        return destroy_object(list, ctx, object);
+    }
+    dumb_mut(list, object, module).current_flight_path_step = 0;
+    Ok(())
+}
+
+/// `calcFlightPath`: the curve from the start to the end, its inner
+/// points along the line between them and above the highest terrain
+/// between (or the ends, if higher). Off the map, it fails.
+fn calc_flight_path(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &DumbProjectileBehaviorModuleData,
+    recalc_num_segments: bool,
+) -> bool {
+    let state = dumb(list, object, module);
+    let (start, end, speed) = (
+        state.flight_path_start,
+        state.flight_path_end,
+        state.flight_path_speed,
+    );
+    let Some(highest) = list.partition.highest_terrain_along_line(start, end) else {
+        return false;
+    };
+    let target = sub(end, start);
+    let distance = length(target);
+    let unit = normalize(target);
+    let highest = highest.max(start[2]).max(end[2]);
+    let first = unit.map(|c| c * (distance * data.first_percent_indent));
+    let second = unit.map(|c| c * (distance * data.second_percent_indent));
+    let points = [
+        start,
+        [
+            first[0] + start[0],
+            first[1] + start[1],
+            highest + data.first_height,
+        ],
+        [
+            second[0] + start[0],
+            second[1] + start[1],
+            highest + data.second_height,
+        ],
+        end,
+    ];
+    let state = dumb_mut(list, object, module);
+    if recalc_num_segments {
+        let flight_distance = approximate_length(&points, USUAL_TOLERANCE);
+        state.flight_path_segments = (flight_distance / speed).ceil() as i32;
+    }
+    state.flight_path = segment_points(&points, state.flight_path_segments);
+    true
+}
+
+/// `projectileHandleCollision`, with `other` or (with none) the ground:
+/// what it should not hit, it passes through; otherwise it detonates and
+/// collides no more. Clearing a garrison is not ported.
+pub(crate) fn handle_collision(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: Option<usize>,
+) -> io::Result<()> {
+    let ModuleState::DumbProjectile(state) = &list.objects[object].modules[module].state else {
+        return Err(unsupported("a missile's collisions are not ported"));
+    };
+    if let Some(other) = other {
+        let (launcher, victim, weapon) = (state.launcher, state.victim, state.detonation_weapon);
+        let launcher = list.find(launcher);
+        let weapon = weapon.and_then(|k| ctx.weapons.get(k));
+        let weapon = weapon.expect("a launched projectile's weapon");
+        if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
+            return Ok(());
+        }
+        let data = crate::upgrade::module_data(list, ctx, object, module);
+        let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data else {
+            unreachable!("a dumb projectile's data");
+        };
+        if data.garrison_hit_kill_count > 0 {
+            return Err(unsupported(
+                "a projectile clearing a garrison is not ported",
+            ));
+        }
+    }
+    detonate(list, ctx, object, module)?;
+    list.objects[object].status |= OBJECT_STATUS_NO_COLLISIONS;
+    Ok(())
+}
+
+/// `detonate`: once, the detonation weapon's shot where it is, and it is
+/// gone, by a kill if it says so, as it is if it has no weapon.
+fn detonate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = dumb(list, object, module);
+    if state.has_detonated {
+        return Ok(());
+    }
+    let (weapon, extra) = (state.detonation_weapon, state.extra_bonus_flags);
+    let data = crate::upgrade::module_data(list, ctx, object, module);
+    let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data else {
+        unreachable!("a dumb projectile's data");
+    };
+    let calls_kill = data.detonate_calls_kill;
+    let weapon = weapon.and_then(|k| ctx.weapons.get(k));
+    if let Some(weapon) = weapon {
+        let pos = list.objects[object].position;
+        handle_projectile_detonation(list, ctx, weapon, object, pos, extra)?;
+        if calls_kill {
+            detonated_damage(list, ctx, object)?;
+        } else {
+            destroy_object(list, ctx, object)?;
+        }
+    } else {
+        detonated_damage(list, ctx, object)?;
+    }
+    dumb_mut(list, object, module).has_detonated = true;
+    Ok(())
+}
+
+/// A kill done by hand, so as to give `DEATH_DETONATED`.
+fn detonated_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let name = |names: &[&str], wanted: &str| {
+        names
+            .iter()
+            .position(|&n| n == wanted)
+            .expect("a known name")
+    };
+    let info = DamageInfo {
+        damage_type: name(&DAMAGE_TYPE_NAMES, "UNRESISTABLE"),
+        death_type: name(&DEATH_NAMES, "DETONATED"),
+        kill: false,
+        source: None,
+        amount: body::max_health(&list.objects[object]),
+    };
+    body::attempt_damage(list, ctx, object, &info)
+}
+
+/// `DumbProjectileBehavior::update`: its time up or the path walked, it
+/// detonates; following a victim shifts the end of the path by at most
+/// the module's rate; otherwise it is put on the next step, facing along
+/// the path if it should be. Ending under a bridge from above it detonates
+/// on the bridge.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &DumbProjectileBehaviorModuleData,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    let state = dumb(list, object, module);
+    if state.lifespan_frame != 0 && now >= state.lifespan_frame {
+        detonate(list, ctx, object, module)?;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if state.current_flight_path_step as usize >= state.flight_path.len() {
+        detonate(list, ctx, object, module)?;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if state.victim != INVALID_ID && data.flight_path_adjust_dist_per_frame > 0.0 {
+        if let Some(victim) = list.find(state.victim) {
+            let new_pos = physics::center_position(&list.objects[victim]);
+            let delta = sub(new_pos, state.flight_path_end);
+            let moved_sqr = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+            if moved_sqr > 0.1 {
+                let moved = moved_sqr.sqrt().min(data.flight_path_adjust_dist_per_frame);
+                let delta = normalize(delta);
+                let state = dumb_mut(list, object, module);
+                for (end, d) in state.flight_path_end.iter_mut().zip(delta) {
+                    *end += moved * d;
+                }
+                if !calc_flight_path(list, object, module, data, false) {
+                    detonate(list, ctx, object, module)?;
+                    return Ok(UPDATE_SLEEP_NONE);
+                }
+            }
+        }
+    }
+    let state = dumb(list, object, module);
+    let step = state.current_flight_path_step as usize;
+    let mut flight_step = state.flight_path[step];
+    if data.orient_to_flight_path && !data.tumble_randomly {
+        let (previous, current) = if step > 0 {
+            (state.flight_path[step - 1], flight_step)
+        } else if state.flight_path.len() >= 2 {
+            (state.flight_path[0], state.flight_path[1])
+        } else {
+            flight_step = state.flight_path_end;
+            (state.flight_path_start, state.flight_path_end)
+        };
+        let dir = normalize(sub(current, previous));
+        let m = build_transform_matrix(flight_step, dir);
+        set_transform_matrix(list, ctx, object, &m)?;
+    } else {
+        set_position(list, ctx, object, flight_step)?;
+    }
+    let old_layer = list.objects[object].layer;
+    let pos = list.objects[object].position;
+    let new_layer = crate::ai::highest_layer_for_destination(list, ctx, pos)?;
+    list.objects[object].layer = new_layer;
+    if old_layer != LAYER_GROUND && new_layer == LAYER_GROUND {
+        let tmp = [pos[0], pos[1], 9999.0];
+        if crate::ai::highest_layer_for_destination(list, ctx, tmp)? == old_layer {
+            // Ensure it is slightly above the bridge, to account for fudge
+            // and sloppy art.
+            const FUDGE: f32 = 2.0;
+            let z = crate::ai::layer_height(list, ctx, tmp[0], tmp[1], old_layer)? + FUDGE;
+            set_position(list, ctx, object, [tmp[0], tmp[1], z])?;
+            detonate(list, ctx, object, module)?;
+            return Ok(UPDATE_SLEEP_NONE);
+        }
+    }
+    dumb_mut(list, object, module).current_flight_path_step += 1;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// Whether the object is one that `getPui` finds: a projectile with a
+/// module of the interface. `PhysicsBehavior::onCollide` hands those their
+/// own collisions.
+pub(crate) fn pui(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    if !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PROJECTILE",
+    ) {
+        return None;
+    }
+    projectile_module(list, ctx, object)
+}

@@ -32,6 +32,20 @@ Weapon Rifle
   AttackRange = 100.0
   PrimaryDamage = 10.0
 End
+Weapon ShellGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+  ProjectileObject = TestShell
+End
+Weapon SlowRifle
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+End
 Weapon Knife
   AttackRange = 5.0
   PrimaryDamage = 50.0
@@ -359,6 +373,70 @@ Object WideTurner
     Mass = 5.0
   End
   Locomotor = SET_NORMAL Wheels
+End
+Object TestShell
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = DumbProjectileBehavior ModuleTag_Dumb
+    DetonateCallsKill = No
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object ShellTarget
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+End
+Object ShellTank
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY ShellGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Object SlowShooter
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY SlowRifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
 End
 Object Sneak
   ShroudClearingRange = 200.0
@@ -4237,6 +4315,63 @@ fn a_unit_turns_to_its_victim_before_it_fires() {
         assert_eq!(health, 0.0);
         assert!(dead);
     }
+}
+
+#[test]
+fn a_shell_flies_to_its_victim_and_hurts_it_on_arrival() {
+    use iron_dunes_logic::player::PlayerType;
+    // At 5 a frame, 40 away takes the shell some 8 frames; it has not
+    // arrived by frame 5, and has by frame 20.
+    let (.., result, (health, _)) = run_a_mood_search_for(
+        5,
+        None,
+        b"ShellTank",
+        PlayerType::Human,
+        b"ShellTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    let (.., result, (health, dead)) = run_a_mood_search_for(
+        20,
+        None,
+        b"ShellTank",
+        PlayerType::Human,
+        b"ShellTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 70.0);
+    assert!(!dead);
+}
+
+#[test]
+fn a_slow_shot_hurts_its_victim_once_it_has_had_time_to_arrive() {
+    use iron_dunes_logic::player::PlayerType;
+    let (.., result, (health, _)) = run_a_mood_search_for(
+        5,
+        None,
+        b"SlowShooter",
+        PlayerType::Human,
+        b"ShellTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    let (.., result, (health, _)) = run_a_mood_search_for(
+        20,
+        None,
+        b"SlowShooter",
+        PlayerType::Human,
+        b"ShellTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 70.0);
 }
 
 #[test]
