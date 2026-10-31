@@ -2810,9 +2810,11 @@ Mines follow their health with detonations, drain once their creator dies and ex
 
 FireWeaponWhenDamagedBehavior's reaction and continuous weapons fire by the body's damage state; a hijacker converts only its AI's goal object, which no ported state has.
 
+FlammableUpdate lights, hurts and burns its object, and starts its fire spreading; the spreading itself is not ported.
+
 On the stock maps, 163 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: FlammableUpdate's onDamage (1), SpectreGunshipUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: GarrisonContain's onDamage (1), SpectreGunshipUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

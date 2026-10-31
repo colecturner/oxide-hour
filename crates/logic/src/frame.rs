@@ -416,6 +416,9 @@ fn update_module(
         Some(ModuleData::MinefieldBehavior(d)) => {
             crate::minefield::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::FlammableUpdate(d)) => {
+            crate::flammable::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::SlowDeath(d)) => {
             crate::slow_death::update(list, ctx, at.object, at.module, d)
         }

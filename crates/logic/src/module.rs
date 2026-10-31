@@ -99,6 +99,7 @@ pub enum ModuleState {
         need_disable: bool,
     },
     Poisoned(crate::poison::PoisonedState),
+    Flammable(crate::flammable::Flammable),
     MissileLauncher(crate::special_power::MissileLauncherState),
     SlowDeath(crate::slow_death::SlowDeathState),
     AutoHeal {
@@ -334,11 +335,10 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 15] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 14] = [
     b"CommandButtonHuntUpdate",
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
-    b"FlammableUpdate",
     b"NeutronBlastBehavior",
     b"OverchargeBehavior",
     b"PowerPlantUpdate",
@@ -1447,6 +1447,14 @@ impl Module {
             ModuleData::ToppleUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Topple(Default::default())
+            }
+            // FlammableUpdate.cpp: not aflame, asleep until it is.
+            ModuleData::FlammableUpdate(d) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Flammable(crate::flammable::Flammable {
+                    flame_damage_limit: d.flame_damage_limit,
+                    ..Default::default()
+                })
             }
             // PoisonedBehavior.cpp: not poisoned, asleep until it is.
             ModuleData::PoisonedBehavior(_) => {

@@ -3,6 +3,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::{self, BodyGlobals};
+use iron_dunes_logic::flammable::FlammabilityStatus;
 use iron_dunes_logic::frame;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
@@ -135,6 +136,44 @@ Object Leaker
     ReactionWeaponPristine = Small
     ReactionWeaponDamaged = Small
     DamageAmount = 10.0
+  End
+End
+Weapon Torch
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 30.0
+  DamageType = FLAME
+  DeathType = BURNED
+  WeaponSpeed = 99999.0
+  DelayBetweenShots = 100000
+  ClipSize = 0
+  RadiusDamageAffects = ENEMIES
+End
+Object Torcher
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = FireWeaponUpdate ModuleTag_02
+    Weapon = Torch
+  End
+End
+Object Oily
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = FlammableUpdate ModuleTag_02
+    FlameDamageLimit = 20.0
+    AflameDuration = 500
+    AflameDamageDelay = 200
+    AflameDamageAmount = 5
+    BurnedDelay = 300
   End
 End
 Object Sinker
@@ -670,4 +709,102 @@ fn a_damaged_object_fires_its_reaction_and_continuous_weapons() {
         frame::update_objects(&mut list, &mut ctx).unwrap();
     }
     assert!(body::health(&list.objects[near]) < hurt);
+}
+
+#[test]
+fn flame_damage_sets_a_flammable_object_alight_until_it_is_burned() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    // Everyone is an enemy, even of itself, so the weapon's mask lets all
+    // through.
+    let count = players.players.len();
+    for player in &mut players.players {
+        player.relations = (0..count).map(|p| (p, Relationship::Enemies)).collect();
+    }
+    data.global_data.partition_cell_size = 40.0;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let torcher = data.things.find_index(b"Torcher").unwrap();
+    let oily = data.things.find_index(b"Oily").unwrap();
+    let torcher = new_object(&mut list, &mut ctx, torcher, None, 0).unwrap();
+    let oily = new_object(&mut list, &mut ctx, oily, None, 0).unwrap();
+    list.objects[torcher].position = [100.0, 100.0, 0.0];
+    list.objects[oily].position = [120.0, 100.0, 0.0];
+    partition::update(&mut list, &mut ctx).unwrap();
+
+    let flammable = |list: &ObjectList| {
+        list.objects[oily]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Flammable(state) => Some(state),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut healths = Vec::new();
+    for _ in 0..25 {
+        frame::update_objects(&mut list, &mut ctx).unwrap();
+        healths.push(body::health(&list.objects[oily]));
+    }
+    // Lit on frame 1, it is hurt on frames 7 and 13, and out on frame 16.
+    let expected = |frame: usize| match frame {
+        0 => 100.0,
+        1..=6 => 70.0,
+        7..=12 => 65.0,
+        _ => 60.0,
+    };
+    assert_eq!(healths, (0..25).map(expected).collect::<Vec<_>>());
+    assert_eq!(flammable(&list).status, FlammabilityStatus::Burned);
 }

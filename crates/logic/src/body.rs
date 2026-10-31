@@ -490,6 +490,9 @@ fn on_damage(
             Some(ModuleData::PoisonedBehavior(d)) => {
                 crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
             }
+            Some(ModuleData::FlammableUpdate(d)) => {
+                crate::flammable::on_damage(list, ctx, object, module, d, info.damage_type, dealt);
+            }
             Some(ModuleData::FireWeaponWhenDamagedBehavior(d)) => {
                 crate::weapon::on_damage_fire_when_damaged(
                     list,

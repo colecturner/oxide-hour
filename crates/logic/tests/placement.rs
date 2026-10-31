@@ -1047,7 +1047,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_943, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 327_584, 59_607, 169_199)
+        (637_964, 361_678, 25_513, 169_199)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
@@ -1097,7 +1097,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         blocked,
         [
-            ("FlammableUpdate's onDamage is not ported", 1),
+            ("GarrisonContain's onDamage is not ported", 1),
             ("SpectreGunshipUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a move turned into an attack move is not ported", 1),
