@@ -246,8 +246,10 @@ pub enum ModuleState {
     },
     /// `ActiveBody` and the bodies derived from it.
     ActiveBody(ActiveBody),
-    /// `InactiveBody`, which has no health.
-    InactiveBody,
+    /// `InactiveBody`, which has no health, and its `m_dieCalled`.
+    InactiveBody {
+        die_called: bool,
+    },
     Overlord(Box<TransportContain>),
     /// `TransportContain`.
     Transport(Box<TransportContain>),
@@ -1075,7 +1077,7 @@ impl Module {
             },
             _ if nugget.name == b"InactiveBody" => {
                 changes.effectively_dead = true;
-                ModuleState::InactiveBody
+                ModuleState::InactiveBody { die_called: false }
             }
             // AutoHealBehavior.cpp: an active one gives itself its upgrade
             // (waking next frame), then picks a random first heal.

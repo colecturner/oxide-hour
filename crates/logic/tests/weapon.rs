@@ -52,6 +52,17 @@ Object Victim
     InitialHealth = 100.0
   End
 End
+Object Frail
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 5.0
+  End
+  Behavior = DestroyDie ModuleTag_02
+  End
+End
 ";
 
 #[test]
@@ -124,10 +135,13 @@ fn a_fire_weapon_update_hurts_those_around_it_between_its_shots() {
     let near = new_object(&mut list, &mut ctx, victim, None, 0).unwrap();
     let far = new_object(&mut list, &mut ctx, victim, None, 0).unwrap();
     let beyond = new_object(&mut list, &mut ctx, victim, None, 0).unwrap();
+    let frail = data.things.find_index(b"Frail").unwrap();
+    let frail = new_object(&mut list, &mut ctx, frail, None, 0).unwrap();
     list.objects[firer].position = [100.0, 100.0, 0.0];
     list.objects[near].position = [120.0, 100.0, 0.0];
     list.objects[far].position = [100.0, 150.0, 0.0];
     list.objects[beyond].position = [100.0, 190.0, 0.0];
+    list.objects[frail].position = [80.0, 100.0, 0.0];
     partition::update(&mut list, &mut ctx).unwrap();
 
     let healths =
@@ -137,6 +151,8 @@ fn a_fire_weapon_update_hurts_those_around_it_between_its_shots() {
     assert_eq!(healths(&list), [100.0; 4]);
     frame::update_objects(&mut list, &mut ctx).unwrap();
     assert_eq!(healths(&list), [100.0, 90.0, 95.0, 100.0]);
+    // The blast kills what it can, whose die module destroys it.
+    assert!(!list.is_live(frail));
     let module = list.objects[firer]
         .modules
         .iter()

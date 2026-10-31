@@ -1015,7 +1015,7 @@ pub(crate) fn carrier_deck_height(
 /// friction as on the ground.
 pub(crate) fn update(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
@@ -1148,11 +1148,7 @@ pub(crate) fn update(
         p.flags &= !IS_IN_FREEFALL;
     }
     let small = p.vel.iter().all(|v| v.abs() < 0.01);
-    if data.kill_when_resting_on_ground && !airborne_at_end && small {
-        return Err(unsupported(
-            "killing an object resting on the ground is not ported",
-        ));
-    }
+    let splat = data.kill_when_resting_on_ground && !airborne_at_end && small;
     p.flags |= UPDATE_EVER_RUN;
     set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
     // calcSleepTime (SLEEPY_PHYSICS).
@@ -1172,6 +1168,14 @@ pub(crate) fn update(
     let o = &list.objects[object];
     if !airborne_at_end && o.disabled_mask & DISABLED_FREEFALL != 0 {
         return Err(unsupported("ending freefall is not ported"));
+    }
+    // Resting on the ground, it dies, unless a living drone still crewed.
+    if splat {
+        let drone = is_kind_of(&ctx.things.templates[o.template], "DRONE");
+        let dies = !drone || o.effectively_dead || o.disabled_mask & DISABLED_UNMANNED != 0;
+        if dies {
+            crate::death::kill(list, ctx, object)?;
+        }
     }
     Ok(if asleep {
         UPDATE_SLEEP_FOREVER

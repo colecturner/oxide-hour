@@ -390,9 +390,13 @@ fn adjust_damage(
 pub(crate) struct DamageInfo {
     /// An index into [`DAMAGE_TYPE_NAMES`].
     pub damage_type: usize,
+    /// An index into [`DEATH_NAMES`](iron_dunes_data::armor::DEATH_NAMES).
+    pub death_type: usize,
     /// The damage's source.
     pub source: Option<usize>,
     pub amount: f32,
+    /// `m_kill`: it dies no matter what.
+    pub kill: bool,
 }
 
 /// Damage modules whose damage callback does something, which is not
@@ -435,7 +439,8 @@ fn is_faction_structure(thing: &ThingTemplate) -> bool {
 /// fear sound. Any damage at all scares a repulsable object. The
 /// damage effects and sounds are the client's; no player retaliates (only
 /// a human one with retaliation on, which a message from the client turns
-/// on after the game starts). Damage killing it, a hive or undead body's
+/// on after the game starts). If it dies, its killer scores it and its die
+/// modules run; a body that has none takes unresistable damage as that. A hive or undead body's
 /// own handling, killing a pilot or garrison, status damage, damage
 /// modifiers from battle plans and subdual damage are not ported.
 pub(crate) fn attempt_damage(
@@ -462,6 +467,19 @@ pub(crate) fn attempt_damage(
     let ModuleState::ActiveBody(state) = &o.modules[module].state else {
         if type_name == "HEALING" {
             return Err(unsupported("healing through damage is not ported"));
+        }
+        // InactiveBody: no health, but unresistable damage runs the die
+        // modules, once.
+        if type_name == "UNRESISTABLE" {
+            let ModuleState::InactiveBody { die_called } =
+                &mut list.objects[object].modules[module].state
+            else {
+                return Ok(());
+            };
+            if !*die_called {
+                *die_called = true;
+                crate::death::on_die(list, ctx, object, info)?;
+            }
         }
         return Ok(());
     };
@@ -501,7 +519,12 @@ pub(crate) fn attempt_damage(
         }
         return Err(unsupported("subdual damage is not ported"));
     }
-    if amount > 0.0 {
+    if amount > 0.0 || info.kill {
+        let amount = if info.kill {
+            state.current_health
+        } else {
+            amount
+        };
         let old_state = state.damage_state;
         let names: Vec<&[u8]> = thing
             .behavior_modules
@@ -563,7 +586,10 @@ pub(crate) fn attempt_damage(
             ctx.random.inclusive_i32(0, 99);
         }
         if cur <= 0.0 && prev > 0.0 {
-            return Err(unsupported("damage killing an object is not ported"));
+            if let Some(source) = info.source {
+                crate::death::score_the_kill(list, ctx, source, object)?;
+            }
+            crate::death::on_die(list, ctx, object, info)?;
         }
     }
     if ctx.enable_repulsors

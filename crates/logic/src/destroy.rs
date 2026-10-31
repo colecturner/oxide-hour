@@ -48,8 +48,9 @@ fn unsupported(message: String) -> io::Error {
 /// end of the destroy list, and stops looking and being worth anything
 /// (`Object::onDestroy`). No module with a destroy interface exists. An
 /// object in a container or with riders, a wall piece and a module with
-/// work to do on its deletion are not ported; nor is an AI, whose state machine the
-/// original leaves to stop when it is deleted.
+/// work to do on its deletion are not ported; nor is an AI not idle, whose
+/// state machine the original leaves to stop when it is deleted (an idle
+/// one has nothing to stop).
 pub fn destroy_object(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -71,10 +72,12 @@ pub fn destroy_object(
         ));
     }
     for module in &o.modules {
-        if matches!(module.state, ModuleState::Ai(_)) {
-            return Err(unsupported(
-                "destroying an object with an AI is not ported".to_owned(),
-            ));
+        if let ModuleState::Ai(ai) = &module.state {
+            if !ai.is_idle() {
+                return Err(unsupported(
+                    "destroying an object with a busy AI is not ported".to_owned(),
+                ));
+            }
         }
         if let ModuleKind::Behavior(i) = module.kind {
             let name = thing.behavior_modules[i].name.as_slice();

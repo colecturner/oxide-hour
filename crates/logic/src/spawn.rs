@@ -806,7 +806,7 @@ pub(crate) fn update_slaved(
 }
 
 /// `MobMemberSlavedUpdate::update`, every frame: a member whose mob is
-/// gone stops its slaved effects and is killed, which is not ported.
+/// gone is killed (its slaved effects are the client's).
 /// With both AIs (and drawables, which every member has), a member with
 /// the player upgrade weapon set drops its weapon A model conditions;
 /// then it waits 16 frames between its tasks: catching up with a mob it
@@ -814,6 +814,7 @@ pub(crate) fn update_slaved(
 /// not ported.
 pub(crate) fn update_mob_member(
     list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
@@ -822,9 +823,8 @@ pub(crate) fn update_mob_member(
         unreachable!("a MobMemberSlavedUpdate module");
     };
     let Some(master) = list.find(slaver) else {
-        return Err(unsupported(
-            "killing a mob member without its mob is not ported",
-        ));
+        crate::death::kill(list, ctx, object)?;
+        return Ok(UPDATE_SLEEP_NONE);
     };
     if ai_module(list, object).is_none() || ai_module(list, master).is_none() {
         return Ok(UPDATE_SLEEP_NONE);

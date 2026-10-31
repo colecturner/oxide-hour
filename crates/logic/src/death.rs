@@ -1,0 +1,220 @@
+// Based on EA's Object.cpp, ActiveBody.cpp, InactiveBody.cpp and the die
+// modules' sources; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! An object's death: `Object::kill` and `Object::onDie`, with the die
+//! modules ported. The rest of them are errors, by name.
+use crate::body::{self, DamageInfo};
+use crate::contain::relationship;
+use crate::destroy::destroy_object;
+use crate::game_logic::is_kind_of;
+use crate::module::{ModuleKind, ModuleState};
+use crate::object::{NewObjectContext, ObjectList};
+use crate::partition::handle_partition_cell_maintenance;
+use crate::player::Relationship;
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use iron_dunes_data::module::{DieMuxData, ModuleData};
+use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
+use std::io;
+
+/// The modules with a `DieModuleInterface` whose `onDie` does something
+/// that is not ported.
+const UNPORTED_DIE_MODULES: [&[u8]; 39] = [
+    b"BridgeBehavior",
+    b"BridgeTowerBehavior",
+    b"BunkerBusterBehavior",
+    b"CaveContain",
+    b"CreateCrateDie",
+    b"CreateObjectDie",
+    b"CrushDie",
+    b"DamDie",
+    b"EjectPilotDie",
+    b"EMPUpdate",
+    b"FireWeaponWhenDeadBehavior",
+    b"FlightDeckBehavior",
+    b"GarrisonContain",
+    b"GenerateMinefieldBehavior",
+    b"HealContain",
+    b"HelicopterSlowDeathBehavior",
+    b"HelixContain",
+    b"HijackerUpdate",
+    b"InstantDeathBehavior",
+    b"InternetHackContain",
+    b"JetSlowDeathBehavior",
+    b"MinefieldBehavior",
+    b"MobNexusContain",
+    b"NeutronBlastBehavior",
+    b"NeutronMissileSlowDeathBehavior",
+    b"NeutronMissileUpdate",
+    b"OpenContain",
+    b"OverlordContain",
+    b"ParachuteContain",
+    b"ParkingPlaceBehavior",
+    b"ProductionUpdate",
+    b"PropagandaTowerBehavior",
+    b"RebuildHoleBehavior",
+    b"RebuildHoleExposeDie",
+    b"RiderChangeContain",
+    b"SlowDeathBehavior",
+    b"SpawnBehavior",
+    b"SpecialPowerCompletionDie",
+    b"StructureCollapseUpdate",
+];
+
+/// The other half of them.
+const UNPORTED_DIE_MODULES_2: [&[u8]; 5] = [
+    b"StructureToppleUpdate",
+    b"TechBuildingBehavior",
+    b"TransportContain",
+    b"TunnelContain",
+    b"UpgradeDie",
+];
+
+fn unsupported(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message)
+}
+
+fn status_bit(name: &str) -> u128 {
+    1 << OBJECT_STATUS_NAMES
+        .iter()
+        .position(|n| *n == name)
+        .expect("an object status")
+}
+
+/// `Object::kill`, by default: `DAMAGE_UNRESISTABLE` and `DEATH_NORMAL`,
+/// of the whole health, no matter what.
+pub(crate) fn kill(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let info = DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|n| *n == "UNRESISTABLE")
+            .expect("a damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|n| *n == "NORMAL")
+            .expect("a death type"),
+        source: None,
+        amount: body::max_health(&list.objects[object]),
+        kill: true,
+    };
+    body::attempt_damage(list, ctx, object, &info)
+}
+
+/// `DieMuxData::isDieApplicable`.
+fn is_die_applicable(
+    list: &ObjectList,
+    object: usize,
+    mux: &DieMuxData,
+    info: &DamageInfo,
+) -> bool {
+    let o = &list.objects[object];
+    mux.death_types & (1 << info.death_type) != 0
+        && mux.veterancy_levels & (1 << o.veterancy_level) != 0
+        && (mux.exempt_status == 0 || o.status & mux.exempt_status == 0)
+        && (mux.required_status == 0 || o.status & mux.required_status == mux.required_status)
+}
+
+/// `Object::scoreTheKill`: a kill of what no playable side owned, or of
+/// what the user interface ignores, does not count; nor does one of a
+/// friend or of its own. Scores are not kept, and the points and
+/// experience a kill brings are not ported.
+pub(crate) fn score_the_kill(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    killer: usize,
+    victim: usize,
+) -> io::Result<()> {
+    let victim_player = controlling_player(list, ctx, victim);
+    let playable = ctx.players.players[victim_player]
+        .template
+        .and_then(|t| ctx.player_templates.templates.get(t))
+        .is_some_and(|t| t.playable_side);
+    if !playable
+        || is_kind_of(
+            &ctx.things.templates[list.objects[victim].template],
+            "IGNORED_IN_GUI",
+        )
+        || relationship(list, ctx, killer, victim) != Relationship::Enemies
+        || controlling_player(list, ctx, killer) == victim_player
+    {
+        return Ok(());
+    }
+    Err(unsupported(
+        "the points and experience of a kill are not ported".to_owned(),
+    ))
+}
+
+/// `Object::onDie`: the die modules, in order, then the spawner hears of
+/// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
+/// effects of `FXListDie`, the radar, the decal, speech and the idle
+/// worker list are the client's, and `KeepObjectDie` does nothing. A
+/// booby trap going off, a team's script on the unit's death, a spawner's
+/// response and a hole rebuilding what it had been are not ported.
+pub(crate) fn on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.status & status_bit("BOOBY_TRAPPED") != 0 {
+        return Err(unsupported(
+            "a booby trap going off is not ported".to_owned(),
+        ));
+    }
+    let thing = &ctx.things.templates[o.template];
+    for module in 0..list.objects[object].modules.len() {
+        let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+            continue;
+        };
+        let name = thing.behavior_modules[i].name.as_slice();
+        if UNPORTED_DIE_MODULES.contains(&name) || UNPORTED_DIE_MODULES_2.contains(&name) {
+            return Err(unsupported(format!(
+                "{}'s onDie is not ported",
+                String::from_utf8_lossy(name)
+            )));
+        }
+        if name == b"DestroyDie" {
+            if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {
+                if is_die_applicable(list, object, &d.die_mux, info) {
+                    destroy_object(list, ctx, object)?;
+                }
+            }
+        }
+    }
+    if let Some(spawner) = list.find(list.objects[object].producer) {
+        let spawns = list.objects[spawner]
+            .modules
+            .iter()
+            .any(|m| matches!(m.state, ModuleState::Spawn(_)));
+        if spawns {
+            return Err(unsupported(
+                "a spawner hearing of a death is not ported".to_owned(),
+            ));
+        }
+    }
+    handle_partition_cell_maintenance(list, ctx, object);
+    let o = &list.objects[object];
+    let proto = ctx.teams.teams[o.team].prototype;
+    if !ctx.teams.prototypes[proto]
+        .template
+        .script_on_unit_destroyed
+        .is_empty()
+    {
+        return Err(unsupported(
+            "a team's script on a unit's death is not ported".to_owned(),
+        ));
+    }
+    if o.status & status_bit("RECONSTRUCTING") != 0 {
+        return Err(unsupported(
+            "a reconstructing object's hole starting again is not ported".to_owned(),
+        ));
+    }
+    Ok(())
+}

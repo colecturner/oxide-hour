@@ -349,6 +349,8 @@ fn deal_damage(
             victim,
             &DamageInfo {
                 damage_type: template.damage_type,
+                death_type: template.death_type,
+                kill: false,
                 source: if source_id == INVALID_ID {
                     None
                 } else {

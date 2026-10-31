@@ -485,7 +485,7 @@ fn update_module(
         // does nothing, every frame.
         Some(ModuleData::HijackerUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::MobMemberSlavedUpdate(_)) => {
-            spawn::update_mob_member(list, at.object, at.module)
+            spawn::update_mob_member(list, ctx, at.object, at.module)
         }
         Some(ModuleData::PropagandaTowerBehavior(d)) => {
             crate::propaganda::update(list, ctx, at.object, at.module, d)
