@@ -147,6 +147,7 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
+        sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
@@ -401,6 +402,7 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
+        sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
@@ -461,4 +463,162 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
     // Doing the task is next.
     let next = update_objects(&mut list, &mut ctx).expect_err("a task to do");
     assert_eq!(next.to_string(), "a dozer's build task is not ported");
+}
+
+const SKILL_OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Science SCIENCE_First
+  SciencePurchasePointCost = 1
+End
+Science SCIENCE_Second
+  PrerequisiteSciences = SCIENCE_First
+  SciencePurchasePointCost = 1
+End
+Science SCIENCE_Dear
+  SciencePurchasePointCost = 5
+End
+AIData
+  SideInfo America
+    SkillSet1
+      Science = SCIENCE_Second
+      Science = SCIENCE_First
+      Science = SCIENCE_Dear
+    End
+  End
+End
+SpecialPower SpecialShared
+  Enum = SPECIAL_DAISY_CUTTER
+  ReloadTime = 100000
+  SharedSyncedTimer = Yes
+  RequiredScience = SCIENCE_First
+End
+Object Center
+  KindOf = STRUCTURE IMMOBILE
+  Behavior = OCLSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SpecialShared
+  End
+End
+";
+
+#[test]
+fn a_computer_player_buys_the_sciences_of_its_skill_set_and_they_wake_its_powers() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(SKILL_OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let team = players.players[computer].default_team;
+    players.players[computer].science_purchase_points = 2;
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let template = data.things.find_index(b"Center").unwrap();
+    let center = new_object(&mut list, &mut ctx, template, team, 0).unwrap();
+    new_map(&mut list, &mut ctx).unwrap();
+    let timer = |list: &ObjectList| {
+        list.objects[center]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::SpecialPower(timer) => Some(timer.clone()),
+                _ => None,
+            })
+            .expect("a special power module")
+    };
+
+    // Nothing is bought on frames 0 and 1.
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ctx.frame, 2);
+    assert!(ctx.players.players[computer].sciences.is_empty());
+    assert_eq!(ctx.players.players[computer].science_purchase_points, 2);
+
+    // On frame 2 the set is read in order: the second science lacks its
+    // prerequisite, the first is bought, and the last is too dear, so a
+    // point stays. The next frame buys the second.
+    update_objects(&mut list, &mut ctx).unwrap();
+    let (first, second) = (
+        data.sciences.sciences[0].science,
+        data.sciences.sciences[1].science,
+    );
+    assert_eq!(ctx.players.players[computer].sciences, [first]);
+    assert_eq!(ctx.players.players[computer].science_purchase_points, 1);
+    assert_eq!(
+        ctx.players.players[computer]
+            .ai
+            .as_ref()
+            .unwrap()
+            .skillset_selector,
+        Some(0)
+    );
+    // The power that needs it is ready now, on its shared timer.
+    assert_eq!(timer(&list).available_on_frame, 2);
+    assert_eq!(
+        ctx.players.players[computer].special_power_ready_timers,
+        [(b"SpecialShared".to_vec(), 2)]
+    );
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(ctx.players.players[computer].sciences, [first, second]);
+    assert_eq!(ctx.players.players[computer].science_purchase_points, 0);
 }

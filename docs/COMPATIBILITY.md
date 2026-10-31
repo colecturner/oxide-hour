@@ -2826,9 +2826,11 @@ A computer player's hurt, idle infantry enters the closest heal pad it may (`can
 
 The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination.
 
-On the stock maps, 170 run frames 0 and 1 of their objects' and players'
+Computer players buy the sciences of a skill set from frame 2 on (`doUpgradesAndSkills`): a skirmish player picks one of its side's sets at random, and others take the first. A science wakes the special powers of the player's objects that need it, ready at once (`Player::addScience`, `onSpecialPowerCreation`), and powers sharing a timer now use the player's (`getOrStartSpecialPowerReadyFrame`). The script engine's notice of a science is not ported, as scripts are not.
+
+On the stock maps, 108 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-none stop any more. Collisions only
+others stop at the first thing not ported: circling a winged object over its position (24), a worker forced to want supplies (10), an assault transport's passengers becoming members (7), a jet's airfield parking place (7), a dozer's build task (7), a mob member's tasks (4), a jet returning to base (2), stealth while riders may be attacking (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

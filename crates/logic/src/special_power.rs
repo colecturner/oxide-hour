@@ -10,11 +10,14 @@
 use crate::art::condition_bit;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::player::Player;
 use crate::update::UPDATE_SLEEP_NONE;
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{
     MissileLauncherBuildingUpdateModuleData, ParticleUplinkCannonUpdateModuleData,
     SpecialPowerModuleData,
 };
+use iron_dunes_data::science::ScienceType;
 use iron_dunes_data::special_power::{SpecialPowerStore, SpecialPowerTemplate};
 use std::io;
 
@@ -75,63 +78,184 @@ impl SpecialPowerTimer {
             timer.available_on_frame = now.wrapping_add(power.reload_time);
         }
         if data.starts_paused {
-            timer.pause_countdown(power, now)?;
+            // The player's timer, for a power that starts paused and
+            // shares it, is not at hand as a module is made.
+            timer.pause_countdown(power, None, now)?;
         }
         Ok(timer)
     }
 
-    /// `isReady`: unpaused and past its available frame.
-    fn is_ready(&self, power: &SpecialPowerTemplate, now: u32) -> io::Result<bool> {
+    /// `isReady`: past the player's shared ready frame, or unpaused and
+    /// past its available frame.
+    fn is_ready(
+        &self,
+        power: &SpecialPowerTemplate,
+        player: Option<&mut Player>,
+        now: u32,
+    ) -> io::Result<bool> {
         if power.shared_synced_timer {
-            return Err(shared_timer());
+            let player = player.ok_or_else(shared_timer)?;
+            return Ok(now >= player.get_or_start_special_power_ready_frame(&power.name, now));
         }
         Ok(self.paused_count == 0 && now >= self.available_on_frame)
     }
 
     /// `getPercentReady`.
-    fn percent_ready(&self, power: &SpecialPowerTemplate, now: u32) -> io::Result<f32> {
+    fn percent_ready(
+        &self,
+        power: &SpecialPowerTemplate,
+        mut player: Option<&mut Player>,
+        now: u32,
+    ) -> io::Result<f32> {
         if self.paused_count > 0 && self.paused_percent == 1.0 {
             return Ok(0.99999);
         }
-        if self.is_ready(power, now)? {
+        if self.is_ready(power, player.as_deref_mut(), now)? {
             return Ok(1.0);
         }
         if self.paused_count > 0 {
             return Ok(self.paused_percent);
         }
-        let left = self.available_on_frame.wrapping_sub(now);
+        let ready = match player.filter(|_| power.shared_synced_timer) {
+            Some(player) => player.get_or_start_special_power_ready_frame(&power.name, now),
+            None => self.available_on_frame,
+        };
+        let left = ready.wrapping_sub(now);
         Ok(1.0 - (left as f32 / power.reload_time as f32))
     }
 
     /// `pauseCountdown(TRUE)`: the first pause records its frame and
     /// percent.
-    fn pause_countdown(&mut self, power: &SpecialPowerTemplate, now: u32) -> io::Result<()> {
+    fn pause_countdown(
+        &mut self,
+        power: &SpecialPowerTemplate,
+        player: Option<&mut Player>,
+        now: u32,
+    ) -> io::Result<()> {
         if self.paused_count == 0 {
             self.paused_on_frame = now;
-            self.paused_percent = self.percent_ready(power, now)?;
+            self.paused_percent = self.percent_ready(power, player, now)?;
         }
         self.paused_count += 1;
         Ok(())
     }
 
-    /// `getReadyFrame`: a paused or disabled power's is later by the
-    /// frames since it paused.
+    /// `getReadyFrame`: the player's shared frame; or a paused or
+    /// disabled power's is later by the frames since it paused.
     fn ready_frame(
         &self,
         power: &SpecialPowerTemplate,
+        player: &mut Player,
         disabled: bool,
         now: u32,
-    ) -> io::Result<u32> {
+    ) -> u32 {
         if power.shared_synced_timer {
-            return Err(shared_timer());
+            return player.get_or_start_special_power_ready_frame(&power.name, now);
         }
-        Ok(if self.paused_count > 0 || disabled {
+        if self.paused_count > 0 || disabled {
             let paused = now.wrapping_sub(self.paused_on_frame);
             self.available_on_frame.wrapping_add(paused)
         } else {
             self.available_on_frame
-        })
+        }
     }
+}
+
+/// `SpecialPowerModule::onSpecialPowerCreation` and `setReadyFrame`, as
+/// `Player::addScience` wakes a power that needs the science: its
+/// recharge starts, but it is ready now, unless it starts paused. The
+/// public timer is the UI's.
+fn wake_for_science(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialPowerModuleData,
+) -> io::Result<()> {
+    let store = ctx.special_powers;
+    let power = template(store, data)?;
+    let now = ctx.frame;
+    let controlling = controlling_player(list, ctx, object);
+    let player = &mut ctx.players.players[controlling];
+    let ModuleState::SpecialPower(timer) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a special power module");
+    };
+    if power.shared_synced_timer {
+        player.reset_or_start_special_power_ready_frame(&power.name, power.reload_time, now);
+        player.express_special_power_ready_frame(&power.name, now);
+        timer.available_on_frame = player.get_or_start_special_power_ready_frame(&power.name, now);
+    } else {
+        timer.available_on_frame = now.wrapping_add(power.reload_time);
+    }
+    if data.starts_paused {
+        timer.pause_countdown(power, Some(player), now)?;
+    }
+    timer.available_on_frame = now;
+    timer.paused_on_frame = now;
+    Ok(())
+}
+
+/// `Player::addScience`: the science is the player's, and wakes every
+/// power of its teams' members that needs it. The script engine's notice
+/// is not ported, as scripts are not.
+pub(crate) fn add_science(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    science: ScienceType,
+) -> io::Result<()> {
+    if ctx.players.players[player].has_science(science) {
+        return Ok(());
+    }
+    ctx.players.players[player].sciences.push(science);
+    let store = ctx.special_powers;
+    let teams = ctx.players.players[player].team_prototypes.clone();
+    let members: Vec<usize> = ctx
+        .teams
+        .teams
+        .iter()
+        .filter(|team| teams.contains(&team.prototype))
+        .flat_map(|team| team.members.iter().copied())
+        .collect();
+    for object in members {
+        for module in 0..list.objects[object].modules.len() {
+            if !matches!(
+                list.objects[object].modules[module].state,
+                ModuleState::SpecialPower(_)
+            ) {
+                continue;
+            }
+            let Some(data) =
+                module_data(list, ctx, object, module).and_then(|d| d.special_power_module())
+            else {
+                continue;
+            };
+            if template(store, data)?.required_science == science {
+                wake_for_science(list, ctx, object, module, data)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `Player::attemptToPurchaseScience`.
+pub(crate) fn attempt_to_purchase_science(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    science: ScienceType,
+) -> io::Result<bool> {
+    let p = &mut ctx.players.players[player];
+    if !p.is_capable_of_purchasing_science(ctx.sciences, science) {
+        return Ok(false);
+    }
+    let cost = ctx
+        .sciences
+        .find(science)
+        .map_or(0, |i| i.purchase_point_cost);
+    p.science_purchase_points = (p.science_purchase_points - cost).max(0);
+    add_science(list, ctx, player, science)?;
+    Ok(true)
 }
 
 /// `PUCStatus`.
@@ -203,7 +327,7 @@ pub(crate) fn on_object_created(
 /// sees it are the client's.
 pub(crate) fn update_uplink(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &ParticleUplinkCannonUpdateModuleData,
@@ -226,6 +350,7 @@ pub(crate) fn update_uplink(
     if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 || o.effectively_dead {
         return Ok(UPDATE_SLEEP_NONE);
     }
+    let controlling = controlling_player(list, ctx, object);
     let m = uplink.special_power_module.expect("a special power module");
     let ModuleState::SpecialPower(timer) = &o.modules[m].state else {
         unreachable!("a special power module");
@@ -235,10 +360,11 @@ pub(crate) fn update_uplink(
         .find(&timer.power)
         .expect("a special power template");
     let now = ctx.frame;
-    let ready = if timer.is_ready(power, now)? {
+    let player = &mut ctx.players.players[controlling];
+    let ready = if timer.is_ready(power, Some(player), now)? {
         now
     } else {
-        timer.ready_frame(power, o.disabled_mask != 0, now)?
+        timer.ready_frame(power, player, o.disabled_mask != 0, now)
     };
     let almost_ready = ready.wrapping_sub(data.ready_delay_frames);
     let raise_antenna = almost_ready.wrapping_sub(data.raise_antenna_frames);
@@ -359,7 +485,7 @@ fn switch_door(
 /// open time before the power will be ready.
 pub(crate) fn update_missile_launcher(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &MissileLauncherBuildingUpdateModuleData,
@@ -384,6 +510,7 @@ pub(crate) fn update_missile_launcher(
         });
     }
     if let Some(m) = state.special_power_module {
+        let controlling = controlling_player(list, ctx, object);
         let ModuleState::SpecialPower(timer) = &o.modules[m].state else {
             unreachable!("a special power module");
         };
@@ -392,13 +519,14 @@ pub(crate) fn update_missile_launcher(
             .find(&timer.power)
             .expect("a special power template");
         let now = ctx.frame;
-        let ready_frame = timer.ready_frame(power, o.disabled_mask != 0, now)?;
+        let player = &mut ctx.players.players[controlling];
+        let ready_frame = timer.ready_frame(power, player, o.disabled_mask != 0, now);
         let when_to_start_opening = ready_frame.saturating_sub(data.door_open_time);
         if state.timeout_frame != 0 && now > state.timeout_frame {
             let dst = state.timeout_state;
             switch_door(&mut state, dst, data, ready_frame, now);
         }
-        if state.door_state != DoorState::Open && timer.is_ready(power, now)? {
+        if state.door_state != DoorState::Open && timer.is_ready(power, Some(player), now)? {
             switch_door(&mut state, DoorState::Open, data, ready_frame, now);
         } else if state.door_state == DoorState::Closed && now >= when_to_start_opening {
             switch_door(&mut state, DoorState::Opening, data, ready_frame, now);

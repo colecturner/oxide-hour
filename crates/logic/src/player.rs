@@ -124,6 +124,9 @@ pub struct Player {
     pub science_purchase_points: i32,
     /// `m_sciences`, in the order they were gained.
     pub sciences: Vec<ScienceType>,
+    /// `m_specialPowerReadyTimerList`: the name of each special power
+    /// whose timer the player's objects share, and its ready frame.
+    pub special_power_ready_timers: Vec<(Vec<u8>, u32)>,
     /// `m_upgradeList`, newest first, and its masks.
     pub upgrades: Vec<PlayerUpgrade>,
     pub upgrades_in_progress: UpgradeMask,
@@ -187,6 +190,7 @@ impl Player {
             level_down: 0,
             science_purchase_points: 0,
             sciences: Vec::new(),
+            special_power_ready_timers: Vec::new(),
             upgrades: Vec::new(),
             upgrades_in_progress: 0,
             upgrades_completed: 0,
@@ -228,6 +232,65 @@ impl Player {
         if disable_proof {
             self.disable_proof_radar_count -= 1;
         }
+    }
+
+    /// `resetOrStartSpecialPowerReadyFrame`: a timer not yet started is
+    /// ready now, and one started is ready after the power's reload time.
+    pub(crate) fn reset_or_start_special_power_ready_frame(
+        &mut self,
+        name: &[u8],
+        reload_time: u32,
+        now: u32,
+    ) {
+        match self.special_power_timer(name) {
+            Some(timer) => timer.1 = now.wrapping_add(reload_time),
+            None => self.special_power_ready_timers.push((name.to_vec(), now)),
+        }
+    }
+
+    /// `expressSpecialPowerReadyFrame`.
+    pub(crate) fn express_special_power_ready_frame(&mut self, name: &[u8], frame: u32) {
+        match self.special_power_timer(name) {
+            Some(timer) => timer.1 = frame,
+            None => self.special_power_ready_timers.push((name.to_vec(), frame)),
+        }
+    }
+
+    /// `getOrStartSpecialPowerReadyFrame`: a timer not yet started is
+    /// started, ready now.
+    pub(crate) fn get_or_start_special_power_ready_frame(&mut self, name: &[u8], now: u32) -> u32 {
+        if let Some(timer) = self.special_power_timer(name) {
+            return timer.1;
+        }
+        self.special_power_ready_timers.push((name.to_vec(), now));
+        now
+    }
+
+    fn special_power_timer(&mut self, name: &[u8]) -> Option<&mut (Vec<u8>, u32)> {
+        self.special_power_ready_timers
+            .iter_mut()
+            .find(|(timer, _)| timer == name)
+    }
+
+    /// `isCapableOfPurchasingScience`: a science it lacks, whose
+    /// prerequisites it has, that costs something and no more than its
+    /// points. Only scripts disable or hide sciences.
+    pub(crate) fn is_capable_of_purchasing_science(
+        &self,
+        store: &iron_dunes_data::science::ScienceStore,
+        science: ScienceType,
+    ) -> bool {
+        if science == iron_dunes_data::science::SCIENCE_INVALID || self.has_science(science) {
+            return false;
+        }
+        let Some(info) = store.find(science) else {
+            return false;
+        };
+        info.prerequisite_sciences
+            .iter()
+            .all(|&s| self.has_science(s))
+            && info.purchase_point_cost != 0
+            && info.purchase_point_cost <= self.science_purchase_points
     }
 
     /// `hasScience`.

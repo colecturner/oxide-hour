@@ -67,6 +67,7 @@ fn a_gate_with_no_allies_near_widens_back_to_its_full_width() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
+        sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),

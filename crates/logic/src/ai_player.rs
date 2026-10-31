@@ -78,6 +78,8 @@ pub struct AiPlayer {
     pub base_center_set: bool,
     /// `m_teamBuildQueue`, from its head.
     pub team_build_queue: Vec<TeamInQueue>,
+    /// `m_skillsetSelector`: none until it first has points to spend.
+    pub skillset_selector: Option<usize>,
 }
 
 /// `WorkOrder`.
@@ -116,6 +118,7 @@ impl AiPlayer {
             base_radius: 0.0,
             base_center_set: false,
             team_build_queue: Vec::new(),
+            skillset_selector: None,
         }
     }
 }
@@ -515,16 +518,48 @@ pub(crate) fn update_players(
 
 /// `AIPlayer::update`. No queued team is ever ready, so the ready queue
 /// is empty ([`check_queued_teams`]); no structure is queued for repair,
-/// so bridges wait; and with its timers before frame 2, the upgrades and skills
-/// wait (later they are an error).
+/// so bridges wait.
 fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
     do_base_building(list, ctx, player)?;
     check_queued_teams(ctx, player)?;
     do_team_building(ctx, player)?;
-    if ctx.frame >= 2 && ctx.players.players[player].science_purchase_points > 0 {
-        return Err(unsupported(
-            "an AI player purchasing sciences is not ported",
-        ));
+    do_upgrades_and_skills(list, ctx, player)
+}
+
+/// `AIPlayer::doUpgradesAndSkills`, from frame 2, with points to spend:
+/// a skirmish player picks at random among its side's skill sets, up to
+/// the first that is empty after the first, and any other player takes
+/// the first. It buys what it can of its set, in order.
+fn do_upgrades_and_skills(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<()> {
+    if ctx.frame < 2 || ctx.players.players[player].science_purchase_points <= 0 {
+        return Ok(());
+    }
+    let ai_data = ctx.ai_data;
+    let Some(side_info) = ai_data.side_info(&ctx.players.players[player].side) else {
+        return Ok(());
+    };
+    let selector = match ai_player(ctx, player).skillset_selector {
+        Some(selector) => selector,
+        None => {
+            let limit = side_info.skill_sets[1..]
+                .iter()
+                .take_while(|set| !set.is_empty())
+                .count();
+            let selector = if ai_player(ctx, player).kind == AiKind::Skirmish {
+                ctx.random.inclusive_i32(0, limit as i32) as usize
+            } else {
+                0
+            };
+            ai_player(ctx, player).skillset_selector = Some(selector);
+            selector
+        }
+    };
+    for &science in &side_info.skill_sets[selector] {
+        crate::special_power::attempt_to_purchase_science(list, ctx, player, science)?;
     }
     Ok(())
 }
