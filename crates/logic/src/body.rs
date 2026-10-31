@@ -416,6 +416,94 @@ const ON_DAMAGE_MODULES: [&[u8]; 12] = [
     b"BaseRegenerateUpdate",
 ];
 
+/// `setWakeFrame`, with the module's own phase.
+pub(crate) fn wake_module(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    delay: u32,
+) {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let phase = o.modules[module].update_phase(&thing.behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        crate::update::UpdateRef { object, module },
+        ctx.frame,
+        delay,
+        phase,
+    );
+}
+
+/// The modules among `names` of the object, by index.
+fn damage_callbacks(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    names: &[&[u8]],
+) -> Vec<(usize, Vec<u8>)> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    (0..o.modules.len())
+        .filter_map(|module| match o.modules[module].kind {
+            crate::module::ModuleKind::Behavior(i) => {
+                let name = thing.behavior_modules[i].name.as_slice();
+                names.contains(&name).then(|| (module, name.to_vec()))
+            }
+            crate::module::ModuleKind::Helper(_) => None,
+        })
+        .collect()
+}
+
+/// The damage modules' `onDamage`: `AutoHealBehavior` healing itself,
+/// active and with a start delay, restarts it, and without one wakes
+/// if ready to heal; `PoisonedBehavior` takes poison. The others are not
+/// ported.
+fn on_damage(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+    dealt: f32,
+) -> io::Result<()> {
+    for (module, name) in damage_callbacks(list, ctx, object, &ON_DAMAGE_MODULES) {
+        match crate::upgrade::module_data(list, ctx, object, module) {
+            Some(ModuleData::AutoHealBehavior(d)) => {
+                let m = &list.objects[object].modules[module];
+                let ModuleState::AutoHeal {
+                    stopped,
+                    soonest_heal_frame,
+                } = m.state
+                else {
+                    unreachable!("an AutoHealBehavior");
+                };
+                if stopped || !m.upgrade.as_ref().is_some_and(|u| u.executed) || d.radius != 0.0 {
+                    continue;
+                }
+                if d.start_healing_delay > 0 {
+                    wake_module(list, ctx, object, module, d.start_healing_delay);
+                } else if ctx.frame > soonest_heal_frame {
+                    wake_module(list, ctx, object, module, crate::update::UPDATE_SLEEP_NONE);
+                }
+            }
+            Some(ModuleData::PoisonedBehavior(d)) => {
+                crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!(
+                        "{}'s onDamage is not ported",
+                        String::from_utf8_lossy(&name)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `YELLOW_DAMAGE_PERCENT`.
 const YELLOW_DAMAGE_PERCENT: f32 = 0.25;
 
@@ -572,10 +660,8 @@ pub(crate) fn attempt_damage(
             player.attacked_by.insert(attacker);
             player.attacked_frame = frame;
         }
-        if cur < prev && names.iter().any(|n| ON_DAMAGE_MODULES.contains(n)) {
-            return Err(unsupported(
-                "a damage module's damage callback is not ported",
-            ));
+        if cur < prev {
+            on_damage(list, ctx, object, info, amount)?;
         }
         if new_state != old_state && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
             return Err(unsupported(
@@ -676,11 +762,19 @@ pub(crate) fn attempt_healing(
         body.current_health > body.prev_health,
         body.damage_state != old_state,
     );
-    if raised && names.iter().any(|n| ON_HEALING_MODULES.contains(n)) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a damage module's healing callback is not ported",
-        ));
+    if raised {
+        for (module, _) in damage_callbacks(list, ctx, object, &ON_HEALING_MODULES) {
+            if !matches!(
+                crate::upgrade::module_data(list, ctx, object, module),
+                Some(ModuleData::PoisonedBehavior(_))
+            ) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a damage module's healing callback is not ported",
+                ));
+            }
+            crate::poison::on_healing(list, ctx, object, module);
+        }
     }
     if changed && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
         return Err(io::Error::new(

@@ -18,7 +18,7 @@ use iron_dunes_data::module::{
     AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, CleanupHazardUpdateModuleData,
     PointDefenseLaserUpdateModuleData,
 };
-use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND};
+use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND, WEAPON_BONUS_FIELD_NAMES};
 use std::io;
 
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
@@ -329,10 +329,11 @@ fn scan_closest_target(
 /// `PointDefenseLaserUpdate::fireWhenReady`: a tracked target out of
 /// firing range that was in range is dropped, scanning again after a
 /// random 0 to 3 frames (at once on 0, then not shooting this frame).
-/// Then, its shot timer run down, it would fire at a live target in
-/// range, which is not ported; a dead one is dropped the same way.
+/// Then, its shot timer run down, it fires a new weapon at a live target
+/// in range and restarts the timer; a target then dead is dropped the
+/// same way.
 fn fire_when_ready(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     data: &PointDefenseLaserUpdateModuleData,
@@ -361,10 +362,14 @@ fn fire_when_ready(
     }
     if let (Some(t), true) = (target, l.in_range) {
         if !list.objects[t].effectively_dead {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a point defense laser's firing is not ported",
-            ));
+            crate::weapon::fire_temp_weapon_at_object(list, ctx, object, weapon, t)?;
+            // The bonus here is a new one, of no effect.
+            let bonus = [1.0; WEAPON_BONUS_FIELD_NAMES.len()];
+            l.next_shot_available_in_frames =
+                crate::weapon::delay_between_shots(ctx, weapon, &bonus);
+        }
+        if !list.objects[t].effectively_dead {
+            return Ok(());
         }
         l.next_scan_frames = ctx.random.inclusive_i32(0, 3);
         l.best_target = INVALID_ID;

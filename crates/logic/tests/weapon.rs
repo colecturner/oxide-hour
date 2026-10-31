@@ -63,6 +63,41 @@ Object Frail
   Behavior = DestroyDie ModuleTag_02
   End
 End
+Weapon Venom
+  PrimaryDamage = 10.0
+  PrimaryDamageRadius = 30.0
+  DamageType = POISON
+  DeathType = POISONED
+  WeaponSpeed = 99999.0
+  DelayBetweenShots = 100000
+  ClipSize = 0
+  RadiusDamageAffects = ENEMIES
+End
+Object Poisoner
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = FireWeaponUpdate ModuleTag_02
+    Weapon = Venom
+  End
+End
+Object Infected
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PoisonedBehavior ModuleTag_02
+    PoisonDamageInterval = 200
+    PoisonDuration = 500
+  End
+End
 ";
 
 #[test]
@@ -180,4 +215,96 @@ fn a_fire_weapon_update_hurts_those_around_it_between_its_shots() {
         .players
         .iter()
         .any(|player| !player.attacked_by.is_empty() && player.attacked_frame == 4));
+}
+
+#[test]
+fn poison_doses_again_until_it_runs_out() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    // Everyone is an enemy, even of itself, so the weapon's mask lets all
+    // through.
+    let count = players.players.len();
+    for player in &mut players.players {
+        player.relations = (0..count).map(|p| (p, Relationship::Enemies)).collect();
+    }
+    data.global_data.partition_cell_size = 40.0;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let poisoner = data.things.find_index(b"Poisoner").unwrap();
+    let infected = data.things.find_index(b"Infected").unwrap();
+    let poisoner = new_object(&mut list, &mut ctx, poisoner, None, 0).unwrap();
+    let infected = new_object(&mut list, &mut ctx, infected, None, 0).unwrap();
+    list.objects[poisoner].position = [100.0, 100.0, 0.0];
+    list.objects[infected].position = [120.0, 100.0, 0.0];
+    partition::update(&mut list, &mut ctx).unwrap();
+
+    // Hit on frame 1, it takes the dose every 6 frames for 15 frames: on
+    // frames 7 and 13, and the poison ends on frame 16.
+    let mut healths = Vec::new();
+    for _ in 0..30 {
+        frame::update_objects(&mut list, &mut ctx).unwrap();
+        healths.push(body::health(&list.objects[infected]));
+    }
+    let expected = |frame: usize| match frame {
+        0 => 100.0,
+        1..=6 => 90.0,
+        7..=12 => 80.0,
+        _ => 70.0,
+    };
+    assert_eq!(healths, (0..30).map(expected).collect::<Vec<_>>());
+    assert!(list.objects[infected].modules.iter().any(|m| matches!(
+        m.state,
+        ModuleState::Poisoned(state) if state.overall_stop_frame == 0 && state.damage_amount == 0.0
+    )));
 }

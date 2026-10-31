@@ -443,6 +443,9 @@ fn update_module(
         Some(ModuleData::CountermeasuresBehavior(d)) => {
             heal::update_countermeasures(list, at.object, at.module, d.reload_frames)
         }
+        Some(ModuleData::PoisonedBehavior(d)) => {
+            crate::poison::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::AutoHealBehavior(d)) => {
             heal::update_auto_heal(list, ctx, at.object, at.module, d)
         }

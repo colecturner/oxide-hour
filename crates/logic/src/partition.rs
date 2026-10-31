@@ -1055,7 +1055,12 @@ fn add_value_or_threat(
 /// `distCalcProc_BoundaryAndBoundary_2D`: the squared distance between
 /// the objects' bounding circles across the ground, 0 if they overlap,
 /// and whether it is below the limit.
-fn boundary_distance_2d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32) -> (bool, f32) {
+pub(crate) fn boundary_distance_2d(
+    list: &ObjectList,
+    a: usize,
+    b: usize,
+    max_dist_sqr: f32,
+) -> (bool, f32) {
     let (oa, ob) = (&list.objects[a], &list.objects[b]);
     let dx = ob.position[0] - oa.position[0];
     let dy = ob.position[1] - oa.position[1];
@@ -1077,7 +1082,12 @@ fn boundary_distance_2d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32
 /// the objects' bounding spheres (each centered its `getZDeltaToCenterPosition`
 /// above its position), 0 if they overlap, and whether it is below the
 /// limit.
-fn boundary_distance_3d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32) -> (bool, f32) {
+pub(crate) fn boundary_distance_3d(
+    list: &ObjectList,
+    a: usize,
+    b: usize,
+    max_dist_sqr: f32,
+) -> (bool, f32) {
     let (oa, ob) = (&list.objects[a], &list.objects[b]);
     let z_delta = |o: &crate::object::Object| {
         if GEOMETRY_NAMES[o.geometry.geometry_type] == "SPHERE" {

@@ -2800,9 +2800,11 @@ Dozers and workers obey moves from the AI; a move part of the way along a clear 
 
 An object's death runs its die modules, DestroyDie being the first ported, and objects killed by weapons, by resting on the ground or by losing their mob die. Other die modules, kill points and experience are not ported.
 
+Point defense lasers fire at their targets with the temporary weapon's range checks, and their lasers' damage lands at once; self-healers wake when hurt; PoisonedBehavior takes its dose again until the poison runs out or healing cures it.
+
 On the stock maps, 156 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), SlowDeathBehavior's onDie (1), a damage module's damage callback (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: the quick path of a unit off the map (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), SlowDeathBehavior's onDie (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

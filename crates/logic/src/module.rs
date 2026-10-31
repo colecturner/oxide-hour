@@ -98,6 +98,7 @@ pub enum ModuleState {
     WaveGuide {
         need_disable: bool,
     },
+    Poisoned(crate::poison::PoisonedState),
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
@@ -325,14 +326,13 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 16] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 15] = [
     b"CommandButtonHuntUpdate",
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"FlammableUpdate",
     b"NeutronBlastBehavior",
     b"OverchargeBehavior",
-    b"PoisonedBehavior",
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
     b"SpecialAbilityUpdate",
@@ -1406,6 +1406,17 @@ impl Module {
             ModuleData::ToppleUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Topple(Default::default())
+            }
+            // PoisonedBehavior.cpp: not poisoned, asleep until it is.
+            ModuleData::PoisonedBehavior(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Poisoned(crate::poison::PoisonedState {
+                    death_type: iron_dunes_data::armor::DEATH_NAMES
+                        .iter()
+                        .position(|&n| n == "POISONED")
+                        .expect("the poisoned death type"),
+                    ..Default::default()
+                })
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);
