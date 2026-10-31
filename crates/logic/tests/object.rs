@@ -3174,18 +3174,11 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
     assert!(!state.waiting_for_path);
     assert_eq!(state.path_timestamp, 1);
 
-    // The next update takes that path, still an attack move.
-    let err = update_objects(&mut list, &mut ctx);
-    assert!(err.is_ok(), "{err:?}");
-    let machine = ai(&list).machine.unwrap();
-    let AiStateId::AttackMoveTo(attack) = machine.state else {
-        panic!("not attack moving: {:?}", machine.state);
-    };
-    assert!(!attack.move_to.waiting_for_path);
-    assert_eq!(
-        attack.move_to.path_goal_position,
-        attack.move_to.goal_position
-    );
+    // Its next update looks for a mood target every frame, a search
+    // that is not ported yet.
+    let err = update_objects(&mut list, &mut ctx).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    assert!(err.to_string().contains("mood target"), "{err}");
 }
 
 #[test]
