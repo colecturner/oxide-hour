@@ -231,6 +231,41 @@ Object Picket
   End
   Locomotor = SET_NORMAL Legs
 End
+Weapon LongRifle
+  AttackRange = 60.0
+End
+Object Sharpshooter
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY LongRifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object OpenBus
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    PassengersAllowedToFire = Yes
+    InitialPayload = Sharpshooter 1
+  End
+End
+Object ClosedBus
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    InitialPayload = Sharpshooter 1
+  End
+End
 Object Pacifist
   KindOf = INFANTRY
   VisionRange = 50.0
@@ -3895,6 +3930,13 @@ fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Computer, b"Outhouse", 40.0);
     assert_eq!(err(result), judged);
+    // A passenger looks as far as its weapon, if its transport lets it.
+    let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 55.0);
+    assert_eq!(err(result), judged);
+    let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 150.0);
+    assert!(result.is_ok(), "{result:?}");
+    let (.., result) = look_for_a_mood_target(b"ClosedBus", PlayerType::Human, b"Picket", 55.0);
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]

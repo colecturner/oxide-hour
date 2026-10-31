@@ -33,7 +33,7 @@ use std::io;
 /// `WeaponBonus::Field`.
 const BONUS_DAMAGE: usize = 0;
 const BONUS_RADIUS: usize = 1;
-const BONUS_RANGE: usize = 2;
+pub(crate) const BONUS_RANGE: usize = 2;
 const BONUS_RATE_OF_FIRE: usize = 3;
 
 /// `WeaponAffectsMaskType`.
@@ -113,22 +113,20 @@ impl Weapon {
 }
 
 /// `Weapon::computeBonus`: every bonus at 1, plus each of the object's
-/// conditions' amounts over 1, from the game's set and the weapon's own.
-/// What a container passes to its riders is not ported.
-fn compute_bonus(
+/// conditions' amounts over 1, with what its container passes on, from the
+/// game's set and the weapon's own.
+pub(crate) fn compute_bonus(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     template: &WeaponTemplate,
 ) -> io::Result<WeaponBonus> {
     let o = &list.objects[object];
-    if o.contained_by.is_some() {
-        return Err(unsupported(
-            "the weapon bonuses a container passes to its riders are not ported",
-        ));
-    }
     let mut bonus = [1.0; WEAPON_BONUS_FIELD_NAMES.len()];
-    let flags = o.weapon_bonus_condition;
+    let mut flags = o.weapon_bonus_condition;
+    if let Some(container) = o.contained_by {
+        flags |= crate::contain::weapon_bonus_passed_to_passengers(list, ctx, container);
+    }
     let mut append = |set: &[WeaponBonus; WEAPON_BONUS_NAMES.len()]| {
         for (i, condition) in set.iter().enumerate() {
             if flags & (1 << i) != 0 {

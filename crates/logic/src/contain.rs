@@ -12,7 +12,7 @@ use crate::ai::moving::ai_follow_path;
 use crate::art::{condition_bit, model_condition};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
-use crate::module::{CommandSource, ModuleState};
+use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
@@ -103,6 +103,112 @@ pub(crate) fn relationship(
         .get(&to)
         .copied()
         .unwrap_or(Relationship::Neutral)
+}
+
+/// The module data of the object's contain module, which only containers
+/// built on `TransportContain` fill yet.
+pub(crate) fn contain_module_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<&'a ModuleData> {
+    let things = ctx.things;
+    let o = &list.objects[object];
+    let nuggets = &things.templates[o.template].behavior_modules;
+    o.modules.iter().find_map(|m| match m.kind {
+        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => {
+            Some(&things.module_data[nuggets[i].data].data)
+        }
+        _ => None,
+    })
+}
+
+/// `OpenContain::isPassengerAllowedToFire` with its overrides, for a
+/// passenger or, with `None`, anyone: `TransportContain` lets only
+/// infantry, or asks an overlord-style container it rides on; an overlord
+/// also lets portable structures and voids it when it is nested, as a
+/// helix does, which lets only infantry (it carries no portable structure
+/// yet). Then the module's flag and, nested, the outer container. Only
+/// containers built on `TransportContain` hold passengers yet.
+pub(crate) fn is_passenger_allowed_to_fire(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    passenger: Option<usize>,
+) -> io::Result<bool> {
+    let passenger_is = |kind: &str| {
+        passenger.is_some_and(|p| is_kind_of(&ctx.things.templates[list.objects[p].template], kind))
+    };
+    let nested = list.objects[container].contained_by;
+    let (open, transport_check, special) = match contain_module_data(list, ctx, container) {
+        Some(ModuleData::TransportContain(d)) => (&d.open, true, false),
+        Some(ModuleData::RiderChangeContain(d)) => (&d.transport.open, true, false),
+        Some(ModuleData::InternetHackContain(d)) => (&d.transport.open, true, false),
+        Some(ModuleData::OverlordContain(d)) => {
+            if passenger.is_some()
+                && !passenger_is("INFANTRY")
+                && !passenger_is("PORTABLE_STRUCTURE")
+            {
+                return Ok(false);
+            }
+            if nested.is_some() {
+                return Ok(false);
+            }
+            (&d.transport.open, false, true)
+        }
+        Some(ModuleData::HelixContain(d)) => {
+            if nested.is_some() || !passenger_is("INFANTRY") {
+                return Ok(false);
+            }
+            (&d.transport.open, false, true)
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "whether this container lets its passengers fire is not ported",
+            ))
+        }
+    };
+    if transport_check && passenger.is_some() && !passenger_is("INFANTRY") {
+        return Ok(false);
+    }
+    if let (true, false, Some(outer)) = (transport_check, special, nested) {
+        if matches!(
+            contain_module_data(list, ctx, outer),
+            Some(ModuleData::OverlordContain(_) | ModuleData::HelixContain(_))
+        ) {
+            return is_passenger_allowed_to_fire(list, ctx, outer, passenger);
+        }
+    }
+    if !open.passengers_allowed_to_fire {
+        return Ok(false);
+    }
+    match nested {
+        Some(outer) => is_passenger_allowed_to_fire(list, ctx, outer, None),
+        None => Ok(true),
+    }
+}
+
+/// `isWeaponBonusPassedToPassengers` and `getWeaponBonusPassedToPassengers`:
+/// the container's bonus flags, if it passes them on.
+pub(crate) fn weapon_bonus_passed_to_passengers(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> u32 {
+    let open = match contain_module_data(list, ctx, container) {
+        Some(ModuleData::TransportContain(d)) => Some(&d.open),
+        Some(ModuleData::RiderChangeContain(d)) => Some(&d.transport.open),
+        Some(ModuleData::InternetHackContain(d)) => Some(&d.transport.open),
+        Some(ModuleData::OverlordContain(d)) => Some(&d.transport.open),
+        Some(ModuleData::HelixContain(d)) => Some(&d.transport.open),
+        _ => None,
+    };
+    if open.is_some_and(|open| open.weapon_bonus_passed_to_passengers) {
+        list.objects[container].weapon_bonus_condition
+    } else {
+        0
+    }
 }
 
 /// Which of the containers built on `TransportContain` a module is.

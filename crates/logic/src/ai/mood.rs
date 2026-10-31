@@ -11,8 +11,9 @@
 
 use super::{ai, ai_mut, unsupported, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
 use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_STEALTHED};
-use crate::contain::relationship;
+use crate::contain::{is_passenger_allowed_to_fire, relationship};
 use crate::game_logic::is_kind_of;
+use crate::minefield::bounding_circle_radius;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -20,8 +21,10 @@ use crate::object::{
 use crate::partition::{closest_object, relationship_to_default_team};
 use crate::player::{PlayerType, Relationship};
 use crate::upgrade::{controlling_player, module_data};
+use crate::weapon::{compute_bonus, BONUS_RANGE};
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `AAS_Idle_Stealthed` and `AAS_Idle_Attack_Buildings`.
@@ -38,6 +41,8 @@ const OBJECT_STATUS_CAN_ATTACK: u128 = 1 << 2;
 const DISABLED_HACKED: u32 = 1 << 1;
 const DISABLED_EMP: u32 = 1 << 2;
 const DISABLED_SUBDUED: u32 = 1 << 10;
+/// `ATTACK_RANGE_FUDGE`.
+const ATTACK_RANGE_FUDGE: f32 = 1.05;
 
 /// `getNextMoodTarget(TRUE, calledDuringIdle)`: nothing for the dead,
 /// those using an ability, or modules that do not acquire enemies while
@@ -73,9 +78,9 @@ pub(crate) fn next_mood_target(
         if o.contained_by.is_none() {
             return Ok(());
         }
-        return Err(unsupported(
-            "a stealthed passenger's mood targeting is not ported",
-        ));
+        if !is_passenger_allowed_to_fire(list, ctx, o.contained_by.expect("contained"), None)? {
+            return Ok(());
+        }
     }
     let now = ctx.frame;
     let state = ai_mut(list, object, module);
@@ -90,9 +95,12 @@ pub(crate) fn next_mood_target(
     }
     state.next_mood_check_time = next;
 
-    let range = mood_vision_range(list, ctx, object, module)?;
+    let mut range = mood_vision_range(list, ctx, object, module)?;
     if range <= 0.0 {
         return Ok(());
+    }
+    if let Some(container) = list.objects[object].contained_by {
+        range += bounding_circle_radius(&list.objects[container].geometry);
     }
     let player = controlling_player(list, ctx, object);
     let is_human = ctx.players.players[player].player_type == PlayerType::Human;
@@ -127,9 +135,7 @@ fn mood_vision_range(
 ) -> io::Result<f32> {
     let o = &list.objects[object];
     if o.contained_by.is_some() {
-        return Err(unsupported(
-            "a passenger's largest weapon range is not ported",
-        ));
+        return largest_weapon_range(list, ctx, object);
     }
     let player = controlling_player(list, ctx, object);
     let is_human = ctx.players.players[player].player_type == PlayerType::Human;
@@ -144,6 +150,39 @@ fn mood_vision_range(
         AI_AGGRESSIVE => range * data.aggressive_range_modifier,
         _ => range,
     })
+}
+
+/// The templates of the weapons in the object's current weapon set, by
+/// slot. A weapon's own state is not needed to see what it can reach.
+fn current_weapons<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> [Option<&'a WeaponTemplate>; 3] {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let weapons = find_weapon_template_set(thing, o.weapon_set_flags)
+        .map(|set| thing.weapon_sets[set].weapons)
+        .unwrap_or_default();
+    weapons.map(|key| key.and_then(|key| ctx.weapons.get(key)))
+}
+
+/// `Object::getLargestWeaponRange`, with `WeaponTemplate::getAttackRange`'s
+/// fudge for pathfinding roundoff; -1 without a weapon.
+fn largest_weapon_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<f32> {
+    let mut largest = -1.0;
+    for weapon in current_weapons(list, ctx, object).into_iter().flatten() {
+        let bonus = compute_bonus(list, ctx, object, weapon)?;
+        let range = weapon.attack_range * bonus[BONUS_RANGE] * ATTACK_RANGE_FUDGE;
+        if range > largest {
+            largest = range;
+        }
+    }
+    Ok(largest)
 }
 
 /// `AI::findClosestEnemy` with `CAN_ATTACK`: nothing if the unit cannot
@@ -221,8 +260,7 @@ fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -
     })
 }
 
-/// `Object::isAbleToAttack`. Whether a container lets a passenger fire,
-/// and a slave's disabling, are not ported.
+/// `Object::isAbleToAttack`. A slave's disabling is not ported.
 pub(crate) fn is_able_to_attack(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -232,10 +270,10 @@ pub(crate) fn is_able_to_attack(
     if o.status & OBJECT_STATUS_NO_ATTACK != 0 {
         return Ok(false);
     }
-    if o.contained_by.is_some() {
-        return Err(unsupported(
-            "whether a container lets its passenger fire is not ported",
-        ));
+    if let Some(container) = o.contained_by {
+        if !is_passenger_allowed_to_fire(list, ctx, container, Some(object))? {
+            return Ok(false);
+        }
     }
     if o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
         || o.disabled_mask & DISABLED_SUBDUED != 0
@@ -252,10 +290,8 @@ pub(crate) fn is_able_to_attack(
     let ai_module = o.modules.iter().position(|m| {
         matches!(m.state, ModuleState::Ai(_)) && matches!(m.kind, ModuleKind::Behavior(_))
     });
-    let weapons = find_weapon_template_set(thing, o.weapon_set_flags)
-        .map(|set| thing.weapon_sets[set].weapons)
-        .unwrap_or_default();
-    let in_slot = |slot: usize| weapons[slot].is_some_and(|key| ctx.weapons.get(key).is_some());
+    let weapons = current_weapons(list, ctx, object);
+    let in_slot = |slot: usize| weapons[slot].is_some();
     if let (Some(module), false) = (ai_module, can_attack_kind) {
         let state = ai(list, object, module);
         let data = module_data(list, ctx, object, module).and_then(ModuleData::ai_update);
@@ -284,10 +320,10 @@ pub(crate) fn is_able_to_attack(
     if can_attack_kind || o.status & OBJECT_STATUS_CAN_ATTACK != 0 {
         return Ok(true);
     }
-    if contain_count(list, ctx, object).is_some_and(|riders| riders > 0) {
-        return Err(unsupported(
-            "whether a container lets its passengers fire is not ported",
-        ));
+    if contain_count(list, ctx, object).is_some_and(|riders| riders > 0)
+        && is_passenger_allowed_to_fire(list, ctx, object, None)?
+    {
+        return Ok(true);
     }
     if ai_module.is_some() && (0..weapons.len()).any(in_slot) {
         return Ok(true);

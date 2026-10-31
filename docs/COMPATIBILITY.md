@@ -1735,7 +1735,7 @@ same order.
    subdued, the mood target is looked for: none for the dead, a unit
    using an ability or one not acquiring enemies while idle (no team
    has a common target as a game starts), none before the next mood
-   check, and at it the search is an error, as is a stealthed unit's.
+   check, and at it the search, with its random offset for the next (see below).
    The state sleeps `IDLE_COUNTDOWN_DELAY` (60 frames) plus its random
    offset, or until the next mood check if sooner, keeping the offset.
    Then each turret (main, then alternate) unless the unit is dead or
