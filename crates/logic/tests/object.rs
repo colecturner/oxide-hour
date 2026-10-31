@@ -369,6 +369,26 @@ Object Picket
   End
   Locomotor = SET_NORMAL Legs
 End
+Object Rookie
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY
+  ExperienceValue = 5 5 5 5
+  ExperienceRequired = 0 5 10 20
+  IsTrainable = Yes
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object Chaser
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -1665,6 +1685,7 @@ fn new_object_follows_the_original() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1799,6 +1820,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1852,6 +1874,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -1899,6 +1922,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2006,6 +2030,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2074,6 +2099,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2189,6 +2215,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2273,6 +2300,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2384,6 +2412,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2450,6 +2479,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2555,6 +2585,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2630,6 +2661,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2764,6 +2796,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2829,6 +2862,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2892,6 +2926,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -2981,6 +3016,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3052,6 +3088,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3155,6 +3192,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3254,6 +3292,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3357,6 +3396,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3511,6 +3551,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3657,6 +3698,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3780,6 +3822,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3863,6 +3906,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -3970,6 +4014,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4116,6 +4161,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4250,6 +4296,7 @@ fn gather_a_warehouse_dry_as(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4392,6 +4439,35 @@ fn run_a_mood_search_for(
     distance: f32,
     stop_at_attack: bool,
 ) -> (u32, bool, std::io::Result<()>, (f32, bool)) {
+    run_a_scored_mood_search(
+        frames,
+        attitude,
+        unit,
+        player_type,
+        other,
+        distance,
+        stop_at_attack,
+        false,
+    )
+    .0
+}
+
+/// [`run_a_mood_search_for`], the enemy perhaps of a playable side, with the
+/// unit's experience and level and its player's skill points.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn run_a_scored_mood_search(
+    frames: u32,
+    attitude: Option<i32>,
+    unit: &[u8],
+    player_type: iron_dunes_logic::player::PlayerType,
+    other: &[u8],
+    distance: f32,
+    stop_at_attack: bool,
+    playable_enemy: bool,
+) -> (
+    (u32, bool, std::io::Result<()>, (f32, bool)),
+    (i32, usize, i32),
+) {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::module::{AiStateId, ModuleState};
     use iron_dunes_logic::player::Relationship;
@@ -4419,6 +4495,9 @@ fn run_a_mood_search_for(
     let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
+    if playable_enemy {
+        players.players[0].template = players.players[1].template;
+    }
     let (mine, theirs) = (
         players.players[1].default_team,
         players.players[0].default_team,
@@ -4442,6 +4521,7 @@ fn run_a_mood_search_for(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4487,14 +4567,39 @@ fn run_a_mood_search_for(
     };
     let enemy = &list.objects[enemy];
     (
-        state.next_mood_check_time,
-        state.randomly_offset_mood_check,
-        result,
         (
-            iron_dunes_logic::body::health(enemy),
-            enemy.effectively_dead,
+            state.next_mood_check_time,
+            state.randomly_offset_mood_check,
+            result,
+            (
+                iron_dunes_logic::body::health(enemy),
+                enemy.effectively_dead,
+            ),
+        ),
+        (
+            list.objects[picket].experience,
+            list.objects[picket].veterancy_level,
+            ctx.players.players[1].skill_points,
         ),
     )
+}
+
+#[test]
+fn a_kill_of_a_playable_enemy_brings_experience_and_skill_points() {
+    let (outcome, scored) = run_a_scored_mood_search(
+        50,
+        None,
+        b"Rookie",
+        iron_dunes_logic::player::PlayerType::Human,
+        b"Rookie",
+        40.0,
+        false,
+        true,
+    );
+    assert!(outcome.2.is_ok(), "{:?}", outcome.2);
+    assert!(outcome.3 .1);
+    // The victim's value at its level, the skill points being the same.
+    assert_eq!(scored, (5, 1, 5));
 }
 
 #[test]
@@ -4809,6 +4914,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -4917,6 +5023,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5080,6 +5187,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5177,6 +5285,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5247,6 +5356,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5355,6 +5465,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -5480,6 +5591,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             ai_data: &data.ai_data,
             weapons: &data.weapons,
             ocls: &data.ocls,
+            ranks: &data.ranks,
             special_powers: &data.special_powers,
             sciences: &data.sciences,
             armors: &data.armor,
@@ -5575,6 +5687,7 @@ fn run_frames_with_art(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6363,6 +6476,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6459,6 +6573,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6540,6 +6655,7 @@ fn tunnels_join_their_players_tunnel_system() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6622,6 +6738,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -6816,6 +6933,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,
@@ -7095,6 +7213,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,

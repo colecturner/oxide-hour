@@ -104,6 +104,8 @@ pub struct Object {
     /// and its experience points.
     pub veterancy_level: usize,
     pub experience: i32,
+    /// `m_experienceScalar`.
+    pub experience_scalar: f32,
     /// `m_curWeaponSetFlags`, bits indexed by `WEAPON_SET_NAMES`, and
     /// `m_weaponBonusCondition`, by `WEAPON_BONUS_NAMES`.
     pub weapon_set_flags: u32,
@@ -266,6 +268,8 @@ pub struct NewObjectContext<'a> {
     pub weapons: &'a WeaponStore,
     /// `TheObjectCreationListStore`.
     pub ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
+    /// `TheRankInfoStore`.
+    pub ranks: &'a iron_dunes_data::rank::RankStore,
     /// `TheSpecialPowerStore`.
     pub special_powers: &'a SpecialPowerStore,
     /// `TheScienceStore`.
@@ -464,6 +468,7 @@ pub fn new_object(
         disabled_mask: 0,
         veterancy_level: 0,
         experience: 0,
+        experience_scalar: 1.0,
         weapon_set_flags: changes.weapon_set_flags,
         weapon_set: crate::weapon::WeaponSet::default(),
         weapon_bonus_condition: 0,
@@ -534,6 +539,10 @@ pub fn new_object(
         }
         if let ModuleData::ParticleUplinkCannonUpdate(d) = data {
             crate::special_power::on_object_created(list, index, at, d)?;
+            continue;
+        }
+        if let ModuleData::CashBountyPower(d) = data {
+            crate::special_power::cash_bounty_on_object_created(list, ctx, index, d)?;
             continue;
         }
         if let ModuleData::BattlePlanUpdate(d) = data {
@@ -648,11 +657,42 @@ fn set_min_veterancy_level(
     Ok(())
 }
 
-/// The new level and experience, then `Object::onVeterancyLevelChanged`:
-/// the upgrade modules run, the new level's veterancy upgrade is given
-/// (the old one is kept), the body responds, and the level's weapon set
-/// flag and bonus condition replace the others. The weapons' response is
-/// not modelled; the promotion animation and sound are client effects.
+/// `ExperienceTracker::addExperiencePoints`, its bonus scale applied: given
+/// to the sink if it is still there, scaled. Otherwise, if trainable, the
+/// points may bring a level, by the points each requires.
+pub(crate) fn add_experience_points(
+    list: &mut ObjectList,
+    index: usize,
+    gain: i32,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let object = &list.objects[index];
+    let scalar = object.experience_scalar;
+    let scaled = (gain as f32 * scalar) as i32;
+    if let Some(sink) = list.find(object.experience_sink) {
+        return add_experience_points(list, sink, scaled, ctx);
+    }
+    let thing = &ctx.things.templates[object.template];
+    if !thing.is_trainable {
+        return Ok(());
+    }
+    let object = &mut list.objects[index];
+    object.experience += scaled;
+    let mut level = 0;
+    while level + 1 < thing.experience_required.len()
+        && object.experience >= thing.experience_required[level + 1]
+    {
+        level += 1;
+    }
+    let old = object.veterancy_level;
+    if old != level {
+        object.veterancy_level = level;
+        on_veterancy_level_changed(list, index, old, level, ctx)?;
+    }
+    Ok(())
+}
+
+/// The new level and experience, then `Object::onVeterancyLevelChanged`.
 fn change_veterancy_level(
     list: &mut ObjectList,
     index: usize,
@@ -664,6 +704,22 @@ fn change_veterancy_level(
     let old = object.veterancy_level;
     object.veterancy_level = level;
     object.experience = thing.experience_required[level];
+    on_veterancy_level_changed(list, index, old, level, ctx)
+}
+
+/// `Object::onVeterancyLevelChanged`:
+/// the upgrade modules run, the new level's veterancy upgrade is given
+/// (the old one is kept), the body responds, and the level's weapon set
+/// flag and bonus condition replace the others. The weapons' response is
+/// not modelled; the promotion animation and sound are client effects.
+fn on_veterancy_level_changed(
+    list: &mut ObjectList,
+    index: usize,
+    old: usize,
+    level: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[index].template];
     update_upgrade_modules(list, index, ctx)?;
     if let Some(upgrade) = ctx.upgrades.find_veterancy(level, ctx.name_keys) {
         give_upgrade(list, index, template_mask(upgrade), ctx)?;

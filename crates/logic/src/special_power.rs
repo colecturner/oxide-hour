@@ -14,7 +14,7 @@ use crate::player::Player;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{
-    MissileLauncherBuildingUpdateModuleData, ParticleUplinkCannonUpdateModuleData,
+    MissileLauncherBuildingUpdateModuleData, ModuleData, ParticleUplinkCannonUpdateModuleData,
     SpecialPowerModuleData,
 };
 use iron_dunes_data::science::ScienceType;
@@ -162,9 +162,8 @@ impl SpecialPowerTimer {
 }
 
 /// `SpecialPowerModule::onSpecialPowerCreation` and `setReadyFrame`, as
-/// `Player::addScience` wakes a power that needs the science: its
-/// recharge starts, but it is ready now, unless it starts paused. The
-/// public timer is the UI's.
+/// `Player::addScience` wakes a power that needs the science: it is ready
+/// now.
 fn wake_for_science(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -172,6 +171,55 @@ fn wake_for_science(
     module: usize,
     data: &SpecialPowerModuleData,
 ) -> io::Result<()> {
+    on_special_power_creation(list, ctx, object, module, data)?;
+    let now = ctx.frame;
+    let ModuleState::SpecialPower(timer) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a special power module");
+    };
+    timer.available_on_frame = now;
+    timer.paused_on_frame = now;
+    Ok(())
+}
+
+/// `CashBountyPower`'s raise of its player's bounty.
+fn raise_cash_bounty(player: &mut crate::player::Player, bounty: f32) {
+    if bounty > player.cash_bounty_percent {
+        player.cash_bounty_percent = bounty;
+    }
+}
+
+/// `CashBountyPower::onObjectCreated`: its player's bounty rises, if the
+/// player has the power's science.
+pub(crate) fn cash_bounty_on_object_created(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::CashBountyPowerModuleData,
+) -> io::Result<()> {
+    let store = ctx.special_powers;
+    let science = template(store, &d.power)?.required_science;
+    let player = controlling_player(list, ctx, object);
+    let player = &mut ctx.players.players[player];
+    if player.has_science(science) {
+        raise_cash_bounty(player, d.default_bounty);
+    }
+    Ok(())
+}
+
+/// `SpecialPowerModule::onSpecialPowerCreation`, and `CashBountyPower`'s:
+/// the recharge starts, a shared power being ready to fire, unless it
+/// starts paused. The public timer is the UI's.
+pub(crate) fn on_special_power_creation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialPowerModuleData,
+) -> io::Result<()> {
+    if let Some(ModuleData::CashBountyPower(d)) = module_data(list, ctx, object, module) {
+        let player = controlling_player(list, ctx, object);
+        raise_cash_bounty(&mut ctx.players.players[player], d.default_bounty);
+    }
     let store = ctx.special_powers;
     let power = template(store, data)?;
     let now = ctx.frame;
@@ -190,8 +238,69 @@ fn wake_for_science(
     if data.starts_paused {
         timer.pause_countdown(power, Some(player), now)?;
     }
-    timer.available_on_frame = now;
-    timer.paused_on_frame = now;
+    Ok(())
+}
+
+/// `Player::addSkillPoints`, its modifier never set from 1: capped at the
+/// lowest points of the rank at the cap, each rank's level up being reached.
+pub(crate) fn add_skill_points(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    delta: i32,
+) -> io::Result<()> {
+    /// `m_rankLevelLimit`, which only a script changes.
+    const RANK_LEVEL_LIMIT: i32 = 1000;
+    if delta == 0 {
+        return Ok(());
+    }
+    let ranks = ctx.ranks;
+    let cap = RANK_LEVEL_LIMIT.min(ranks.ranks.len() as i32);
+    let point_cap = usize::try_from(cap - 1)
+        .ok()
+        .and_then(|i| ranks.ranks.get(i))
+        .map_or(i32::MAX, |r| r.skill_points_needed);
+    let p = &mut ctx.players.players[player];
+    p.skill_points = point_cap.min(p.skill_points.saturating_add(delta));
+    while ctx.players.players[player].skill_points >= ctx.players.players[player].level_up {
+        let next = ctx.players.players[player].rank_level + 1;
+        let next = next.min(cap);
+        set_rank_level(list, ctx, player, next)?;
+    }
+    Ok(())
+}
+
+/// `Player::setRankLevel`, upward: each rank's purchase points and
+/// sciences, and the next rank's points to reach. The notices are the
+/// client's. Nothing lowers a rank yet.
+fn set_rank_level(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    level: i32,
+) -> io::Result<()> {
+    let ranks = ctx.ranks;
+    let rank = |level: i32| {
+        usize::try_from(level - 1)
+            .ok()
+            .and_then(|i| ranks.ranks.get(i))
+    };
+    for i in ctx.players.players[player].rank_level + 1..=level {
+        let Some(rank) = rank(i) else {
+            continue;
+        };
+        let p = &mut ctx.players.players[player];
+        p.science_purchase_points =
+            (p.science_purchase_points + rank.science_purchase_points_granted).max(0);
+        p.skill_points = p.skill_points.max(rank.skill_points_needed);
+        for &science in &rank.sciences_granted {
+            add_science(list, ctx, player, science)?;
+        }
+        ctx.players.players[player].level_down = rank.skill_points_needed;
+    }
+    let p = &mut ctx.players.players[player];
+    p.level_up = rank(level + 1).map_or(i32::MAX, |r| r.skill_points_needed);
+    p.rank_level = level;
     Ok(())
 }
 

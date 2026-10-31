@@ -312,15 +312,7 @@ pub(crate) fn handle_collision(
             {
                 return Ok(());
             }
-            let data = crate::upgrade::module_data(list, ctx, object, module);
-            let Some(iron_dunes_data::module::ModuleData::MissileAiUpdate(data)) = data else {
-                unreachable!("a missile's data");
-            };
-            if data.garrison_hit_kill_count > 0 {
-                return Err(super::unsupported(
-                    "a projectile clearing a garrison is not ported",
-                ));
-            }
+            // It would clear a garrison, but nothing can enter one yet.
         }
     }
     detonate(list, ctx, object, module)?;

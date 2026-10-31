@@ -70,6 +70,7 @@ fn a_destroyed_object_stays_until_the_end_of_the_frame() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
         armors: &data.armor,

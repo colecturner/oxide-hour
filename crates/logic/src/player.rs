@@ -124,6 +124,8 @@ pub struct Player {
     pub rank_level: i32,
     pub skill_points: i32,
     pub level_up: i32,
+    /// `m_cashBountyPercent`.
+    pub cash_bounty_percent: f32,
     pub level_down: i32,
     pub science_purchase_points: i32,
     /// `m_sciences`, in the order they were gained.
@@ -198,6 +200,7 @@ impl Player {
             rank_level: 0,
             skill_points: 0,
             level_up: 0,
+            cash_bounty_percent: 0.0,
             level_down: 0,
             science_purchase_points: 0,
             sciences: Vec::new(),

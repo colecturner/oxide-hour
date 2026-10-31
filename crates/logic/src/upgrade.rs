@@ -226,6 +226,9 @@ fn upgrade_implementation(
 ) -> io::Result<()> {
     let player = controlling_player(list, ctx, object);
     match data {
+        ModuleData::ExperienceScalarUpgrade(d) => {
+            list.objects[object].experience_scalar += d.add_xp_scalar;
+        }
         ModuleData::GenerateMinefieldBehavior(d) => {
             minefield::place_mines(list, object, module, d, ctx)?;
         }
@@ -465,6 +468,22 @@ pub fn on_build_complete(
         }
         if let Some(ModuleData::GrantUpgradeCreate(d)) = module_data(list, ctx, object, module) {
             grant_upgrade(list, object, &d.upgrade_name, ctx)?;
+        }
+        let o = &list.objects[object];
+        let special_power_create = matches!(
+            o.modules[module].kind,
+            crate::module::ModuleKind::Behavior(i)
+                if ctx.things.templates[o.template].behavior_modules[i].name == b"SpecialPowerCreate"
+        );
+        if special_power_create {
+            for power in 0..list.objects[object].modules.len() {
+                let data = module_data(list, ctx, object, power);
+                if let Some(data) = data.and_then(|d| d.special_power_module()) {
+                    crate::special_power::on_special_power_creation(
+                        list, ctx, object, power, data,
+                    )?;
+                }
+            }
         }
     }
     Ok(())

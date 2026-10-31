@@ -2870,6 +2870,8 @@ A human player's truck now shuns what is shrouded, worked out from the cells eac
 
 A Chinook, still always flying, gathers supplies as a truck does when its container is empty, with its Upgrade_AmericaSupplyLines boost; landing, evacuating, combat drops and its other states remain unported.
 
+A kill now brings skill points (with ranks, their purchase points and sciences), any bounty and experience as retail reckons them. A projectile that clears a garrison explodes normally, because nothing can enter a garrison yet.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

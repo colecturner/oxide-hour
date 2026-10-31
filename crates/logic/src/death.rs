@@ -10,13 +10,14 @@ use crate::contain::relationship;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
 use crate::slow_death::DamageOut;
 use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData};
+use iron_dunes_data::thing::USE_EXP_VALUE_FOR_SKILL_VALUE;
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
 
@@ -119,11 +120,12 @@ pub(crate) fn is_die_applicable(
 
 /// `Object::scoreTheKill`: a kill of what no playable side owned, or of
 /// what the user interface ignores, does not count; nor does one of a
-/// friend or of its own. Scores are not kept, and the points and
-/// experience a kill brings are not ported.
+/// friend or of its own. Scores are not kept. Then, but for what is under
+/// construction, the player's skill points and bounty and the killer's
+/// experience, none from an ally.
 pub(crate) fn score_the_kill(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     killer: usize,
     victim: usize,
 ) -> io::Result<()> {
@@ -142,9 +144,33 @@ pub(crate) fn score_the_kill(
     {
         return Ok(());
     }
-    Err(unsupported(
-        "the points and experience of a kill are not ported".to_owned(),
-    ))
+    if list.objects[victim].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return Ok(());
+    }
+    let things = ctx.things;
+    let thing = &things.templates[list.objects[victim].template];
+    let level = list.objects[victim].veterancy_level;
+    let player = controlling_player(list, ctx, killer);
+    let skill = match thing.skill_point_values[level] {
+        USE_EXP_VALUE_FOR_SKILL_VALUE => thing.experience_values[level],
+        value => value,
+    };
+    crate::special_power::add_skill_points(list, ctx, player, skill)?;
+    let cost =
+        crate::ai_player::calc_cost_to_build(ctx, victim_player, list.objects[victim].template);
+    let percent = ctx.players.players[player].cash_bounty_percent;
+    let bounty = crate::partition::real_to_int_ceil(cost as f32 * percent);
+    if bounty != 0 {
+        let p = &mut ctx.players.players[player];
+        p.money = p.money.wrapping_add(bounty as u32);
+        p.money_earned = p.money_earned.wrapping_add(bounty);
+    }
+    let accepting = things.templates[list.objects[killer].template].is_trainable
+        || list.objects[killer].experience_sink != crate::object::INVALID_ID;
+    if accepting {
+        crate::object::add_experience_points(list, killer, thing.experience_values[level], ctx)?;
+    }
+    Ok(())
 }
 
 /// `FireWeaponWhenDeadBehavior::onDie`: active, applicable and built (or

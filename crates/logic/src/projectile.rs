@@ -451,7 +451,8 @@ fn calc_flight_path(
 
 /// `projectileHandleCollision`, with `other` or (with none) the ground:
 /// what it should not hit, it passes through; otherwise it detonates and
-/// collides no more. Clearing a garrison is not ported.
+/// collides no more. It would clear a garrison instead, but nothing can
+/// enter one yet, so none has anyone inside to kill.
 pub(crate) fn handle_collision(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -472,15 +473,6 @@ pub(crate) fn handle_collision(
         let weapon = weapon.expect("a launched projectile's weapon");
         if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
             return Ok(());
-        }
-        let data = crate::upgrade::module_data(list, ctx, object, module);
-        let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data else {
-            unreachable!("a dumb projectile's data");
-        };
-        if data.garrison_hit_kill_count > 0 {
-            return Err(unsupported(
-                "a projectile clearing a garrison is not ported",
-            ));
         }
     }
     detonate(list, ctx, object, module)?;
