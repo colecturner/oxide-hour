@@ -14,13 +14,14 @@ use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
 use crate::object::{
-    new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
+    new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{self, handle_partition_cell_maintenance};
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, remove_object_from_pathfind_map};
 use crate::physics::bounding_sphere_radius;
 use crate::player::{AiKind, Relationship};
+use crate::production::{production, production_module, queue_create_unit};
 use crate::properties::update_obj_values_from_map_properties;
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data, on_build_complete, update_upgrade_modules};
@@ -62,6 +63,29 @@ pub struct AiPlayer {
     pub base_center: [f32; 2],
     pub base_radius: f32,
     pub base_center_set: bool,
+    /// `m_teamBuildQueue`, from its head.
+    pub team_build_queue: Vec<TeamInQueue>,
+}
+
+/// `WorkOrder`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkOrder {
+    pub thing: usize,
+    /// `m_factoryID`.
+    pub factory: ObjectId,
+    pub num_required: i32,
+    pub num_completed: i32,
+    pub required: bool,
+    pub is_resource_gatherer: bool,
+}
+
+/// `TeamInQueue`, its team an index into the team factory's teams.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TeamInQueue {
+    pub work_orders: Vec<WorkOrder>,
+    pub priority_build: bool,
+    pub frame_started: u32,
+    pub team: usize,
 }
 
 impl AiPlayer {
@@ -78,6 +102,7 @@ impl AiPlayer {
             base_center: [0.0; 2],
             base_radius: 0.0,
             base_center_set: false,
+            team_build_queue: Vec::new(),
         }
     }
 }
@@ -91,12 +116,7 @@ fn ai_player<'a>(ctx: &'a mut NewObjectContext<'_>, player: usize) -> &'a mut Ai
 
 /// `ProductionUpdate`'s `getProductionUpdateInterface`.
 fn produces(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
-    (0..list.objects[object].modules.len()).any(|m| {
-        matches!(
-            module_data(list, ctx, object, m),
-            Some(ModuleData::ProductionUpdate(_))
-        )
-    })
+    production_module(list, ctx, object).is_some()
 }
 
 /// `PlayerList::newMap`, which ends `startNewGame`: each computer
@@ -454,17 +474,42 @@ pub(crate) fn update_players(
     Ok(())
 }
 
-/// `AIPlayer::update`. With no work orders, the ready and build queues
-/// have nothing to check; no structure is queued for repair, so bridges
-/// wait; and with its timers before frame 2, the upgrades and skills
+/// `AIPlayer::update`. No queued team is ever ready, so the ready queue
+/// is empty ([`check_queued_teams`]); no structure is queued for repair,
+/// so bridges wait; and with its timers before frame 2, the upgrades and skills
 /// wait (later they are an error).
 fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
     do_base_building(list, ctx, player)?;
+    check_queued_teams(ctx, player)?;
     do_team_building(ctx, player)?;
     if ctx.frame >= 2 && ctx.players.players[player].science_purchase_points > 0 {
         return Err(unsupported(
             "an AI player purchasing sciences is not ported",
         ));
+    }
+    Ok(())
+}
+
+/// `AIPlayer::checkQueuedTeams`: a team out of time, a team built and a
+/// team (one with an idle member, here any) that runs a script as it is
+/// made are not ported, nor is finishing a unit, so none is built.
+fn check_queued_teams(ctx: &NewObjectContext<'_>, player: usize) -> io::Result<()> {
+    let queue = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .map_or(&[][..], |ai| &ai.team_build_queue[..]);
+    for team in queue {
+        let proto = ctx.teams.teams[team.team].prototype;
+        let template = &ctx.teams.prototypes[proto].template;
+        if template.execute_actions
+            || (template.initial_idle_frames >= 1
+                && i64::from(ctx.frame)
+                    > i64::from(team.frame_started) + i64::from(template.initial_idle_frames))
+        {
+            return Err(unsupported(
+                "a queued team running out of time or running its script is not ported",
+            ));
+        }
     }
     Ok(())
 }
@@ -602,7 +647,7 @@ pub(crate) fn calc_cost_to_build(
 /// supplies until it docks (not ported) or is forced to want them (an
 /// error when it updates). With no dozer at all, the player queues one.
 fn find_dozer(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
     location: [f32; 3],
@@ -644,41 +689,132 @@ fn find_dozer(
     Ok(closest.map(|(object, _)| object))
 }
 
-/// `AIPlayer::queueDozer`: with units allowed for the moment, the first
-/// dozer template a factory on the list can make would be queued, which
-/// is not ported; without one nothing happens.
-fn queue_dozer(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
+/// `AIPlayer::queueDozer`: unless a dozer is in the queue, with units
+/// allowed for the moment, the newest template of a dozer some factory on
+/// the list can make goes at the head of the queue, for the default team,
+/// and the team delay restarts. The order holds no factory unless the
+/// factory can start it now (it might lack the money).
+fn queue_dozer(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<()> {
+    let queue = &ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a computer player")
+        .team_build_queue;
+    let in_queue = queue.iter().any(|team| {
+        team.work_orders.iter().any(|order| {
+            is_kind_of(&ctx.things.templates[order.thing], "DOZER") && !order.is_resource_gatherer
+        })
+    });
+    if in_queue {
+        return Ok(());
+    }
     let can_build_units = ctx.players.players[player].can_build_units;
     ctx.players.players[player].can_build_units = true;
     let dozer = (0..ctx.things.templates.len())
+        .rev()
         .filter(|&t| is_kind_of(&ctx.things.templates[t], "DOZER"))
-        .any(|t| find_factory(list, ctx, player, t));
-    ctx.players.players[player].can_build_units = can_build_units;
-    if dozer {
-        return Err(unsupported("an AI player queueing a dozer is not ported"));
+        .find(|&t| find_factory(list, ctx, player, t, true).is_some());
+    if let Some(thing) = dozer {
+        let frame_started = ctx.frame;
+        let team = ctx.players.players[player]
+            .default_team
+            .expect("a computer player's default team");
+        let mut order = WorkOrder {
+            thing,
+            factory: INVALID_ID,
+            num_required: 1,
+            required: true,
+            ..WorkOrder::default()
+        };
+        start_training(list, ctx, player, &mut order);
+        let ai = ai_player(ctx, player);
+        ai.team_build_queue.insert(
+            0,
+            TeamInQueue {
+                work_orders: vec![order],
+                priority_build: true,
+                frame_started,
+                team,
+            },
+        );
+        ai.team_delay = 0;
     }
+    ctx.players.players[player].can_build_units = can_build_units;
     Ok(())
 }
 
-/// `AIPlayer::findFactory`, busy or not: whether a finished, unsold
-/// factory on the build list can make the unit. (A factory the player
-/// has lost has its entry cleared, which is not ported.)
+/// `AIPlayer::startTraining`, a busy factory being fine: the factory
+/// (`BuildAssistant::canMakeUnit`: its queue must have room and the player
+/// the money) queues the unit.
+fn start_training(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    order: &mut WorkOrder,
+) {
+    let Some(factory) = find_factory(list, ctx, player, order.thing, true) else {
+        return;
+    };
+    if !is_possible_to_make_unit(list, ctx, factory, order.thing) {
+        return;
+    }
+    let module = production_module(list, ctx, factory).expect("a factory");
+    let Some(ModuleData::ProductionUpdate(data)) = module_data(list, ctx, factory, module) else {
+        return;
+    };
+    let max_queue_entries = data.max_queue_entries;
+    let count = production(list, ctx, factory).map_or(0, |p| p.queue.len());
+    if count as i64 >= i64::from(max_queue_entries) {
+        return;
+    }
+    let cost = calc_cost_to_build(ctx, player, order.thing);
+    if i64::from(cost) > i64::from(ctx.players.players[player].money) {
+        return;
+    }
+    queue_create_unit(list, ctx, factory, order.thing, cost);
+    order.factory = list.objects[factory].id;
+}
+
+/// `AIPlayer::findFactory`: the first finished, unsold factory on the
+/// build list that can make the unit and is not busy, or if busy ones are
+/// fine, the last one that is. (A factory the player has lost has its
+/// entry cleared, which is not ported.)
 fn find_factory(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
     thing: usize,
-) -> bool {
-    ctx.players.players[player].build_list.iter().any(|info| {
+    busy_ok: bool,
+) -> Option<usize> {
+    let mut busy_factory = None;
+    for info in &ctx.players.players[player].build_list {
         let Some(factory) = list.find(info.object_id) else {
-            return false;
+            continue;
         };
         let status = list.objects[factory].status;
-        controlling_player(list, ctx, factory) == player
-            && status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
-            && produces(list, ctx, factory)
-            && is_possible_to_make_unit(list, ctx, factory, thing)
-    })
+        if controlling_player(list, ctx, factory) != player
+            || status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
+        {
+            continue;
+        }
+        let Some(queue) = production(list, ctx, factory) else {
+            continue;
+        };
+        if !is_possible_to_make_unit(list, ctx, factory, thing) {
+            continue;
+        }
+        if queue.queue.is_empty() {
+            return Some(factory);
+        }
+        if busy_ok {
+            busy_factory = Some(factory);
+        }
+    }
+    busy_factory
 }
 
 /// `BuildAssistant::isPossibleToMakeUnit`: the last button of the
@@ -745,8 +881,8 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
     if !satisfied {
         return false;
     }
-    // `canBuildMoreOfType`, counting the living of its kind (nothing is
-    // in a production queue yet). The game's superweapon restriction,
+    // `canBuildMoreOfType`, counting the living of its kind and, unless a
+    // structure, what the player's living factories have queued. The game's superweapon restriction,
     // which limits some templates, is 0 outside a multiplayer game.
     let max = if thing.max_simultaneous_determined_by_superweapon_restriction {
         0
@@ -756,14 +892,21 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
     let link = thing.max_simultaneous_link_key;
     max == 0
         || mine()
-            .filter(|&i| {
+            .filter(|&i| !list.objects[i].effectively_dead)
+            .map(|i| {
                 let o = &list.objects[i];
-                !o.effectively_dead
-                    && (is_equivalent_to(ctx, plan, o.template)
-                        || (link != NAMEKEY_INVALID
-                            && link == ctx.things.templates[o.template].max_simultaneous_link_key))
+                let like = is_equivalent_to(ctx, plan, o.template)
+                    || (link != NAMEKEY_INVALID
+                        && link == ctx.things.templates[o.template].max_simultaneous_link_key);
+                let queued = match structure {
+                    true => 0,
+                    false => {
+                        production(list, ctx, i).map_or(0, |p| p.count_unit_type_in_queue(plan))
+                    }
+                };
+                usize::from(like) + queued
             })
-            .count()
+            .sum::<usize>()
             < max
 }
 

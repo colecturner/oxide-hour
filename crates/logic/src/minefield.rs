@@ -42,6 +42,9 @@ pub struct MinefieldGlobals {
     /// `m_movementPenaltyDamageState`: from this damage state on, a
     /// locomotor uses its damaged values.
     pub movement_penalty_damage_state: u8,
+    /// `m_MultipleFactory`: how much each further factory shortens a
+    /// unit's build time, unless zero.
+    pub multiple_factory: f32,
 }
 
 impl MinefieldGlobals {
@@ -52,6 +55,7 @@ impl MinefieldGlobals {
             ground_stiffness: global.ground_stiffness,
             structure_stiffness: global.structure_stiffness,
             movement_penalty_damage_state: global.movement_penalty_damage_state as u8,
+            multiple_factory: global.multiple_factory,
         }
     }
 }

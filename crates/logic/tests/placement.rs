@@ -834,7 +834,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_887, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_684, 243_739, 139_433, 173_050)
+        (637_684, 247_298, 139_433, 169_491)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 564);
@@ -882,7 +882,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 130);
+    assert_eq!(updated, 136);
     assert_eq!(
         blocked,
         [
@@ -892,7 +892,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
-            ("an AI player queueing a dozer is not ported", 6),
             ("an AI player's dozer placing a structure is not ported", 7),
             (
                 "destroying an object cleared for construction is not ported",

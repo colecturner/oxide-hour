@@ -2886,5 +2886,37 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/ChinookAIUpdate.cpp",
     "snapshot": "community-ChinookAIUpdate.cpp",
     "sha256": "85c8af6b877558c168a7492f3d533e17d20f67670fee5e35e5a78dc5355eac45"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ProductionUpdate.h",
+    "snapshot": "ea-ProductionUpdate.h",
+    "sha256": "0035a28b8d9d7243a1920972ab64a81bb2c2790f03ac2ba4f905b09de9f2367a"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Include/GameLogic/Module/ProductionUpdate.h",
+    "snapshot": "community-ProductionUpdate.h",
+    "sha256": "6eec992e3063ce9097bc2fab6599452290b39e741b529cd7d6062694ae576caf"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/Thing/ThingTemplate.cpp",
+    "snapshot": "ea-ThingTemplate.cpp",
+    "sha256": "899229f2f802ccf1610ed127faf00bcc131f60fd98d9233918aaee7afbc216c7"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngine/Source/Common/Thing/ThingTemplate.cpp",
+    "snapshot": "community-ThingTemplate.cpp",
+    "sha256": "423586909297261fb46e79bb1e441c9429cc2913f21e7b5ca2e2b4c4c1aa2916"
   }
 ]

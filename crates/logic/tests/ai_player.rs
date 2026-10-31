@@ -7,6 +7,7 @@ use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
@@ -47,9 +48,18 @@ Object Barracks
 End
 Object Dozer
   KindOf = DOZER
+  BuildCost = 300
+  BuildTime = 0.1
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
   End
+End
+CommandButton Command_Dozer
+  Command = UNIT_BUILD
+  Object = Dozer
+End
+CommandSet BarracksSet
+  1 = Command_Dozer
 End
 ";
 
@@ -196,4 +206,66 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
     assert!(ai.ready_to_build_structure);
     assert_eq!(ctx.players.players[computer].build_list[2].object_id, 0);
     assert_eq!(ctx.frame, 2);
+
+    // With a command set and the money, the next try queues a dozer at
+    // the head of the team queue, for the default team, once only.
+    list.objects[factory].command_set_override = b"BarracksSet".to_vec();
+    ctx.players.players[computer].money = 1_000;
+    ctx.players.players[computer]
+        .ai
+        .as_mut()
+        .unwrap()
+        .build_delay = 0;
+    update_objects(&mut list, &mut ctx).unwrap();
+    let p = &ctx.players.players[computer];
+    assert_eq!(p.money, 700);
+    let ai = p.ai.as_ref().unwrap();
+    assert_eq!(ai.team_build_queue.len(), 1);
+    let queued = &ai.team_build_queue[0];
+    assert_eq!(Some(queued.team), team);
+    assert!(queued.priority_build);
+    assert_eq!(queued.frame_started, 2);
+    let dozer = data.things.find_index(b"Dozer").unwrap();
+    let order = queued.work_orders[0];
+    assert_eq!((order.thing, order.factory), (dozer, factory_id));
+    assert_eq!(order.num_required, 1);
+    let queue = |list: &ObjectList| {
+        list.objects[factory]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Production(production) => Some(production.clone()),
+                _ => None,
+            })
+            .expect("a production queue")
+    };
+    let production = queue(&list);
+    assert_eq!(production.unique_id, 2);
+    assert_eq!(production.queue.len(), 1);
+    assert_eq!(production.queue[0].production_id, 1);
+    assert_eq!(production.queue[0].quantity_total, 1);
+    assert_eq!(production.count_unit_type_in_queue(dozer), 1);
+    // A dozer's three frames count down, and finishing it is not ported.
+    ctx.players.players[computer]
+        .ai
+        .as_mut()
+        .unwrap()
+        .build_delay = 0;
+    let mut finished = Ok(());
+    for _ in 0..4 {
+        finished = update_objects(&mut list, &mut ctx);
+        if finished.is_err() {
+            break;
+        }
+    }
+    let finished = finished.expect_err("a finished dozer");
+    assert_eq!(finished.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(
+        finished.to_string(),
+        "a factory finishing a unit is not ported"
+    );
+    assert_eq!(queue(&list).queue[0].frames_under_construction, 3);
+    let p = &ctx.players.players[computer];
+    assert_eq!(p.money, 700);
+    assert_eq!(p.ai.as_ref().unwrap().team_build_queue.len(), 1);
 }

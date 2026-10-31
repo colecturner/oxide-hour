@@ -451,10 +451,9 @@ fn update_module(
         Some(ModuleData::AnimationSteeringUpdate(d)) => {
             update_animation_steering(list, ctx, at, d.transition_frames)
         }
-        // ProductionUpdate.cpp: its doors and construction complete state
-        // change only as it produces, so with an empty queue (nothing
-        // queues production yet) it does nothing, every frame.
-        Some(ModuleData::ProductionUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::ProductionUpdate(_)) => {
+            crate::production::update(list, ctx, at.object, at.module)
+        }
         // HijackerUpdate.cpp: only hijacking a vehicle (a crate collide,
         // which is not ported) flags it for updating, so until then it
         // does nothing, every frame.

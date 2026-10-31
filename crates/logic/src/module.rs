@@ -84,6 +84,7 @@ pub enum ModuleState {
     /// perhaps object status) and draws nothing: its schedule is ported,
     /// its own state is not.
     Scheduled,
+    Production(Box<crate::production::Production>),
     AutoHeal {
         soonest_heal_frame: u32,
         stopped: bool,
@@ -998,6 +999,7 @@ impl Module {
         let state = match data {
             ModuleData::ActiveBody(d) => body(d, changes),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes),
+            ModuleData::ProductionUpdate(_) => ModuleState::Production(Box::default()),
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::TransportContain(_)
             | ModuleData::RiderChangeContain(_)
