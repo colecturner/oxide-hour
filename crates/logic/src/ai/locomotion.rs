@@ -656,6 +656,39 @@ fn move_towards_position_legs(
     Ok(())
 }
 
+/// `Locomotor::maintainCurrentPositionHover`'s stop: toward the least
+/// speed, unless the forward speed is within it, with no more force than
+/// needed.
+pub(super) fn stop_hovering(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+) -> io::Result<()> {
+    let locomotor = &ai(list, object, module).locomotor_set.locomotors[current];
+    let damage = damage_state(list, object);
+    let max_accel = max_acceleration(ctx, locomotor, damage);
+    let brake = braking(ctx, locomotor);
+    let min_speed = 1.0E-10_f32.max(template(ctx, locomotor).min_speed);
+    let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
+    let speed_delta = min_speed - actual_speed;
+    if speed_delta.abs() > min_speed {
+        let mass = physics(list, object, p).mass;
+        let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
+        let mut accel_force = mass * acceleration;
+        let max_force_needed = mass * speed_delta;
+        if accel_force.abs() > max_force_needed.abs() {
+            accel_force = max_force_needed;
+        }
+        let dir = unit_direction_2d(&list.objects[object]);
+        let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}
+
 /// `Locomotor::moveTowardsPositionWheels`: wheels turn only as they move,
 /// at no more than the turn speed (at least a quarter of their top speed)
 /// past a small turn. A stopped vehicle that can back up does so for a

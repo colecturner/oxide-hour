@@ -54,7 +54,7 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
 }
 
 /// `AIUpdateInterface::getGoalObject`, which only an attack sets so far.
-pub(super) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
+pub(crate) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
     match ai(list, object, module).machine.as_ref().map(|m| &m.state) {
         Some(AiStateId::Attack(state)) => state.goal,
         _ => INVALID_ID,

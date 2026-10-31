@@ -1117,8 +1117,7 @@ fn do_locomotor(
 /// the first five then need no calling. Hover and
 /// wings hold only while still, or wings above the terrain circle. Then the height behavior lifts the
 /// object toward its preferred height (over the surface or absolute),
-/// as a motive force. Thrust, and stopping a hovering object, are not
-/// ported.
+/// as a motive force. Thrust is not ported.
 fn maintain_current_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1170,7 +1169,7 @@ fn maintain_current_position(
         // with no speed across the ground).
         "HOVER" => {
             if motive && moving_2d {
-                return Err(unsupported("stopping a hovering object is not ported"));
+                locomotion::stop_hovering(list, ctx, object, module, current, p)?;
             }
             true
         }

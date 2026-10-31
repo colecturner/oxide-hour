@@ -2856,6 +2856,8 @@ A stealth detector now marks stealthed units in its range, and those in a garris
 
 Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points.
 
+Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

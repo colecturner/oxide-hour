@@ -323,17 +323,26 @@ pub(crate) fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool 
         && collide_test(a, b, &mut CollideLocAndNormal::default())
 }
 
+/// `HUGE_DAMAGE_AMOUNT`, to make sure it dies.
+const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
+
 /// `SquishCollide::onCollide`: a crusher with physics that does not take
 /// the object as an ally, touching its center (a radius of 1), squishes
-/// it if moving toward it. An AI's goal object, which spares hijackers
-/// and TNT hunters, is never set as a game starts.
+/// it if moving toward it. A hijacker after it is spared, as is a TNT
+/// hunter placing a charge, which no command starts yet.
 fn squish_collide(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
 ) -> io::Result<()> {
     let them = &list.objects[other];
+    let after_it = crate::pathfind::ai_module(list, object)
+        .is_some_and(|module| crate::ai::attack::goal_object(list, object, module) == them.id);
+    let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+    if after_it && nuggets.iter().any(|b| b.name == b"HijackerUpdate") {
+        return Ok(());
+    }
     if ctx.things.templates[them.template].crusher_level == 0
         || crate::contain::relationship(list, ctx, other, object)
             == crate::player::Relationship::Allies
@@ -365,10 +374,20 @@ fn squish_collide(
         me.position[1] - them.position[1],
     ];
     if to[0] * physics.vel[0] + to[1] * physics.vel[1] > 0.0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "squishing an object is not ported",
-        ));
+        let name = |names: &[&str], wanted: &str| {
+            names
+                .iter()
+                .position(|&n| n == wanted)
+                .expect("a known name")
+        };
+        let info = crate::body::DamageInfo {
+            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+            kill: false,
+            source: Some(other),
+            amount: HUGE_DAMAGE_AMOUNT,
+        };
+        crate::body::attempt_damage(list, ctx, object, &info)?;
     }
     Ok(())
 }
