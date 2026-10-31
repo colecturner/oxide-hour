@@ -401,7 +401,7 @@ pub(crate) struct DamageInfo {
 
 /// Damage modules whose damage callback does something, which is not
 /// ported.
-const ON_DAMAGE_MODULES: [&[u8]; 12] = [
+const ON_DAMAGE_MODULES: [&[u8]; 11] = [
     b"AutoHealBehavior",
     b"BridgeBehavior",
     b"MinefieldBehavior",
@@ -411,7 +411,6 @@ const ON_DAMAGE_MODULES: [&[u8]; 12] = [
     b"PoisonedBehavior",
     b"SpawnBehavior",
     b"BridgeTowerBehavior",
-    b"GarrisonContain",
     b"FlammableUpdate",
     b"BaseRegenerateUpdate",
 ];
