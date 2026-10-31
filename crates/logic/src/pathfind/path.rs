@@ -53,6 +53,8 @@ pub struct Path {
     pub cpop_out: PointOnPath,
     pub cpop_valid: bool,
     pub cpop_countdown: i32,
+    /// `m_cpopRecentStart`, which only the flight distance keeps.
+    pub cpop_recent_start: Option<usize>,
 }
 
 impl Path {
@@ -84,6 +86,64 @@ impl Path {
             self.tail = Some(node);
         }
         self.is_optimized = false;
+    }
+
+    /// `PathNode::append`: a new node follows one that has a next node
+    /// (the tail stays as it is, as in the original).
+    pub fn append_node(&mut self, after: usize, pos: [f32; 3], layer: u8) -> usize {
+        let node = self.nodes.len();
+        let next = self.nodes[after].next;
+        self.nodes.push(PathNode {
+            position: pos,
+            layer,
+            next,
+            prev: Some(after),
+            ..PathNode::default()
+        });
+        if let Some(next) = next {
+            self.nodes[next].prev = Some(node);
+        }
+        self.nodes[after].next = Some(node);
+        node
+    }
+
+    /// `computeFlightDistToGoal`: the node to head for and how far off it
+    /// is. From the most recent start, each optimized segment adds the
+    /// position's distance before its end along it, the first one that
+    /// is not behind the position being the goal; the ones behind are
+    /// passed for good. No nodes give the origin and no distance.
+    pub fn compute_flight_dist_to_goal(&mut self, pos: [f32; 3]) -> ([f32; 3], f32) {
+        let Some(first) = self.first() else {
+            return ([0.0; 3], 0.0);
+        };
+        let mut cur = *self.cpop_recent_start.get_or_insert(first);
+        let mut next = self.nodes[cur].next_optimized;
+        let mut goal = self.nodes[cur].position;
+        let mut distance = 0.0;
+        let mut use_next = true;
+        while let Some(n) = next {
+            if use_next {
+                goal = self.nodes[n].position;
+            }
+            let start = self.nodes[cur].position;
+            let end = self.nodes[n].position;
+            let to_goal = [end[0] - pos[0], end[1] - pos[1]];
+            let mut path = [end[0] - start[0], end[1] - start[1]];
+            let len = (path[0] * path[0] + path[1] * path[1]).sqrt();
+            if len != 0.0 {
+                path = [path[0] / len, path[1] / len];
+            }
+            let dot = to_goal[0] * path[0] + to_goal[1] * path[1];
+            if dot >= 0.0 {
+                distance += dot;
+                use_next = false;
+            } else if use_next {
+                self.cpop_recent_start = Some(n);
+            }
+            cur = n;
+            next = self.nodes[cur].next_optimized;
+        }
+        (goal, distance)
     }
 
     /// `PathNode::setNextOptimized`.
@@ -128,5 +188,52 @@ impl Path {
                 self.set_next_optimized(n, Some(tail));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flight path with a jog: (0,0) to (10,0) to (10,10).
+    fn flight() -> Path {
+        let mut path = Path::default();
+        path.prepend_node([10.0, 10.0, 5.0], LAYER_GROUND);
+        path.prepend_node([0.0, 0.0, 5.0], LAYER_GROUND);
+        let first = path.first().unwrap();
+        let jog = path.append_node(first, [10.0, 0.0, 5.0], LAYER_GROUND);
+        let last = path.last().unwrap();
+        assert_eq!(path.nodes[first].next, Some(jog));
+        assert_eq!(path.nodes[jog].next, Some(last));
+        assert_eq!(path.nodes[last].prev, Some(jog));
+        path.set_next_optimized(first, Some(jog));
+        path.set_next_optimized(jog, Some(last));
+        path
+    }
+
+    #[test]
+    fn flight_distance_counts_the_segments_ahead() {
+        assert_eq!(
+            Path::default().compute_flight_dist_to_goal([1.0; 3]),
+            ([0.0; 3], 0.0)
+        );
+        let mut path = flight();
+        let (goal, dist) = path.compute_flight_dist_to_goal([4.0, 0.0, 0.0]);
+        assert_eq!(goal, [10.0, 0.0, 5.0]);
+        assert_eq!(dist, 6.0 + 10.0);
+        assert_eq!(path.cpop_recent_start, path.first());
+    }
+
+    #[test]
+    fn a_segment_behind_the_flight_is_passed_for_good() {
+        let mut path = flight();
+        let jog = path.nodes[path.first().unwrap()].next;
+        let (goal, dist) = path.compute_flight_dist_to_goal([11.0, 3.0, 0.0]);
+        assert_eq!(goal, [10.0, 10.0, 5.0]);
+        assert_eq!(dist, 7.0);
+        assert_eq!(path.cpop_recent_start, jog);
+        // Back before the jog, it is not the goal again.
+        let (goal, _) = path.compute_flight_dist_to_goal([4.0, 0.0, 0.0]);
+        assert_eq!(goal, [10.0, 10.0, 5.0]);
     }
 }

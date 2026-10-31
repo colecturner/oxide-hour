@@ -435,6 +435,18 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
+            // Hover's over-water flag only changes the model condition.
+            "HOVER" | "OTHER" => move_towards_position_other(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
             name => {
                 return Err(unsupported(&format!(
                     "moving a {name} locomotor toward a position is not ported"
@@ -547,6 +559,73 @@ fn move_towards_position_legs(
             accel_force = max_force_needed;
         }
         let dir = unit_direction_2d(&list.objects[object]);
+        let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}
+
+/// `Locomotor::moveTowardsPositionOther`: the object turns toward the
+/// goal (an ultra-accurate one close enough slides straight there
+/// instead) and keeps its speed, down to the least speed within braking
+/// distance of the goal unless told not to slow, accelerating or braking
+/// along its facing with no more force than it needs.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_other(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    mut desired_speed: f32,
+) -> io::Result<()> {
+    let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
+    let loco = template(ctx, &locomotor);
+    let damage = damage_state(list, object);
+    let max_accel = max_acceleration(ctx, &locomotor, damage);
+    let max = max_speed(ctx, &locomotor, damage);
+    if desired_speed > max {
+        desired_speed = max;
+    }
+    let mut goal_speed = desired_speed;
+    let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
+    let pos = list.objects[object].position;
+    let mut dir = unit_direction_2d(&list.objects[object]);
+    let slide = goal_speed * loco.ultra_accurate_slide_into_place_factor;
+    if locomotor.flags & ULTRA_ACCURATE != 0
+        && (goal[1] - pos[1]).abs() <= slide
+        && (goal[0] - pos[0]).abs() <= slide
+    {
+        physics_mut(list, object, p).turning = TURN_NONE;
+        dir = [goal[0] - pos[0], goal[1] - pos[1]];
+        let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        if len != 0.0 {
+            dir = [dir[0] / len, dir[1] / len];
+        }
+    } else {
+        let turn_rate = max_turn_rate(ctx, &locomotor, damage);
+        let (rotating, _) =
+            rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?;
+        physics_mut(list, object, p).turning = rotating;
+    }
+    let brake = braking(ctx, &locomotor);
+    if locomotor.flags & NO_SLOW_DOWN_AS_APPROACHING_DEST == 0
+        && on_path_dist_to_goal < calc_slow_down_dist(actual_speed, loco.min_speed, brake)
+    {
+        goal_speed = loco.min_speed;
+    }
+    let speed_delta = goal_speed - actual_speed;
+    if speed_delta != 0.0 {
+        let mass = physics(list, object, p).mass;
+        let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
+        let mut accel_force = mass * acceleration;
+        let max_force_needed = mass * speed_delta;
+        if accel_force.abs() > max_force_needed.abs() {
+            accel_force = max_force_needed;
+        }
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
     }

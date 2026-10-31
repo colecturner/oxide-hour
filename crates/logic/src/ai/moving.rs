@@ -420,11 +420,11 @@ fn starting_move(ai: &mut crate::module::AiState) {
     ai.is_blocked_and_stuck = false;
 }
 
-/// `AIUpdateInterface::requestPath`: the destination is kept, and the
-/// unit waits while the pathfinder queues it. A unit flying through the
-/// air would take a straight path at once, and one asking again within
-/// three frames of its last path would wait a second; neither is
-/// ported.
+/// `AIUpdateInterface::requestPath`: the destination is kept. A unit
+/// flying through the air takes its path at once ([`compute_quick_path`]);
+/// any other waits while the pathfinder queues it, and one asking again
+/// within three frames of its last path would wait a second, which is
+/// not ported.
 fn request_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -440,7 +440,7 @@ fn request_path(
     if ai(list, object, module).locomotor_set.valid_surfaces & air != 0
         && !is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
     {
-        return Err(unsupported("a flying unit's quick path is not ported"));
+        return compute_quick_path(list, ctx, object, module, destination);
     }
     let state = ai_mut(list, object, module);
     state.waiting_for_path = true;
@@ -855,8 +855,8 @@ fn update_internal_move_to(
 /// its speed, never above that limit. The locomotor moves toward the
 /// point ([`super::locomotion::move_towards_position`]); a unit no longer
 /// blocked counts one blocked frame at most, and the object is an
-/// airborne target above the locomotor's targeting height. Following a
-/// path through the air is not ported.
+/// airborne target above the locomotor's targeting height. In the air,
+/// the goal and distance are the flight's, past any obstacles.
 pub(crate) fn locomotor_on_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -872,12 +872,14 @@ pub(crate) fn locomotor_on_path(
         }
         return Err(unsupported("a locomotor's goal on a path it does not have"));
     }
-    if !is_doing_ground_movement(list, ctx, object, state)? {
-        return Err(unsupported(
-            "following a path through the air is not ported",
-        ));
-    }
-    let info = point_on_path(list, ctx, object, module)?;
+    let (goal, dist) = if is_doing_ground_movement(list, ctx, object, state)? {
+        let info = point_on_path(list, ctx, object, module)?;
+        (info.pos_on_path, info.dist_along_path)
+    } else {
+        let pos = list.objects[object].position;
+        let path = ai_mut(list, object, module).path.as_mut().expect("a path");
+        path.compute_flight_dist_to_goal(pos)
+    };
     let damage = list.objects[object]
         .body
         .and_then(|b| match &list.objects[object].modules[b].state {
@@ -920,7 +922,7 @@ pub(crate) fn locomotor_on_path(
             speed = state.bump_speed_limit;
         }
     }
-    let on_path_dist = info.dist_along_path + state.path_extra_distance;
+    let on_path_dist = dist + state.path_extra_distance;
     let airborne_targeting_height = template.airborne_targeting_height;
     super::locomotion::move_towards_position(
         list,
@@ -928,7 +930,7 @@ pub(crate) fn locomotor_on_path(
         object,
         module,
         current,
-        info.pos_on_path,
+        goal,
         on_path_dist,
         speed,
         &mut blocked,
@@ -963,9 +965,10 @@ fn is_same_position(ours: [f32; 3], prev: [f32; 3], cur: [f32; 3]) -> bool {
 /// on a path or a locomotor; on the ground, the distance along the path
 /// past its closest point, or the straight distance to the path's end
 /// when that is longer or the path's distance is under a cell. A
-/// locomotor measuring in 3D, a missile, an aircraft, a hovercraft and
-/// a unit with extra distance to go measure otherwise, which is not
-/// ported.
+/// locomotor measuring in 3D and a missile measure straight to the
+/// path's end in 3D. An aircraft, a hovercraft and a unit with extra
+/// distance to go take the flight's distance, no more than the straight
+/// distance in 2D.
 fn locomotor_distance_to_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -982,9 +985,11 @@ fn locomotor_distance_to_goal(
     let locomotor = &state.locomotor_set.locomotors[current];
     let thing = &ctx.things.templates[list.objects[object].template];
     if locomotor.flags & IS_CLOSE_ENOUGH_DIST_3D != 0 || is_kind_of(thing, "PROJECTILE") {
-        return Err(unsupported(
-            "a unit's distance in 3D to its path's end is not ported",
-        ));
+        let path = state.path.as_ref().expect("a path");
+        let goal = path.nodes[path.last().expect("a node")].position;
+        let pos = list.objects[object].position;
+        let d = [0, 1, 2].map(|i| goal[i] - pos[i]);
+        return Ok((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
     }
     let hover = ctx
         .locomotors
@@ -995,9 +1000,17 @@ fn locomotor_distance_to_goal(
         || state.path_extra_distance > PATHFIND_CLOSE_ENOUGH
         || hover
     {
-        return Err(unsupported(
-            "an aircraft's distance to its path's end is not ported",
-        ));
+        let pos = list.objects[object].position;
+        let path = ai_mut(list, object, module).path.as_mut().expect("a path");
+        let (_, dist) = path.compute_flight_dist_to_goal(pos);
+        let goal = path.nodes[path.last().expect("a node")].position;
+        let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+        let dist_sqr = dx * dx + dy * dy;
+        return Ok(if dist * dist > dist_sqr {
+            dist_sqr.sqrt()
+        } else {
+            dist
+        });
     }
     let info = point_on_path(list, ctx, object, module)?;
     let path = ai(list, object, module).path.as_ref().expect("a path");
@@ -1088,7 +1101,7 @@ fn compute_path(
     let state = ai(list, object, module);
     let surfaces = state.locomotor_set.valid_surfaces;
     if surfaces & surface("AIR") != 0 && !is_doing_ground_movement(list, ctx, object, state)? {
-        return Err(unsupported("a flying unit's quick path is not ported"));
+        return compute_quick_path(list, ctx, object, module, destination);
     }
     ai_mut(list, object, module).retry_path = false;
     let hi = maximum_pathfind_extent(ctx);
@@ -1207,7 +1220,18 @@ fn compute_quick_path(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "PROJECTILE") {
-        return Err(unsupported("an aircraft's path is not ported"));
+        let state = ai(list, object, module);
+        let wings = state.current_locomotor.is_some_and(|c| {
+            let locomotor = &state.locomotor_set.locomotors[c];
+            APPEARANCE_NAMES[ctx.locomotors.templates[&locomotor.template].appearance] == "WINGS"
+        });
+        let path = crate::pathfind::search::aircraft_path(list, ctx, object, wings, destination)?;
+        let state = ai_mut(list, object, module);
+        state.path = Some(path);
+        state.path_timestamp = ctx.frame;
+        state.blocked_frames = 0;
+        state.is_blocked_and_stuck = false;
+        return Ok(());
     }
     let mut path = Path {
         cpop_countdown: crate::pathfind::path::MAX_CPOP,

@@ -607,6 +607,153 @@ where
     Ok(())
 }
 
+/// `computeNormalRadialOffset`: a point `radius` from the object, along
+/// the normal of the line that points away from the object's side of it.
+fn normal_radial_offset(from: [f32; 3], to: [f32; 3], at: [f32; 3], radius: f32) -> [f32; 3] {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let (obj_dx, obj_dy) = (at[0] - from[0], at[1] - from[1]);
+    let cross = dx * obj_dy - dy * obj_dx;
+    let mut normal = if cross > 0.0 { [dy, -dx] } else { [-dy, dx] };
+    let len = (normal[0] * normal[0] + normal[1] * normal[1]).sqrt();
+    if len != 0.0 {
+        normal = [normal[0] / len, normal[1] / len];
+    }
+    [
+        at[0] + normal[0] * radius,
+        at[1] + normal[1] * radius,
+        at[2],
+    ]
+}
+
+/// `Pathfinder::segmentIntersectsTallBuilding`, ignoring no building: a
+/// path segment crossing a cell of a structure aircraft path around gets
+/// the three points to jog around it. A segment's end inside the
+/// building's radius (its bounding circle and two cells) first moves out
+/// to it, and the line is tried once more; a start inside moves out too,
+/// for the jog alone.
+fn segment_intersects_tall_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    path: &mut Path,
+    node: usize,
+    next: usize,
+) -> io::Result<Option<[[f32; 3]; 3]>> {
+    let mut from = path.nodes[node].position;
+    let mut to = path.nodes[next].position;
+    for _ in 0..2 {
+        let (start, _) = world_to_cell(list, from);
+        let (end, _) = world_to_cell(list, to);
+        let mut tall = None;
+        iterate_cells_along_line(&list.pathfinder, start, end, |_, cell| {
+            let c = list.pathfinder.cell(cell[0], cell[1]);
+            if let Some(c) = c.filter(|c| c.kind == CellType::Obstacle) {
+                let obstacle = c.info.map_or(INVALID_ID, |info| info.obstacle);
+                if let Some(obj) = list.find(obstacle) {
+                    let thing = &ctx.things.templates[list.objects[obj].template];
+                    if is_kind_of(thing, "AIRCRAFT_PATH_AROUND") {
+                        tall = Some(obj);
+                        return Ok(1);
+                    }
+                }
+            }
+            Ok(0)
+        })?;
+        let Some(tall) = tall else {
+            continue;
+        };
+        let building = &list.objects[tall];
+        let at = building.position;
+        let radius = crate::minefield::bounding_circle_radius(&building.geometry)
+            + 2.0 * PATHFIND_CELL_SIZE_F;
+        let moved_out = |point: [f32; 3]| {
+            let mut delta = [point[0] - at[0], point[1] - at[1]];
+            let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+            if len > radius * 0.98 {
+                return None;
+            }
+            if len < 0.1 {
+                delta[0] = 1.0;
+            }
+            let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+            Some([
+                at[0] + delta[0] / len * radius,
+                at[1] + delta[1] / len * radius,
+                point[2],
+            ])
+        };
+        if let Some(moved) = moved_out(to) {
+            to = moved;
+            path.nodes[next].position = to;
+            continue;
+        }
+        if let Some(moved) = moved_out(from) {
+            from = moved;
+        }
+        let two = normal_radial_offset(from, to, at, radius);
+        let one = normal_radial_offset(from, two, at, radius);
+        let three = normal_radial_offset(two, to, at, radius);
+        return Ok(Some([one, two, three]));
+    }
+    Ok(None)
+}
+
+/// `Pathfinder::getAircraftPath`: a straight line to the destination at
+/// its height, jogging around tall buildings, at most twenty times. The
+/// path's segments are its optimized links. A winged aircraft, which
+/// would move its destination off the tall buildings its circling
+/// clips, is not ported, nor a Chinook's combat drop, the only way of
+/// ignoring a building.
+pub(crate) fn aircraft_path(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    wings: bool,
+    to: [f32; 3],
+) -> io::Result<Path> {
+    if wings {
+        return Err(unsupported(
+            "a winged aircraft's destination clear of tall buildings is not ported",
+        ));
+    }
+    let mut path = Path {
+        cpop_countdown: super::path::MAX_CPOP,
+        ..Path::default()
+    };
+    path.prepend_node(to, LAYER_GROUND);
+    let pos = list.objects[object].position;
+    path.prepend_node([pos[0], pos[1], to[2]], LAYER_GROUND);
+    let mut limit = 20;
+    let mut node = path.first();
+    while let Some(cur) = node {
+        let Some(next) = path.nodes[cur].next else {
+            break;
+        };
+        let mut advance = cur;
+        if let Some([one, two, three]) =
+            segment_intersects_tall_building(list, ctx, &mut path, cur, next)?
+        {
+            path.append_node(cur, three, LAYER_GROUND);
+            advance = path.append_node(cur, two, LAYER_GROUND);
+            path.append_node(cur, one, LAYER_GROUND);
+        }
+        node = path.nodes[advance].next;
+        limit -= 1;
+        if limit < 0 {
+            break;
+        }
+    }
+    let mut node = path.first();
+    while let Some(cur) = node {
+        let Some(next) = path.nodes[cur].next else {
+            break;
+        };
+        path.set_next_optimized(cur, Some(next));
+        node = Some(next);
+    }
+    path.is_optimized = true;
+    Ok(path)
+}
+
 /// `Pathfinder::iterateCellsAlongLine` on the ground layer: Bresenham's
 /// line from one cell to another, calling `proc` with each cell and the
 /// one before it (none for the first), until it returns non-zero or the
