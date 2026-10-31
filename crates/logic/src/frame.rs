@@ -245,6 +245,12 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::CheckpointUpdate(_)) => {
+            crate::checkpoint::update(list, ctx, at.object, at.module)
+        }
+        Some(ModuleData::PilotFindVehicleUpdate(d)) => {
+            crate::checkpoint::update_pilot(list, ctx, at.object, at.module, d)
+        }
         // EnemyNearUpdate.cpp: every scan delay it looks for the closest
         // enemy it can see within its vision range; whether one is near
         // sets the drawable's condition. Every frame.

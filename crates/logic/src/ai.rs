@@ -1363,32 +1363,124 @@ pub(crate) fn update_deliver_payload(
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// `AI::findClosestEnemy` with no attack priorities, as far as it is
-/// ported: the partition's closest object within the range (bounding
-/// spheres across the ground) passing the first filter, a living enemy
-/// on the map exactly when the unit is that is attackable. The later
-/// filters (buildings, sight, attackability, fog,
-/// stealth) only reject more, so finding none is the original's answer;
-/// finding one is an error.
+/// `AI::findClosestEnemy` with no qualifiers or attack priorities: the
+/// partition's closest object within the range (bounding spheres across
+/// the ground) that is a living enemy on the map exactly when the unit is
+/// that is attackable, not a building the unit does not acquire
+/// ([`rejects_building`]) and not stealthed and undetected
+/// ([`stealthed_and_undetected`]).
 pub(crate) fn find_closest_enemy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     range: f32,
 ) -> io::Result<Option<usize>> {
-    let found = closest_object(list, object, range, |other| {
+    closest_object(list, object, range, |other| {
         let o = &list.objects[other];
         Ok(!o.effectively_dead
             && o.off_map == list.objects[object].off_map
             && relationship(list, ctx, object, other) == Relationship::Enemies
-            && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE"))
-    })?;
-    if found.is_some() {
+            && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE")
+            && !rejects_building(list, ctx, object, other)?
+            && !stealthed_and_undetected(list, ctx, other)?)
+    })
+}
+
+/// `AI::findClosestAlly` with no qualifiers: the closest object that is
+/// not a building, an ally, alive and on the map exactly when the unit is.
+pub(crate) fn find_closest_ally(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    range: f32,
+) -> io::Result<Option<usize>> {
+    closest_object(list, object, range, |other| {
+        let o = &list.objects[other];
+        Ok(!rejects_building(list, ctx, object, other)?
+            && relationship(list, ctx, object, other) == Relationship::Allies
+            && !o.effectively_dead
+            && o.off_map == list.objects[object].off_map)
+    })
+}
+
+/// Whether the object has a contain module (`getContain`).
+fn has_contain(ctx: &NewObjectContext<'_>, object: &crate::object::Object) -> bool {
+    ctx.things.templates[object.template]
+        .behavior_modules
+        .iter()
+        .any(|m| m.name.ends_with(b"Contain"))
+}
+
+/// Whether anything is inside the object.
+fn holds_riders(list: &ObjectList, object: usize) -> bool {
+    list.objects.iter().any(|o| o.contained_by == Some(object))
+}
+
+/// `PartitionFilterRejectBuildings`, rejecting: only structures. A
+/// computer player acquires its enemies' buildings; anyone else only base
+/// defenses and garrisons able to attack. A building with riders, whose
+/// apparent controller may differ, or a garrison that may be able to
+/// attack, is not ported.
+fn rejects_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    let o = &list.objects[other];
+    let thing = &ctx.things.templates[o.template];
+    if !is_kind_of(thing, "STRUCTURE") {
+        return Ok(false);
+    }
+    if has_contain(ctx, o) && holds_riders(list, other) {
         return Err(unsupported(
-            "the closest enemy search's later filters are not ported",
+            "the apparent controller of a building with riders is not ported",
         ));
     }
-    Ok(None)
+    let mine = controlling_player(list, ctx, object);
+    let theirs = controlling_player(list, ctx, other);
+    if crate::partition::relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
+        return Ok(true);
+    }
+    if ctx.players.players[mine].player_type == PlayerType::Computer
+        || is_kind_of(thing, "FS_BASE_DEFENSE")
+    {
+        return Ok(false);
+    }
+    if has_contain(ctx, o) {
+        return Err(unsupported("whether a garrison can attack is not ported"));
+    }
+    Ok(true)
+}
+
+/// `PartitionFilterStealthedAndUndetected`, of the objects it hides: a
+/// stealthed and undetected one, not a disguiser. (A disguiser not
+/// disguised is not hidden; one disguised, and a container's stealthed
+/// riders, are not ported.) The original reads past the end of an empty
+/// container's list, taken as nothing, so an empty one is not hidden.
+fn stealthed_and_undetected(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    other: usize,
+) -> io::Result<bool> {
+    let o = &list.objects[other];
+    if o.status & OBJECT_STATUS_STEALTHED != 0 && o.status & OBJECT_STATUS_DETECTED == 0 {
+        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
+            return Ok(true);
+        }
+        if o.status & OBJECT_STATUS_DISGUISED != 0 {
+            return Err(unsupported(
+                "whether a disguised unit is hidden is not ported",
+            ));
+        }
+        return Ok(false);
+    }
+    if has_contain(ctx, o) && holds_riders(list, other) {
+        return Err(unsupported(
+            "whether a container's riders are hidden is not ported",
+        ));
+    }
+    Ok(false)
 }
 
 /// `DozerPrimaryIdleState::update`, with no task pending: with the AI

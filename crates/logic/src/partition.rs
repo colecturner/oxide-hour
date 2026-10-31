@@ -862,7 +862,7 @@ pub(crate) fn handle_partition_cell_maintenance(
 /// The relationship of one player to another's default team
 /// (`Player::getRelationship`): the teams' overrides come only from
 /// scripts.
-fn relationship_to_default_team(
+pub(crate) fn relationship_to_default_team(
     ctx: &NewObjectContext<'_>,
     from: usize,
     to: usize,

@@ -118,6 +118,12 @@ fn ai_player<'a>(ctx: &'a mut NewObjectContext<'_>, player: usize) -> &'a mut Ai
         .expect("a computer player")
 }
 
+/// `Player::getAiBaseCenter`: a player with an AI whose base has a center.
+pub(crate) fn base_center(ctx: &NewObjectContext<'_>, player: usize) -> Option<[f32; 2]> {
+    let ai = ctx.players.players[player].ai.as_ref()?;
+    ai.base_center_set.then_some(ai.base_center)
+}
+
 /// `ProductionUpdate`'s `getProductionUpdateInterface`.
 fn produces(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     production_module(list, ctx, object).is_some()

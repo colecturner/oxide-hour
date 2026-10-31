@@ -122,6 +122,10 @@ pub enum ModuleState {
         enemy_near: bool,
         enemy_scan_delay: u32,
     },
+    /// `PilotFindVehicleUpdate`'s `m_didMoveToBase`.
+    PilotFindVehicle {
+        did_move_to_base: bool,
+    },
     Checkpoint {
         ally_near: bool,
         enemy_near: bool,
@@ -294,10 +298,9 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 6] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"BunkerBusterBehavior",
     b"GrantStealthBehavior",
-    b"PilotFindVehicleUpdate",
     b"SmartBombTargetHomingUpdate",
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
@@ -1285,6 +1288,13 @@ impl Module {
                     UPDATE_SLEEP_FOREVER
                 });
                 ModuleState::Scheduled
+            }
+            // PilotFindVehicleUpdate.cpp: wakes next frame.
+            ModuleData::PilotFindVehicleUpdate(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::PilotFindVehicle {
+                    did_move_to_base: false,
+                }
             }
             // ParkingPlaceBehavior.cpp: no heal is due, waking next frame.
             ModuleData::ParkingPlaceBehavior(_) => {
