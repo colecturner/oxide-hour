@@ -27,6 +27,16 @@ pub fn ground_height(map: Option<&WorldHeightMap>, x: f32, y: f32) -> f32 {
     let Some(map) = map else {
         return 0.0;
     };
+    ground_height_sampled(map, x, y, |x, y| map.get_height(x, y))
+}
+
+/// [`ground_height`], with the raw heights read through `height`.
+pub fn ground_height_sampled(
+    map: &WorldHeightMap,
+    x: f32,
+    y: f32,
+    height: impl Fn(i32, i32) -> u8,
+) -> f32 {
     let inv = 1.0 / MAP_XY_FACTOR;
     let (xdiv, ydiv) = (x * inv, y * inv);
     let (ixf, iyf) = (fast_float_floor(xdiv), fast_float_floor(ydiv));
@@ -36,7 +46,7 @@ pub fn ground_height(map: Option<&WorldHeightMap>, x: f32, y: f32) -> f32 {
     let x_extent = map.width;
     // A sample outside the data, which the original reads out of bounds,
     // is 0 here.
-    let sample = |x: i32, y: i32| f32::from(map.get_height(x, y));
+    let sample = |x: i32, y: i32| f32::from(height(x, y));
     if ix > x_extent - 3 || iy > map.height - 3 || iy < 1 || ix < 1 {
         // `getClipHeight`.
         let x = ix.clamp(0, (x_extent - 1).max(0));

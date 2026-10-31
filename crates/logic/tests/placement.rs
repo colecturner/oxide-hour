@@ -857,6 +857,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let map_name = name.replace("\\\\", "\\");
             terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
             terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+            terrain.terrain_types = Some(&data.terrain);
             terrain.waypoints = &logic.waypoints;
             bridge_points += map
                 .objects
@@ -1086,13 +1087,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
     // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (7754, 4));
+    assert_eq!((off_map, hordes), (7755, 4));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 145);
+    assert_eq!(updated, 154);
     assert_eq!(
         blocked,
         [
@@ -1106,7 +1107,6 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("a point defense laser's firing is not ported", 3),
             ("a search onto a bridge's layer is not ported", 1),
             ("a unit's quick path in a clear line is not ported", 1),
-            ("an AI player's dozer placing a structure is not ported", 10),
             (
                 "firing a damaged object's continuous weapon is not ported",
                 1
@@ -1114,6 +1114,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
+            (
+                "moving a unit with WorkerAIUpdate, to a position, is not ported",
+                1
+            ),
             ("moving an ally out of a path's way is not ported", 1),
         ]
     );

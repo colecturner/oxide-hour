@@ -2794,9 +2794,11 @@ Gates narrow only with a drawable, which the stock ones have; a pilot entering a
 
 Weapons fired without a target deal their radius damage at once, through the bodies' damage; killing with it, subdual, projectiles, lasers, scatter, clips emptying and contained firers' bonuses are not ported.
 
-On the stock maps, 145 run frames 0 and 1 of their objects' and players'
+A computer player's dozer places its structure where the build list says or wiggled out from there, paying for it and flattening the ground; the dozer's build task itself is not ported, nor is a dozer building walls.
+
+On the stock maps, 154 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: an AI player's dozer placing a structure (10), a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), a unit's quick path in a clear line (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: a point defense laser's firing (3), ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), a unit's quick path in a clear line (1), firing a damaged object's continuous weapon (1), killing a mob member without its mob (1), killing an object resting on the ground (1), landing on the ground (1), moving a unit with WorkerAIUpdate, to a position, (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

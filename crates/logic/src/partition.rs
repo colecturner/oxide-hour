@@ -1105,6 +1105,29 @@ fn boundary_distance_3d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32
 
 /// `distCalcProc_BoundaryAndBoundary_3D` from a position, which has no
 /// geometry.
+fn boundary_distance_2d_from(
+    list: &ObjectList,
+    pos: [f32; 3],
+    b: usize,
+    max_dist_sqr: f32,
+) -> (bool, f32) {
+    let ob = &list.objects[b];
+    let dx = ob.position[0] - pos[0];
+    let dy = ob.position[1] - pos[1];
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&ob.geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    (dist_sqr < max_dist_sqr, dist_sqr)
+}
+
 pub(crate) fn boundary_distance_3d_from(
     list: &ObjectList,
     pos: [f32; 3],
@@ -1220,7 +1243,9 @@ fn closest_objects_from(
                     (DistanceCalc::BoundingSphere3d, None) => {
                         boundary_distance_3d_from(list, pos, other, closest_dist_sqr)
                     }
-                    (_, None) => unreachable!("a boundary distance from a position"),
+                    (DistanceCalc::BoundingSphere2d, None) => {
+                        boundary_distance_2d_from(list, pos, other, closest_dist_sqr)
+                    }
                 };
                 if !within || !allow(other)? {
                     continue;
@@ -1307,6 +1332,45 @@ pub(crate) fn objects_in_range_of_position(
         true,
         allow,
     )
+}
+
+/// `iterateObjectsInRange` from a position, measured
+/// `FROM_BOUNDINGSPHERE_2D`, in the order the search finds them.
+pub(crate) fn objects_in_range_of_position_2d(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::BoundingSphere2d,
+        true,
+        allow,
+    )
+}
+
+/// `getClosestObject` from a position, measured
+/// `FROM_BOUNDINGSPHERE_2D`.
+pub(crate) fn closest_object_to_position_2d(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::BoundingSphere2d,
+        false,
+        allow,
+    )?;
+    Ok(found.last().copied())
 }
 
 /// `iterateObjectsInRange` from a position, measured

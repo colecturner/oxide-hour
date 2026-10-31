@@ -1,0 +1,517 @@
+// Based on EA's BuildAssistant.cpp, PartitionManager.cpp and
+// DozerAIUpdate.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `BuildAssistant`'s question of whether a structure may go somewhere,
+//! and `PartitionManager::findPositionAround`, which a builder uses to
+//! choose where to work. The bibs their failures show are the client's.
+use crate::ai_player::potential_collisions;
+use crate::collide::{geom_collides_with_geom, CollideInfo};
+use crate::contain::relationship;
+use crate::game_logic::is_kind_of;
+use crate::minefield::bounding_circle_radius;
+use crate::module::ModuleState;
+use crate::object::{layer_for_destination, NewObjectContext, ObjectList};
+use crate::partition::{self, real_to_int_ceil};
+use crate::pathfind::destination::{
+    client_safe_quick_does_path_exist, client_safe_quick_does_path_exist_for_ui,
+};
+use crate::pathfind::{ai_module, maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
+use crate::player::{AiKind, Relationship};
+use crate::terrain::ground_height;
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use std::f32::consts::TAU;
+use std::io;
+
+/// `LocalLegalToBuildOptions`.
+pub(crate) const TERRAIN_RESTRICTIONS: u32 = 0x01;
+pub(crate) const CLEAR_PATH: u32 = 0x02;
+pub(crate) const NO_OBJECT_OVERLAP: u32 = 0x04;
+pub(crate) const NO_ENEMY_OBJECT_OVERLAP: u32 = 0x20;
+
+/// `OBJECT_STATUS_IS_USING_ABILITY`.
+const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
+
+/// `MAP_XY_FACTOR`.
+const MAP_XY_FACTOR: f32 = 10.0;
+
+fn unsupported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+fn geometry_type(name: &str) -> usize {
+    GEOMETRY_NAMES
+        .iter()
+        .position(|n| *n == name)
+        .expect("a geometry type")
+}
+
+/// A box of the given radii, `set(GEOMETRY_BOX, false, 40, ...)`.
+fn box_of(major_radius: f32, minor_radius: f32) -> GeometryInfo {
+    GeometryInfo {
+        geometry_type: geometry_type("BOX"),
+        is_small: false,
+        height: 40.0,
+        major_radius,
+        minor_radius,
+    }
+}
+
+/// `BuildAssistant::isLocationClearOfObjects` for a builder. Any object
+/// the site overlaps blocks it if an ally is using an ability (no ported
+/// AI state is busy), or if the object is immobile (only an enemy, when
+/// checking only for enemies), disabled or an enemy; what building clears,
+/// mines and inert things never do. Unless checking only for enemies, no
+/// structure's bounds may meet the site's, nor, with an immobile
+/// structure, may their factory exits meet each other or the other's
+/// bounds. Skirmish players keep some room around their buildings. The
+/// original's slip of widening the other's bounds by this site's extra
+/// width is kept.
+#[allow(clippy::too_many_arguments)]
+fn is_location_clear_of_objects(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+    plan: usize,
+    angle: f32,
+    builder: usize,
+    options: u32,
+    player: usize,
+) -> io::Result<bool> {
+    let thing = &ctx.things.templates[plan];
+    let only_enemies = options == NO_ENEMY_OBJECT_OVERLAP;
+    for them in potential_collisions(list, thing.geometry, pos, angle, false)? {
+        let rel = relationship(list, ctx, builder, them);
+        let o = &list.objects[them];
+        let their_thing = &ctx.things.templates[o.template];
+        if rel == Relationship::Allies && o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+            return Ok(false);
+        }
+        if crate::ai_player::is_removable_for_construction(list, ctx, them)
+            || is_kind_of(their_thing, "MINE")
+            || is_kind_of(their_thing, "INERT")
+        {
+            continue;
+        }
+        if is_kind_of(their_thing, "IMMOBILE") {
+            if only_enemies && rel != Relationship::Enemies {
+                continue;
+            }
+            return Ok(false);
+        }
+        if o.disabled_mask != 0 || rel == Relationship::Enemies {
+            return Ok(false);
+        }
+    }
+    if only_enemies {
+        return Ok(true);
+    }
+
+    let own = thing.geometry;
+    let range = 2.0 * (own.major_radius + own.minor_radius);
+    let structures = partition::objects_in_range_of_position_2d(list, pos, range, |other| {
+        Ok(is_kind_of(
+            &ctx.things.templates[list.objects[other].template],
+            "STRUCTURE",
+        ))
+    })?;
+    let mut my_exit_width = thing.factory_exit_width;
+    let mut my_extra_width = thing.factory_extra_bib_width;
+    let skirmish = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .is_some_and(|ai| ai.kind == AiKind::Skirmish);
+    if skirmish && my_extra_width < 3.0 * PATHFIND_CELL_SIZE_F {
+        // Skirmish ai adds a little extra around the edges so it doesn't
+        // build itself into a corner.
+        my_extra_width = 3.0 * PATHFIND_CELL_SIZE_F;
+        my_exit_width = (my_exit_width - my_extra_width).max(0.0);
+    }
+    let is_box = |g: &GeometryInfo| g.geometry_type == geometry_type("BOX");
+    let mut my_bounds = own;
+    my_bounds.major_radius += my_extra_width;
+    if is_box(&my_bounds) {
+        my_bounds.minor_radius += my_extra_width;
+    } else {
+        my_bounds = box_of(my_bounds.major_radius, my_bounds.major_radius);
+    }
+    let mut my_geom = own;
+    if !is_box(&my_geom) {
+        my_geom.minor_radius = my_geom.major_radius;
+    }
+    my_geom.major_radius = my_exit_width / 2.0;
+    let check_my_exit = my_exit_width > 0.0;
+    let mut my_exit = pos;
+    if check_my_exit {
+        let offset = own.major_radius + my_exit_width / 2.0;
+        my_exit[0] += angle.cos() * offset;
+        my_exit[1] += angle.sin() * offset;
+    }
+    let collide = |a: ([f32; 3], GeometryInfo, f32), b: ([f32; 3], GeometryInfo, f32)| {
+        geom_collides_with_geom(
+            &CollideInfo {
+                position: a.0,
+                geom: a.1,
+                angle: a.2,
+            },
+            &CollideInfo {
+                position: b.0,
+                geom: b.1,
+                angle: b.2,
+            },
+        )
+    };
+    for them in structures {
+        if crate::ai_player::is_removable_for_construction(list, ctx, them) {
+            continue;
+        }
+        let o = &list.objects[them];
+        let their_thing = &ctx.things.templates[o.template];
+        let his_exit_width = their_thing.factory_exit_width;
+        let his_extra_width = their_thing.factory_extra_bib_width;
+        let mut his_bounds = o.geometry;
+        his_bounds.major_radius += his_extra_width;
+        if is_box(&his_bounds) {
+            his_bounds.minor_radius += my_extra_width;
+        } else {
+            his_bounds = box_of(his_bounds.major_radius, his_bounds.major_radius);
+        }
+        let mut his_geom = o.geometry;
+        his_geom.major_radius = his_exit_width / 2.0;
+        if !is_box(&his_geom) {
+            his_geom.minor_radius = o.geometry.major_radius;
+        }
+        let check_his_exit = his_exit_width > 0.0;
+        let mut his_exit = o.position;
+        if check_his_exit {
+            let offset = o.geometry.major_radius + his_exit_width / 2.0;
+            his_exit[0] += o.orientation.cos() * offset;
+            his_exit[1] += o.orientation.sin() * offset;
+        }
+        let him = (o.position, his_bounds, o.orientation);
+        if collide(him, (pos, my_bounds, angle)) {
+            return Ok(false);
+        }
+        if !check_my_exit && !check_his_exit && his_extra_width == 0.0 && my_extra_width == 0.0 {
+            continue;
+        }
+        if is_kind_of(their_thing, "IMMOBILE") {
+            let his_door = (his_exit, his_geom, o.orientation);
+            let my_door = (my_exit, my_geom, angle);
+            if (check_my_exit && collide(him, my_door))
+                || (check_his_exit && collide(his_door, (pos, my_bounds, angle)))
+                || (check_my_exit && check_his_exit && collide(his_door, my_door))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// `BuildAssistant::iterateFootprint`: samples over the site's footprint,
+/// going one sample past the edge and snapping back onto it. A round site
+/// keeps only the samples within its radius.
+fn iterate_footprint(
+    geometry: &GeometryInfo,
+    angle: f32,
+    pos: [f32; 3],
+    resolution: f32,
+    mut f: impl FnMut(f32, f32),
+) {
+    let round = geometry.geometry_type != geometry_type("BOX");
+    let (half_height, half_width) = if round {
+        let radius = bounding_circle_radius(geometry);
+        (radius, radius)
+    } else {
+        (geometry.minor_radius, geometry.major_radius)
+    };
+    let (c, s) = (angle.cos(), angle.sin());
+    let mut y = -half_height;
+    while y < half_height + resolution {
+        if y > half_height {
+            y = half_height;
+        }
+        let mut x = -half_width;
+        while x < half_width + resolution {
+            if x > half_width {
+                x = half_width;
+            }
+            let (vx, vy) = (c * x - s * y + pos[0], s * x + c * y + pos[1]);
+            let (dx, dy) = (vx - pos[0], vy - pos[1]);
+            if !round || (dx * dx + dy * dy).sqrt() <= half_width {
+                f(vx, vy);
+            }
+            x += resolution;
+        }
+        y += resolution;
+    }
+}
+
+/// `TERRAIN_RESTRICTIONS` of `isLocationLegalToBuild`, with its samples
+/// (`checkSampleBuildLocation`), first coarse and then fine: none may lie
+/// on a tile restricting construction, off the pathfinder's map, on water,
+/// a cliff or impassable ground, or too near the map's edge, and the
+/// heights among them must be near enough. (The original starts its
+/// highest at the extent's lowest, 0, and its lowest at the extent's
+/// highest; no height lies beyond them.)
+fn terrain_allows(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+    plan: usize,
+    angle: f32,
+) -> io::Result<bool> {
+    if layer_for_destination(list, ctx, pos)? != crate::object::LAYER_GROUND {
+        return Ok(false);
+    }
+    let geometry = ctx.things.templates[plan].geometry;
+    let hi = ctx
+        .terrain
+        .and_then(|t| t.height_map.boundaries.first())
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        });
+    let edge = ctx.minefield.min_dist_from_edge_of_map_for_build;
+    let allowed = ctx.minefield.allowed_height_variation_for_building;
+    let mut restricted = false;
+    let (mut hi_z, mut lo_z) = (0.0f32, f32::MAX);
+    for resolution in [3.0 * MAP_XY_FACTOR, MAP_XY_FACTOR] {
+        iterate_footprint(&geometry, angle, pos, resolution, |x, y| {
+            if ctx.terrain.is_some_and(|t| t.restricts_construction(x, y)) {
+                restricted = true;
+            }
+            let cell = |v: f32| partition::real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+            match list.pathfinder.cell(cell(x), cell(y)) {
+                None => restricted = true,
+                Some(c) => {
+                    if matches!(
+                        c.kind,
+                        CellType::Water | CellType::Cliff | CellType::Impassable
+                    ) {
+                        restricted = true;
+                    }
+                }
+            }
+            let z = ground_height(ctx.terrain, x, y);
+            lo_z = lo_z.min(z);
+            hi_z = hi_z.max(z);
+            if edge > 0.0 && (x < edge || x > hi[0] - edge || y < edge || y > hi[1] - edge) {
+                restricted = true;
+            }
+        });
+        if restricted || hi_z - lo_z > allowed {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `BuildAssistant::isLocationLegalToBuild`, with a builder and without
+/// the shroud: on the map, clear of objects as asked, not too near
+/// supplies, reachable as terrain for the builder, and on terrain that
+/// allows it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn is_location_legal_to_build(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+    plan: usize,
+    angle: f32,
+    options: u32,
+    builder: usize,
+    player: usize,
+) -> io::Result<bool> {
+    let hi = maximum_pathfind_extent(ctx);
+    if !(0.0 < pos[0] && pos[0] < hi[0] && 0.0 < pos[1] && pos[1] < hi[1]) {
+        return Ok(false);
+    }
+    if options & (NO_OBJECT_OVERLAP | NO_ENEMY_OBJECT_OVERLAP) != 0
+        && !is_location_clear_of_objects(list, ctx, pos, plan, angle, builder, options, player)?
+    {
+        return Ok(false);
+    }
+    let thing = &ctx.things.templates[plan];
+    let border = ctx.minefield.supply_build_border;
+    if is_kind_of(thing, "CANNOT_BUILD_NEAR_SUPPLIES") && border > 0.0 {
+        let range = bounding_circle_radius(&thing.geometry) + border * 2.0;
+        let close = partition::closest_object_to_position_2d(list, pos, range, |other| {
+            Ok(is_kind_of(
+                &ctx.things.templates[list.objects[other].template],
+                "SUPPLY_SOURCE",
+            ))
+        })?;
+        if let Some(close) = close {
+            let o = &list.objects[close];
+            let mut geom = o.geometry;
+            geom.major_radius += border;
+            geom.minor_radius += border;
+            if geom_collides_with_geom(
+                &CollideInfo {
+                    position: pos,
+                    geom: thing.geometry,
+                    angle,
+                },
+                &CollideInfo {
+                    position: o.position,
+                    geom,
+                    angle: o.orientation,
+                },
+            ) {
+                return Ok(false);
+            }
+        }
+    }
+    let b = &list.objects[builder];
+    if options & CLEAR_PATH != 0 && !is_kind_of(&ctx.things.templates[b.template], "IMMOBILE") {
+        let Some(module) = ai_module(list, builder) else {
+            return Ok(false);
+        };
+        let ModuleState::Ai(ai) = &b.modules[module].state else {
+            return Ok(false);
+        };
+        if layer_for_destination(list, ctx, b.position)? != crate::object::LAYER_GROUND
+            || layer_for_destination(list, ctx, pos)? != crate::object::LAYER_GROUND
+        {
+            return Err(unsupported(
+                "a quick path for the user interface onto a layer is not ported",
+            ));
+        }
+        if !client_safe_quick_does_path_exist_for_ui(
+            list,
+            ai.locomotor_set.valid_surfaces,
+            b.position,
+            pos,
+        ) {
+            return Ok(false);
+        }
+    }
+    if options & TERRAIN_RESTRICTIONS != 0 && !terrain_allows(list, ctx, pos, plan, angle)? {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// `PartitionManager::tryPosition`, without options but the search's: the
+/// ground there, within the height allowed, not a cliff, impassable or
+/// underwater, clear of all but the source, and where the source can go.
+fn try_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    center: [f32; 3],
+    dist: f32,
+    angle: f32,
+    max_z_delta: f32,
+    source: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    let (x, y) = (
+        dist * angle.cos() + center[0],
+        dist * angle.sin() + center[1],
+    );
+    let pos = [x, y, ground_height(ctx.terrain, x, y)];
+    if (pos[2] - center[2]).abs() > max_z_delta {
+        return Ok(None);
+    }
+    if ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
+        return Ok(None);
+    }
+    let cell = |v: f32| partition::real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+    match list.pathfinder.cell(cell(x), cell(y)) {
+        Some(c) if c.kind != CellType::Impassable => {}
+        _ => return Ok(None),
+    }
+    if let Some(terrain) = ctx.terrain {
+        if terrain.is_underwater(x, y)? {
+            return Ok(None);
+        }
+    }
+    let geometry = GeometryInfo {
+        geometry_type: geometry_type("SPHERE"),
+        is_small: true,
+        height: 5.0,
+        major_radius: 5.0,
+        minor_radius: 5.0,
+    };
+    if potential_collisions(list, geometry, pos, angle, true)?
+        .into_iter()
+        .any(|them| them != source)
+    {
+        return Ok(None);
+    }
+    let o = &list.objects[source];
+    if let Some(module) = ai_module(list, source) {
+        if let ModuleState::Ai(ai) = &o.modules[module].state {
+            if !client_safe_quick_does_path_exist(
+                list,
+                ai.locomotor_set.valid_surfaces,
+                o.position,
+                pos,
+            ) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(pos))
+}
+
+/// `PartitionManager::findPositionAround`, from no minimum radius and with
+/// a random start angle, for a source that must be able to path there:
+/// off the map, the center itself; otherwise rings outward, each from the
+/// start angle out to both sides, until a spot is found.
+pub(crate) fn find_position_around(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    max_radius: f32,
+    max_z_delta: f32,
+    source: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    /// `ringSpacing`.
+    const RING_SPACING: f32 = 5.0;
+    let hi = maximum_pathfind_extent(ctx);
+    if !(0.0 < center[0] && center[0] < hi[0] && 0.0 < center[1] && center[1] < hi[1]) {
+        return Ok(Some(center));
+    }
+    let start_angle = ctx.random.real_f32(0.0, TAU);
+    let mut dist = 0.0;
+    while dist <= max_radius {
+        let angle_spacing = if dist == 0.0 {
+            TAU
+        } else {
+            (RING_SPACING / (dist + 1.0)) * (TAU / 6.0)
+        };
+        let samples = real_to_int_ceil((TAU / angle_spacing) / 2.0);
+        for i in 0..samples {
+            let turn = angle_spacing * i as f32;
+            let tried = try_position(
+                list,
+                ctx,
+                center,
+                dist,
+                start_angle + turn,
+                max_z_delta,
+                source,
+            )?;
+            if tried.is_some() {
+                return Ok(tried);
+            }
+            if i != 0 {
+                let tried = try_position(
+                    list,
+                    ctx,
+                    center,
+                    dist,
+                    start_angle - turn,
+                    max_z_delta,
+                    source,
+                )?;
+                if tried.is_some() {
+                    return Ok(tried);
+                }
+            }
+        }
+        dist += RING_SPACING;
+    }
+    Ok(None)
+}

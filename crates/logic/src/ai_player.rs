@@ -9,17 +9,23 @@
 //! not kept: what would first queue one is an error, so no order can be
 //! waiting for a unit that is produced.
 use crate::ai::moving::ai_move_to_position_even_if_sleeping;
+use crate::build_assistant::{
+    find_position_around, is_location_legal_to_build, CLEAR_PATH, NO_ENEMY_OBJECT_OVERLAP,
+    NO_OBJECT_OVERLAP, TERRAIN_RESTRICTIONS,
+};
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::is_equivalent_to;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, ModuleState};
+use crate::module::{CommandSource, DozerBuildTask, ModuleState, IDLE_COUNTDOWN_DELAY};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{self, handle_partition_cell_maintenance};
+use crate::pathfind::destination::client_safe_quick_does_path_exist;
+use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, remove_object_from_pathfind_map};
 use crate::physics::bounding_sphere_radius;
 use crate::player::{AiKind, Relationship};
@@ -46,6 +52,9 @@ const LOGICFRAMES_PER_SECOND: i32 = 30;
 
 /// `BuildListInfo::UNLIMITED_REBUILDS`, as `getNumRebuilds` returns it.
 const UNLIMITED_REBUILDS: i32 = -1;
+
+/// `AI_SLEEP`, the attitude that ignores everything while idle.
+const AI_SLEEP: i32 = -2;
 
 const PI: f32 = std::f32::consts::PI;
 
@@ -318,37 +327,39 @@ fn build_object_now(
 /// `PartitionManager::iteratePotentialCollisions`, in three dimensions:
 /// the objects the geometry there would collide with, within its bounding
 /// sphere and a little more.
-fn potential_collisions(
+pub(crate) fn potential_collisions(
     list: &ObjectList,
     geometry: GeometryInfo,
     position: [f32; 3],
     angle: f32,
+    use_2d: bool,
 ) -> io::Result<Vec<usize>> {
     let this = CollideInfo {
         position,
         geom: geometry,
         angle,
     };
-    partition::objects_in_range_of_position_3d(
-        list,
-        position,
-        bounding_sphere_radius(&geometry) * 1.1,
-        |other| {
-            let o = &list.objects[other];
-            Ok(geom_collides_with_geom(
-                &this,
-                &CollideInfo {
-                    position: o.position,
-                    geom: o.geometry,
-                    angle: o.orientation,
-                },
-            ))
-        },
-    )
+    let max_dist = bounding_sphere_radius(&geometry) * 1.1;
+    let collides = |other: usize| {
+        let o = &list.objects[other];
+        Ok(geom_collides_with_geom(
+            &this,
+            &CollideInfo {
+                position: o.position,
+                geom: o.geometry,
+                angle: o.orientation,
+            },
+        ))
+    };
+    if use_2d {
+        partition::objects_in_range_of_position_2d(list, position, max_dist, collides)
+    } else {
+        partition::objects_in_range_of_position_3d(list, position, max_dist, collides)
+    }
 }
 
 /// `BuildAssistant::isRemovableForConstruction`.
-fn is_removable_for_construction(
+pub(crate) fn is_removable_for_construction(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -369,7 +380,7 @@ fn clear_removable_for_construction(
     angle: f32,
 ) -> io::Result<()> {
     let geometry = ctx.things.templates[plan].geometry;
-    for them in potential_collisions(list, geometry, location, angle)? {
+    for them in potential_collisions(list, geometry, location, angle, false)? {
         let thing = &ctx.things.templates[list.objects[them].template];
         if is_removable_for_construction(list, ctx, them) && !is_kind_of(thing, "ALWAYS_SELECTABLE")
         {
@@ -413,7 +424,7 @@ fn move_objects_for_construction(
         + f64::from(geometry.minor_radius).powi(2))
     .sqrt() as f32
         * 1.4;
-    for them in potential_collisions(list, geometry, location, angle)? {
+    for them in potential_collisions(list, geometry, location, angle, false)? {
         let thing = &ctx.things.templates[list.objects[them].template];
         if is_kind_of(thing, "MINE")
             || is_kind_of(thing, "INERT")
@@ -589,7 +600,6 @@ fn process_base_building(
         let Some(plan) = ctx.things.find_index(&info.template_name) else {
             continue;
         };
-        let location = info.location;
         let buildable = info.num_rebuilds > 0 || info.num_rebuilds == UNLIMITED_REBUILDS;
         let id = info.object_id;
         if id != INVALID_ID {
@@ -613,35 +623,347 @@ fn process_base_building(
         }
         if buildable
             && id == INVALID_ID
-            && build_structure_with_dozer(list, ctx, player, plan, location)?
+            && build_structure_with_dozer(list, ctx, player, plan, index)?
         {
+            // Only build one building per delay loop.
+            let frame_timer = ctx.ai_data.structure_seconds * LOGICFRAMES_PER_SECOND as f32;
+            let money = ctx.players.players[player].money;
+            let (poor, wealthy) = (ctx.ai_data.resources_poor, ctx.ai_data.resources_wealthy);
+            let timer = if money < poor as u32 {
+                (frame_timer as i32) as f32 / ctx.ai_data.structures_poor_mod
+            } else if money > wealthy as u32 {
+                (frame_timer as i32) as f32 / ctx.ai_data.structures_wealthy_mod
+            } else {
+                frame_timer
+            };
+            let info = &mut ctx.players.players[player].build_list[index];
+            if info.num_rebuilds > 0 {
+                info.num_rebuilds -= 1;
+            }
+            let ai = ai_player(ctx, player);
+            ai.ready_to_build_structure = false;
+            ai.structure_timer = timer as i32;
             break;
         }
     }
     Ok(())
 }
 
-/// `AIPlayer::buildStructureWithDozer`, as far as finding the dozer and
-/// the money: nothing is built without them. Placing the structure is
-/// not ported.
+/// `AIPlayer::buildStructureWithDozer`: with a dozer and the money, and
+/// no enemy in the way, the structure goes where the entry says, or, if
+/// it cannot, at the first spot found wiggling out around it (farther and
+/// more coarsely for a skirmish player), or failing that where it says
+/// anyway. The dozer teleports there if it has no path. The original's
+/// quirk of not stopping at a legal spot found by the second try on a line
+/// (the next try overwrites it) is kept. The rally point stays, as the
+/// original never applies the entry's offset. Returns whether it was
+/// started.
 fn build_structure_with_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
     plan: usize,
-    location: [f32; 3],
+    index: usize,
 ) -> io::Result<bool> {
-    if find_dozer(list, ctx, player, location)?.is_none() {
+    let info = &ctx.players.players[player].build_list[index];
+    let (location, angle) = (info.location, info.angle);
+    let Some(dozer) = find_dozer(list, ctx, player, location)? else {
         return Ok(false);
-    }
+    };
     if i64::from(ctx.players.players[player].money)
         < i64::from(calc_cost_to_build(ctx, player, plan))
     {
         return Ok(false);
     }
-    Err(unsupported(
-        "an AI player's dozer placing a structure is not ported",
-    ))
+    let mut pos = location;
+    pos[2] += ground_height(ctx.terrain, pos[0], pos[1]);
+    if ai_module(list, dozer).is_none() {
+        return Ok(false);
+    }
+    let legal = |list: &ObjectList, ctx: &NewObjectContext<'_>, at: [f32; 3], options: u32| {
+        is_location_legal_to_build(list, ctx, at, plan, angle, options, dozer, player)
+    };
+    if !legal(list, ctx, pos, NO_ENEMY_OBJECT_OVERLAP)? {
+        return Ok(false);
+    }
+    const FULL: u32 = CLEAR_PATH | TERRAIN_RESTRICTIONS | NO_OBJECT_OVERLAP;
+    if !legal(list, ctx, pos, FULL)? {
+        let skirmish = ctx.players.players[player]
+            .ai
+            .as_ref()
+            .is_some_and(|ai| ai.kind == AiKind::Skirmish);
+        let limit = if skirmish { 120.0 } else { 10.0 } * PATHFIND_CELL_SIZE_F;
+        let mut valid = false;
+        let mut new_pos = pos;
+        let mut pos_offset = 0.0;
+        while pos_offset < limit {
+            if skirmish {
+                pos_offset += 2.0 * PATHFIND_CELL_SIZE_F;
+            }
+            let offset = pos_offset / 2.0;
+            let y_pos = pos[1] - offset;
+            let mut x_pos = pos[0] - offset;
+            while x_pos <= pos[0] + offset {
+                if skirmish {
+                    x_pos += PATHFIND_CELL_SIZE_F;
+                }
+                new_pos[0] = x_pos;
+                new_pos[1] = y_pos;
+                valid = legal(list, ctx, new_pos, FULL)?;
+                if valid {
+                    break;
+                }
+                new_pos[1] = y_pos + pos_offset;
+                valid = legal(list, ctx, new_pos, FULL)?;
+                x_pos += PATHFIND_CELL_SIZE_F;
+            }
+            if valid {
+                break;
+            }
+            let x_pos = pos[0] - offset;
+            let mut y_pos = pos[1] - offset;
+            while y_pos <= pos[1] + offset {
+                if skirmish {
+                    y_pos += PATHFIND_CELL_SIZE_F;
+                }
+                new_pos[0] = x_pos;
+                new_pos[1] = y_pos;
+                valid = legal(list, ctx, new_pos, FULL)?;
+                if valid {
+                    break;
+                }
+                new_pos[0] = x_pos + pos_offset;
+                valid = legal(list, ctx, new_pos, FULL)?;
+                y_pos += PATHFIND_CELL_SIZE_F;
+            }
+            if valid {
+                break;
+            }
+            pos_offset += 2.0 * PATHFIND_CELL_SIZE_F;
+        }
+        if valid {
+            pos = new_pos;
+        } else if !legal(list, ctx, pos, NO_ENEMY_OBJECT_OVERLAP)? {
+            return Ok(false);
+        }
+    }
+    let module = ai_module(list, dozer).expect("a dozer's AI");
+    let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+        return Ok(false);
+    };
+    let surfaces = state.locomotor_set.valid_surfaces;
+    if !client_safe_quick_does_path_exist(list, surfaces, list.objects[dozer].position, pos) {
+        set_position(list, ctx, dozer, pos)?;
+    }
+    let Some(made) = build_object_now_with_dozer(list, ctx, player, dozer, plan, pos, angle)?
+    else {
+        return Ok(false);
+    };
+    let id = list.objects[made].id;
+    let frame = ctx.frame;
+    let info = &mut ctx.players.players[player].build_list[index];
+    info.object_id = id;
+    info.object_timestamp = frame + 1;
+    info.under_construction = true;
+    Ok(true)
+}
+
+/// `BuildAssistant::buildObjectNow` with a dozer: it must be able to make
+/// the thing (a computer player ignores whether what it moved moved), and
+/// stops what it does to construct it. A line of walls, built at once,
+/// is not ported.
+fn build_object_now_with_dozer(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    dozer: usize,
+    plan: usize,
+    pos: [f32; 3],
+    angle: f32,
+) -> io::Result<Option<usize>> {
+    if !is_possible_to_make_unit(list, ctx, dozer, plan) {
+        return Ok(None);
+    }
+    clear_removable_for_construction(list, ctx, plan, pos, angle)?;
+    move_objects_for_construction(list, ctx, player, plan, pos, angle)?;
+    if is_kind_of(&ctx.things.templates[plan], "LINEBUILD") {
+        return Err(unsupported(
+            "a computer player's dozer building a line is not ported",
+        ));
+    }
+    ai_idle(list, ctx, dozer)?;
+    construct(list, ctx, player, dozer, plan, pos, angle).map(Some)
+}
+
+/// `aiIdle` from the AI: the dead do not listen, and a computer player's
+/// sleeping units ignore it; others enter the idle state anew, drawing
+/// the sleep offset. Stopping another state is not ported, and nothing
+/// that builds has riders to tell.
+fn ai_idle(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) -> io::Result<()> {
+    let computer = {
+        let player = controlling_player(list, ctx, object);
+        ctx.players.players[player].ai.is_some()
+    };
+    let o = &mut list.objects[object];
+    let dead = o.effectively_dead;
+    let module = o
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
+    let Some(module) = module else {
+        return Ok(());
+    };
+    let ModuleState::Ai(state) = &mut o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    if dead || (computer && state.attitude == AI_SLEEP) {
+        return Ok(());
+    }
+    if !state.is_idle() {
+        return Err(unsupported("stopping a dozer's other state is not ported"));
+    }
+    state.reset_next_mood_check_time(ctx.frame, ctx.force_idle_frames);
+    state.last_command_source = CommandSource::Ai;
+    if let Some(machine) = state.machine.as_mut() {
+        machine.sleep_till = 0;
+        machine.goal_path.clear();
+        machine.idle_inited = true;
+        machine.idle_initial_sleep_offset =
+            ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+    }
+    Ok(())
+}
+
+/// `DozerAIUpdate::construct` and `WorkerAIUpdate::construct`, for a
+/// computer player, which cheats past their checks: the object is made
+/// under construction, its builder pays, the ground flattens beneath it
+/// and it rests on that, with its pathfinding footprint. It starts at no
+/// percent and one hit point, and the builder takes the task of it. Its
+/// model conditions are the client's.
+fn construct(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    dozer: usize,
+    plan: usize,
+    pos: [f32; 3],
+    angle: f32,
+) -> io::Result<usize> {
+    let team = ctx.players.players[player].default_team;
+    let made = new_object(list, ctx, plan, team, OBJECT_STATUS_UNDER_CONSTRUCTION)?;
+    let dozer_id = list.objects[dozer].id;
+    list.objects[made].producer = dozer_id;
+    list.objects[made].builder = dozer_id;
+    // `Money::withdraw`: no more than there is.
+    let cost = calc_cost_to_build(ctx, player, plan);
+    let money = &mut ctx.players.players[player].money;
+    *money -= (cost.max(0) as u32).min(*money);
+    set_position(list, ctx, made, pos)?;
+    set_orientation(list, ctx, made, angle)?;
+    if let Some(terrain) = ctx.terrain {
+        terrain.flatten_terrain(&list.objects[made].geometry, pos, angle)?;
+    }
+    let adjusted = [pos[0], pos[1], ground_height(ctx.terrain, pos[0], pos[1])];
+    set_position(list, ctx, made, adjusted)?;
+    add_object_to_pathfind_map(list, ctx, made);
+    list.objects[made].construction_percent = 0.0;
+    let thing = &ctx.things.templates[plan];
+    let health = crate::body::health(&list.objects[made]);
+    crate::body::internal_change_health(&mut list.objects[made], thing, &ctx.body, -health + 1.0);
+    new_build_task(list, ctx, dozer, made)?;
+    Ok(made)
+}
+
+/// `DozerAIUpdate::newTask(DOZER_TASK_BUILD)` and the worker's: it works at
+/// the good position it finds and becomes the target's builder. A dozer
+/// ends five cells farther from the target; a worker stays where it
+/// worked. Its idle state starts anew. A second such task and building a
+/// bridge are not ported. No stock dozer flies, so the search keeps near
+/// the target's height.
+fn new_build_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<()> {
+    /// `MAX_Z_DELTA`.
+    const MAX_Z_DELTA: f32 = 10.0;
+    if is_kind_of(
+        &ctx.things.templates[list.objects[target].template],
+        "BRIDGE",
+    ) {
+        return Err(unsupported("a dozer building a bridge is not ported"));
+    }
+    // findGoodBuildOrRepairPosition: the closest spot from it to them.
+    let ours = list.objects[dozer].position;
+    let theirs = list.objects[target].position;
+    let v = [
+        ours[0] - theirs[0],
+        ours[1] - theirs[1],
+        ours[2] - theirs[2],
+    ];
+    let scale = {
+        // Vector3::Normalize.
+        let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        if len2 != 0.0 {
+            iron_dunes_core::fast_math::inv_sqrt(len2)
+        } else {
+            1.0
+        }
+    };
+    let radius = list.objects[target].geometry.major_radius / 2.0;
+    let working = [
+        theirs[0] + v[0] * scale * radius,
+        theirs[1] + v[1] * scale * radius,
+        theirs[2] + v[2] * scale * radius,
+    ];
+    let position =
+        find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, dozer)?.unwrap_or(working);
+    let dozer_id = list.objects[dozer].id;
+    list.objects[target].builder = dozer_id;
+    let target_id = list.objects[target].id;
+    // Move away from the dock point at the end of the build (Coord3D's
+    // normalize), which a worker does not.
+    let mut end = [position[0] - theirs[0], position[1] - theirs[1]];
+    let len = (end[0] * end[0] + end[1] * end[1]).sqrt();
+    if len != 0.0 {
+        end = [end[0] / len, end[1] / len];
+    }
+    let now = ctx.frame;
+    let module = ai_module(list, dozer).expect("a dozer's AI");
+    let o = &mut list.objects[dozer];
+    let ModuleState::Ai(state) = &mut o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let worker = state.supply_truck.is_some();
+    let dock_end = if worker {
+        position
+    } else {
+        [
+            position[0] + end[0] * 5.0 * PATHFIND_CELL_SIZE_F,
+            position[1] + end[1] * 5.0 * PATHFIND_CELL_SIZE_F,
+            position[2],
+        ]
+    };
+    let idle = state.dozer.as_mut().expect("a dozer's primary machine");
+    if idle.build_task.is_some() {
+        return Err(unsupported("a dozer's second build task is not ported"));
+    }
+    idle.build_task = Some(DozerBuildTask {
+        target: target_id,
+        order_frame: now,
+        dock_start: position,
+        dock_action: position,
+        dock_end,
+    });
+    // resetToDefaultState: DozerPrimaryIdleState's onExit, then onEnter.
+    if idle.is_marked_as_idle {
+        idle.idle_player_number = -1;
+    }
+    idle.is_marked_as_idle = false;
+    idle.idle_too_long_timestamp = now;
+    o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+    Ok(())
 }
 
 /// `ThingTemplate::calcCostToBuild`, truncated from the product of its

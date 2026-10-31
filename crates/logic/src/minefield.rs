@@ -45,6 +45,12 @@ pub struct MinefieldGlobals {
     /// `m_MultipleFactory`: how much each further factory shortens a
     /// unit's build time, unless zero.
     pub multiple_factory: f32,
+    /// `m_MinDistFromEdgeOfMapForBuild`.
+    pub min_dist_from_edge_of_map_for_build: f32,
+    /// `m_allowedHeightVariationForBuilding`.
+    pub allowed_height_variation_for_building: f32,
+    /// `m_SupplyBuildBorder`.
+    pub supply_build_border: f32,
     /// `m_weaponBonusSet`.
     pub weapon_bonus_set: iron_dunes_data::weapon::WeaponBonusSet,
 }
@@ -58,6 +64,9 @@ impl MinefieldGlobals {
             structure_stiffness: global.structure_stiffness,
             movement_penalty_damage_state: global.movement_penalty_damage_state as u8,
             multiple_factory: global.multiple_factory,
+            min_dist_from_edge_of_map_for_build: global.min_dist_from_edge_of_map_for_build,
+            allowed_height_variation_for_building: global.allowed_height_variation_for_building,
+            supply_build_border: global.supply_build_border,
             weapon_bonus_set: global.weapon_bonus_set,
         }
     }

@@ -10,13 +10,19 @@ use crate::art::ArtLibrary;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::roads::TerrainRoads;
-use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_map::map_object::{
     MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, MAP_XY_FACTOR,
 };
 use iron_dunes_map::polygon_trigger::PolygonTrigger;
 use iron_dunes_map::terrain_logic;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io;
+
+/// Whether a point on the map lies in a flattened object's shape.
+type InShape = Box<dyn Fn(f32, f32) -> bool>;
 
 /// The loaded map's terrain.
 #[derive(Debug, Clone)]
@@ -37,6 +43,11 @@ pub struct Terrain<'a> {
     pub roads: Option<&'a TerrainRoads>,
     /// `TerrainLogic`'s waypoints, from the list's head (none unless set).
     pub waypoints: &'a [iron_dunes_map::terrain_logic::Waypoint],
+    /// `TheTerrainTypes`, which say where construction is restricted.
+    pub terrain_types: Option<&'a iron_dunes_data::terrain::TerrainTypes>,
+    /// The raw heights `setRawMapHeight` has lowered, by the height map's
+    /// own cell.
+    pub lowered: RefCell<BTreeMap<(i32, i32), u8>>,
 }
 
 /// The client's `WaterRenderObjClass` water grid: where it lies and how
@@ -417,6 +428,8 @@ impl<'a> Terrain<'a> {
             roads: None,
             bridges: Vec::new(),
             waypoints: &[],
+            terrain_types: None,
+            lowered: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -499,7 +512,155 @@ impl<'a> Terrain<'a> {
 
     /// `getGroundHeight`.
     pub fn ground_height(&self, x: f32, y: f32) -> f32 {
-        terrain_logic::ground_height(Some(self.height_map), x, y)
+        let lowered = self.lowered.borrow();
+        if lowered.is_empty() {
+            return terrain_logic::ground_height(Some(self.height_map), x, y);
+        }
+        terrain_logic::ground_height_sampled(self.height_map, x, y, |x, y| {
+            lowered
+                .get(&(x, y))
+                .copied()
+                .unwrap_or_else(|| self.height_map.get_height(x, y))
+        })
+    }
+
+    /// `W3DTerrainVisual::setRawMapHeight`: a cell of the map's own grid
+    /// only ever lowers.
+    fn set_raw_map_height(&self, x: i32, y: i32, height: i32) {
+        let cell = (
+            x + self.height_map.border_size,
+            y + self.height_map.border_size,
+        );
+        let mut lowered = self.lowered.borrow_mut();
+        let current = lowered
+            .get(&cell)
+            .copied()
+            .unwrap_or_else(|| self.height_map.get_height(cell.0, cell.1));
+        if i32::from(current) > height {
+            lowered.insert(cell, height as u8);
+        }
+    }
+
+    /// `WorldHeightMap::getTerrainNameAt`: the texture class of the tile
+    /// under the point, clamped to the map.
+    fn terrain_name_at(&self, x: f32, y: f32) -> Option<&[u8]> {
+        let map = self.height_map;
+        let index = |v: f32, size: i32| {
+            (fast_float2long_round(fast_float_floor(v / MAP_XY_FACTOR)) + map.border_size)
+                .max(0)
+                .min(size - 1)
+        };
+        let ndx = index(y, map.height) * map.width + index(x, map.width);
+        // We pack 4 grids into a tile.
+        let tile = i32::from(*map.tile_ndxes.get(ndx as usize)?) >> 2;
+        map.texture_classes
+            .iter()
+            .find(|class| tile >= class.first_tile && tile < class.first_tile + class.num_tiles)
+            .map(|class| class.name.as_slice())
+    }
+
+    /// `getTerrainTile` and `getRestrictConstruction`.
+    pub(crate) fn restricts_construction(&self, x: f32, y: f32) -> bool {
+        self.terrain_types
+            .zip(self.terrain_name_at(x, y))
+            .and_then(|(types, name)| types.find(name))
+            .is_some_and(|tile| tile.restrict_construction)
+    }
+
+    /// `TerrainLogic::flattenTerrain`: the map cells under a large object
+    /// level down to their average height (for a box, no higher than at
+    /// its origin), with their neighbors. As in the original, the search
+    /// runs from row 0, and the averaged cells are only those in the
+    /// shape. The cells' pathfinding is not changed.
+    pub(crate) fn flatten_terrain(
+        &self,
+        geometry: &GeometryInfo,
+        pos: [f32; 3],
+        angle: f32,
+    ) -> io::Result<()> {
+        if geometry.is_small {
+            return Ok(());
+        }
+        let floor = |v: f32| fast_float2long_round(fast_float_floor(v));
+        let is_box = GEOMETRY_NAMES[geometry.geometry_type] == "BOX";
+        let (min, max, inside): ([f32; 2], [f32; 2], InShape) = if is_box {
+            let (hx, hy) = (geometry.major_radius, geometry.minor_radius);
+            let (c, s) = (angle.cos(), angle.sin());
+            let corners = [
+                [pos[0] - hx * c - hy * s, pos[1] + hy * c - hx * s, 0.0],
+                [pos[0] + hx * c - hy * s, pos[1] + hy * c + hx * s, 0.0],
+                [pos[0] + hx * c + hy * s, pos[1] - hy * c + hx * s, 0.0],
+                [pos[0] - hx * c + hy * s, pos[1] - hy * c - hx * s, 0.0],
+            ];
+            let [top_left, top_right, bottom_right, bottom_left] = corners;
+            let bound = |pick: fn(f32, f32) -> f32, axis: usize| {
+                pick(
+                    pick(pick(top_left[axis], top_right[axis]), bottom_right[axis]),
+                    bottom_left[axis],
+                )
+            };
+            (
+                [bound(f32::min, 0), bound(f32::min, 1)],
+                [bound(f32::max, 0), bound(f32::max, 1)],
+                Box::new(move |x, y| {
+                    point_in_triangle_2d(top_left, top_right, bottom_left, [x, y])
+                        || point_in_triangle_2d(top_right, bottom_right, bottom_left, [x, y])
+                }),
+            )
+        } else {
+            let radius = geometry.major_radius;
+            let (px, py) = (pos[0], pos[1]);
+            (
+                [px - radius, py - radius],
+                [px + radius, py + radius],
+                Box::new(move |x, y| {
+                    let (dx, dy) = (x - px, y - py);
+                    dx * dx + dy * dy < radius * radius
+                }),
+            )
+        };
+        let (i_min, i_max) = (
+            [floor(min[0] / MAP_XY_FACTOR), floor(min[1] / MAP_XY_FACTOR)],
+            [floor(max[0] / MAP_XY_FACTOR), floor(max[1] / MAP_XY_FACTOR)],
+        );
+        let cells = || {
+            (i_min[0]..=i_max[0])
+                .flat_map(|i| (0..=i_max[1]).map(move |j| (i, j)))
+                .filter(|&(i, j)| inside(i as f32 * MAP_XY_FACTOR, j as f32 * MAP_XY_FACTOR))
+        };
+        let mut total = 0.0f32;
+        let mut samples = 0;
+        for (i, j) in cells() {
+            total += self.ground_height(i as f32 * MAP_XY_FACTOR, j as f32 * MAP_XY_FACTOR);
+            samples += 1;
+        }
+        if samples == 0 {
+            return Ok(());
+        }
+        let average = total / samples as f32;
+        let mut raw = floor(0.5 + average / MAP_HEIGHT_SCALE);
+        if is_box {
+            // Compare to the height at the building's origin, because
+            // setRawMapHeight will only lower, not raise.
+            raw = raw.min(floor(self.ground_height(pos[0], pos[1]) / MAP_HEIGHT_SCALE));
+        }
+        let cells: Vec<_> = cells().collect();
+        for (i, j) in cells {
+            for (dx, dy) in [
+                (0, 0),
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+            ] {
+                self.set_raw_map_height(i + dx, j + dy, raw);
+            }
+        }
+        Ok(())
     }
 
     /// `isUnderwater`: the highest water area holding the point (rounded

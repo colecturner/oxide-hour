@@ -292,6 +292,19 @@ pub struct DozerIdle {
     /// `m_isMarkedAsIdle`: listed with the user interface's idle workers.
     pub is_marked_as_idle: bool,
     pub idle_player_number: i32,
+    /// `m_task[DOZER_TASK_BUILD]` and its dock points, once it has one.
+    pub build_task: Option<DozerBuildTask>,
+}
+
+/// A dozer's `DOZER_TASK_BUILD`: its target and the frame of the order,
+/// and where it starts, works and ends up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DozerBuildTask {
+    pub target: crate::object::ObjectId,
+    pub order_frame: u32,
+    pub dock_start: [f32; 3],
+    pub dock_action: [f32; 3],
+    pub dock_end: [f32; 3],
 }
 
 /// `OBJECT_STATUS_PARACHUTING`, `OBJECT_STATUS_CAN_STEALTH` and
@@ -1177,6 +1190,7 @@ impl Module {
                         idle_too_long_timestamp: now,
                         is_marked_as_idle: false,
                         idle_player_number: 0,
+                        build_task: None,
                     });
                     changes.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
                 }

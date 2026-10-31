@@ -427,6 +427,35 @@ pub(crate) fn client_safe_quick_does_path_exist(
     zone1 == zone2
 }
 
+/// `Pathfinder::clientSafeQuickDoesPathExistForUI` on the ground layer:
+/// like [`client_safe_quick_does_path_exist`], but the zones are always
+/// compared as terrain, and either unknown zone means a path may exist.
+pub(crate) fn client_safe_quick_does_path_exist_for_ui(
+    list: &ObjectList,
+    surfaces: u32,
+    from: [f32; 3],
+    to: [f32; 3],
+) -> bool {
+    let parent = clipped_cell(list, from);
+    let goal = clipped_cell(list, to);
+    if goal.kind == CellType::Cliff {
+        return false;
+    }
+    let zones = &list.pathfinder.zones;
+    if zones.effective_zone(surfaces, false, parent.zone) == UNINITIALIZED_ZONE
+        || zones.effective_zone(surfaces, false, goal.zone) == UNINITIALIZED_ZONE
+    {
+        return true;
+    }
+    let as_terrain = |zone: u16| {
+        let zone = zones.effective_terrain_zone(zone);
+        let zone = zones.effective_zone(surfaces, false, zone);
+        zones.effective_terrain_zone(zone)
+    };
+    let zone1 = as_terrain(parent.zone);
+    zone1 == UNINITIALIZED_ZONE || zone1 == as_terrain(goal.zone)
+}
+
 /// `Pathfinder::checkForAdjust` on the ground layer, with no group
 /// destination: a cell on the map, not a cliff, within the logical
 /// extent for a human player's unit, that the unit can claim and reach

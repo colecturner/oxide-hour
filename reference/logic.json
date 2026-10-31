@@ -3062,5 +3062,29 @@
     "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/FireWeaponUpdate.cpp",
     "snapshot": "community-FireWeaponUpdate.cpp",
     "sha256": "1953107fb738e66ed7b7301cd8748b80ce324cc3077e1fe26016ff546c32dd5f"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/Common/System/BuildAssistant.cpp",
+    "snapshot": "community-BuildAssistant.cpp",
+    "sha256": "2c2e665547416e5336e2ee9b2071cd9f263d0e5b6443ec691769596ce931793e"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngineDevice/Source/W3DDevice/GameClient/WorldHeightMap.cpp",
+    "snapshot": "ea-WorldHeightMap.cpp",
+    "sha256": "bd315e75d697a62ce18b3feb40d57d5d9a1078a8907a98c9803892184cba6150"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "Core/GameEngineDevice/Source/W3DDevice/GameClient/WorldHeightMap.cpp",
+    "snapshot": "community-WorldHeightMap.cpp",
+    "sha256": "0e96d2903f3b6ad532bf145c75995fc59d70436edb03874233613941fcbe0d78"
   }
 ]

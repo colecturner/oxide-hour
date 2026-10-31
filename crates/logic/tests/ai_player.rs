@@ -269,3 +269,196 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
     assert_eq!(p.money, 700);
     assert_eq!(p.ai.as_ref().unwrap().team_build_queue.len(), 1);
 }
+
+const DOZER_OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+AIData
+  StructureSeconds = 10
+  Wealthy = 100000
+End
+Locomotor DozerLocomotor
+  Surfaces = GROUND
+  Speed = 30
+End
+Object Depot
+  KindOf = STRUCTURE IMMOBILE
+  BuildCost = 100
+  BuildTime = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 20
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object Dozer
+  KindOf = DOZER VEHICLE
+  CommandSet = DozerSet
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = DozerAIUpdate ModuleTag_AI
+    BoredTime = 100000
+  End
+  Locomotor = SET_NORMAL DozerLocomotor
+  Geometry = BOX
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+End
+CommandButton Command_Depot
+  Command = DOZER_CONSTRUCT
+  Object = Depot
+End
+CommandSet DozerSet
+  1 = Command_Depot
+End
+";
+
+#[test]
+fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::partition;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(DOZER_OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    data.global_data.partition_cell_size = 40.0;
+    data.global_data.allowed_height_variation_for_building = 100.0;
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.sides[2].build_list = vec![build_entry(b"Depot", [100.0, 100.0, 0.0], false)];
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let team = players.players[computer].default_team;
+    players.players[computer].money = 1_000;
+    // Level ground at 10, but for a bump under the site's center.
+    let mut heights = vec![16; 41 * 41];
+    heights[10 * 41 + 10] = 32;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: heights,
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let template = data.things.find_index(b"Dozer").unwrap();
+    let dozer = new_object(&mut list, &mut ctx, template, team, 0).unwrap();
+    set_position(&mut list, &ctx, dozer, [200.0, 200.0, 10.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    new_map(&mut list, &mut ctx).unwrap();
+
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+
+    let p = &ctx.players.players[computer];
+    assert_eq!(p.money, 900);
+    let info = p
+        .build_list
+        .iter()
+        .find(|info| info.template_name == b"Depot")
+        .unwrap();
+    assert!(info.under_construction);
+    // Not initially built, it gained a rebuild, and this used one.
+    assert_eq!(info.num_rebuilds, 1);
+    assert_eq!(info.object_timestamp, 2);
+    let ai = p.ai.as_ref().unwrap();
+    assert!(!ai.ready_to_build_structure);
+    assert_eq!(ai.structure_timer, 300);
+    let made = list.find(info.object_id).unwrap();
+    let o = &list.objects[made];
+    let dozer_id = list.objects[dozer].id;
+    assert_eq!((o.producer, o.builder), (dozer_id, dozer_id));
+    assert_ne!(o.status & OBJECT_STATUS_UNDER_CONSTRUCTION, 0);
+    assert_eq!(o.construction_percent, 0.0);
+    assert_eq!(iron_dunes_logic::body::health(o), 1.0);
+    // The average under the site, 10.67, rounds to raw height 17, which
+    // the bump levels down to.
+    assert_eq!(o.position, [100.0, 100.0, 17.0 * 0.625]);
+    assert_eq!(terrain.ground_height(100.0, 100.0), 17.0 * 0.625);
+    let task = list.objects[dozer]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Ai(ai) => ai.dozer.as_ref()?.build_task.clone(),
+            _ => None,
+        })
+        .expect("a build task");
+    assert_eq!(task.target, info.object_id);
+    assert_eq!(task.order_frame, 1);
+    assert_eq!(task.dock_start, task.dock_action);
+    // It ends five cells farther from the site.
+    let dx = task.dock_end[0] - task.dock_action[0];
+    let dy = task.dock_end[1] - task.dock_action[1];
+    assert!(((dx * dx + dy * dy).sqrt() - 50.0).abs() < 0.001);
+    // Doing the task is next.
+    let next = update_objects(&mut list, &mut ctx).expect_err("a task to do");
+    assert_eq!(next.to_string(), "a dozer's build task is not ported");
+}

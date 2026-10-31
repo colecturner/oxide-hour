@@ -41,6 +41,8 @@ pub struct BuildListInfo {
     pub desired_gatherers: i32,
     /// `m_currentGatherers`, in play.
     pub current_gatherers: i32,
+    /// `m_underConstruction`, in play.
+    pub under_construction: bool,
 }
 
 impl Default for BuildListInfo {
@@ -62,6 +64,7 @@ impl Default for BuildListInfo {
             is_supply_building: false,
             desired_gatherers: 0,
             current_gatherers: 0,
+            under_construction: false,
         }
     }
 }

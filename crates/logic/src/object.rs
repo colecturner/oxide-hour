@@ -94,6 +94,8 @@ pub struct Object {
     pub experience_sink: ObjectId,
     /// `m_producerID`.
     pub producer: ObjectId,
+    /// `m_builderID`.
+    pub builder: ObjectId,
     /// `m_disabledTillFrame` and `m_disabledMask`, indexed by
     /// `DisabledType`.
     pub disabled_till_frame: [u32; DISABLED_COUNT],
@@ -446,6 +448,7 @@ pub fn new_object(
         contained_by_frame: 0,
         experience_sink: INVALID_ID,
         producer: INVALID_ID,
+        builder: INVALID_ID,
         disabled_till_frame: [0; DISABLED_COUNT],
         disabled_mask: 0,
         veterancy_level: 0,

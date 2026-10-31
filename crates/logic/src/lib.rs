@@ -9,6 +9,7 @@ pub mod art;
 pub mod battle_plan;
 pub mod body;
 pub mod bonefx;
+pub mod build_assistant;
 pub mod checkpoint;
 pub mod collide;
 pub mod contain;

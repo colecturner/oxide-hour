@@ -1502,6 +1502,9 @@ fn dozer_primary_idle(
     };
     let ai_idle = ai.is_idle();
     let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
+    if idle.build_task.is_some() {
+        return Err(unsupported("a dozer's build task is not ported"));
+    }
     if ai_idle && !idle.is_marked_as_idle {
         idle.idle_player_number = player;
         idle.is_marked_as_idle = true;
