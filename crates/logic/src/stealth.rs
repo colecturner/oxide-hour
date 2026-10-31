@@ -25,6 +25,8 @@ const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 const OBJECT_STATUS_CAN_STEALTH: u128 = 1 << 18;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `OBJECT_STATUS_IS_ATTACKING`.
+const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 
 /// The `STEALTH_NOT_WHILE_*` and `STEALTH_ONLY_WITH_BLACK_MARKET` levels.
@@ -66,7 +68,6 @@ pub(crate) fn update(
     if !enabled {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
-    let has_riders = list.objects.iter().any(|o| o.contained_by == Some(object));
     let owner = stealth_owner(list, object, data)?;
     let mut stealth_delay = data.stealth_delay;
     if owner != object {
@@ -79,7 +80,7 @@ pub(crate) fn update(
     }
     // A reveal distance from the target needs the AI's current victim:
     // none attacks yet.
-    let allowed = allowed_to_stealth(list, ctx, object, module, data, has_riders, owner)?;
+    let allowed = allowed_to_stealth(list, ctx, object, module, data, owner)?;
     let o = &mut list.objects[object];
     let ModuleState::Stealth {
         stealth_allowed_frame,
@@ -169,8 +170,7 @@ fn are_all_slaves_stealthed(
         let Some((module, data)) = stealth_of(list, ctx, slave) else {
             return Ok(false);
         };
-        let has_riders = list.objects.iter().any(|o| o.contained_by == Some(slave));
-        if !allowed_to_stealth(list, ctx, slave, module, data, has_riders, slave)? {
+        if !allowed_to_stealth(list, ctx, slave, module, data, slave)? {
             return Ok(false);
         }
     }
@@ -265,7 +265,6 @@ fn allowed_to_stealth(
     object: usize,
     module: usize,
     data: &StealthUpdateModuleData,
-    has_riders: bool,
     owner: usize,
 ) -> io::Result<bool> {
     let now = ctx.frame;
@@ -341,9 +340,16 @@ fn allowed_to_stealth(
     {
         return Ok(false);
     }
-    if flags & STEALTH_NOT_WHILE_RIDERS_ATTACKING != 0 && has_riders {
+    // isAnyRiderAttacking, for a container whose passengers may fire: nothing
+    // attacks yet, so it is no reason to stay visible.
+    if flags & STEALTH_NOT_WHILE_RIDERS_ATTACKING != 0
+        && list
+            .objects
+            .iter()
+            .any(|r| r.contained_by == Some(object) && r.status & OBJECT_STATUS_IS_ATTACKING != 0)
+    {
         return Err(unsupported(
-            "stealth while riders may be attacking is not ported",
+            "stealth while riders are attacking is not ported",
         ));
     }
     if flags & STEALTH_NOT_WHILE_MOVING != 0 {

@@ -208,6 +208,11 @@ fn update_module(
         Some(ModuleData::SupplyTruckAiUpdate(_)) => {
             ai::update_supply_truck(list, ctx, at.object, at.module)
         }
+        // LifetimeUpdate.cpp: killed, not destroyed, as its time is up.
+        Some(ModuleData::LifetimeUpdate(_)) => {
+            crate::death::kill(list, ctx, at.object)?;
+            Ok(UPDATE_SLEEP_FOREVER)
+        }
         Some(ModuleData::AssaultTransportAiUpdate(_)) => {
             ai::update_assault_transport(list, ctx, at.object, at.module)
         }

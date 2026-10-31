@@ -322,6 +322,18 @@ Object Assault
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object AssaultLoaded
+  Behavior = AssaultTransportAIUpdate ModuleTag_AI
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 4
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = Rifleman 2
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object AssaultBay
   Behavior = AssaultTransportAIUpdate ModuleTag_AI
   End
@@ -4871,10 +4883,37 @@ fn an_assault_transport_with_a_container_takes_later_occupants_as_new_members() 
     for (name, latched) in [(&b"Assault"[..], false), (b"AssaultBay", true)] {
         run_frames(name, 5, |list, made, frame| {
             let state = last_ai(&list.objects[made]);
-            assert_eq!(state.assault_transport, Some(latched && frame > 1));
+            let transport = state.assault_transport.as_ref().unwrap();
+            assert_eq!(
+                transport.new_occupants_are_new_members,
+                latched && frame > 1
+            );
+            assert!(transport.members.is_empty());
         })
         .unwrap();
     }
+}
+
+#[test]
+fn an_assault_transports_passengers_become_members_allowed_to_chase() {
+    run_frames(b"AssaultLoaded", 4, |list, made, frame| {
+        // The contain's first update, after the AI's, makes the payload,
+        // so the AI's next finds them after its first pass, as new.
+        if frame < 3 {
+            return;
+        }
+        let state = last_ai(&list.objects[made]);
+        let transport = state.assault_transport.as_ref().unwrap();
+        assert_eq!(transport.members.len(), 2);
+        for member in &transport.members {
+            assert!(!member.healing);
+            assert!(member.new_member);
+            let rider = list.find(member.id).unwrap();
+            assert_eq!(list.objects[rider].contained_by, Some(made));
+            assert!(last_ai(&list.objects[rider]).allowed_to_chase);
+        }
+    })
+    .unwrap();
 }
 
 #[test]

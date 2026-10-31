@@ -2830,9 +2830,11 @@ A winged unit above the terrain with no goal circles the position it holds (`mai
 
 Supply trucks and workers forced to want supplies gather and deliver: `SupplyTruckStateMachine` and `WorkerStateMachine`, the players' `ResourceGatheringManager` lists (filled by `SupplyWarehouseCreate` and `SupplyCenterCreate`), `DockUpdate`'s approach queue and bones, the whole `AIDockMachine`, and the warehouse's and center's actions (boxes, the worker shoes boost, money). A unit asking for a path within three frames of its last waits a second (`setQueueForPathTime`), a moving unit finds a new path when blocked or its goal moves (`computePath`), and a stopping unit on legs, wheels or treads has its velocity scrubbed. Not ported: a Chinook's dock, a human player's supply search through the shroud, the stealth a stealthed center grants, preferred docks, and a dying or commanded unit leaving its dock.
 
-On the stock maps, 135 run the first three frames of their objects' and players'
+An assault transport's passengers become its members, allowed to chase (wounded ones to be healed, later ones new). `LifetimeUpdate` kills its object when its time is up. A stealthy container stays hidden while no rider attacks.
+
+On the stock maps, 145 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a dozer's build task (10), an assault transport's passengers becoming members (9), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), LifetimeUpdate (1), stealth while riders may be attacking (1). Collisions only
+others stop at the first thing not ported: a dozer's build task (10), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), a train stopping at a station, a wall on the pathfinder (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

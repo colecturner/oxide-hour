@@ -471,7 +471,9 @@ pub struct AiState {
     pub chinook: Option<ChinookFlightStatus>,
     /// `AssaultTransportAIUpdate`'s `m_newOccupantsAreNewMembers`, false
     /// as reset; it has no members, designated target or attack orders.
-    pub assault_transport: Option<bool>,
+    pub assault_transport: Option<AssaultTransport>,
+    /// `m_allowedToChase`, set on an assault transport's members.
+    pub allowed_to_chase: bool,
 }
 
 /// `SupplyTruckStateMachine`'s current state: busy, its default.
@@ -482,6 +484,23 @@ pub enum SupplyTruckState {
     Wanting,
     Regrouping,
     Docking,
+}
+
+/// `AssaultTransportAIUpdate`'s state, as reset: its members and
+/// `m_newOccupantsAreNewMembers`. It has no designated target or attack
+/// orders.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AssaultTransport {
+    pub members: Vec<AssaultMember>,
+    pub new_occupants_are_new_members: bool,
+}
+
+/// `m_memberIDs`, `m_memberHealing` and `m_newMember`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssaultMember {
+    pub id: crate::object::ObjectId,
+    pub healing: bool,
+    pub new_member: bool,
 }
 
 /// `ChinookFlightStatus`, of those ported.
@@ -826,6 +845,7 @@ impl AiState {
             worker_as_supply_truck: false,
             chinook: None,
             assault_transport: None,
+            allowed_to_chase: false,
         };
         state.choose_locomotor_set(
             data,
@@ -1280,7 +1300,7 @@ impl Module {
                     state.supply_truck = Some(SupplyTruckState::Busy);
                 }
                 if let ModuleData::AssaultTransportAiUpdate(_) = data {
-                    state.assault_transport = Some(false);
+                    state.assault_transport = Some(AssaultTransport::default());
                 }
                 if let ModuleData::ChinookAiUpdate(_) = data {
                     state.chinook = Some(ChinookFlightStatus::Flying);

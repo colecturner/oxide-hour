@@ -20,9 +20,9 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType, ModuleKind,
-    ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
-    LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, AiStateId, AssaultMember, ChinookFlightStatus, CommandSource, LocomotorGoalType,
+    ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE,
+    IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
     set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
@@ -1369,9 +1369,12 @@ pub(crate) fn update_chinook(
     update_supply_truck(list, ctx, object, module)
 }
 
-/// `AssaultTransportAIUpdate::update`: a dead one gives its members (it
-/// has none) final orders and sleeps forever. Otherwise its passengers
-/// would become members, which is not ported; with a container, later
+/// `AssaultTransportAIUpdate::update`: a dead one tells its members (it
+/// has no orders to give them) they may no longer chase, and sleeps
+/// forever. Otherwise members dead or commanded by others leave the group
+/// (moving the last into the place, which this pass then skips), and
+/// passengers join, up to ten, allowed to chase, wounded ones to be healed
+/// and, once the first pass has been, new; with a container, later
 /// occupants are new members from now on. Attacking with only new
 /// members would idle it (an error: nothing attacks yet); with no
 /// designated target or attack orders, it then runs the AI update,
@@ -1382,33 +1385,102 @@ pub(crate) fn update_assault_transport(
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
+    /// `MAX_TRANSPORT_SLOTS`.
+    const MAX_TRANSPORT_SLOTS: usize = 10;
+    let assault = |list: &mut ObjectList| {
+        ai_mut(list, object, module)
+            .assault_transport
+            .take()
+            .expect("an assault transport")
+    };
     if list.objects[object].effectively_dead {
+        let state = assault(list);
+        for member in &state.members {
+            set_allowed_to_chase(list, member.id, false);
+        }
+        ai_mut(list, object, module).assault_transport = Some(state);
         return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let mut state = assault(list);
+    let mut i = 0;
+    while i < state.members.len() {
+        let id = state.members[i].id;
+        let gone = list.find(id).is_none_or(|member| {
+            list.objects[member].effectively_dead
+                || crate::pathfind::ai_module(list, member)
+                    .is_some_and(|m| ai(list, member, m).last_command_source != CommandSource::Ai)
+        });
+        if gone {
+            state.members.swap_remove(i);
+            set_allowed_to_chase(list, id, false);
+        }
+        i += 1;
     }
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
-    let has_contain = o.modules.iter().any(|m| match m.kind {
+    let contain = o.modules.iter().find(|m| match m.kind {
         ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
         _ => false,
     });
-    if has_contain {
-        if list.objects.iter().any(|p| p.contained_by == Some(object)) {
-            return Err(unsupported(
-                "an assault transport's passengers becoming members is not ported",
-            ));
+    if let Some(contain) = contain {
+        let passengers = match &contain.state {
+            ModuleState::Overlord(contain) | ModuleState::Transport(contain) => {
+                contain.contained.clone()
+            }
+            _ if list.objects.iter().any(|p| p.contained_by == Some(object)) => {
+                return Err(unsupported(
+                    "an assault transport's riders in another kind of container are not ported",
+                ));
+            }
+            _ => Vec::new(),
+        };
+        let ratio = match module_data(list, ctx, object, module) {
+            Some(ModuleData::AssaultTransportAiUpdate(d)) => d.members_get_healed_at_life_ratio,
+            _ => unreachable!("an assault transport"),
+        };
+        for passenger in passengers {
+            let id = list.objects[passenger].id;
+            if state.members.iter().any(|m| m.id == id) {
+                continue;
+            }
+            if state.members.len() < MAX_TRANSPORT_SLOTS {
+                set_allowed_to_chase(list, id, true);
+                let body = list.objects[passenger]
+                    .modules
+                    .iter()
+                    .find_map(|m| match &m.state {
+                        ModuleState::ActiveBody(body) => Some(body),
+                        _ => None,
+                    });
+                let wounded = body.is_some_and(|b| b.current_health / b.max_health < ratio);
+                state.members.push(AssaultMember {
+                    id,
+                    healing: wounded,
+                    new_member: state.new_occupants_are_new_members,
+                });
+            }
         }
-        *ai_mut(list, object, module)
-            .assault_transport
-            .as_mut()
-            .expect("an assault transport") = true;
+        state.new_occupants_are_new_members = true;
     }
-    if list.objects[object].status & OBJECT_STATUS_IS_ATTACKING != 0 {
+    let pointless = list.objects[object].status & OBJECT_STATUS_IS_ATTACKING != 0
+        && state.members.iter().all(|m| m.new_member);
+    ai_mut(list, object, module).assault_transport = Some(state);
+    if pointless {
         return Err(unsupported(
             "an assault transport attacking without members is not ported",
         ));
     }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `setAllowedToChase`, on what still exists and has an AI.
+fn set_allowed_to_chase(list: &mut ObjectList, id: crate::object::ObjectId, allowed: bool) {
+    if let Some(member) = list.find(id) {
+        if let Some(m) = crate::pathfind::ai_module(list, member) {
+            ai_mut(list, member, m).allowed_to_chase = allowed;
+        }
+    }
 }
 
 /// `DeployStyleAIUpdate::update`: an idle unit (the only state ported)
