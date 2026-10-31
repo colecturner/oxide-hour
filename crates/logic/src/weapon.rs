@@ -593,12 +593,15 @@ fn assist_attack(
         set.current = d.weapon_slot;
         set.lock = WeaponLock::Temporarily;
     }
-    crate::ai::attack::ai_attack_object(list, ctx, object, ai, victim)?;
-    let set = &mut list.objects[object].weapon_set;
-    let current = set.current;
-    if let Some(weapon) = set.weapons[current].as_mut() {
-        weapon.max_shot_count = d.clip_size;
-    }
+    crate::ai::attack::ai_attack_object_with_max_shots(
+        list,
+        ctx,
+        object,
+        ai,
+        victim,
+        d.clip_size,
+        crate::module::CommandSource::Ai,
+    )?;
     make_feedback_laser(list, ctx, object, &d.laser_from_assisted_name, requesting)?;
     make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object)
 }

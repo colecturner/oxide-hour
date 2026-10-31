@@ -984,6 +984,33 @@ pub(crate) fn is_shrouded_for(
     ))
 }
 
+/// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_FOGGED` or worse
+/// for the viewer's controlling player: on the map, no cell the object is
+/// on is clear.
+pub(crate) fn is_fogged_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    viewer: usize,
+    object: usize,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+        return false;
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return false;
+    };
+    if !pm.updated_since_last_reset {
+        return false;
+    }
+    let player = crate::upgrade::controlling_player(list, ctx, viewer);
+    !data
+        .cells
+        .iter()
+        .any(|c| pm.cells[*c].shroud_status(player) == CellShroudStatus::Clear)
+}
+
 /// `Object::getShroudClearingRange`: a structure being built sees only
 /// itself.
 fn shroud_clearing_range(list: &ObjectList, object: usize) -> f32 {
@@ -1485,6 +1512,17 @@ pub(crate) fn objects_in_range(
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
     closest_objects(list, object, max_dist, dc, true, allow)
+}
+
+/// `getClosestObject` from an object, measured `FROM_CENTER_2D`.
+pub(crate) fn closest_object_by_center(
+    list: &ObjectList,
+    object: usize,
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects(list, object, max_dist, DistanceCalc::Center2d, false, allow)?;
+    Ok(found.into_iter().next())
 }
 
 /// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`:

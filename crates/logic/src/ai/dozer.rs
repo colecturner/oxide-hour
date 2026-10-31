@@ -9,11 +9,13 @@
 //! moves away. Repairing and fortifying are not ported, and the model
 //! conditions and sounds it sets are the client's.
 
+use super::attack::ai_attack_object_with_max_shots;
+use super::mood::is_able_to_attack_specific_object;
 use super::moving::ai_move_to_position;
 use super::{ai, ai_mut, unsupported, AI_SLEEP};
 use crate::ai_player::{ai_idle, new_build_task, on_structure_produced};
 use crate::art::condition_bit;
-use crate::body::{internal_change_health, max_health};
+use crate::body::{health, internal_change_health, max_health};
 use crate::contain::relationship;
 use crate::energy::adjust_power_for_player;
 use crate::game_logic::is_kind_of;
@@ -25,7 +27,10 @@ use crate::object::{
     NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::{boundary_distance_2d_from, handle_partition_cell_maintenance};
+use crate::partition::{
+    boundary_distance_2d_from, closest_object_by_center, handle_partition_cell_maintenance,
+    is_fogged_for, objects_in_range, DistanceCalc,
+};
 use crate::pathfind::ai_module;
 use crate::pathfind::destination::adjust_to_possible_destination;
 use crate::pathfind::{add_object_to_pathfind_map, remove_object_from_pathfind_map};
@@ -69,11 +74,12 @@ pub(crate) fn update_primary(
     object: usize,
     module: usize,
     bored_time: f32,
+    bored_range: f32,
 ) -> io::Result<()> {
     if has_current_task(list, object, module) {
         return update_action(list, ctx, object, module);
     }
-    primary_idle(list, ctx, object, module, bored_time)?;
+    primary_idle(list, ctx, object, module, bored_time, bored_range)?;
     check_idle_transitions(list, object, module);
     Ok(())
 }
@@ -100,13 +106,15 @@ pub(crate) fn check_idle_transitions(list: &mut ObjectList, object: usize, modul
 
 /// `DozerPrimaryIdleState::update`: with the AI idle, listed as an idle
 /// worker once; busy, taken off the list, its idle time starting again.
-/// Bored after the bored time with nothing pending, which is an error.
+/// Bored after the bored time with nothing pending, it looks for something
+/// to repair (which is an error, if found), then for a mine to clear.
 fn primary_idle(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     bored_time: f32,
+    bored_range: f32,
 ) -> io::Result<()> {
     let now = ctx.frame;
     let player = controlling_player(list, ctx, object) as i32;
@@ -132,11 +140,106 @@ fn primary_idle(
         && idle.build_task.is_none()
     {
         idle.idle_too_long_timestamp = now;
-        return Err(unsupported(
-            "a bored dozer's search for something to repair is not ported",
-        ));
+        let player = controlling_player(list, ctx, object);
+        let range = if ctx.players.players[player].player_type == PlayerType::Computer {
+            ctx.ai_data.ai_dozer_bored_radius_modifier * bored_range
+        } else {
+            bored_range
+        };
+        if find_object_to_repair(list, ctx, object, range)?.is_some() {
+            return Err(unsupported("a dozer's repairing is not ported"));
+        }
+        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+        if let Some(mine) = find_mine(list, ctx, object, range)? {
+            ai_attack_object_with_max_shots(
+                list,
+                ctx,
+                object,
+                module,
+                mine,
+                1,
+                CommandSource::Dozer,
+            )?;
+        }
     }
     Ok(())
+}
+
+/// `findObjectToRepair`: the closest of the player's structures on the
+/// same side of the map's edge that the dozer can repair, by center.
+fn find_object_to_repair(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    dozer: usize,
+    range: f32,
+) -> io::Result<Option<usize>> {
+    let player = controlling_player(list, ctx, dozer);
+    let found = objects_in_range(list, dozer, range, DistanceCalc::Center2d, |other| {
+        let thing = &ctx.things.templates[list.objects[other].template];
+        Ok(controlling_player(list, ctx, other) == player
+            && is_kind_of(thing, "STRUCTURE")
+            && list.objects[other].off_map == list.objects[dozer].off_map)
+    })?;
+    let center = list.objects[dozer].position;
+    let distance_sqr = |other: usize| {
+        let p = list.objects[other].position;
+        (p[0] - center[0]) * (p[0] - center[0]) + (p[1] - center[1]) * (p[1] - center[1])
+    };
+    let mut closest: Option<(usize, f32)> = None;
+    for other in found {
+        if !can_repair_object(list, ctx, dozer, other) {
+            continue;
+        }
+        let dist = distance_sqr(other);
+        if closest.is_none_or(|(_, best)| dist < best) {
+            closest = Some((other, dist));
+        }
+    }
+    Ok(closest.map(|(other, _)| other))
+}
+
+/// `ActionManager::canRepairObject`, from the AI: no enemy's, dead,
+/// bridge, rebuild hole, or thing being built; a dozer on a structure
+/// short of full health that its human player can see, and not from
+/// inside a transport.
+fn can_repair_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> bool {
+    let (me, it) = (&list.objects[dozer], &list.objects[target]);
+    let thing = &ctx.things.templates[it.template];
+    let player = controlling_player(list, ctx, dozer);
+    relationship(list, ctx, dozer, target) != Relationship::Enemies
+        && !it.effectively_dead
+        && !is_kind_of(thing, "BRIDGE")
+        && !is_kind_of(thing, "BRIDGE_TOWER")
+        && (me.status | it.status) & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
+        && !is_kind_of(thing, "REBUILD_HOLE")
+        && is_kind_of(&ctx.things.templates[me.template], "DOZER")
+        && is_kind_of(thing, "STRUCTURE")
+        && health(it) != max_health(it)
+        && !(ctx.players.players[player].player_type == PlayerType::Human
+            && is_fogged_for(list, ctx, dozer, target))
+        && me.contained_by.is_none()
+}
+
+/// `findMine`: the closest enemy or neutral thing the dozer can attack,
+/// by center. Its allies' mines it leaves.
+fn find_mine(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    dozer: usize,
+    range: f32,
+) -> io::Result<Option<usize>> {
+    closest_object_by_center(list, dozer, range, |other| {
+        Ok(
+            relationship(list, ctx, dozer, other) != Relationship::Allies
+                && is_able_to_attack_specific_object(list, ctx, dozer, other)?
+                && list.objects[other].off_map == list.objects[dozer].off_map,
+        )
+    })
 }
 
 /// Back to the primary idle state, by its transition or

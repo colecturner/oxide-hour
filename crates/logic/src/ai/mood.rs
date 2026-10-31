@@ -332,7 +332,7 @@ pub(super) fn is_within_attack_range(
 /// `Object::getAbleToAttackSpecificObject` for a new target from the AI,
 /// as `PartitionFilterPossibleToAttack` asks: whether it is possible, now
 /// or after moving. (A masked victim is the enclosed kind of passenger.)
-pub(super) fn is_able_to_attack_specific_object(
+pub(crate) fn is_able_to_attack_specific_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,

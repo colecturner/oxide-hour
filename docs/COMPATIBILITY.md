@@ -2882,6 +2882,8 @@ A weapon with a `RequestAssistRange` asks the shooter's kind nearby for help: `A
 
 A train's caboose at the end of a line that does not loop is destroyed.
 
+A bored dozer looks for a damaged structure of its player's within its bored range, then for a mine to attack with a single shot (`CMD_FROM_DOZER`). Repairing what it finds is not ported.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

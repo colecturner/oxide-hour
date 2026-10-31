@@ -6009,14 +6009,9 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
     );
 }
 
-/// Makes the named AI object for the player on frame 0, then runs frames,
-/// checking it after it is made and after each frame, until a step that is
-/// not ported: its frame and message.
-fn run_until_unported(name: &[u8], check: impl Fn(&ObjectList, usize, u32)) -> (u32, String) {
-    run_frames(name, 100, check).expect_err("no unported step")
-}
-
-/// As `run_until_unported`, for the given number of frames.
+/// Makes the named AI object for the player on frame 0, then runs the given
+/// number of frames, checking it after it is made and after each frame; a
+/// step that is not ported gives its frame and message.
 fn run_frames(
     name: &[u8],
     frames: u32,
@@ -6109,16 +6104,18 @@ fn last_ai(object: &Object) -> &AiState {
 #[test]
 fn a_dozer_goes_clear_mines_and_gets_bored() {
     use iron_dunes_logic::module::DozerIdle;
-    let unported = run_until_unported(b"Dozer", |list, made, frame| {
+    run_frames(b"Dozer", 6, |list, made, frame| {
         let o = &list.objects[made];
         // The constructor's idle state wants mines cleared.
         assert_eq!(o.weapon_set_flags, 1 << 8);
         let idle = last_ai(o).dozer.clone().unwrap();
         // Listed as an idle worker from its first update, on frame 1.
+        // Bored once idle more than 3 frames, on frame 4, it finds nothing
+        // to do and starts again.
         assert_eq!(
             idle,
             DozerIdle {
-                idle_too_long_timestamp: 0,
+                idle_too_long_timestamp: if frame > 4 { 4 } else { 0 },
                 is_marked_as_idle: frame > 1,
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
@@ -6127,15 +6124,8 @@ fn a_dozer_goes_clear_mines_and_gets_bored() {
                 goal_position: [0.0; 3],
             }
         );
-    });
-    // Bored once idle more than 3 frames: on frame 4.
-    assert_eq!(
-        unported,
-        (
-            4,
-            "a bored dozer's search for something to repair is not ported".to_owned()
-        )
-    );
+    })
+    .unwrap();
 }
 
 #[test]
@@ -6269,15 +6259,16 @@ fn a_hover_unit_lifts_toward_its_preferred_height() {
 #[test]
 fn a_worker_acts_as_a_dozer_and_gets_bored() {
     use iron_dunes_logic::module::DozerIdle;
-    let unported = run_until_unported(b"Worker", |list, made, frame| {
+    run_frames(b"Worker", 9, |list, made, frame| {
         let o = &list.objects[made];
         // Its dozer machine's idle state wants mines cleared from the
         // constructor on.
         assert_eq!(o.weapon_set_flags, 1 << 8);
+        // Bored once idle more than 6 frames (200 ms), on frame 7.
         assert_eq!(
             last_ai(o).dozer.clone().unwrap(),
             DozerIdle {
-                idle_too_long_timestamp: 0,
+                idle_too_long_timestamp: if frame > 7 { 7 } else { 0 },
                 is_marked_as_idle: frame > 1,
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
@@ -6286,15 +6277,8 @@ fn a_worker_acts_as_a_dozer_and_gets_bored() {
                 goal_position: [0.0; 3],
             }
         );
-    });
-    // Bored once idle more than 6 frames (200 ms): on frame 7.
-    assert_eq!(
-        unported,
-        (
-            7,
-            "a bored dozer's search for something to repair is not ported".to_owned()
-        )
-    );
+    })
+    .unwrap();
 }
 
 #[test]

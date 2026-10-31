@@ -225,11 +225,42 @@ pub(crate) fn ai_attack_object(
     module: usize,
     victim: usize,
 ) -> io::Result<()> {
+    attack_object_from(list, ctx, object, module, victim, CommandSource::Ai)
+}
+
+/// `aiAttackObject` with a limit on its shots, set after the state is
+/// entered (which clears it) on whatever weapon is then current.
+pub(crate) fn ai_attack_object_with_max_shots(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    attack_object_from(list, ctx, object, module, victim, source)?;
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = max_shots;
+    }
+    Ok(())
+}
+
+fn attack_object_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+    source: CommandSource,
+) -> io::Result<()> {
     if list.objects[object].effectively_dead {
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;
-    ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+    ai_mut(list, object, module).last_command_source = source;
     let id = list.objects[victim].id;
     match on_enter(list, ctx, object, module, id)? {
         Step::Continue => {

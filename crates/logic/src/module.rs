@@ -798,6 +798,8 @@ pub enum CommandSource {
     Player,
     Script,
     Ai,
+    /// `CMD_FROM_DOZER`: a bored dozer clearing mines.
+    Dozer,
 }
 
 /// `TurretAI`, as its constructor leaves it: in its idle state.
