@@ -2868,6 +2868,8 @@ Object creation lists make their objects as retail does (their dispositions, for
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers; whether a player ever saw a fogged building is the one part of that status not kept, and stops with an unsupported error.
 
+A Chinook, still always flying, gathers supplies as a truck does when its container is empty, with its Upgrade_AmericaSupplyLines boost; landing, evacuating, combat drops and its other states remain unported.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

@@ -92,7 +92,8 @@ fn goal_dock(list: &ObjectList, object: usize, module: usize) -> Option<(usize, 
 /// `AIUpdateInterface::aiDock`, through `aiDoCommand` and `privateDock`:
 /// the dead and a computer's sleeping units do not listen, and an immobile
 /// or disabled object stays. A unit busy with something else would leave
-/// it, which is not ported; nor is a Chinook's dock, by its own machine.
+/// it, which is not ported. A Chinook, always flying so far, docks as any
+/// truck does.
 /// `AIDockState::onEnter` ignores the dock as an obstacle, and starts the
 /// sub-machine with the approach.
 pub(crate) fn ai_dock(
@@ -113,9 +114,6 @@ pub(crate) fn ai_dock(
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
-    }
-    if ai(list, object, module).chinook.is_some() {
-        return Err(unsupported("a Chinook's dock is not ported"));
     }
     if !ai(list, object, module).is_idle() {
         return Err(unsupported("a busy unit's dock is not ported"));

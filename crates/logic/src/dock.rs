@@ -518,22 +518,23 @@ fn warehouse_action(
 }
 
 /// `getUpgradedSupplyBoost`: a worker's with its player's
-/// `Upgrade_GLAWorkerShoes`, others none (a Chinook does not dock yet).
+/// `Upgrade_GLAWorkerShoes`, a Chinook's with `Upgrade_AmericaSupplyLines`,
+/// others none.
 fn upgraded_supply_boost(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     docker: usize,
     docker_ai: usize,
 ) -> i32 {
-    let boost = match module_data(list, ctx, docker, docker_ai) {
-        Some(ModuleData::WorkerAiUpdate(d)) => d.upgraded_supply_boost,
+    let (boost, upgrade): (_, &[u8]) = match module_data(list, ctx, docker, docker_ai) {
+        Some(ModuleData::WorkerAiUpdate(d)) => (d.upgraded_supply_boost, b"Upgrade_GLAWorkerShoes"),
+        Some(ModuleData::ChinookAiUpdate(d)) => {
+            (d.upgraded_supply_boost, b"Upgrade_AmericaSupplyLines")
+        }
         _ => return 0,
     };
     let player = controlling_player(list, ctx, docker);
-    let shoes = ctx
-        .upgrades
-        .find(b"Upgrade_GLAWorkerShoes", ctx.name_keys)
-        .map(template_mask);
+    let shoes = ctx.upgrades.find(upgrade, ctx.name_keys).map(template_mask);
     if shoes.is_some_and(|m| ctx.players.players[player].upgrades_completed & m != 0) {
         boost
     } else {

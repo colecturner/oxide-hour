@@ -322,6 +322,22 @@ Object Hauler
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Ferry
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = ChinookAIUpdate ModuleTag_AI
+    MaxBoxes = 2
+    SupplyWarehouseActionDelay = 3
+    SupplyWarehouseScanDistance = 300
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 2
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Laborer
   Behavior = PhysicsBehavior ModuleTag_Physics
     Mass = 10
@@ -4315,6 +4331,13 @@ fn a_supply_truck_gathers_a_warehouse_dry_and_goes_idle() {
     assert_eq!(state.number_boxes, 0);
     assert!(!state.force_wanting);
     assert_eq!(state.supply_truck, Some(SupplyTruckState::Idle));
+}
+
+#[test]
+fn an_empty_chinook_gathers_a_warehouse_dry() {
+    let (paid, state) = gather_a_warehouse_dry(b"Ferry");
+    assert_eq!(paid, 300);
+    assert_eq!(state.number_boxes, 0);
 }
 
 #[test]

@@ -19,7 +19,7 @@ use crate::build_assistant::find_position_around;
 use crate::contain::relationship;
 use crate::dock::{dock, dock_module};
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, CommandSource, SupplyTruckState};
+use crate::module::{AiStateId, CommandSource, ModuleState, SupplyTruckState};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
@@ -275,6 +275,9 @@ fn can_transfer_supplies_at(
     {
         return Ok(false);
     }
+    if !is_available_for_supplying(list, ctx, object, module) {
+        return Ok(false);
+    }
     let player = controlling_player(list, ctx, object);
     if ctx.players.players[player].player_type == PlayerType::Human
         && crate::partition::is_shrouded_for(list, ctx, object, dest)?
@@ -282,6 +285,27 @@ fn can_transfer_supplies_at(
         return Ok(false);
     }
     Ok(true)
+}
+
+/// `isAvailableForSupplying`: a Chinook only with a container, not
+/// overlord-style, and empty. Nothing wanting to enter it starts yet.
+fn is_available_for_supplying(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    if ai(list, object, module).chinook.is_none() {
+        return true;
+    }
+    match crate::contain::contain_module_data(list, ctx, object) {
+        None | Some(ModuleData::OverlordContain(_) | ModuleData::HelixContain(_)) => return false,
+        _ => {}
+    }
+    !list.objects[object].modules.iter().any(|m| match &m.state {
+        ModuleState::Transport(t) => !t.contained.is_empty(),
+        _ => false,
+    })
 }
 
 /// `computeRelativeCost`: the squared distance `FROM_CENTER_3D`, for a
