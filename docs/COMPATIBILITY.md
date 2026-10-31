@@ -2862,6 +2862,8 @@ Missiles now launch, ignite, fly on thrust locomotors to their victims or places
 
 Weapons with a projectile stream now make the stream object and keep it told of their projectiles, breaking its line at a change of target; it goes when its owner and projectiles are gone.
 
+Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. The object creation lists of a transition, a garrison emptying when really damaged, and those of bridges and warehouses are not ported.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

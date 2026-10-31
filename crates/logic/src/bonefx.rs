@@ -17,9 +17,8 @@ use std::io;
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoneFx {
     pub active: bool,
-    /// `m_curBodyState`: pristine as made, and only damage, which is not
-    /// dealt yet, changes it (a health set from the map does not tell the
-    /// damage modules).
+    /// `m_curBodyState`: pristine as made, and only damage changes it (a
+    /// health set from the map does not tell the damage modules).
     pub body_state: usize,
     pub next_fx_frame: [i32; BONE_FX_MAX_BONES],
     pub next_ocl_frame: [i32; BONE_FX_MAX_BONES],
@@ -42,6 +41,53 @@ fn logic_delay(random: &mut Random, delay: &RandomVariable) -> i32 {
     real_to_int(random.real_f32(delay.low, delay.high))
 }
 
+/// `initTimes`: the timers of the current state's slots that name a bone.
+fn init_times(state: &mut BoneFx, data: &BoneFxUpdateModuleData, now: i32, random: &mut Random) {
+    let s = state.body_state;
+    let named = |info: &BoneFxInfo<_>| !info.bone_name.is_empty();
+    for i in 0..BONE_FX_MAX_BONES {
+        let fx = &data.fx_list[s][i];
+        state.next_fx_frame[i] = if named(fx) {
+            now + logic_delay(random, &fx.delay)
+        } else {
+            -1
+        };
+        let ocl = &data.ocl[s][i];
+        state.next_ocl_frame[i] = if named(ocl) {
+            now + logic_delay(random, &ocl.delay)
+        } else {
+            -1
+        };
+    }
+}
+
+/// `BoneFXDamage::onBodyDamageStateChange` with
+/// `BoneFXUpdate::changeBodyDamageState`: the object's update takes the new
+/// state and restarts its timers.
+pub(crate) fn change_body_damage_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    new_state: usize,
+) {
+    let found =
+        (0..list.objects[object].modules.len()).find_map(
+            |module| match crate::upgrade::module_data(list, ctx, object, module) {
+                Some(iron_dunes_data::module::ModuleData::BoneFXUpdate(d)) => Some((module, d)),
+                _ => None,
+            },
+        );
+    let Some((module, data)) = found else {
+        return;
+    };
+    let now = ctx.frame as i32;
+    let ModuleState::BoneFx(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a BoneFXUpdate");
+    };
+    state.body_state = new_state;
+    init_times(state, data, now, ctx.random);
+}
+
 /// `BoneFXUpdate::update`, every frame: on its first update it starts the
 /// timers of the current state's slots that name a bone (`initTimes`;
 /// in each slot the FX list's then the OCL's delay, from the logic random
@@ -61,22 +107,8 @@ pub(crate) fn update(
         unreachable!("a BoneFXUpdate");
     };
     let s = state.body_state;
-    let named = |info: &BoneFxInfo<_>| !info.bone_name.is_empty();
     if !state.active {
-        for i in 0..BONE_FX_MAX_BONES {
-            let fx = &data.fx_list[s][i];
-            state.next_fx_frame[i] = if named(fx) {
-                now + logic_delay(ctx.random, &fx.delay)
-            } else {
-                -1
-            };
-            let ocl = &data.ocl[s][i];
-            state.next_ocl_frame[i] = if named(ocl) {
-                now + logic_delay(ctx.random, &ocl.delay)
-            } else {
-                -1
-            };
-        }
+        init_times(state, data, now, ctx.random);
         state.active = true;
     }
     for i in 0..BONE_FX_MAX_BONES {

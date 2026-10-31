@@ -691,11 +691,6 @@ pub(crate) fn attempt_damage(
             amount
         };
         let old_state = state.damage_state;
-        let names: Vec<&[u8]> = thing
-            .behavior_modules
-            .iter()
-            .map(|m| m.name.as_slice())
-            .collect();
         let source_id = info
             .source
             .map_or(crate::object::INVALID_ID, |s| list.objects[s].id);
@@ -740,10 +735,8 @@ pub(crate) fn attempt_damage(
         if cur < prev {
             on_damage(list, ctx, object, info, amount)?;
         }
-        if new_state != old_state && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
-            return Err(unsupported(
-                "a damage module's damage state callback is not ported",
-            ));
+        if new_state != old_state {
+            on_body_damage_state_change(list, ctx, object, old_state, new_state)?;
         }
         if prev / max > YELLOW_DAMAGE_PERCENT && cur / max < YELLOW_DAMAGE_PERCENT && cur > 0.0 {
             ctx.random.inclusive_i32(0, 99);
@@ -779,8 +772,7 @@ const ON_HEALING_MODULES: [&[u8]; 4] = [
     b"MinefieldBehavior",
 ];
 
-/// Damage modules whose damage state callback does something, which is
-/// not ported.
+/// Damage modules whose damage state callback does something.
 const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
     b"BridgeTowerBehavior",
     b"BridgeBehavior",
@@ -798,9 +790,8 @@ const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
 /// scales it ([`adjust_damage`]); a positive amount raises the health
 /// ([`internal_change_health`]) and is the last damage, at this frame,
 /// as is the last healing. Damage modules hear of the health rising and
-/// of a new damage state, which their callbacks act on only for the
-/// modules listed above, which are not ported. The damage effects are
-/// the client's.
+/// of a new damage state ([`on_body_damage_state_change`]). The damage
+/// effects are the client's.
 pub(crate) fn attempt_healing(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -827,11 +818,6 @@ pub(crate) fn attempt_healing(
         return Ok(());
     }
     let old_state = body.damage_state;
-    let names: Vec<&[u8]> = thing
-        .behavior_modules
-        .iter()
-        .map(|m| m.name.as_slice())
-        .collect();
     let o = &mut list.objects[object];
     internal_change_health(o, thing, &ctx.body, amount);
     let body = active_body(o).expect("an active body");
@@ -861,11 +847,159 @@ pub(crate) fn attempt_healing(
             }
         }
     }
-    if changed && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a damage module's damage state callback is not ported",
-        ));
+    if changed {
+        let new_state = damage_state(list, object);
+        on_body_damage_state_change(list, ctx, object, old_state, new_state)?;
+    }
+    Ok(())
+}
+
+fn not_ported(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message)
+}
+
+/// `getLocalEffectPos` from the logic stream: at a named bone, nothing is
+/// drawn; at one of a set of bones, one of them is picked.
+fn draw_local_effect_pos(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    loc: &iron_dunes_data::module::FxLocInfo,
+) -> io::Result<()> {
+    if loc.is_bone && loc.random_bone {
+        let bones = crate::art::pristine_bone_transforms(list, ctx, object, &loc.bone_name, 1, 32)?;
+        if !bones.is_empty() {
+            ctx.random.inclusive_i32(0, bones.len() as i32 - 1);
+        }
+    }
+    Ok(())
+}
+
+/// `TransitionDamageFX::onBodyDamageStateChange`: going to a worse state,
+/// each slot of the new state plays its effects, as the last damage's type
+/// allows them. They are the client's, but for what they draw from the
+/// logic stream for their places (a particle system's only as the retail
+/// game keeps it); an object creation list, for a damage source that
+/// still exists, is not ported.
+fn transition_damage_fx(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &iron_dunes_data::module::TransitionDamageFxModuleData,
+    old_state: usize,
+    new_state: usize,
+) -> io::Result<()> {
+    if new_state <= old_state {
+        return Ok(());
+    }
+    let o = &list.objects[object];
+    let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
+        return Ok(());
+    };
+    let (damage_type, source) = (body.last_damage_type, list.find(body.last_damage_source));
+    let allows = |types: u64| types & (1u64 << damage_type) != 0;
+    for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
+        let fx = &data.fx_list[new_state][i];
+        if fx.effect.is_some() && allows(data.damage_fx_types) {
+            draw_local_effect_pos(list, ctx, object, &fx.loc_info)?;
+        }
+        let ocl = &data.ocl[new_state][i];
+        if source.is_some() && ocl.effect.is_some() && allows(data.damage_ocl_types) {
+            return Err(not_ported(
+                "an object creation list on a damage transition is not ported",
+            ));
+        }
+        let particle = &data.particle_system[new_state][i];
+        if !particle.effect.is_empty() && allows(data.damage_particle_types) {
+            draw_local_effect_pos(list, ctx, object, &particle.loc_info)?;
+        }
+    }
+    Ok(())
+}
+
+/// `ActiveBody::setDamageState` of another object: its health goes to just
+/// under the state's threshold, and it takes the state, telling no module.
+fn set_damage_state(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    state: usize,
+) {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let globals = &ctx.body;
+    let o = &mut list.objects[object];
+    let Some(body) = active_body(o) else {
+        return;
+    };
+    let ratio = match state {
+        0 => 1.0,
+        1 => globals.unit_damaged_thresh,
+        2 => globals.unit_really_damaged_thresh,
+        _ => 0.0,
+    };
+    let desired = (body.max_health * ratio - 1.0).max(0.0);
+    let delta = desired - body.current_health;
+    internal_change_health(o, thing, globals, delta);
+}
+
+/// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
+/// or Helix's rider or portable structure follows its state, short of
+/// rubble; a garrison empties when really damaged, which is not ported with
+/// anyone in it, unless it stays garrisonable until destroyed. A bridge's
+/// and a warehouse's are not ported.
+fn on_body_damage_state_change(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    old_state: u8,
+    new_state: u8,
+) -> io::Result<()> {
+    let (old_state, new_state) = (usize::from(old_state), usize::from(new_state));
+    const RUBBLE: usize = 3;
+    const REALLY_DAMAGED: usize = 2;
+    for (module, name) in damage_callbacks(list, ctx, object, &ON_DAMAGE_STATE_MODULES) {
+        let riders = || -> Vec<usize> {
+            (0..list.objects.len())
+                .filter(|&o| list.objects[o].contained_by == Some(object))
+                .collect()
+        };
+        match name.as_slice() {
+            b"BoneFXDamage" => {
+                crate::bonefx::change_body_damage_state(list, ctx, object, new_state);
+            }
+            b"TransitionDamageFX" => {
+                let data = crate::upgrade::module_data(list, ctx, object, module);
+                let Some(ModuleData::TransitionDamageFx(data)) = data else {
+                    unreachable!("a TransitionDamageFX");
+                };
+                transition_damage_fx(list, ctx, object, data, old_state, new_state)?;
+            }
+            b"OverlordContain" => {
+                let riders = riders();
+                if new_state != RUBBLE && riders.len() == 1 {
+                    set_damage_state(list, ctx, riders[0], new_state);
+                }
+            }
+            // No stock Helix carries a portable structure to tell.
+            b"HelixContain" => {}
+            b"GarrisonContain" => {
+                let thing = &ctx.things.templates[list.objects[object].template];
+                if new_state == REALLY_DAMAGED
+                    && !is_kind_of(thing, "GARRISONABLE_UNTIL_DESTROYED")
+                    && !riders().is_empty()
+                {
+                    return Err(not_ported(
+                        "a damaged garrison's passengers leaving is not ported",
+                    ));
+                }
+            }
+            name => {
+                return Err(not_ported(&format!(
+                    "the damage state callback of {} is not ported",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+        }
     }
     Ok(())
 }
