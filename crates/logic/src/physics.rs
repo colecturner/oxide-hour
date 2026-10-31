@@ -652,14 +652,14 @@ enum CrushTarget {
 /// One being crushed by the other overlaps passively; one crushing the
 /// other (an impossible both-ways crush does neither) overlaps it, at
 /// first touch hitting it for no crush damage. Then, unless both its ends
-/// are crushed (which only a crush death does), the crusher picks the
-/// crushee's point (front, center or back, half its major radius along
-/// its facing) closest to its own facing's ray, the ties by the closer
-/// point; past that point (behind the crusher) and within 1.5 times that
-/// offset, the crushee is crushed to death, which is not ported.
+/// are crushed, the crusher picks the end not crushed or else the crushee's
+/// point (front, center or back, half its major radius along its facing)
+/// closest to its own facing's ray, the ties by the closer point; past that
+/// point (behind the crusher) and within 1.5 times that offset, the crushee
+/// is crushed to death.
 fn check_for_overlap_collision(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     other: usize,
@@ -692,7 +692,10 @@ fn check_for_overlap_collision(
         attempt_no_crush_damage(list, ctx, other)?;
     }
 
-    // Neither end is crushed while no crush death is ported.
+    let (front_crushed, back_crushed) = crate::body::crushed(&list.objects[other]);
+    if front_crushed && back_crushed {
+        return Ok(true);
+    }
     let (crusher_pos, crushee_pos) = (list.objects[object].position, list.objects[other].position);
     let dir = unit_direction_2d(&list.objects[object]);
     let crushee_dir = unit_direction_2d(&list.objects[other]);
@@ -721,7 +724,11 @@ fn check_for_overlap_collision(
         }
     };
     use CrushTarget::{BackEnd, FrontEnd, Total};
-    let target = if front_perp <= center_perp && front_perp <= back_perp {
+    let target = if front_crushed {
+        BackEnd
+    } else if back_crushed {
+        FrontEnd
+    } else if front_perp <= center_perp && front_perp <= back_perp {
         if perps_logically_equal(front_perp, center_perp) {
             closer(front, center, FrontEnd, Total)
         } else if perps_logically_equal(front_perp, back_perp) {
@@ -752,7 +759,20 @@ fn check_for_overlap_collision(
     };
     let dot = dir[0] * dx + dir[1] * dy;
     if dot < 0.0 && dx * dx + dy * dy < too_far_sqr {
-        return Err(unsupported("crushing an object to death is not ported"));
+        let name = |names: &[&str], wanted: &str| {
+            names
+                .iter()
+                .position(|&n| n == wanted)
+                .expect("a known name")
+        };
+        let info = crate::body::DamageInfo {
+            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+            kill: false,
+            source: Some(object),
+            amount: 999_999.0,
+        };
+        crate::body::attempt_damage(list, ctx, other, &info)?;
     }
     Ok(true)
 }

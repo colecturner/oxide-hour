@@ -184,6 +184,47 @@ pub(crate) fn mark_as_dead(
     moving::wake_up_now(list, ctx, object, module);
 }
 
+/// `AIUpdateInterface::transferAttack` of every object with AI: its victim,
+/// its machine's goal object (with its goal position) and its turrets'
+/// targets. The attack state keeps its own victim until it next looks.
+pub(crate) fn transfer_attack(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: crate::object::ObjectId,
+    to: crate::object::ObjectId,
+) {
+    let new_target = list.find(to);
+    let new_position = list.find(to).map(|t| list.objects[t].position);
+    for object in 0..list.objects.len() {
+        if !list.is_live(object) {
+            continue;
+        }
+        let Some(module) = crate::pathfind::ai_module(list, object) else {
+            continue;
+        };
+        let state = ai_mut(list, object, module);
+        if state.current_victim == from {
+            state.current_victim = to;
+        }
+        if let Some(machine) = state.machine.as_mut() {
+            if machine.goal_object == from {
+                machine.goal_object = to;
+                if let Some(position) = new_position {
+                    machine.goal_position = position;
+                }
+            }
+        }
+        for slot in 0..2 {
+            let targets_it = ai(list, object, module).turrets[slot]
+                .as_ref()
+                .is_some_and(|t| t.target == from);
+            if targets_it {
+                set_turret_target(list, ctx, object, module, slot, new_target);
+            }
+        }
+    }
+}
+
 /// `AIDeadState::update`: no goal, effectively dead still whatever heals
 /// it, and an infantry slowing quickly (to 4% of its speed over a second).
 /// The model conditions are the drawable's.

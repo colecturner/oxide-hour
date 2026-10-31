@@ -34,6 +34,7 @@ const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 const STEALTH_NOT_WHILE_ATTACKING: u32 = 0x01;
 const STEALTH_NOT_WHILE_MOVING: u32 = 0x02;
 const STEALTH_NOT_WHILE_USING_ABILITY: u32 = 0x04;
+const STEALTH_NOT_WHILE_FIRING_PRIMARY: u32 = 0x08;
 const STEALTH_NOT_WHILE_FIRING_WEAPON: u32 = 0x08 | 0x10 | 0x20;
 const STEALTH_ONLY_WITH_BLACK_MARKET: u32 = 0x40;
 const STEALTH_NOT_WHILE_RIDERS_ATTACKING: u32 = 0x100;
@@ -334,7 +335,23 @@ fn allowed_to_stealth(
     }
     if flags & STEALTH_NOT_WHILE_FIRING_WEAPON != 0 && status & OBJECT_STATUS_IS_FIRING_WEAPON != 0
     {
-        return Err(unsupported("stealth while firing a weapon is not ported"));
+        if flags & STEALTH_NOT_WHILE_FIRING_WEAPON == STEALTH_NOT_WHILE_FIRING_WEAPON {
+            return Ok(false);
+        }
+        // Only those weapons, firing since last frame.
+        let last_frame = now.wrapping_sub(1);
+        for (slot, flag) in [STEALTH_NOT_WHILE_FIRING_PRIMARY, 0x10, 0x20]
+            .iter()
+            .enumerate()
+        {
+            if flags & flag != 0
+                && list.objects[owner].weapon_set.weapons[slot]
+                    .as_ref()
+                    .is_some_and(|w| w.last_fire_frame >= last_frame)
+            {
+                return Ok(false);
+            }
+        }
     }
     if o.contained_by
         .is_some_and(|c| !is_garrisonable(list, ctx, c))

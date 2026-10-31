@@ -200,3 +200,22 @@ pub(crate) fn update(
     }
     Ok(UPDATE_SLEEP_NONE)
 }
+
+/// `cancelAndRefundAllProduction`: the cost of each unit in the queue goes
+/// back to the player, its queue emptied.
+pub(crate) fn cancel_and_refund_all_production(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let player = controlling_player(list, ctx, object);
+    let ModuleState::Production(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a production module");
+    };
+    for entry in std::mem::take(&mut state.queue) {
+        let cost = crate::ai_player::calc_cost_to_build(ctx, player, entry.unit);
+        let p = &mut ctx.players.players[player];
+        p.money = p.money.wrapping_add(cost as u32);
+    }
+}

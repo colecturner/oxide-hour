@@ -81,6 +81,9 @@ pub struct ActiveBody {
     /// The last damage's source and type.
     pub last_damage_source: crate::object::ObjectId,
     pub last_damage_type: usize,
+    /// `m_frontCrushed` and `m_backCrushed`.
+    pub front_crushed: bool,
+    pub back_crushed: bool,
 }
 
 /// `MaxHealthChangeType`.
@@ -150,6 +153,8 @@ impl ActiveBody {
             last_healing_timestamp: 0xffff_ffff,
             last_damage_source: crate::object::INVALID_ID,
             last_damage_type: 0,
+            front_crushed: false,
+            back_crushed: false,
         };
         if body.damage_state == BODY_RUBBLE && is_kind_of(thing, "STRUCTURE") {
             changes.max_height_above_position = Some(rubble_height(thing, globals));
@@ -1026,4 +1031,20 @@ fn on_body_damage_state_change(
         }
     }
     Ok(())
+}
+
+/// `getFrontCrushed` and `getBackCrushed`: never, for a body with no health.
+pub(crate) fn crushed(object: &Object) -> (bool, bool) {
+    match object.body.map(|m| &object.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => (body.front_crushed, body.back_crushed),
+        _ => (false, false),
+    }
+}
+
+/// `setFrontCrushed` and `setBackCrushed`.
+pub(crate) fn set_crushed(object: &mut Object, front: bool, back: bool) {
+    if let Some(body) = active_body(object) {
+        body.front_crushed = front;
+        body.back_crushed = back;
+    }
 }

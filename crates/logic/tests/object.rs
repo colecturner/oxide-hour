@@ -129,6 +129,20 @@ ObjectCreationList OCL_Fuse
     DispositionIntensity = 1.0
   End
 End
+Object Phoenix
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 33
+    MaxLifetime = 33
+  End
+  Behavior = CreateObjectDie ModuleTag_Death
+    CreationList = OCL_Fuse
+    TransferPreviousHealth = Yes
+  End
+End
 Object Fuse
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 10
@@ -5608,6 +5622,25 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
             _ => None,
         });
     assert_eq!(state.unwrap().timer_started_frame, 1 + delay);
+}
+
+#[test]
+fn a_create_object_die_makes_its_list() {
+    let count = std::cell::Cell::new(0);
+    let dead = std::cell::Cell::new(None);
+    run_frames(b"Phoenix", 4, |list, made, _| {
+        if dead.get().is_none() {
+            dead.set(Some(list.objects[made].id));
+        }
+        count.set(
+            list.objects
+                .iter()
+                .filter(|o| Some(o.producer) == dead.get())
+                .count(),
+        );
+    })
+    .unwrap();
+    assert_eq!(count.get(), 3);
 }
 
 #[test]

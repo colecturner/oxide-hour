@@ -2874,6 +2874,8 @@ A kill now brings skill points (with ranks, their purchase points and sciences),
 
 A move that finds no path now ends as retail's state machines end it. A unit reaching a waypoint goes on to a random next one, then idles at the end of the path; the waypoint noted for the scripts is not kept.
 
+A crushed vehicle's ends now crush as retail's do, to death; CreateObjectDie runs its list and may hand its damage and attackers on; a dying factory refunds its queue; a unit that may not stealth while firing its weapons stays seen.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

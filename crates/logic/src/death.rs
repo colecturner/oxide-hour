@@ -23,14 +23,12 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 35] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 32] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
     b"CaveContain",
     b"CreateCrateDie",
-    b"CreateObjectDie",
-    b"CrushDie",
     b"DamDie",
     b"EjectPilotDie",
     b"EMPUpdate",
@@ -51,7 +49,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 35] = [
     b"OverlordContain",
     b"ParachuteContain",
     b"ParkingPlaceBehavior",
-    b"ProductionUpdate",
     b"PropagandaTowerBehavior",
     b"RebuildHoleBehavior",
     b"RebuildHoleExposeDie",
@@ -247,6 +244,15 @@ pub(crate) fn on_die(
         {
             fire_weapon_when_dead(list, ctx, object, module, d, info)?;
         }
+        if let Some(ModuleData::CreateObjectDie(d)) = module_data(list, ctx, object, module) {
+            create_object_die(list, ctx, object, d, info)?;
+        }
+        if let Some(ModuleData::CrushDie(d)) = module_data(list, ctx, object, module) {
+            crush_die(list, ctx, object, d, info)?;
+        }
+        if let Some(ModuleData::ProductionUpdate(_)) = module_data(list, ctx, object, module) {
+            crate::production::cancel_and_refund_all_production(list, ctx, object, module);
+        }
         if let Some(ModuleData::InstantDeath(d)) = module_data(list, ctx, object, module) {
             instant_death(list, ctx, object, d, info)?;
         }
@@ -329,5 +335,119 @@ fn instant_death(
             crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;
         }
     }
+    Ok(())
+}
+
+/// `CreateObjectDie::onDie`: its list, from the object and the one that
+/// dealt the damage. The first object made may take the old one's damage
+/// (its subdual damage never being any yet) and those attacking it.
+fn create_object_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::CreateObjectDieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &d.die.die_mux, info) {
+        return Ok(());
+    }
+    let Some(made) = crate::ocl::create(list, ctx, d.ocl, object, info.source, 0)? else {
+        return Ok(());
+    };
+    if !d.transfer_previous_health {
+        return Ok(());
+    }
+    let o = &list.objects[object];
+    if let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) {
+        let amount = body.max_health - body.prev_health;
+        let source = list.find(body.last_damage_source);
+        if amount > 0.0 {
+            let info = DamageInfo {
+                damage_type: DAMAGE_TYPE_NAMES
+                    .iter()
+                    .position(|n| *n == "UNRESISTABLE")
+                    .expect("a damage type"),
+                death_type: DEATH_NAMES
+                    .iter()
+                    .position(|n| *n == "NORMAL")
+                    .expect("a death type"),
+                source,
+                amount,
+                kill: false,
+            };
+            body::attempt_damage(list, ctx, made, &info)?;
+        }
+    }
+    let (from, to) = (list.objects[object].id, list.objects[made].id);
+    crate::ai::transfer_attack(list, ctx, from, to);
+    Ok(())
+}
+
+/// `CrushEnum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Crush {
+    Total,
+    BackEnd,
+    FrontEnd,
+}
+
+/// `crushLocationCheck`: of the points not yet crushed, the closest to the
+/// crusher, an end whose other end is crushed crushing it totally.
+fn crush_location_check(list: &ObjectList, crusher: usize, victim: usize) -> Option<Crush> {
+    let (front, back) = body::crushed(&list.objects[victim]);
+    let dir = crate::physics::unit_direction_2d(&list.objects[victim]);
+    let pos = list.objects[crusher].position;
+    let other = list.objects[victim].position;
+    let offset_distance = list.objects[victim].geometry.major_radius * 0.5;
+    let offset = [dir[0] * offset_distance, dir[1] * offset_distance];
+    let dist = |sign: f32| {
+        let dx = other[0] + sign * offset[0] - pos[0];
+        let dy = other[1] + sign * offset[1] - pos[1];
+        dx * dx + dy * dy
+    };
+    let mut crush = None;
+    let mut best = 99999.0;
+    if !front && !back {
+        crush = Some(Crush::Total);
+        best = dist(0.0);
+    }
+    if !front && dist(1.0) < best {
+        crush = Some(if back { Crush::Total } else { Crush::FrontEnd });
+        best = dist(1.0);
+    }
+    if !back && dist(-1.0) < best {
+        crush = Some(if front { Crush::Total } else { Crush::BackEnd });
+    }
+    crush
+}
+
+/// `CrushDie::onDie`: by crush damage, the end nearest the crusher is
+/// crushed. Only the percent drawn for a sound comes from the logic.
+fn crush_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::CrushDieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &d.die.die_mux, info)
+        || DAMAGE_TYPE_NAMES[info.damage_type] != "CRUSH"
+    {
+        return Ok(());
+    }
+    let crush = info
+        .source
+        .and_then(|crusher| crush_location_check(list, crusher, object));
+    let Some(crush) = crush else {
+        return Ok(());
+    };
+    if !d.crush_sounds[crush as usize].is_empty() {
+        ctx.random.inclusive_i32(0, 99);
+    }
+    body::set_crushed(
+        &mut list.objects[object],
+        crush != Crush::BackEnd,
+        crush != Crush::FrontEnd,
+    );
     Ok(())
 }
