@@ -459,7 +459,7 @@ fn damage_callbacks(
 /// The damage modules' `onDamage`: `AutoHealBehavior` healing itself,
 /// active and with a start delay, restarts it, and without one wakes
 /// if ready to heal; `PoisonedBehavior` takes poison; a mine follows its
-/// health. The others are not ported.
+/// health; `FireWeaponWhenDamagedBehavior` reacts. The others are not ported.
 fn on_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -489,6 +489,17 @@ fn on_damage(
             }
             Some(ModuleData::PoisonedBehavior(d)) => {
                 crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
+            }
+            Some(ModuleData::FireWeaponWhenDamagedBehavior(d)) => {
+                crate::weapon::on_damage_fire_when_damaged(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    d,
+                    info.damage_type,
+                    dealt,
+                )?;
             }
             Some(ModuleData::MinefieldBehavior(d)) => {
                 crate::minefield::on_damage(

@@ -130,6 +130,12 @@ pub enum ModuleState {
         weapon: Option<crate::weapon::Weapon>,
         initial_delay_frame: u32,
     },
+    /// `FireWeaponWhenDamagedBehavior`'s reaction and continuous weapons,
+    /// each by the body's damage state.
+    FireWhenDamaged {
+        reaction: [Option<crate::weapon::Weapon>; 4],
+        continuous: [Option<crate::weapon::Weapon>; 4],
+    },
     /// `PilotFindVehicleUpdate`'s `m_didMoveToBase`.
     PilotFindVehicle {
         did_move_to_base: bool,
@@ -1312,8 +1318,12 @@ impl Module {
             }
             // FireWeaponWhenDamagedBehavior.cpp: an active one gives itself
             // its upgrade (waking next frame), then sleeps unless it has a
-            // continuous weapon. Its weapons are not modelled.
+            // continuous weapon. Its weapons start reloading.
             ModuleData::FireWeaponWhenDamagedBehavior(d) => {
+                let reloading = |key: Option<iron_dunes_core::name_key::NameKey>| {
+                    key.and_then(|key| refs.weapons.get(key))
+                        .map(|template| crate::weapon::Weapon::reloading(template, now))
+                };
                 if d.initially_active {
                     give_self_upgrade();
                     wake(UPDATE_SLEEP_NONE);
@@ -1327,7 +1337,20 @@ impl Module {
                 } else {
                     UPDATE_SLEEP_FOREVER
                 });
-                ModuleState::Scheduled
+                ModuleState::FireWhenDamaged {
+                    reaction: [
+                        reloading(d.reaction_weapon_pristine),
+                        reloading(d.reaction_weapon_damaged),
+                        reloading(d.reaction_weapon_really_damaged),
+                        reloading(d.reaction_weapon_rubble),
+                    ],
+                    continuous: [
+                        reloading(d.continuous_weapon_pristine),
+                        reloading(d.continuous_weapon_damaged),
+                        reloading(d.continuous_weapon_really_damaged),
+                        reloading(d.continuous_weapon_rubble),
+                    ],
+                }
             }
             // FireWeaponUpdate.cpp: its weapon, loaded.
             ModuleData::FireWeaponUpdate(d) => ModuleState::FireWeapon {

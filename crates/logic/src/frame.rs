@@ -299,38 +299,8 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
-        // FireWeaponWhenDamagedBehavior.cpp: without its upgrade it sleeps
-        // forever; otherwise the continuous weapon for the body's damage
-        // state (an inactive body is pristine) fires when ready, which
-        // is an error, and it runs every frame.
-        Some(ModuleData::FireWeaponWhenDamagedBehavior(d)) => {
-            let o = &list.objects[at.object];
-            if !o.modules[at.module]
-                .upgrade
-                .as_ref()
-                .is_some_and(|u| u.executed)
-            {
-                return Ok(UPDATE_SLEEP_FOREVER);
-            }
-            let state = o
-                .body
-                .and_then(|b| match &o.modules[b].state {
-                    ModuleState::ActiveBody(body) => Some(body.damage_state),
-                    _ => None,
-                })
-                .unwrap_or(0);
-            let weapon = match state {
-                3 => d.continuous_weapon_rubble,
-                2 => d.continuous_weapon_really_damaged,
-                1 => d.continuous_weapon_damaged,
-                _ => d.continuous_weapon_pristine,
-            };
-            if weapon.is_some() {
-                return Err(unsupported(
-                    "firing a damaged object's continuous weapon is not ported".to_owned(),
-                ));
-            }
-            Ok(UPDATE_SLEEP_NONE)
+        Some(ModuleData::FireWeaponWhenDamagedBehavior(_)) => {
+            crate::weapon::update_fire_when_damaged(list, ctx, at.object, at.module)
         }
         // FloatUpdate.cpp: enabled (scripts that change it are not
         // ported), the object snaps to the height of the water it is in;

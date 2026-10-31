@@ -1632,7 +1632,10 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             next_black_market_check_frame: 0,
         }
     );
-    assert_eq!(object.modules[first + 5].state, ModuleState::Scheduled);
+    assert!(matches!(
+        object.modules[first + 5].state,
+        ModuleState::FireWhenDamaged { .. }
+    ));
     assert!(object.modules[first + 5].upgrade.as_ref().unwrap().executed);
     let ModuleState::Minefield(mine) = &object.modules[first + 6].state else {
         panic!("a MinefieldBehavior");
@@ -5036,13 +5039,17 @@ fn a_continuous_weapon_waits_for_its_damage_state() {
         );
     })
     .unwrap();
-    assert_eq!(
-        run_frames(b"HurtBurner", 3, |_, _, _| {}),
-        Err((
-            1,
-            "firing a damaged object's continuous weapon is not ported".to_owned()
-        ))
-    );
+    // Hurt, its weapon fires whenever it is ready, on the same schedule.
+    run_frames(b"HurtBurner", 3, |list, made, frame| {
+        let o = &list.objects[made];
+        let module = o.modules.len() - 1;
+        assert_eq!(
+            schedule(o, module).unwrap().0,
+            frame.max(1),
+            "frame {frame}"
+        );
+    })
+    .unwrap();
 }
 
 #[test]

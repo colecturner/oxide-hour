@@ -17,10 +17,13 @@ use crate::object::{
 use crate::partition;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::Relationship;
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::FireWeaponUpdateModuleData;
+use iron_dunes_data::module::{
+    FireWeaponUpdateModuleData, FireWeaponWhenDamagedBehaviorModuleData,
+};
 use iron_dunes_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_BONUS_FIELD_NAMES, WEAPON_BONUS_NAMES,
 };
@@ -83,6 +86,16 @@ impl Weapon {
             when_we_can_fire_again: now,
             when_last_reload_started: now,
             last_fire_frame: 0,
+        }
+    }
+
+    /// The constructor and `reloadAmmo` on a new object, with no bonus: a
+    /// whole clip, its reload time away. (No weapon shares its reload time
+    /// with the object's weapon set yet.)
+    pub(crate) fn reloading(template: &WeaponTemplate, now: u32) -> Self {
+        Self {
+            when_we_can_fire_again: now + template.clip_reload_time,
+            ..Self::loaded(template, now)
         }
     }
 
@@ -166,7 +179,95 @@ pub(crate) fn update_fire_weapon(
     if data.exclusive_weapon_delay > 0 && now < data.exclusive_weapon_delay {
         return Ok(());
     }
-    force_fire_weapon(list, ctx, object, module)
+    force_fire_weapon(list, ctx, object, module, WeaponSlot::FireWeapon)
+}
+
+/// Which of a module's weapons is meant.
+#[derive(Clone, Copy)]
+enum WeaponSlot {
+    FireWeapon,
+    Reaction(usize),
+    Continuous(usize),
+}
+
+fn weapon_slot(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    slot: WeaponSlot,
+) -> Option<&mut Weapon> {
+    match (&mut list.objects[object].modules[module].state, slot) {
+        (ModuleState::FireWeapon { weapon, .. }, WeaponSlot::FireWeapon) => weapon.as_mut(),
+        (ModuleState::FireWhenDamaged { reaction, .. }, WeaponSlot::Reaction(i)) => {
+            reaction[i].as_mut()
+        }
+        (ModuleState::FireWhenDamaged { continuous, .. }, WeaponSlot::Continuous(i)) => {
+            continuous[i].as_mut()
+        }
+        _ => unreachable!("a module with weapons"),
+    }
+}
+
+/// The weapon in the slot, if it is there and ready, fires where the object
+/// stands.
+fn fire_when_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: WeaponSlot,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let ready = weapon_slot(list, object, module, slot)
+        .is_some_and(|weapon| weapon.get_status(now) == WeaponStatus::ReadyToFire);
+    if ready {
+        force_fire_weapon(list, ctx, object, module, slot)?;
+    }
+    Ok(())
+}
+
+/// `FireWeaponWhenDamagedBehavior::update`: without its upgrade it sleeps
+/// forever; otherwise the continuous weapon for the body's damage state (an
+/// inactive body is pristine) fires when ready, every frame.
+pub(crate) fn update_fire_when_damaged(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let active = list.objects[object].modules[module]
+        .upgrade
+        .as_ref()
+        .is_some_and(|u| u.executed);
+    if !active {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let state = crate::body::damage_state(list, object) as usize;
+    fire_when_ready(list, ctx, object, module, WeaponSlot::Continuous(state))?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `FireWeaponWhenDamagedBehavior::onDamage`: active, and for the right
+/// type and at least the amount (after armor), the reaction weapon for the
+/// body's damage state fires when ready.
+pub(crate) fn on_damage_fire_when_damaged(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &FireWeaponWhenDamagedBehaviorModuleData,
+    damage_type: usize,
+    dealt: f32,
+) -> io::Result<()> {
+    let active = list.objects[object].modules[module]
+        .upgrade
+        .as_ref()
+        .is_some_and(|u| u.executed);
+    if !active || d.damage_types & (1 << damage_type) == 0 || dealt < d.damage_amount {
+        return Ok(());
+    }
+    let state = crate::body::damage_state(list, object) as usize;
+    fire_when_ready(list, ctx, object, module, WeaponSlot::Reaction(state))
 }
 
 /// `Weapon::privateFireWeapon`'s checks before the shot, which a weapon
@@ -210,7 +311,7 @@ pub(crate) fn delay_between_shots(
     (delay as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as i32
 }
 
-/// `Weapon::forceFireWeapon` of a `FireWeaponUpdate`'s weapon, at the
+/// `Weapon::forceFireWeapon` of a module's weapon, at the
 /// object's position, ignoring ranges: `privateFireWeapon` then
 /// `fireWeaponTemplate`, which deals the damage, and the ammunition and
 /// delay after the shot.
@@ -219,15 +320,12 @@ fn force_fire_weapon(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    slot: WeaponSlot,
 ) -> io::Result<()> {
     let weapons = ctx.weapons;
-    let key = match &list.objects[object].modules[module].state {
-        ModuleState::FireWeapon {
-            weapon: Some(weapon),
-            ..
-        } => weapon.template,
-        _ => unreachable!("a FireWeaponUpdate with a weapon"),
-    };
+    let key = weapon_slot(list, object, module, slot)
+        .expect("a weapon to fire")
+        .template;
     let template = weapons.get(key).expect("a weapon's template");
     check_fire(template)?;
     let bonus = compute_bonus(list, ctx, object, template)?;
@@ -235,7 +333,7 @@ fn force_fire_weapon(
     fire_at_position(list, ctx, object, template, pos, &bonus)?;
 
     let now = ctx.frame;
-    let weapon = fire_weapon_state(list, object, module);
+    let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.last_fire_frame = now;
     weapon.ammo_in_clip -= 1;
     if weapon.ammo_in_clip <= 0 {
@@ -243,7 +341,7 @@ fn force_fire_weapon(
     }
     weapon.status = WeaponStatus::BetweenFiringShots;
     let delay = delay_between_shots(ctx, template, &bonus);
-    let weapon = fire_weapon_state(list, object, module);
+    let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.when_last_reload_started = now;
     weapon.when_we_can_fire_again = now.wrapping_add_signed(delay);
     Ok(())
@@ -299,17 +397,6 @@ pub(crate) fn fire_temp_weapon_at_position(
     fire_at_position(list, ctx, source, template, pos, &bonus)?;
     delay_between_shots(ctx, template, &bonus);
     Ok(())
-}
-
-fn fire_weapon_state(list: &mut ObjectList, object: usize, module: usize) -> &mut Weapon {
-    let ModuleState::FireWeapon {
-        weapon: Some(weapon),
-        ..
-    } = &mut list.objects[object].modules[module].state
-    else {
-        unreachable!("a FireWeaponUpdate with a weapon");
-    };
-    weapon
 }
 
 /// What `fireWeaponTemplate` cannot do yet: a fire object creation list,
