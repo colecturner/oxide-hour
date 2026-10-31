@@ -11,7 +11,10 @@ use crate::art::condition_bit;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::module::{ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData};
+use iron_dunes_data::module::{
+    MissileLauncherBuildingUpdateModuleData, ParticleUplinkCannonUpdateModuleData,
+    SpecialPowerModuleData,
+};
 use iron_dunes_data::special_power::{SpecialPowerStore, SpecialPowerTemplate};
 use std::io;
 
@@ -282,4 +285,128 @@ fn set_logical_status(list: &mut ObjectList, object: usize, module: usize, statu
         UplinkStatus::Packing => (unpacking | deployed, packing),
     };
     o.module_conditions = (o.module_conditions & !clear) | set;
+}
+
+/// `MissileLauncherBuildingUpdate`'s `DoorStateType`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DoorState {
+    #[default]
+    Closed,
+    Opening,
+    Open,
+    WaitingToClose,
+    Closing,
+}
+
+/// `MissileLauncherBuildingUpdate`'s state.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MissileLauncherState {
+    pub door_state: DoorState,
+    pub timeout_state: DoorState,
+    pub timeout_frame: u32,
+    pub special_power_module: Option<usize>,
+}
+
+/// `switchToState`: the door's model conditions, effects and sounds are
+/// the client's. An opening door times out a frame before the power is
+/// ready, and a closing door within half the time to it. Waiting to close
+/// follows the power's use, and closing that wait, neither of which is
+/// reached without firing; they are kept for when firing is ported.
+fn switch_door(
+    state: &mut MissileLauncherState,
+    dst: DoorState,
+    data: &MissileLauncherBuildingUpdateModuleData,
+    ready_frame: u32,
+    now: u32,
+) {
+    if state.door_state == dst {
+        return;
+    }
+    match dst {
+        DoorState::Closed => {
+            state.timeout_frame = 0;
+            state.timeout_state = DoorState::Closed;
+        }
+        DoorState::Opening => {
+            state.timeout_frame = ready_frame.wrapping_sub(1);
+            state.timeout_state = DoorState::Open;
+        }
+        DoorState::Open => {
+            state.timeout_frame = 0;
+            state.timeout_state = DoorState::Open;
+        }
+        DoorState::WaitingToClose => {
+            state.timeout_frame = now + data.door_wait_open_time;
+            state.timeout_state = DoorState::Closing;
+        }
+        DoorState::Closing => {
+            state.timeout_frame = now + data.door_closing_time;
+            let delta = ready_frame.wrapping_sub(now) as i32;
+            let half = now.wrapping_add_signed(delta / 2);
+            if state.timeout_frame > half {
+                state.timeout_frame = half;
+            }
+            state.timeout_state = DoorState::Closed;
+        }
+    }
+    state.door_state = dst;
+}
+
+/// `MissileLauncherBuildingUpdate::update`, every frame: nothing under
+/// construction. It finds its power's module the first time, by the
+/// power's template; a door past its timeout changes, one that is not open
+/// when the power is ready pops open, and a closed one starts opening its
+/// open time before the power will be ready.
+pub(crate) fn update_missile_launcher(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &MissileLauncherBuildingUpdateModuleData,
+) -> io::Result<u32> {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let ModuleState::MissileLauncher(state) = &o.modules[module].state else {
+        unreachable!("a MissileLauncherBuildingUpdate");
+    };
+    let mut state = state.clone();
+    if state.special_power_module.is_none() {
+        let wanted = data
+            .special_power
+            .as_deref()
+            .and_then(|name| ctx.special_powers.find(name));
+        state.special_power_module = wanted.and_then(|wanted| {
+            o.modules.iter().position(
+                |m| matches!(&m.state, ModuleState::SpecialPower(t) if t.power == wanted.name),
+            )
+        });
+    }
+    if let Some(m) = state.special_power_module {
+        let ModuleState::SpecialPower(timer) = &o.modules[m].state else {
+            unreachable!("a special power module");
+        };
+        let power = ctx
+            .special_powers
+            .find(&timer.power)
+            .expect("a special power template");
+        let now = ctx.frame;
+        let ready_frame = timer.ready_frame(power, o.disabled_mask != 0, now)?;
+        let when_to_start_opening = ready_frame.saturating_sub(data.door_open_time);
+        if state.timeout_frame != 0 && now > state.timeout_frame {
+            let dst = state.timeout_state;
+            switch_door(&mut state, dst, data, ready_frame, now);
+        }
+        if state.door_state != DoorState::Open && timer.is_ready(power, now)? {
+            switch_door(&mut state, DoorState::Open, data, ready_frame, now);
+        } else if state.door_state == DoorState::Closed && now >= when_to_start_opening {
+            switch_door(&mut state, DoorState::Opening, data, ready_frame, now);
+        }
+    }
+    let ModuleState::MissileLauncher(s) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a MissileLauncherBuildingUpdate");
+    };
+    *s = state;
+    Ok(UPDATE_SLEEP_NONE)
 }

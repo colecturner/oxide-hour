@@ -10,9 +10,10 @@ use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::terrain::ground_height;
-use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
+use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil};
+use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil, fast_float_floor};
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::module::{
     GenerateMinefieldBehaviorModuleData, MinefieldBehaviorModuleData, ModuleData,
@@ -83,6 +84,10 @@ pub struct GenerateMinefield {
     pub mine_list: Vec<ObjectId>,
 }
 
+/// `MIN_HEALTH`: detonation never puts a mine's health below this, since it
+/// probably heals itself.
+const MIN_HEALTH: f32 = 0.1;
+
 /// A `MinefieldBehavior`'s state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Minefield {
@@ -129,11 +134,10 @@ const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
 /// an anti-mine weapon) would gain immunity, which is not ported. An
 /// object that set it off before and has moved less than the repeat
 /// threshold since does not; otherwise its place is noted, and the mine
-/// detonates at the nearest point of its footprint, which is not
-/// ported.
+/// detonates at the nearest point of its footprint.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     other: usize,
@@ -191,10 +195,242 @@ pub(crate) fn on_collide(
     } else {
         m.detonators.push((other_id, position));
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "a mine detonating is not ported",
-    ))
+    let mut at = list.objects[other].position;
+    let o = &list.objects[object];
+    clip_point_to_footprint(
+        &ctx.things.templates[o.template].geometry,
+        o.position,
+        &mut at,
+    );
+    detonate_once(list, ctx, object, module, data, at)
+}
+
+/// `GeometryInfo::clipPointToFootprint`.
+fn clip_point_to_footprint(geometry: &GeometryInfo, center: [f32; 3], at: &mut [f32; 3]) {
+    if GEOMETRY_NAMES[geometry.geometry_type] == "BOX" {
+        let (major, minor) = (geometry.major_radius, geometry.minor_radius);
+        at[0] = at[0].clamp(center[0] - major, center[0] + major);
+        at[1] = at[1].clamp(center[1] - minor, center[1] + minor);
+    } else {
+        let (dx, dy) = (at[0] - center[0], at[1] - center[1]);
+        let radius = (dx * dx + dy * dy).sqrt();
+        if radius > geometry.major_radius {
+            let ratio = geometry.major_radius / radius;
+            at[0] = center[0] + dx * ratio;
+            at[1] = center[1] + dy * ratio;
+        }
+    }
+}
+
+/// `MinefieldBehavior::detonateOnce`: its weapon goes off at the position
+/// and a virtual mine is used up. With none left that do not regenerate it
+/// is destroyed; otherwise the health falls to match the mines left (at
+/// least [`MIN_HEALTH`]), through normal damage so that healing works. With
+/// none left, it is masked. An object creation list is not ported.
+fn detonate_once(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &MinefieldBehaviorModuleData,
+    position: [f32; 3],
+) -> io::Result<()> {
+    if let Some(key) = data.detonation_weapon {
+        let weapons = ctx.weapons;
+        let template = weapons.get(key).expect("a weapon's template");
+        crate::weapon::fire_temp_weapon_at_position(list, ctx, object, template, position)?;
+    }
+    let m = minefield(list, object, module);
+    m.virtual_mines_remaining = m.virtual_mines_remaining.saturating_sub(1);
+    let (left, regenerates) = (m.virtual_mines_remaining, m.regenerates);
+    if !regenerates && left == 0 {
+        crate::destroy::destroy_object(list, ctx, object)?;
+    } else {
+        let percent = left as f32 / data.num_virtual_mines as f32;
+        let health = crate::body::health(&list.objects[object]);
+        let desired = (percent * crate::body::max_health(&list.objects[object])).max(MIN_HEALTH);
+        let amount = health - desired;
+        if amount > 0.0 {
+            minefield(list, object, module).ignore_damage = true;
+            damage_itself(list, ctx, object, amount)?;
+            minefield(list, object, module).ignore_damage = false;
+        }
+    }
+    set_masked(list, object, left == 0);
+    if data.ocl.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a mine's object creation list is not ported",
+        ));
+    }
+    Ok(())
+}
+
+/// The mine's own unresistable damage, which does not kill it. (The
+/// original's death type is `DEATH_NONE`.)
+fn damage_itself(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    amount: f32,
+) -> io::Result<()> {
+    let info = crate::body::DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|&n| n == "UNRESISTABLE")
+            .expect("the unresistable damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|&n| n == "NORMAL")
+            .expect("the normal death type"),
+        source: Some(object),
+        amount,
+        kill: false,
+    };
+    crate::body::attempt_damage(list, ctx, object, &info)
+}
+
+/// `OBJECT_STATUS_MASKED`. The rubble model condition is the drawable's.
+fn set_masked(list: &mut ObjectList, object: usize, masked: bool) {
+    let bit = crate::death::status_bit("MASKED");
+    if masked {
+        list.objects[object].status |= bit;
+    } else {
+        list.objects[object].status &= !bit;
+    }
+}
+
+/// `MinefieldBehavior::onDamage` (and `onHealing`): unless it is its own
+/// detonation, the virtual mines follow the health: rounded up, or down if
+/// healing. Too few gain mines; too many detonate at the mine one by one,
+/// unless draining merely loses them. With none left a mine that
+/// regenerates keeps [`MIN_HEALTH`], and it is masked.
+pub(crate) fn on_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &MinefieldBehaviorModuleData,
+    damage_type: usize,
+    source: Option<usize>,
+) -> io::Result<()> {
+    if minefield(list, object, module).ignore_damage {
+        return Ok(());
+    }
+    let healing = DAMAGE_TYPE_NAMES[damage_type] == "HEALING";
+    let own_drain = source == Some(object) && DAMAGE_TYPE_NAMES[damage_type] == "UNRESISTABLE";
+    loop {
+        let expected = data.num_virtual_mines as f32 * crate::body::health(&list.objects[object])
+            / crate::body::max_health(&list.objects[object]);
+        let expected = if healing {
+            fast_float2long_round(fast_float_floor(expected))
+        } else {
+            real_to_int_ceil(expected)
+        };
+        let expected = expected.min(data.num_virtual_mines as i32);
+        let m = minefield(list, object, module);
+        let remaining = m.virtual_mines_remaining as i32;
+        if remaining < expected {
+            m.virtual_mines_remaining = expected as u32;
+        } else if remaining > expected {
+            if m.draining && own_drain {
+                m.virtual_mines_remaining -= 1;
+            } else {
+                let at = list.objects[object].position;
+                detonate_once(list, ctx, object, module, data, at)?;
+            }
+        } else {
+            break;
+        }
+    }
+    let m = minefield(list, object, module);
+    let (left, regenerates) = (m.virtual_mines_remaining, m.regenerates);
+    if left == 0 {
+        let health = crate::body::health(&list.objects[object]);
+        if regenerates && health < MIN_HEALTH {
+            let o = &mut list.objects[object];
+            let thing = &ctx.things.templates[o.template];
+            crate::body::internal_change_health(o, thing, &ctx.body, MIN_HEALTH - health);
+        }
+    }
+    set_masked(list, object, left == 0);
+    Ok(())
+}
+
+/// `MinefieldBehavior::calcSleepTime`: every frame while draining, scooting
+/// or tracking immunity; otherwise until its next check, if it has any.
+fn calc_sleep_time(m: &Minefield, data: &MinefieldBehaviorModuleData, now: u32) -> u32 {
+    if m.draining || m.scoot_frames_left > 0 || m.immunes.iter().any(|i| i.0 != INVALID_ID) {
+        return UPDATE_SLEEP_NONE;
+    }
+    let mut sleep = UPDATE_SLEEP_FOREVER;
+    if m.regenerates && data.stops_regen_after_creator_dies {
+        sleep = sleep.min(m.next_death_check_frame.wrapping_sub(now));
+    }
+    sleep.max(1)
+}
+
+/// `MinefieldBehavior::update`: a scooting mine moves, always on the highest
+/// layer and a little above a bridge, and lands at the end. Immunities of the
+/// gone or those that stopped touching it expire. A mine whose creator has
+/// died stops regenerating, stops healing and drains, by damage from itself.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &MinefieldBehaviorModuleData,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    let m = minefield(list, object, module);
+    if m.scoot_frames_left > 0 {
+        for i in 0..3 {
+            m.scoot_vel[i] += m.scoot_accel[i];
+        }
+        let vel = m.scoot_vel;
+        let left = m.scoot_frames_left;
+        let o = &list.objects[object].position;
+        let mut pt = [o[0] + vel[0], o[1] + vel[1], o[2] + vel[2]];
+        let layer = crate::ai::highest_layer_for_destination(list, ctx, [pt[0], pt[1], 99999.0])?;
+        crate::object::set_layer(list, ctx, object, layer)?;
+        let mut ground = crate::ai::layer_height(list, ctx, pt[0], pt[1], layer)?;
+        if layer != crate::object::LAYER_GROUND {
+            // Slightly above the bridge, to account for fudge and sloppy art.
+            ground += 1.0;
+        }
+        if pt[2] < ground || left <= 1 {
+            pt[2] = ground;
+        }
+        crate::object::set_position(list, ctx, object, pt)?;
+        minefield(list, object, module).scoot_frames_left -= 1;
+    }
+    for i in 0..MAX_IMMUNITY {
+        let (id, time) = minefield(list, object, module).immunes[i];
+        if id != INVALID_ID && (list.find(id).is_none() || now > time + 2) {
+            minefield(list, object, module).immunes[i] = (INVALID_ID, 0);
+        }
+    }
+    let m = minefield(list, object, module);
+    if now >= m.next_death_check_frame && m.regenerates && data.stops_regen_after_creator_dies {
+        m.next_death_check_frame = now + data.creator_death_check_rate;
+        let producer = list.objects[object].producer;
+        if producer != INVALID_ID
+            && list
+                .find(producer)
+                .is_none_or(|p| list.objects[p].effectively_dead)
+        {
+            let m = minefield(list, object, module);
+            m.regenerates = false;
+            m.draining = true;
+            crate::heal::stop_healing(list, ctx, object);
+        }
+    }
+    if minefield(list, object, module).draining {
+        let max = crate::body::max_health(&list.objects[object]);
+        let amount = max * data.health_percent_to_drain_per_second / 30.0;
+        damage_itself(list, ctx, object, amount)?;
+    }
+    Ok(calc_sleep_time(minefield(list, object, module), data, now))
 }
 
 fn minefield(list: &mut ObjectList, object: usize, module: usize) -> &mut Minefield {

@@ -1047,10 +1047,10 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_943, 139));
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 327_459, 59_719, 169_212)
+        (637_964, 327_472, 59_719, 169_199)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
-    assert_eq!(upgraded, 564);
+    assert_eq!(upgraded, 2_170);
     assert_eq!(veterans, [91_789, 66, 36, 52]);
     assert_eq!((named, disabled, dead, contained), (6_182, 239, 20_601, 42));
     // The pathfinder's ground cells, and the locomotors they pick for
@@ -1093,7 +1093,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 159);
+    assert_eq!(updated, 161);
     assert_eq!(
         blocked,
         [
@@ -1101,8 +1101,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "ConvertToHijackedVehicleCrateCollide's onCollide is not ported",
                 2
             ),
-            ("FireWeaponWhenDeadBehavior's onDie is not ported", 1),
-            ("MissileLauncherBuildingUpdate", 2),
+            ("SpectreGunshipUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a move turned into an attack move is not ported", 1),
             ("a search onto a bridge's layer is not ported", 1),

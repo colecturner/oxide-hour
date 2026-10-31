@@ -14,15 +14,15 @@ use crate::object::{NewObjectContext, ObjectList};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
 use crate::slow_death::DamageOut;
-use crate::upgrade::{controlling_player, module_data};
+use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{DieMuxData, ModuleData};
+use iron_dunes_data::module::{DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData};
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 38] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 36] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -33,7 +33,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 38] = [
     b"DamDie",
     b"EjectPilotDie",
     b"EMPUpdate",
-    b"FireWeaponWhenDeadBehavior",
     b"FlightDeckBehavior",
     b"GarrisonContain",
     b"GenerateMinefieldBehavior",
@@ -44,7 +43,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 38] = [
     b"InstantDeathBehavior",
     b"InternetHackContain",
     b"JetSlowDeathBehavior",
-    b"MinefieldBehavior",
     b"MobNexusContain",
     b"NeutronBlastBehavior",
     b"NeutronMissileSlowDeathBehavior",
@@ -76,7 +74,7 @@ fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
 
-fn status_bit(name: &str) -> u128 {
+pub(crate) fn status_bit(name: &str) -> u128 {
     1 << OBJECT_STATUS_NAMES
         .iter()
         .position(|n| *n == name)
@@ -150,6 +148,43 @@ pub(crate) fn score_the_kill(
     ))
 }
 
+/// `FireWeaponWhenDeadBehavior::onDie`: active, applicable and built (or
+/// cancelling construction would set it off), with neither the object nor
+/// its player having a conflicting upgrade, it fires its weapon where it
+/// stands.
+fn fire_weapon_when_dead(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &FireWeaponWhenDeadBehaviorModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if !o.modules[module]
+        .upgrade
+        .as_ref()
+        .is_some_and(|u| u.executed)
+        || !is_die_applicable(list, object, &d.die_mux, info)
+        || o.status & status_bit("UNDER_CONSTRUCTION") != 0
+    {
+        return Ok(());
+    }
+    let (_, conflicting) = activation_masks(&d.upgrade_mux, ctx.upgrades, ctx.name_keys)?;
+    let player = controlling_player(list, ctx, object);
+    if list.objects[object].upgrades_completed & conflicting != 0
+        || ctx.players.players[player].upgrades_completed & conflicting != 0
+    {
+        return Ok(());
+    }
+    if let Some(key) = d.death_weapon {
+        let weapons = ctx.weapons;
+        let template = weapons.get(key).expect("a weapon's template");
+        crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;
+    }
+    Ok(())
+}
+
 /// `Object::onDie`: the die modules, in order, then the spawner hears of
 /// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
@@ -182,8 +217,17 @@ pub(crate) fn on_die(
                 String::from_utf8_lossy(name)
             )));
         }
+        if let Some(ModuleData::FireWeaponWhenDeadBehavior(d)) =
+            module_data(list, ctx, object, module)
+        {
+            fire_weapon_when_dead(list, ctx, object, module, d, info)?;
+        }
         if let Some(ModuleData::SlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die(list, ctx, object, d, info, out)?;
+        }
+        // MinefieldBehavior::onDie.
+        if name == b"MinefieldBehavior" {
+            destroy_object(list, ctx, object)?;
         }
         if name == b"DestroyDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {

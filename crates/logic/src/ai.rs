@@ -1020,7 +1020,7 @@ pub(crate) fn handle_behavior_z(
 /// `TerrainLogic::getHighestLayerForDestination`, of every bridge: the
 /// layer of the wall or bridge under the point nearest below it, else the
 /// ground (a point under the ground is on it).
-fn highest_layer_for_destination(
+pub(crate) fn highest_layer_for_destination(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     pos: [f32; 3],
@@ -1086,7 +1086,7 @@ pub(crate) fn clipped_layer_height(
 /// `W3DTerrainLogic::getLayerHeight`, unclipped: the ground's height,
 /// or a bridge's layer's (its first bridge's, wherever the point is)
 /// where it is above the ground; the walls' height on their layer.
-fn layer_height(
+pub(crate) fn layer_height(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     x: f32,

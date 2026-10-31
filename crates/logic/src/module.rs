@@ -99,6 +99,7 @@ pub enum ModuleState {
         need_disable: bool,
     },
     Poisoned(crate::poison::PoisonedState),
+    MissileLauncher(crate::special_power::MissileLauncherState),
     SlowDeath(crate::slow_death::SlowDeathState),
     AutoHeal {
         soonest_heal_frame: u32,
@@ -1069,6 +1070,9 @@ impl Module {
                     now,
                 )?)
             }
+            ModuleData::MissileLauncherBuildingUpdate(_) => {
+                ModuleState::MissileLauncher(Default::default())
+            }
             ModuleData::ParticleUplinkCannonUpdate(_) => {
                 ModuleState::Uplink(crate::special_power::Uplink::default())
             }
@@ -1297,6 +1301,14 @@ impl Module {
                     detection_expires_frame: 0,
                     next_black_market_check_frame: 0,
                 }
+            }
+            // FireWeaponWhenDeadBehavior.cpp: an active one gives itself its
+            // upgrade. It does not update.
+            ModuleData::FireWeaponWhenDeadBehavior(d) => {
+                if d.initially_active {
+                    give_self_upgrade();
+                }
+                ModuleState::Unported
             }
             // FireWeaponWhenDamagedBehavior.cpp: an active one gives itself
             // its upgrade (waking next frame), then sleeps unless it has a

@@ -247,7 +247,7 @@ fn has_any_damage_weapon(list: &ObjectList, ctx: &NewObjectContext<'_>, object: 
 /// frames and heals it ([`attempt_healing`]).
 fn attempt_healing_from_sole_benefactor(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     amount: f32,
     source: usize,

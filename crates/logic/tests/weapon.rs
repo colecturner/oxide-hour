@@ -63,6 +63,64 @@ Object Frail
   Behavior = DestroyDie ModuleTag_02
   End
 End
+Weapon Big
+  PrimaryDamage = 60.0
+  PrimaryDamageRadius = 30.0
+  DamageType = EXPLOSION
+  DeathType = EXPLODED
+  WeaponSpeed = 99999.0
+  DelayBetweenShots = 100000
+  ClipSize = 0
+  RadiusDamageAffects = ENEMIES
+End
+Weapon Small
+  PrimaryDamage = 1.0
+  PrimaryDamageRadius = 10.0
+  DamageType = EXPLOSION
+  DeathType = EXPLODED
+  WeaponSpeed = 99999.0
+  DelayBetweenShots = 100
+  ClipSize = 0
+  RadiusDamageAffects = ENEMIES
+End
+Object BigFirer
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = FireWeaponUpdate ModuleTag_02
+    Weapon = Big
+  End
+End
+Object Mine
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = MinefieldBehavior ModuleTag_02
+    DetonationWeapon = Small
+    NumVirtualMines = 2
+  End
+End
+Object Vengeful
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_01
+    MaxHealth = 100.0
+    InitialHealth = 5.0
+  End
+  Behavior = FireWeaponWhenDeadBehavior ModuleTag_02
+    DeathWeapon = Small
+    StartsActive = Yes
+  End
+End
 Object Sinker
   VisionRange = 0
   Geometry = SPHERE
@@ -406,4 +464,105 @@ fn a_slow_death_sinks_until_it_is_destroyed() {
     }
     frame::update_objects(&mut list, &mut ctx).unwrap();
     assert!(!list.is_live(sinker));
+}
+
+#[test]
+fn a_hurt_mine_detonates_and_a_dying_object_fires_its_weapon() {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    // Everyone is an enemy, even of itself, so the weapon's mask lets all
+    // through.
+    let count = players.players.len();
+    for player in &mut players.players {
+        player.relations = (0..count).map(|p| (p, Relationship::Enemies)).collect();
+    }
+    data.global_data.partition_cell_size = 40.0;
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let firer = data.things.find_index(b"BigFirer").unwrap();
+    let mine = data.things.find_index(b"Mine").unwrap();
+    let vengeful = data.things.find_index(b"Vengeful").unwrap();
+    let victim = data.things.find_index(b"Victim").unwrap();
+    let firer = new_object(&mut list, &mut ctx, firer, None, 0).unwrap();
+    let mine = new_object(&mut list, &mut ctx, mine, None, 0).unwrap();
+    let near_mine = new_object(&mut list, &mut ctx, victim, None, 0).unwrap();
+    let vengeful = new_object(&mut list, &mut ctx, vengeful, None, 0).unwrap();
+    let near_vengeful = new_object(&mut list, &mut ctx, victim, None, 0).unwrap();
+    list.objects[firer].position = [100.0, 100.0, 0.0];
+    list.objects[mine].position = [125.0, 100.0, 0.0];
+    list.objects[near_mine].position = [135.0, 100.0, 0.0];
+    list.objects[vengeful].position = [75.0, 100.0, 0.0];
+    list.objects[near_vengeful].position = [65.0, 100.0, 0.0];
+    partition::update(&mut list, &mut ctx).unwrap();
+
+    frame::update_objects(&mut list, &mut ctx).unwrap();
+    frame::update_objects(&mut list, &mut ctx).unwrap();
+    // 60 of the mine's 100 health leaves one of its two virtual mines to
+    // match, and the other goes off, hitting only what is near it.
+    assert_eq!(body::health(&list.objects[mine]), 40.0);
+    assert_eq!(body::health(&list.objects[near_mine]), 99.0);
+    let state = list.objects[mine]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Minefield(state) => Some(state),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(state.virtual_mines_remaining, 1);
+    assert!(!state.ignore_damage);
+    // Killed, it fired its weapon where it stood.
+    assert!(list.objects[vengeful].effectively_dead);
+    assert_eq!(body::health(&list.objects[near_vengeful]), 99.0);
 }

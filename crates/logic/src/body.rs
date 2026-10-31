@@ -458,11 +458,11 @@ fn damage_callbacks(
 
 /// The damage modules' `onDamage`: `AutoHealBehavior` healing itself,
 /// active and with a start delay, restarts it, and without one wakes
-/// if ready to heal; `PoisonedBehavior` takes poison. The others are not
-/// ported.
+/// if ready to heal; `PoisonedBehavior` takes poison; a mine follows its
+/// health. The others are not ported.
 fn on_damage(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     info: &DamageInfo,
     dealt: f32,
@@ -489,6 +489,17 @@ fn on_damage(
             }
             Some(ModuleData::PoisonedBehavior(d)) => {
                 crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
+            }
+            Some(ModuleData::MinefieldBehavior(d)) => {
+                crate::minefield::on_damage(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    d,
+                    info.damage_type,
+                    info.source,
+                )?;
             }
             _ => {
                 return Err(io::Error::new(
@@ -726,7 +737,7 @@ const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
 /// the client's.
 pub(crate) fn attempt_healing(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     amount: f32,
     source: Option<usize>,
@@ -768,16 +779,20 @@ pub(crate) fn attempt_healing(
     );
     if raised {
         for (module, _) in damage_callbacks(list, ctx, object, &ON_HEALING_MODULES) {
-            if !matches!(
-                crate::upgrade::module_data(list, ctx, object, module),
-                Some(ModuleData::PoisonedBehavior(_))
-            ) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a damage module's healing callback is not ported",
-                ));
+            match crate::upgrade::module_data(list, ctx, object, module) {
+                Some(ModuleData::PoisonedBehavior(_)) => {
+                    crate::poison::on_healing(list, ctx, object, module);
+                }
+                Some(ModuleData::MinefieldBehavior(d)) => {
+                    crate::minefield::on_damage(list, ctx, object, module, d, healing, source)?;
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "a damage module's healing callback is not ported",
+                    ));
+                }
             }
-            crate::poison::on_healing(list, ctx, object, module);
         }
     }
     if changed && names.iter().any(|n| ON_DAMAGE_STATE_MODULES.contains(n)) {

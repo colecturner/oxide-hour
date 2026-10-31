@@ -231,7 +231,8 @@ fn force_fire_weapon(
     let template = weapons.get(key).expect("a weapon's template");
     check_fire(template)?;
     let bonus = compute_bonus(list, ctx, object, template)?;
-    fire_at_self(list, ctx, object, template, &bonus)?;
+    let pos = list.objects[object].position;
+    fire_at_position(list, ctx, object, template, pos, &bonus)?;
 
     let now = ctx.frame;
     let weapon = fire_weapon_state(list, object, module);
@@ -277,12 +278,25 @@ pub(crate) fn fire_temp_weapon_at_self(
     source: usize,
     template: &WeaponTemplate,
 ) -> io::Result<()> {
+    let pos = list.objects[source].position;
+    fire_temp_weapon_at_position(list, ctx, source, template, pos)
+}
+
+/// A weapon made, loaded, fired once at a position and thrown away, as
+/// [`fire_temp_weapon_at_object`].
+pub(crate) fn fire_temp_weapon_at_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+    pos: [f32; 3],
+) -> io::Result<()> {
     check_fire(template)?;
     if template.clip_size == 1 {
         return Err(unsupported("a weapon emptying its clip is not ported"));
     }
     let bonus = compute_bonus(list, ctx, source, template)?;
-    fire_at_self(list, ctx, source, template, &bonus)?;
+    fire_at_position(list, ctx, source, template, pos, &bonus)?;
     delay_between_shots(ctx, template, &bonus);
     Ok(())
 }
@@ -386,18 +400,18 @@ fn create_laser(
 /// `WeaponTemplate::fireWeaponTemplate` at the firer's own position: no
 /// target to scatter from, no way to go, so the damage comes at once.
 /// A laser with no target is not ported.
-fn fire_at_self(
+fn fire_at_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     template: &WeaponTemplate,
+    pos: [f32; 3],
     bonus: &WeaponBonus,
 ) -> io::Result<()> {
     check_template(template)?;
     if !template.laser_name.is_empty() {
         return Err(unsupported("firing a laser is not ported"));
     }
-    let pos = list.objects[object].position;
     deal_damage(list, ctx, object, template, pos, None, bonus)
 }
 

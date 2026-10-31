@@ -2806,9 +2806,11 @@ A unit off the map going off it takes a straight path, as it cannot search.
 
 SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs each phase's weapon and destroys it; the level of detail's slow death scale is taken as 1, and object creation lists in a phase and the other slow death kinds are not ported.
 
-On the stock maps, 159 run frames 0 and 1 of their objects' and players'
+Mines follow their health with detonations, drain once their creator dies and expire immunities; missile launchers open their doors by their power's timer; FireWeaponWhenDeadBehavior fires its weapon. Mines' creation lists and units clearing mines are not ported.
+
+On the stock maps, 161 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: ConvertToHijackedVehicleCrateCollide's onCollide (2), MissileLauncherBuildingUpdate, whose update is not ported (2), FireWeaponWhenDeadBehavior's onDie (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: ConvertToHijackedVehicleCrateCollide's onCollide (2), SpectreGunshipUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), firing a damaged object's continuous weapon (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

@@ -466,3 +466,19 @@ pub(crate) fn update_cleanup_hazard(
     }
     Ok(UPDATE_SLEEP_NONE)
 }
+
+/// `AutoHealBehavior::stopHealing`, of the object's first one.
+pub(crate) fn stop_healing(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::AutoHeal { .. }))
+    else {
+        return;
+    };
+    list.objects[object].modules[module].state = ModuleState::AutoHeal {
+        stopped: true,
+        soonest_heal_frame: u32::MAX,
+    };
+    crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_FOREVER);
+}

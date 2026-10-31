@@ -443,6 +443,9 @@ fn update_module(
         Some(ModuleData::CountermeasuresBehavior(d)) => {
             heal::update_countermeasures(list, at.object, at.module, d.reload_frames)
         }
+        Some(ModuleData::MinefieldBehavior(d)) => {
+            crate::minefield::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::SlowDeath(d)) => {
             crate::slow_death::update(list, ctx, at.object, at.module, d)
         }
@@ -495,6 +498,9 @@ fn update_module(
         }
         Some(ModuleData::PropagandaTowerBehavior(d)) => {
             crate::propaganda::update(list, ctx, at.object, at.module, d)
+        }
+        Some(ModuleData::MissileLauncherBuildingUpdate(d)) => {
+            crate::special_power::update_missile_launcher(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::ParticleUplinkCannonUpdate(d)) => {
             crate::special_power::update_uplink(list, ctx, at.object, at.module, d)
@@ -633,7 +639,7 @@ fn update_animation_steering(
 /// frames.
 fn base_regenerate(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     at: UpdateRef,
 ) -> io::Result<u32> {
     let object = &list.objects[at.object];
