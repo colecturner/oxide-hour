@@ -1,10 +1,10 @@
 //! `AIAttackState` (AIStates.cpp) with its `AttackStateMachine`, attacking
 //! an object: the weapon chosen each frame by `WeaponSet`, the aim and the
-//! shot. A unit out of range goes after its victim, and a weapon on a
-//! turret or fired from inside a container aims its own way, which are
-//! not ported. `addTargeter` only matters to a jet, whose attackers miss
-//! after it has attacked, and the `FiringTracker`'s continuous fire is not
-//! kept.
+//! shot, a weapon on a turret left to the turret. A unit out of range goes
+//! after its victim, and a weapon fired from inside a container aims its
+//! own way, which are not ported. `addTargeter` only matters to a jet,
+//! whose attackers miss after it has attacked, and the `FiringTracker`'s
+//! continuous fire is not kept.
 
 use super::mood::{
     current_weapons, estimate_weapon_damage, eyes, is_able_to_attack,
@@ -12,15 +12,16 @@ use super::mood::{
     is_within_target_pitch, victim_anti_mask,
 };
 use super::moving::{enter_idle, exit_state_to_clear};
-use super::{ai, ai_mut, template, unsupported, AI_SLEEP};
+use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{AiStateId, AttackStage, AttackState, CommandSource};
 use crate::object::{find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::pathfind::destination::can_crush_or_squish;
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
-use crate::physics::is_doing_ground_movement;
+use crate::physics::{is_doing_ground_movement, relative_angle_2d};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
@@ -33,7 +34,7 @@ use std::io;
 
 /// A state's `StateReturnType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
+pub(super) enum Step {
     Continue,
     Success,
     Failure,
@@ -51,6 +52,14 @@ fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mut AttackSta
     }
 }
 
+/// `AIUpdateInterface::getGoalObject`, which only an attack sets so far.
+pub(super) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
+    match ai(list, object, module).machine.as_ref().map(|m| &m.state) {
+        Some(AiStateId::Attack(state)) => state.goal,
+        _ => INVALID_ID,
+    }
+}
+
 fn victim_of(list: &mut ObjectList, object: usize, module: usize) -> Option<usize> {
     let goal = attack(list, object, module).goal;
     list.find(goal)
@@ -58,7 +67,7 @@ fn victim_of(list: &mut ObjectList, object: usize, module: usize) -> Option<usiz
 
 /// `WeaponSet::updateWeaponSet`, looked at when the weapons are: the set
 /// for the object's flags, its weapons loaded as it is first looked at.
-fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+pub(super) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let set = find_weapon_template_set(thing, o.weapon_set_flags);
@@ -89,7 +98,7 @@ fn is_out_of_ammo(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usi
 /// `WeaponSet::chooseBestWeaponForTarget`, preferring the most damage,
 /// the ready above the unready, and the primary on a tie. No weapon is
 /// locked yet (only special powers lock one).
-fn choose_best_weapon(
+pub(super) fn choose_best_weapon(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -208,7 +217,7 @@ pub(crate) fn ai_attack_object(
     if list.objects[object].effectively_dead {
         return Ok(());
     }
-    exit_state_to_clear(list, object, module)?;
+    exit_state_to_clear(list, ctx, object, module)?;
     ai_mut(list, object, module).last_command_source = CommandSource::Ai;
     let id = list.objects[victim].id;
     match on_enter(list, ctx, object, module, id)? {
@@ -221,7 +230,7 @@ pub(crate) fn ai_attack_object(
             Ok(())
         }
         Step::Success | Step::Failure => {
-            exit_attack(list, object, module);
+            exit_attack(list, ctx, object, module);
             enter_idle(list, ctx, object, module);
             Ok(())
         }
@@ -294,7 +303,8 @@ fn init_sub_state(
 /// `internalSetState`'s entering and `friend_checkForTransitions` of
 /// `AttackStateMachine`: aim succeeds into firing and fails out of the
 /// machine; firing goes back to aim either way. Continuing, a unit out of
-/// range or unable to attack leaves.
+/// range or wanting to squish its victim chases it, and one unable to
+/// attack leaves.
 fn sub_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -306,7 +316,10 @@ fn sub_transitions(
         let stage = attack(list, object, module).stage;
         match (step, stage) {
             (Step::Continue, _) => {
-                if out_of_weapon_range(list, ctx, object, module)? {
+                let goal = attack(list, object, module).goal;
+                if out_of_weapon_range(list, ctx, object, module, goal)?
+                    || want_to_squish_target(list, ctx, object, module)
+                {
                     exit_sub_state(list, object, module);
                     return chase_target(list, ctx, object);
                 }
@@ -329,6 +342,30 @@ fn sub_transitions(
     Ok(Step::Failure)
 }
 
+/// `wantToSquishTarget`: a computer player's crusher attacking a crushable
+/// victim out in the open with a weapon on a turret.
+fn want_to_squish_target(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    let Some(victim) = victim_of(list, object, module) else {
+        return false;
+    };
+    if list.objects[victim].contained_by.is_some()
+        || turret_for_current_weapon(list, ctx, object, module).is_none()
+        || !ctx.ai_data.ai_crushes_infantry
+    {
+        return false;
+    }
+    let player = controlling_player(list, ctx, object);
+    let thing = &ctx.things.templates[list.objects[object].template];
+    ctx.players.players[player].player_type == PlayerType::Computer
+        && can_crush_or_squish(list, ctx, object, victim)
+        && !is_kind_of(thing, "DONT_AUTO_CRUSH_INFANTRY")
+}
+
 /// `CHASE_TARGET`: the immobile's `FailureState` leaves the machine; going
 /// after a victim is not ported.
 fn chase_target(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Step> {
@@ -345,38 +382,82 @@ fn exit_sub_state(list: &mut ObjectList, object: usize, module: usize) {
     let o = &mut list.objects[object];
     match stage {
         AttackStage::Aim => o.status &= !status_bit("IS_AIMING_WEAPON"),
-        AttackStage::Fire => {
-            o.status &= !(status_bit("IS_FIRING_WEAPON") | status_bit("IGNORING_STEALTH"));
-            let current = o.weapon_set.current;
-            if let Some(weapon) = o.weapon_set.weapons[current].as_mut() {
-                if weapon.pre_attack_finished_frame != 0 {
-                    weapon.pre_attack_finished_frame = 0;
-                }
-            }
+        AttackStage::Fire => exit_fire_weapon(list, object),
+    }
+}
+
+/// `AIAttackFireWeaponState::onExit`.
+pub(super) fn exit_fire_weapon(list: &mut ObjectList, object: usize) {
+    let o = &mut list.objects[object];
+    o.status &= !(status_bit("IS_FIRING_WEAPON") | status_bit("IGNORING_STEALTH"));
+    let current = o.weapon_set.current;
+    if let Some(weapon) = o.weapon_set.weapons[current].as_mut() {
+        if weapon.pre_attack_finished_frame != 0 {
+            weapon.pre_attack_finished_frame = 0;
         }
     }
 }
 
-/// `getWhichTurretForCurWeapon`, for whether the weapon is on one.
-fn is_current_weapon_on_turret(
+/// `TurretAI::isOwnersCurWeaponOnTurret`.
+pub(super) fn is_owners_weapon_on_turret(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
+    slot: usize,
 ) -> bool {
     let current = list.objects[object].weapon_set.current;
     let Some(data) = module_data(list, ctx, object, module).and_then(ModuleData::ai_update) else {
         return false;
     };
-    data.turrets
-        .iter()
-        .flatten()
-        .any(|t| t.weapon_slots & (1 << current) != 0)
+    current_template(list, ctx, object).is_some()
+        && data.turrets[slot]
+            .as_ref()
+            .is_some_and(|t| t.weapon_slots & (1 << current) != 0)
 }
 
-/// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place, and
-/// a contact weapon in range does not aim. Fire points within a container
-/// and turrets are not ported.
+/// `AIUpdateInterface::getWhichTurretForCurWeapon`.
+fn turret_for_current_weapon(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Option<usize> {
+    (0..2).find(|&slot| {
+        ai(list, object, module).turrets[slot].is_some()
+            && is_owners_weapon_on_turret(list, ctx, object, module, slot)
+    })
+}
+
+/// `AIUpdateInterface::getTurretTurnRate`.
+fn turret_turn_rate(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> f32 {
+    module_data(list, ctx, object, module)
+        .and_then(ModuleData::ai_update)
+        .and_then(|d| d.turrets[slot].as_ref())
+        .map_or(0.0, |t| t.turn_rate)
+}
+
+fn turrets_linked(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    module_data(list, ctx, object, module)
+        .and_then(ModuleData::ai_update)
+        .is_some_and(|d| d.turrets_linked)
+}
+
+/// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place; its
+/// turret, or all linked ones, told of the victim; otherwise a contact
+/// weapon in range does not aim. Fire points within a container are not
+/// ported.
 fn enter_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -397,11 +478,14 @@ fn enter_aim(
     if list.objects[object].contained_by.is_some() {
         return Err(unsupported("a rider's fire point is not ported"));
     }
-    if is_current_weapon_on_turret(list, ctx, object, module) {
-        return Err(unsupported("a turret's aim at its victim is not ported"));
-    }
     let victim = victim_of(list, object, module);
-    if let Some(victim) = victim {
+    if turrets_linked(list, ctx, object, module) {
+        for slot in 0..2 {
+            set_turret_target(list, ctx, object, module, slot, victim);
+        }
+    } else if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
+        set_turret_target(list, ctx, object, module, slot, victim);
+    } else if let Some(victim) = victim {
         if is_contact_weapon(weapon) && is_within_attack_range(list, ctx, object, victim, weapon)? {
             return Ok(Step::Success);
         }
@@ -420,21 +504,10 @@ fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
     weapon.attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
 }
 
-/// `getRelativeAngle2D`: the signed angle from the object's facing.
-fn relative_angle(list: &ObjectList, object: usize, victim: usize) -> f32 {
-    let (o, v) = (&list.objects[object], &list.objects[victim]);
-    let (dx, dy) = (v.position[0] - o.position[0], v.position[1] - o.position[1]);
-    let dist = (dx * dx + dy * dy).sqrt();
-    if dist == 0.0 {
-        return 0.0;
-    }
-    let angle = dy.atan2(dx) - o.orientation;
-    iron_dunes_map::map_object::normalize_angle(angle).unwrap_or(0.0)
-}
-
-/// `AIAttackAimAtTargetState::update`: facing its victim, it succeeds.
-/// Turning to it is not ported; a held unit whose victim leaves its range
-/// fails.
+/// `AIAttackAimAtTargetState::update`: a weapon on a turret that turns is
+/// the turret's to aim, and the body never succeeds with it; otherwise,
+/// facing its victim, it succeeds. Turning to it is not ported; a held unit
+/// whose victim leaves its range fails.
 fn update_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -448,11 +521,14 @@ fn update_aim(
     let Some(victim) = victim else {
         return Ok(Step::Failure);
     };
-    if is_current_weapon_on_turret(list, ctx, object, module) {
-        return Err(unsupported("a turret's aim at its victim is not ported"));
+    if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
+        set_turret_target(list, ctx, object, module, slot, Some(victim));
+        if turret_turn_rate(list, ctx, object, module, slot) != 0.0 {
+            return Ok(Step::Continue);
+        }
     }
     const REL_THRESH: f32 = 0.035;
-    let rel = relative_angle(list, object, victim);
+    let rel = relative_angle_2d(&list.objects[object], list.objects[victim].position);
     let aim_delta = weapon.aim_delta.max(REL_THRESH);
     if rel.abs() < aim_delta {
         return Ok(Step::Success);
@@ -460,9 +536,6 @@ fn update_aim(
     Err(unsupported("a unit turning to aim is not ported"))
 }
 
-/// `AIAttackFireWeaponState::onEnter`: passive units come this far and no
-/// further; `preFireCurrentWeapon` starts a weapon's pre-attack delay if
-/// it may fire next frame. A team's common target is not ported.
 fn enter_fire(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -470,6 +543,18 @@ fn enter_fire(
     module: usize,
 ) -> io::Result<Step> {
     attack(list, object, module).stage = AttackStage::Fire;
+    enter_fire_weapon(list, ctx, object, module)
+}
+
+/// `AIAttackFireWeaponState::onEnter`: passive units come this far and no
+/// further; `preFireCurrentWeapon` starts a weapon's pre-attack delay if
+/// it may fire next frame. A team's common target is not ported.
+pub(super) fn enter_fire_weapon(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
     if !mood_allows_attack(list, ctx, object, module) {
         return Ok(Step::Failure);
     }
@@ -497,15 +582,22 @@ fn enter_fire(
     Ok(Step::Continue)
 }
 
-/// `AIAttackFireWeaponState::update`: the shot, when the weapon is ready.
-/// A weapon that keeps on through nearby targets is not ported.
-fn update_fire(
+/// `AIAttackFireWeaponState::update` for its machine's goal, the turret's
+/// if it is one's: the shot, when the weapon is ready and, on a turret, is
+/// one of that turret's. A goal other than the AI's current victim, as a
+/// turret's own target is, gives way to the current victim, if any. A
+/// weapon that keeps on through nearby targets is not ported.
+pub(super) fn fire_weapon(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    goal: ObjectId,
+    turret: Option<usize>,
 ) -> io::Result<Step> {
-    let victim = victim_of(list, object, module).filter(|&v| !list.objects[v].effectively_dead);
+    let victim = list
+        .find(goal)
+        .filter(|&v| !list.objects[v].effectively_dead);
     let Some(victim) = victim else {
         return Ok(Step::Failure);
     };
@@ -519,21 +611,60 @@ fn update_fire(
         WeaponStatus::ReadyToFire => {}
         _ => return Ok(Step::Failure),
     }
+    if let Some(slot) = turret {
+        let on_turret = module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .and_then(|d| d.turrets[slot].as_ref())
+            .is_some_and(|t| t.weapon_slots & (1 << current) != 0);
+        if !on_turret {
+            return Ok(Step::Failure);
+        }
+    }
+    let continue_range =
+        current_template(list, ctx, object).map_or(0.0, |w| w.continue_attack_range);
     fire_weapon_at_object(list, ctx, object, current, victim)?;
+    let current_victim = ai(list, object, module).current_victim;
+    if goal != current_victim {
+        match turret {
+            Some(slot) => {
+                ai_mut(list, object, module).turrets[slot]
+                    .as_mut()
+                    .expect("a turret")
+                    .target = current_victim;
+            }
+            None => attack(list, object, module).goal = current_victim,
+        }
+    }
     let o = &mut list.objects[object];
     o.status &= !status_bit("IGNORING_STEALTH");
+    let v = &list.objects[victim];
+    let cleared = v.effectively_dead
+        || (is_kind_of(&ctx.things.templates[v.template], "MINE")
+            && v.status & status_bit("MASKED") != 0);
+    if continue_range > 0.0 && cleared {
+        return Err(unsupported(
+            "a weapon keeping on through nearby targets is not ported",
+        ));
+    }
+    if let Some(slot) = turret {
+        ai_mut(list, object, module).turrets[slot]
+            .as_mut()
+            .expect("a turret")
+            .did_fire = true;
+    }
     Ok(Step::Success)
 }
 
-/// `outOfWeaponRangeObject`: its view blocked, or out of range. A weapon's
-/// leech range is not ported.
-fn out_of_weapon_range(
+/// `outOfWeaponRangeObject` for its machine's goal: its view blocked, or out
+/// of range. A weapon's leech range is not ported.
+pub(super) fn out_of_weapon_range(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
+    goal: ObjectId,
 ) -> io::Result<bool> {
-    let Some(victim) = victim_of(list, object, module) else {
+    let Some(victim) = list.find(goal) else {
         return Ok(false);
     };
     let Some(weapon) = current_template(list, ctx, object) else {
@@ -618,7 +749,7 @@ pub(super) fn update_attack(
 ) -> io::Result<()> {
     let step = attack_step(list, ctx, object, module)?;
     if step != Step::Continue {
-        exit_attack(list, object, module);
+        exit_attack(list, ctx, object, module);
         enter_idle(list, ctx, object, module);
     }
     Ok(())
@@ -652,13 +783,21 @@ fn attack_step(
     }
     let step = match attack(list, object, module).stage {
         AttackStage::Aim => update_aim(list, ctx, object, module)?,
-        AttackStage::Fire => update_fire(list, ctx, object, module)?,
+        AttackStage::Fire => {
+            let goal = attack(list, object, module).goal;
+            fire_weapon(list, ctx, object, module, goal, None)?
+        }
     };
     sub_transitions(list, ctx, object, module, step)
 }
 
 /// `AIAttackState::onExit`.
-pub(super) fn exit_attack(list: &mut ObjectList, object: usize, module: usize) {
+pub(super) fn exit_attack(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
     exit_sub_state(list, object, module);
     let o = &mut list.objects[object];
     o.status &= !(status_bit("IS_FIRING_WEAPON")
@@ -666,4 +805,7 @@ pub(super) fn exit_attack(list: &mut ObjectList, object: usize, module: usize) {
         | status_bit("IS_ATTACKING")
         | status_bit("IGNORING_STEALTH"));
     ai_mut(list, object, module).current_victim = INVALID_ID;
+    for slot in 0..2 {
+        set_turret_target(list, ctx, object, module, slot, None);
+    }
 }

@@ -239,7 +239,7 @@ pub(crate) fn unit_direction_2d(o: &Object) -> [f32; 2] {
 
 /// `PartitionManager::getRelativeAngle2D`: the angle from the object's
 /// facing to a point, positive to its left.
-fn relative_angle_2d(o: &Object, pos: [f32; 3]) -> f32 {
+pub(crate) fn relative_angle_2d(o: &Object, pos: [f32; 3]) -> f32 {
     let mut v = [pos[0] - o.position[0], pos[1] - o.position[1]];
     let dist = (v[0] * v[0] + v[1] * v[1]).sqrt();
     if dist == 0.0 {

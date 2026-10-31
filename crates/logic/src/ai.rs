@@ -35,12 +35,14 @@ use crate::object::{
 use crate::partition::closest_object;
 use crate::pathfind::{goal_position, update_goal, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
-    is_doing_ground_movement, physics_module, APPLY_FRICTION2D_WHEN_AIRBORNE, STICK_TO_GROUND,
+    is_doing_ground_movement, physics_module, relative_angle_2d, APPLY_FRICTION2D_WHEN_AIRBORNE,
+    STICK_TO_GROUND,
 };
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
+use crate::weapon::compute_bonus;
 use iron_dunes_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
@@ -48,6 +50,7 @@ use iron_dunes_data::module::{
     DozerAiUpdateModuleData, ModuleData, RailedTransportAiUpdateModuleData,
     WorkerAiUpdateModuleData,
 };
+use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_map::map_object::normalize_angle;
 use std::io;
 
@@ -238,13 +241,14 @@ fn turret(list: &mut ObjectList, object: usize, module: usize, slot: usize) -> &
         .expect("a turret")
 }
 
-/// `TurretAI::updateTurretAI` in the idle states: asleep, it sleeps on.
-/// Enabled, or recentering, its state machine runs: asleep, it sleeps
-/// on (these states have no transitions to check); awake, the state
-/// updates, and on success or failure moves to the next state, entering
-/// it in the same frame. A sleeping state sleeps the turret as long;
-/// otherwise it runs next frame. A disabled turret sleeps forever. The
-/// turret's sounds are client effects.
+/// `TurretAI::updateTurretAI`: asleep, it sleeps on. Enabled, or
+/// recentering, its state machine runs: asleep, it sleeps on; awake, the
+/// state updates, and on success or failure moves to the next state,
+/// entering it in the same frame. A state whose update changed the state
+/// counts as continuing. A sleeping state sleeps the turret as long;
+/// otherwise it runs next frame. A shot enables its sweep for a few
+/// frames. A disabled turret sleeps forever. The turret's sounds are
+/// client effects.
 fn update_turret(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -263,8 +267,18 @@ fn update_turret(
             TurretStatus::Sleep(t.machine_sleep_till - now)
         } else {
             t.machine_sleep_till = 0;
-            let status = turret_state_update(list, ctx, object, module, slot)?;
-            turret_transitions(list, ctx, object, module, slot, status)?
+            t.did_fire = false;
+            let before = t.state;
+            let mut status = turret_state_update(list, ctx, object, module, slot)?;
+            if turret(list, object, module, slot).state != before {
+                status = TurretStatus::Continue;
+            }
+            let status = turret_transitions(list, ctx, object, module, slot, status)?;
+            let t = turret(list, object, module, slot);
+            if t.did_fire {
+                t.enable_sweep_until = now + 3;
+            }
+            status
         };
         sleep = match status {
             TurretStatus::Sleep(frames) => frames,
@@ -327,7 +341,7 @@ fn turret_state_update(
             if now >= t.next_idle_scan {
                 return Ok(TurretStatus::Failure);
             }
-            check_for_idle_mood_target(list, ctx, object, module)?;
+            check_for_idle_mood_target(list, ctx, object, module, slot)?;
             let next_mood = ai(list, object, module).next_mood_check_time;
             frame_to_sleep_time(
                 now,
@@ -346,8 +360,10 @@ fn turret_state_update(
             if t.state == TurretState::IdleScan {
                 angle += t.desired_angle;
             }
-            let angle_aligned = turn_towards_angle(list, ctx, object, module, slot, data, angle)?;
-            let pitch_aligned = turn_towards_pitch(list, object, module, slot, data)?;
+            let angle_aligned =
+                turn_towards_angle(list, ctx, object, module, slot, data, angle, 0.5, 0.0)?;
+            let pitch = data.natural_turret_pitch;
+            let pitch_aligned = turn_towards_pitch(list, object, module, slot, data, pitch, 0.5)?;
             if angle_aligned && pitch_aligned {
                 TurretStatus::Success
             } else {
@@ -360,7 +376,7 @@ fn turret_state_update(
             if now >= t.hold_until {
                 return Ok(TurretStatus::Success);
             }
-            check_for_idle_mood_target(list, ctx, object, module)?;
+            check_for_idle_mood_target(list, ctx, object, module, slot)?;
             let next_mood = ai(list, object, module).next_mood_check_time;
             frame_to_sleep_time(
                 now,
@@ -368,13 +384,25 @@ fn turret_state_update(
                 turret(list, object, module, slot).hold_until,
             )
         }
+        TurretState::Aim => turret_aim_update(list, ctx, object, module, slot)?,
+        // The attack's fire state, with the turret's target and notified
+        // of the shot.
+        TurretState::Fire => {
+            let goal = t.target;
+            match attack::fire_weapon(list, ctx, object, module, goal, Some(slot))? {
+                attack::Step::Continue => TurretStatus::Continue,
+                attack::Step::Success => TurretStatus::Success,
+                attack::Step::Failure => TurretStatus::Failure,
+            }
+        }
     })
 }
 
 /// `State::friend_checkForTransitions` and `StateMachine::internalSetState`:
 /// on success or failure the next state is entered (waking the machine),
 /// and its `onEnter` result is checked in turn; a sleeping result puts
-/// the machine to sleep.
+/// the machine to sleep. Continuing to fire, a victim out of range goes
+/// back to aiming.
 fn turret_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -386,7 +414,14 @@ fn turret_transitions(
     let now = ctx.frame;
     loop {
         let t = turret(list, object, module, slot);
+        let goal = t.target;
         let next = match (t.state, status) {
+            (TurretState::Fire, TurretStatus::Continue) => {
+                if !attack::out_of_weapon_range(list, ctx, object, module, goal)? {
+                    return Ok(status);
+                }
+                TurretState::Aim
+            }
             (_, TurretStatus::Continue) => return Ok(status),
             (_, TurretStatus::Sleep(frames)) => {
                 t.machine_sleep_till = now.wrapping_add(frames);
@@ -395,9 +430,14 @@ fn turret_transitions(
             (TurretState::Idle, TurretStatus::Success) => TurretState::Idle,
             (TurretState::Idle, TurretStatus::Failure) => TurretState::IdleScan,
             (TurretState::IdleScan, _) => TurretState::Hold,
+            (TurretState::Aim, TurretStatus::Success) => TurretState::Fire,
+            (TurretState::Aim, TurretStatus::Failure) => TurretState::Hold,
+            (TurretState::Fire, _) => TurretState::Aim,
             (TurretState::Hold, _) => TurretState::Recenter,
             (TurretState::Recenter, _) => TurretState::Idle,
         };
+        turret_exit(list, object, module, slot);
+        let t = turret(list, object, module, slot);
         t.machine_sleep_till = 0;
         t.state = next;
         status = turret_enter(list, ctx, object, module, slot)?;
@@ -442,22 +482,226 @@ fn turret_enter(
             turret(list, object, module, slot).desired_angle = desired;
             TurretStatus::Continue
         }
-        TurretState::Hold => {
-            let t = turret(list, object, module, slot);
-            t.hold_until = now.wrapping_add(data.recenter_time);
-            let hold_until = t.hold_until;
-            let next_mood = ai(list, object, module).next_mood_check_time;
-            frame_to_sleep_time(now, next_mood, hold_until)
-        }
-        TurretState::Recenter => TurretStatus::Continue,
+        TurretState::Hold => turret_enter_hold(list, ctx, object, module, slot),
+        TurretState::Aim | TurretState::Recenter => TurretStatus::Continue,
+        TurretState::Fire => match attack::enter_fire_weapon(list, ctx, object, module)? {
+            attack::Step::Continue => TurretStatus::Continue,
+            attack::Step::Success => TurretStatus::Success,
+            attack::Step::Failure => TurretStatus::Failure,
+        },
     })
 }
 
-/// `TurretAI::friend_turnTowardsAngle` at half speed, aligned only on the
-/// angle itself: within a turn of it the turret snaps there, otherwise
-/// it turns toward it. Its rotating condition is the drawable's. A
+/// `TurretAIHoldTurretState::onEnter`.
+fn turret_enter_hold(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> TurretStatus {
+    let now = ctx.frame;
+    let data = turret_data(list, ctx, object, module, slot);
+    let t = turret(list, object, module, slot);
+    t.hold_until = now.wrapping_add(data.recenter_time);
+    let hold_until = t.hold_until;
+    let next_mood = ai(list, object, module).next_mood_check_time;
+    frame_to_sleep_time(now, next_mood, hold_until)
+}
+
+/// The current turret state's `onExit`, which only firing has.
+fn turret_exit(list: &mut ObjectList, object: usize, module: usize, slot: usize) {
+    if turret(list, object, module, slot).state == TurretState::Fire {
+        attack::exit_fire_weapon(list, object);
+    }
+}
+
+/// `TurretAI::setTurretTargetObject`, on the object's turret if it has
+/// it. A victim that is dead or not for this turret's weapon is none,
+/// for a turret not linked to the others. A new victim sets aiming from
+/// any other state; no victim holds an aiming turret. The state change
+/// wakes the turret.
+pub(crate) fn set_turret_target(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+    victim: Option<usize>,
+) {
+    if ai(list, object, module).turrets[slot].is_none() {
+        return;
+    }
+    let linked = module_data(list, ctx, object, module)
+        .and_then(ModuleData::ai_update)
+        .is_some_and(|d| d.turrets_linked);
+    let on_turret = attack::is_owners_weapon_on_turret(list, ctx, object, module, slot);
+    let victim = victim.filter(|&v| linked || (!list.objects[v].effectively_dead && on_turret));
+    let (id, team) = victim.map_or((INVALID_ID, None), |v| {
+        (list.objects[v].id, Some(list.objects[v].team))
+    });
+    let t = turret(list, object, module, slot);
+    t.has_target = victim.is_some();
+    t.target = id;
+    t.target_was_set_by_idle_mood = false;
+    t.victim_team = team;
+    let aiming = matches!(t.state, TurretState::Aim | TurretState::Fire);
+    let next = match (victim.is_some(), aiming) {
+        (true, false) => TurretState::Aim,
+        (false, true) => TurretState::Hold,
+        _ => return,
+    };
+    turret_exit(list, object, module, slot);
+    let status = if next == TurretState::Hold {
+        turret(list, object, module, slot).state = next;
+        turret_enter_hold(list, ctx, object, module, slot)
+    } else {
+        turret(list, object, module, slot).state = next;
+        TurretStatus::Continue
+    };
+    let now = ctx.frame;
+    let t = turret(list, object, module, slot);
+    t.machine_sleep_till = match status {
+        TurretStatus::Sleep(frames) => now.wrapping_add(frames),
+        _ => 0,
+    };
+    t.sleep_until = now;
+}
+
+/// `TurretAIAimTurretState::update`: its victim dead or gone from reach
+/// fails, and an idle mood's target is forgotten. The turret turns to it
+/// (swinging around it while sweeping), and pitches; lined up and in
+/// range, it fires. A bridge's attack points are not ported. The enemy
+/// that decides the ground unit's pitch has already been cleared by then
+/// in the original, so the adjustment is always made.
+fn turret_aim_update(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> io::Result<TurretStatus> {
+    let now = ctx.frame;
+    let data = turret_data(list, ctx, object, module, slot);
+    let t = turret(list, object, module, slot);
+    if !t.has_target {
+        return Ok(TurretStatus::Failure);
+    }
+    let goal = t.target;
+    let enemy = list
+        .find(goal)
+        .filter(|&v| !list.objects[v].effectively_dead);
+    let Some(enemy) = enemy else {
+        let t = turret(list, object, module, slot);
+        t.has_target = false;
+        t.target = INVALID_ID;
+        t.target_was_set_by_idle_mood = false;
+        return Ok(TurretStatus::Failure);
+    };
+    attack::update_weapon_set(list, ctx, object);
+    let primary = attack::goal_object(list, object, module) == goal;
+    let able = mood::is_able_to_attack(list, ctx, object)?
+        && mood::is_able_to_attack_specific_object(list, ctx, object, enemy)?;
+    let weapons = mood::current_weapons(list, ctx, object);
+    let mut in_range = false;
+    for (i, weapon) in weapons.iter().enumerate() {
+        if let Some(weapon) = weapon {
+            if data.weapon_slots & (1 << i) != 0
+                && mood::is_within_attack_range(list, ctx, object, enemy, weapon)?
+            {
+                in_range = true;
+                break;
+            }
+        }
+    }
+    let team = list.objects[enemy].team;
+    let t = turret(list, object, module, slot);
+    if !able || (!primary && !in_range) || t.victim_team != Some(team) {
+        if t.target_was_set_by_idle_mood {
+            set_turret_target(list, ctx, object, module, slot, None);
+        }
+        return Ok(TurretStatus::Failure);
+    }
+    if is_kind_of(
+        &ctx.things.templates[list.objects[enemy].template],
+        "BRIDGE",
+    ) {
+        return Err(unsupported("a bridge's attack points are not ported"));
+    }
+    let current = list.objects[object].weapon_set.current;
+    let Some(weapon) = weapons[current] else {
+        return Ok(TurretStatus::Failure);
+    };
+    let position = list.objects[enemy].position;
+    let rel = relative_angle_2d(&list.objects[object], position);
+    let sweep = data.fire_angle_sweep[current];
+    let t = turret(list, object, module, slot);
+    let mut aim = rel;
+    let mut modifier = 1.0;
+    if sweep > 0.0 && t.enable_sweep_until != 0 && t.enable_sweep_until > now {
+        aim += if t.positive_sweep { sweep } else { -sweep };
+        modifier = data.sweep_speed_modifier[current];
+    }
+    const REL_THRESH: f32 = 0.035;
+    let mut aligned = turn_towards_angle(
+        list, ctx, object, module, slot, data, aim, modifier, REL_THRESH,
+    )?;
+    if sweep > 0.0 {
+        let t = turret(list, object, module, slot);
+        if aligned {
+            t.positive_sweep = !t.positive_sweep;
+        }
+        aligned = normalize_angle(rel - t.angle)?.abs() < sweep;
+    }
+    let mut pitch_aligned = true;
+    if data.allows_pitch {
+        let desired = if data.fire_pitch > 0.0 {
+            data.fire_pitch
+        } else {
+            let o = &list.objects[object];
+            let z = position[2] - o.position[2] - max_height_above_position(o) / 2.0;
+            let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
+            let length = (x * x + y * y + z * z).sqrt();
+            let actual = if length > 0.0 {
+                (z / length).asin()
+            } else {
+                0.0
+            };
+            let mut desired = actual.max(data.min_pitch);
+            if data.ground_unit_pitch > 0.0 {
+                let bonus = compute_bonus(list, ctx, object, weapon)?;
+                let range = mood::attack_range(weapon, &bonus).max(1.0);
+                let ground = data.ground_unit_pitch * (length / range);
+                desired = (actual + ground).max(data.min_pitch);
+            }
+            desired
+        };
+        pitch_aligned = turn_towards_pitch(list, object, module, slot, data, desired, 1.0)?;
+    }
+    if aligned
+        && pitch_aligned
+        && mood::is_within_attack_range(list, ctx, object, enemy, weapon)?
+        && in_range
+    {
+        return Ok(TurretStatus::Success);
+    }
+    Ok(TurretStatus::Continue)
+}
+
+/// `GeometryInfo::getMaxHeightAbovePosition`.
+fn max_height_above_position(o: &crate::object::Object) -> f32 {
+    match GEOMETRY_NAMES[o.geometry.geometry_type] {
+        "SPHERE" => o.geometry.major_radius,
+        _ => o.geometry.height,
+    }
+}
+
+/// `TurretAI::friend_turnTowardsAngle`: within a turn of it the turret
+/// snaps there, otherwise it turns toward it. Its rotating condition is
+/// the drawable's. A
 /// turned turret makes its object's container redeploy its occupants
 /// (`reactToTurretChange`).
+#[allow(clippy::too_many_arguments)]
 fn turn_towards_angle(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -466,11 +710,13 @@ fn turn_towards_angle(
     slot: usize,
     data: &iron_dunes_data::module::TurretAiData,
     desired: f32,
+    rate_modifier: f32,
+    rel_thresh: f32,
 ) -> io::Result<bool> {
     let desired = normalize_angle(desired)?;
     let t = turret(list, object, module, slot);
     let original = t.angle;
-    let rate = data.turn_rate * 0.5;
+    let rate = data.turn_rate * rate_modifier;
     let diff = normalize_angle(desired - original)?;
     let mut actual = original;
     if diff.abs() < rate {
@@ -485,24 +731,25 @@ fn turn_towards_angle(
     if angle != original {
         crate::contain::redeploy_occupants(list, ctx, object)?;
     }
-    Ok((angle - desired).abs() <= 0.0)
+    Ok((angle - desired).abs() <= rel_thresh)
 }
 
-/// `TurretAI::friend_turnTowardsPitch` to the natural pitch at half
-/// speed, for a turret that pitches.
+/// `TurretAI::friend_turnTowardsPitch`, for a turret that pitches.
 fn turn_towards_pitch(
     list: &mut ObjectList,
     object: usize,
     module: usize,
     slot: usize,
     data: &iron_dunes_data::module::TurretAiData,
+    desired: f32,
+    rate_modifier: f32,
 ) -> io::Result<bool> {
     if !data.allows_pitch {
         return Ok(true);
     }
-    let desired = normalize_angle(data.natural_turret_pitch)?;
+    let desired = normalize_angle(desired)?;
     let t = turret(list, object, module, slot);
-    let rate = data.pitch_rate * 0.5;
+    let rate = data.pitch_rate * rate_modifier;
     let diff = normalize_angle(desired - t.pitch)?;
     let mut actual = t.pitch;
     if diff.abs() < rate {
@@ -516,19 +763,24 @@ fn turn_towards_pitch(
     Ok(t.pitch == desired)
 }
 
-/// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target,
-/// unless its mood ignores everything while idle.
+/// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target becomes
+/// the turret's own, an attack of opportunity, unless its mood ignores
+/// everything while idle.
 fn check_for_idle_mood_target(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    slot: usize,
 ) -> io::Result<()> {
     if mood_action_adjustment_ignores_all(list, ctx, object, module) {
         return Ok(());
     }
     if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true)? {
-        attack::ai_attack_object(list, ctx, object, module, enemy)?;
+        attack::update_weapon_set(list, ctx, object);
+        set_turret_target(list, ctx, object, module, slot, Some(enemy));
+        attack::choose_best_weapon(list, ctx, object, enemy, CommandSource::Ai)?;
+        turret(list, object, module, slot).target_was_set_by_idle_mood = true;
     }
     Ok(())
 }

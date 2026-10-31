@@ -182,7 +182,7 @@ pub(super) fn current_weapons<'a>(
 
 /// `WeaponTemplate::getAttackRange`, a quarter cell undersized so the goal
 /// does not teeter on the edge of firing range.
-fn attack_range(weapon: &WeaponTemplate, bonus: &WeaponBonus) -> f32 {
+pub(super) fn attack_range(weapon: &WeaponTemplate, bonus: &WeaponBonus) -> f32 {
     (weapon.attack_range * bonus[BONUS_RANGE] - RANGE_UNDERSIZE).max(0.0)
 }
 

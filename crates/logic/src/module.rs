@@ -788,6 +788,19 @@ pub struct Turret {
     pub desired_angle: f32,
     /// The hold state's `m_timestamp`: when to recenter.
     pub hold_until: u32,
+    /// `m_target` as `TARGET_OBJECT`, with the machine's goal object.
+    pub has_target: bool,
+    pub target: crate::object::ObjectId,
+    /// `m_targetWasSetByIdleMood`.
+    pub target_was_set_by_idle_mood: bool,
+    /// `m_victimInitialTeam`.
+    pub victim_team: Option<usize>,
+    /// `m_positiveSweep`.
+    pub positive_sweep: bool,
+    /// `m_enableSweepUntil`.
+    pub enable_sweep_until: u32,
+    /// `m_didFire`.
+    pub did_fire: bool,
 }
 
 /// The turret states an idle turret goes through: idle, scanning to an
@@ -796,6 +809,8 @@ pub struct Turret {
 pub enum TurretState {
     Idle,
     IdleScan,
+    Aim,
+    Fire,
     Hold,
     Recenter,
 }
@@ -837,6 +852,13 @@ impl Turret {
             state: TurretState::Idle,
             desired_angle: 0.0,
             hold_until: 0,
+            has_target: false,
+            target: crate::object::INVALID_ID,
+            target_was_set_by_idle_mood: false,
+            victim_team: None,
+            positive_sweep: true,
+            enable_sweep_until: 0,
+            did_fire: false,
         })
     }
 }

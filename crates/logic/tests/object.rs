@@ -287,6 +287,50 @@ Object Picket
   End
   Locomotor = SET_NORMAL Legs
 End
+Object QuickGunTower
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1800
+      NaturalTurretAngle = 90
+    End
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object SlowGunTower
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1
+      NaturalTurretAngle = 90
+    End
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Weapon LongRifle
   AttackRange = 60.0
   PrimaryDamage = 10.0
@@ -4003,6 +4047,23 @@ fn a_unit_shoots_the_mood_target_it_finds_until_it_dies() {
     // enemy out of sight is not looked for.
     let (.., result, (health, dead)) =
         run_a_mood_search(b"Picket", PlayerType::Computer, b"Picket", 150.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    assert!(!dead);
+}
+
+#[test]
+fn a_turret_turns_to_its_victim_before_it_fires() {
+    use iron_dunes_logic::player::PlayerType;
+    // Turning at once, it fires as the unit without one does.
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"QuickGunTower", PlayerType::Human, b"Picket", 40.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 0.0);
+    assert!(dead);
+    // A quarter turn away at a degree a second, no shot in 50 frames.
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"SlowGunTower", PlayerType::Human, b"Picket", 40.0, false);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(health, 100.0);
     assert!(!dead);

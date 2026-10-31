@@ -221,7 +221,7 @@ pub fn ai_move_to_position_even_if_sleeping(
         return Err(unsupported("a player's move command is not ported"));
     }
     // AIStateMachine::clear: StateMachine::clear and internalClear.
-    exit_state_to_clear(list, object, module)?;
+    exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     wake_up_now(list, ctx, object, module);
@@ -1030,6 +1030,7 @@ pub(super) fn exit_move_to_idle(
 /// move ends. Any other busy state, and a temporary one, are not ported.
 pub(crate) fn exit_state_to_clear(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -1048,7 +1049,7 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::Attack(_) => {
-            super::attack::exit_attack(list, object, module);
+            super::attack::exit_attack(list, ctx, object, module);
             let state = ai_mut(list, object, module);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
