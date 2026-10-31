@@ -268,6 +268,8 @@ pub struct NewObjectContext<'a> {
     pub weapons: &'a WeaponStore,
     /// `TheObjectCreationListStore`.
     pub ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
+    /// `TheCrateSystem`.
+    pub crates: &'a iron_dunes_data::crate_data::CrateSystem,
     /// `TheRankInfoStore`.
     pub ranks: &'a iron_dunes_data::rank::RankStore,
     /// `TheSpecialPowerStore`.

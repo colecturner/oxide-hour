@@ -15,7 +15,7 @@ use super::docking::ai_dock;
 use super::moving::ai_move_to_position;
 use super::{ai, ai_mut};
 use crate::ai_player::ai_idle;
-use crate::build_assistant::find_position_around;
+use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::contain::relationship;
 use crate::dock::{dock, dock_module};
 use crate::game_logic::is_kind_of;
@@ -33,8 +33,6 @@ use std::io;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 /// `REGROUP_SUCCESS_DISTANCE_SQUARED`.
 const REGROUP_SUCCESS_DISTANCE_SQUARED: f32 = 225.0;
-/// `FindPositionOptions`' default `maxZDelta`.
-const ANY_Z_DELTA: f32 = 1e10;
 
 /// `StateReturnType`, of those a truck's state returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -386,15 +386,28 @@ pub(crate) fn is_location_legal_to_build(
 /// `PartitionManager::tryPosition`, without options but the search's: the
 /// ground there, within the height allowed, not a cliff, impassable or
 /// underwater, clear of all but the source, and where the source can go.
+/// `FindPositionOptions`, those of the searches ported.
+#[derive(Clone, Copy)]
+struct PositionOptions {
+    max_z_delta: f32,
+    source: Option<usize>,
+    /// `FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`, with `relationshipObject`.
+    relationship_object: Option<usize>,
+}
+
 fn try_position(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     center: [f32; 3],
     dist: f32,
     angle: f32,
-    max_z_delta: f32,
-    source: Option<usize>,
+    options: PositionOptions,
 ) -> io::Result<Option<[f32; 3]>> {
+    let PositionOptions {
+        max_z_delta,
+        source,
+        relationship_object,
+    } = options;
     let (x, y) = (
         dist * angle.cos() + center[0],
         dist * angle.sin() + center[1],
@@ -425,7 +438,16 @@ fn try_position(
     };
     if potential_collisions(list, geometry, pos, angle, true)?
         .into_iter()
-        .any(|them| Some(them) != source)
+        .any(|them| {
+            if Some(them) == source {
+                return false;
+            }
+            relationship_object.is_none_or(|me| {
+                let thing = &ctx.things.templates[list.objects[them].template];
+                relationship(list, ctx, me, them) == Relationship::Enemies
+                    || !(is_kind_of(thing, "INFANTRY") || is_kind_of(thing, "VEHICLE"))
+            })
+        })
     {
         return Ok(None);
     }
@@ -454,6 +476,9 @@ fn try_position(
 /// there (and is itself in nobody's way):
 /// off the map, the center itself; otherwise rings outward, each from the
 /// start angle out to both sides, until a spot is found.
+/// `FindPositionOptions`' default `maxZDelta`.
+pub(crate) const ANY_Z_DELTA: f32 = 1e10;
+
 pub(crate) fn find_position_around(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -461,6 +486,38 @@ pub(crate) fn find_position_around(
     max_radius: f32,
     max_z_delta: f32,
     source: Option<usize>,
+) -> io::Result<Option<[f32; 3]>> {
+    let options = PositionOptions {
+        max_z_delta,
+        source,
+        relationship_object: None,
+    };
+    position_around(list, ctx, center, max_radius, options)
+}
+
+/// `findPositionAround` with `FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`: units
+/// that are not the object's enemies do not block a spot.
+pub(crate) fn find_position_around_ignoring_allies(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    max_radius: f32,
+    relationship_object: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    let options = PositionOptions {
+        max_z_delta: ANY_Z_DELTA,
+        source: None,
+        relationship_object: Some(relationship_object),
+    };
+    position_around(list, ctx, center, max_radius, options)
+}
+
+fn position_around(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    max_radius: f32,
+    options: PositionOptions,
 ) -> io::Result<Option<[f32; 3]>> {
     /// `ringSpacing`.
     const RING_SPACING: f32 = 5.0;
@@ -479,28 +536,12 @@ pub(crate) fn find_position_around(
         let samples = real_to_int_ceil((TAU / angle_spacing) / 2.0);
         for i in 0..samples {
             let turn = angle_spacing * i as f32;
-            let tried = try_position(
-                list,
-                ctx,
-                center,
-                dist,
-                start_angle + turn,
-                max_z_delta,
-                source,
-            )?;
+            let tried = try_position(list, ctx, center, dist, start_angle + turn, options)?;
             if tried.is_some() {
                 return Ok(tried);
             }
             if i != 0 {
-                let tried = try_position(
-                    list,
-                    ctx,
-                    center,
-                    dist,
-                    start_angle - turn,
-                    max_z_delta,
-                    source,
-                )?;
+                let tried = try_position(list, ctx, center, dist, start_angle - turn, options)?;
                 if tried.is_some() {
                     return Ok(tried);
                 }

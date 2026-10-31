@@ -70,6 +70,7 @@ fn a_destroyed_object_stays_until_the_end_of_the_frame() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -98,8 +99,8 @@ fn a_destroyed_object_stays_until_the_end_of_the_frame() {
 
     // Flagged, it is still found and still updates, and once only joins
     // the list.
-    destroy_object(&mut list, &ctx, doomed).unwrap();
-    destroy_object(&mut list, &ctx, doomed).unwrap();
+    destroy_object(&mut list, &mut ctx, doomed).unwrap();
+    destroy_object(&mut list, &mut ctx, doomed).unwrap();
     assert_ne!(list.objects[doomed].status & OBJECT_STATUS_DESTROYED, 0);
     assert_eq!(list.objects_to_destroy, [doomed]);
     assert_eq!(list.find(doomed_id), Some(doomed));

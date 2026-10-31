@@ -197,10 +197,23 @@ pub(crate) fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {
     physics.vel_mag = crate::physics::INVALID_VEL_MAG;
 }
 
+/// The surfaces of the object's current locomotor, if it has one.
+pub(crate) fn current_locomotor_surfaces(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Option<u32> {
+    let state = super::ai(list, object, module);
+    state
+        .current_locomotor
+        .map(|current| template(ctx, &state.locomotor_set.locomotors[current]).surfaces)
+}
+
 /// `Pathfinder::validMovementTerrain` on the ground layer: a cell on the
 /// map that is an obstacle or impassable, or whose type the locomotor's
 /// own surfaces cross.
-fn valid_movement_terrain(list: &ObjectList, surfaces: u32, pos: [f32; 3]) -> bool {
+pub(crate) fn valid_movement_terrain(list: &ObjectList, surfaces: u32, pos: [f32; 3]) -> bool {
     let x = real_to_int_floor(pos[0] / PATHFIND_CELL_SIZE_F);
     let y = real_to_int_floor(pos[1] / PATHFIND_CELL_SIZE_F);
     let Some(cell) = list.pathfinder.cell(x, y) else {

@@ -8,14 +8,22 @@
 //! container itself is still being made, and those a `TransportContain`
 //! makes at its first update; and a tunnel's exit, which its spawns
 //! leave by.
-use crate::ai::moving::ai_follow_path;
+use crate::ai::locomotion::{current_locomotor_surfaces, valid_movement_terrain};
+use crate::ai::moving::{ai_follow_path, ai_move_to_position};
+use crate::ai::{apply_motive_force, layer_height};
 use crate::art::{condition_bit, model_condition};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::body::{attempt_damage, DamageInfo};
+use crate::death::{is_die_applicable, kill};
+use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
+use crate::locomotor::surface;
+use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{
-    new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
+    new_object, set_layer, set_orientation, set_position, set_transform_matrix, NewObjectContext,
+    ObjectList, LAYER_GROUND,
 };
 use crate::partition::{handle_partition_cell_maintenance, register_object, unregister_object};
 use crate::pathfind::destination::adjust_to_possible_destination;
@@ -23,11 +31,16 @@ use crate::pathfind::{
     add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, update_goal,
     PATHFIND_CELL_SIZE_F,
 };
+use crate::physics::{physics_module, set_pitch_yaw_roll_rates, ALLOW_TO_FALL};
 use crate::player::Relationship;
-use crate::properties::{set_disabled, DISABLED_HELD};
+use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
+use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
+
+/// `ATTITUDE_AGGRESSIVE`.
+const ATTITUDE_AGGRESSIVE: i32 = 2;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     HelixContainModuleData, ModuleData, OverlordContainModuleData, RiderChangeContainModuleData,
     RiderInfo, TransportContainModuleData, MODEL_CONDITION_NAMES,
@@ -60,6 +73,8 @@ pub struct TransportContain {
     pub payload_created: bool,
     /// `m_conditionState`: the drawable's condition at the last check.
     pub condition_state: u128,
+    /// `TransportContain`'s `m_frameExitNotBusy`.
+    pub frame_exit_not_busy: u32,
 }
 
 impl Default for TransportContain {
@@ -73,6 +88,7 @@ impl Default for TransportContain {
             redirection_activated: false,
             payload_created: false,
             condition_state: 0,
+            frame_exit_not_busy: 0,
         }
     }
 }
@@ -822,6 +838,320 @@ fn single_logical_bone_position(
         }
         None => Ok(list.objects[object].position),
     }
+}
+
+/// `OpenContain::onDie` for a plain `TransportContain`: its riders take
+/// their share of damage, those who could not get out are killed, and
+/// the rest come out.
+pub(crate) fn transport_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &TransportContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, container, &d.open.die_mux, info) {
+        return Ok(());
+    }
+    if d.open.damage_percentage_to_units > 0.0 {
+        process_damage_to_contained(list, ctx, container, module, d)?;
+    }
+    // TransportContain::killRidersWhoAreNotFreeToExit.
+    for rider in overlord(list, container, module).contained.clone() {
+        if list.objects[rider].contained_by != Some(container)
+            || is_specific_rider_free_to_exit(list, ctx, container, rider)?
+        {
+            continue;
+        }
+        if d.destroy_riders_who_are_not_free_to_exit {
+            destroy_object(list, ctx, rider)?;
+        } else {
+            kill(list, ctx, rider)?;
+        }
+    }
+    // removeAllContained.
+    while let Some(&rider) = overlord(list, container, module).contained.first() {
+        remove_from_contain_via_iterator(list, ctx, container, module, rider, d)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::processDamageToContained`, on a copy of the riders as
+/// they may leave as they are hurt: a share of each one's greatest health
+/// from the container, unresistable, then death if the share is all of it.
+fn process_damage_to_contained(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &TransportContainModuleData,
+) -> io::Result<()> {
+    let percent = d.open.damage_percentage_to_units;
+    let death = if d.open.is_burned_death_to_units {
+        "BURNED"
+    } else {
+        "NORMAL"
+    };
+    for rider in overlord(list, container, module).contained.clone() {
+        let info = DamageInfo {
+            damage_type: DAMAGE_TYPE_NAMES
+                .iter()
+                .position(|n| *n == "UNRESISTABLE")
+                .expect("a damage type"),
+            death_type: DEATH_NAMES
+                .iter()
+                .position(|n| *n == death)
+                .expect("a death type"),
+            source: Some(container),
+            amount: crate::body::max_health(&list.objects[rider]) * percent,
+            kill: false,
+        };
+        attempt_damage(list, ctx, rider, &info)?;
+        if !list.objects[rider].effectively_dead && percent == 1.0 {
+            kill(list, ctx, rider)?;
+        }
+    }
+    Ok(())
+}
+
+/// `TransportContain::isSpecificRiderFreeToExit`, asked only as the
+/// container dies: `getAiFreeToExit` stops anyone leaving a dead delivery
+/// craft or a Chinook in flight (the only status it has yet). Anyone may
+/// leave what flies; otherwise a rider needs an AI and a locomotor that
+/// can stand where the container is (an amphibious transport).
+fn is_specific_rider_free_to_exit(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<bool> {
+    let thing = &ctx.things.templates[list.objects[container].template];
+    if let Some(ai) = ai_module(list, container) {
+        let ModuleKind::Behavior(i) = list.objects[container].modules[ai].kind else {
+            unreachable!("an AI behavior");
+        };
+        if thing.behavior_modules[i].name == b"DeliverPayloadAIUpdate" {
+            return Ok(false);
+        }
+        if let ModuleState::Ai(state) = &list.objects[container].modules[ai].state {
+            if state.chinook.is_some() {
+                return Ok(false);
+            }
+        }
+        if current_locomotor_surfaces(list, ctx, container, ai)
+            .is_some_and(|surfaces| surfaces & surface("AIR") != 0)
+        {
+            return Ok(true);
+        }
+    }
+    let Some(ai) = ai_module(list, rider) else {
+        return Ok(false);
+    };
+    let Some(surfaces) = current_locomotor_surfaces(list, ctx, rider, ai) else {
+        return Ok(false);
+    };
+    if list.objects[container].layer != LAYER_GROUND {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a rider leaving a container on a bridge is not ported",
+        ));
+    }
+    Ok(valid_movement_terrain(
+        list,
+        surfaces,
+        list.objects[container].position,
+    ))
+}
+
+/// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says
+/// goodbye to its container.
+pub(crate) fn remove_from_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let found = (0..list.objects[container].modules.len()).find_map(|module| {
+        match module_data(list, ctx, container, module) {
+            Some(ModuleData::TransportContain(d)) => Some((module, d)),
+            _ => None,
+        }
+    });
+    let Some((module, d)) = found else {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a rider leaving other than a plain transport is not ported",
+        ));
+    };
+    if overlord(list, container, module).contained.contains(&rider) {
+        remove_from_contain_via_iterator(list, ctx, container, module, rider, d)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::removeFromContainViaIterator` for a plain transport,
+/// which encloses all, then `TransportContain::onRemoving` and
+/// `Object::onRemovedFrom`. No unit is exposed as it comes out. The
+/// drawable's `LOADED` follows the list; the exit sounds are the client's.
+fn remove_from_contain_via_iterator(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    d: &TransportContainModuleData,
+) -> io::Result<()> {
+    let things = ctx.things;
+    let thing = &things.templates[list.objects[rider].template];
+    let contain = overlord(list, container, module);
+    contain.contained.retain(|&r| r != rider);
+    if is_kind_of(thing, "STEALTH_GARRISON") {
+        contain.stealth_units_contained -= 1;
+    }
+    // addOrRemoveObjFromWorld, adding.
+    register_object(list, rider);
+    add_object_to_pathfind_map(list, ctx, rider);
+    let (position, layer) = (
+        list.objects[container].position,
+        list.objects[container].layer,
+    );
+    set_position(list, ctx, rider, position)?;
+    set_layer(list, ctx, rider, layer)?;
+
+    // TransportContain::onRemoving.
+    clear_disabled(list, rider, DISABLED_HELD, ctx);
+    if !d.exit_bone.is_empty() {
+        let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
+        if let Some(bone) = bones.first() {
+            let transform = object_transform(list, ctx, container)?;
+            let world = transform.transform_vector(bone.translation());
+            set_position(list, ctx, rider, world)?;
+        }
+    }
+    if d.orient_like_container_on_exit {
+        let angle = list.objects[container].orientation;
+        set_orientation(list, ctx, rider, angle)?;
+    }
+    if d.keep_container_velocity_on_exit {
+        keep_container_velocity(list, ctx, container, rider, d);
+    }
+    overlord(list, container, module).extra_slots_in_use -=
+        i32::from(thing.transport_slot_count) - 1;
+    let [x, y, z] = list.objects[container].position;
+    if z - ground_height(ctx.terrain, x, y) > 0.0 {
+        if let Some(p) = physics_module(list, ctx, rider) {
+            if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
+                physics.flags |= ALLOW_TO_FALL;
+            }
+        }
+    }
+    let ai = ai_module(list, rider);
+    if d.go_aggressive_on_exit {
+        if let Some(ai) = ai {
+            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                state.attitude = ATTITUDE_AGGRESSIVE;
+            }
+        }
+    }
+    if list.objects[container].effectively_dead {
+        scatter_to_nearby_position(list, ctx, container, rider)?;
+    }
+    if d.reset_mood_check_time_on_exit {
+        // AIUpdateInterface::wakeUpAndAttemptToTarget.
+        if let Some(ai) = ai {
+            let now = ctx.frame;
+            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                if state.is_idle() {
+                    state.next_mood_check_time = now;
+                    state.randomly_offset_mood_check = true;
+                }
+            }
+        }
+    }
+    let exit_not_busy = ctx.frame.wrapping_add(d.exit_delay);
+    overlord(list, container, module).frame_exit_not_busy = exit_not_busy;
+    if d.armed_riders_upgrade_weapon_set {
+        let_riders_upgrade_weapon_set(list, ctx, container, module);
+    }
+    let container_thing = &things.templates[list.objects[container].template];
+    if is_kind_of(container_thing, "CLIFF_JUMPER") && is_kind_of(thing, "HERO") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a hero's weapon timer leaving a combat bike is not ported",
+        ));
+    }
+
+    // Object::onRemovedFrom.
+    let o = &mut list.objects[rider];
+    o.status &= !(OBJECT_STATUS_MASKED | OBJECT_STATUS_UNSELECTABLE);
+    o.contained_by = None;
+    o.contained_by_frame = 0;
+    handle_partition_cell_maintenance(list, ctx, rider);
+    Ok(())
+}
+
+/// `TransportContain::onRemoving`, keeping the container's velocity: the
+/// rider's motive force takes it on, with a pitch for its center of mass.
+fn keep_container_velocity(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    d: &TransportContainModuleData,
+) {
+    let (Some(parent), Some(child)) = (
+        physics_module(list, ctx, container),
+        physics_module(list, ctx, rider),
+    ) else {
+        return;
+    };
+    let ModuleState::Physics(parent) = &list.objects[container].modules[parent].state else {
+        unreachable!("a physics module");
+    };
+    let velocity = parent.vel;
+    let ModuleState::Physics(physics) = &list.objects[rider].modules[child].state else {
+        unreachable!("a physics module");
+    };
+    let (mass, yaw, roll) = (physics.mass, physics.yaw_rate, physics.roll_rate);
+    let force = velocity.map(|v| v * mass);
+    apply_motive_force(list, ctx, rider, child, force);
+    let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, rider, child) else {
+        unreachable!("a physics module");
+    };
+    let pitch = data.center_of_mass_offset * d.exit_pitch_rate;
+    set_pitch_yaw_roll_rates(list, rider, child, [pitch, yaw, roll]);
+}
+
+/// `OpenContain::scatterToNearbyPosition`: the rider faces a random way
+/// and walks there from the container's center, ignoring the container,
+/// or without an AI is put there at once.
+fn scatter_to_nearby_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let angle = ctx.random.real_f32(0.0, std::f32::consts::TAU);
+    let min_radius = bounding_circle_radius(&list.objects[container].geometry);
+    let max_radius = min_radius + min_radius / 2.0;
+    let center = list.objects[container].position;
+    let dist = ctx.random.real_f32(min_radius, max_radius);
+    let (x, y) = (
+        dist * angle.cos() + center[0],
+        dist * angle.sin() + center[1],
+    );
+    let z = layer_height(list, ctx, x, y, list.objects[container].layer)?;
+    set_orientation(list, ctx, rider, angle)?;
+    let Some(ai) = ai_module(list, rider) else {
+        return set_position(list, ctx, rider, [x, y, z]);
+    };
+    set_position(list, ctx, rider, center)?;
+    let id = list.objects[container].id;
+    if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+        state.ignore_obstacle = id;
+    }
+    ai_move_to_position(list, ctx, rider, ai, [x, y, z], CommandSource::Ai)
 }
 
 /// `OpenContain::exitObjectViaDoor` for a tunnel, putting out an object

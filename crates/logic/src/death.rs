@@ -6,29 +6,32 @@
 //! An object's death: `Object::kill` and `Object::onDie`, with the die
 //! modules ported. The rest of them are errors, by name.
 use crate::body::{self, DamageInfo};
+use crate::build_assistant::{
+    find_position_around, find_position_around_ignoring_allies, ANY_Z_DELTA,
+};
 use crate::contain::relationship;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
 use crate::slow_death::DamageOut;
 use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData};
+use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::USE_EXP_VALUE_FOR_SKILL_VALUE;
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 32] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 31] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
     b"CaveContain",
-    b"CreateCrateDie",
     b"DamDie",
     b"EjectPilotDie",
     b"EMPUpdate",
@@ -59,10 +62,9 @@ const UNPORTED_DIE_MODULES: [&[u8]; 32] = [
 ];
 
 /// The other half of them.
-const UNPORTED_DIE_MODULES_2: [&[u8]; 5] = [
+const UNPORTED_DIE_MODULES_2: [&[u8]; 4] = [
     b"StructureToppleUpdate",
     b"TechBuildingBehavior",
-    b"TransportContain",
     b"TunnelContain",
     b"UpgradeDie",
 ];
@@ -247,6 +249,14 @@ pub(crate) fn on_die(
         if let Some(ModuleData::CreateObjectDie(d)) = module_data(list, ctx, object, module) {
             create_object_die(list, ctx, object, d, info)?;
         }
+        if let Some(ModuleData::CreateCrateDie(d)) = module_data(list, ctx, object, module) {
+            create_crate_die(list, ctx, object, d, info)?;
+        }
+        if name == b"TransportContain" {
+            if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, object, module) {
+                crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
+            }
+        }
         if let Some(ModuleData::CrushDie(d)) = module_data(list, ctx, object, module) {
             crush_die(list, ctx, object, d, info)?;
         }
@@ -341,6 +351,102 @@ fn instant_death(
 /// `CreateObjectDie::onDie`: its list, from the object and the one that
 /// dealt the damage. The first object made may take the old one's damage
 /// (its subdual damage never being any yet) and those attacking it.
+fn create_crate_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::CreateCrateDieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &d.die.die_mux, info) {
+        return Ok(());
+    }
+    if info
+        .source
+        .is_some_and(|killer| relationship(list, ctx, killer, object) == Relationship::Allies)
+    {
+        return Ok(());
+    }
+    for name in &d.crate_names {
+        let Some(template) = ctx.crates.find(name) else {
+            continue;
+        };
+        if ctx.random.real_f32(0.0, 1.0) >= template.creation_chance {
+            continue;
+        }
+        if template
+            .veterancy_level
+            .is_some_and(|level| level != list.objects[object].veterancy_level)
+        {
+            continue;
+        }
+        let killer = info.source;
+        if template.killed_by_type_kind_of != 0 {
+            let Some(killer) = killer else {
+                continue;
+            };
+            let kinds = ctx.things.templates[list.objects[killer].template].kind_of;
+            if kinds & template.killed_by_type_kind_of != template.killed_by_type_kind_of {
+                continue;
+            }
+        }
+        if template.killer_science != SCIENCE_INVALID {
+            let Some(killer) = killer else {
+                continue;
+            };
+            let player = controlling_player(list, ctx, killer);
+            if !ctx.players.players[player].has_science(template.killer_science) {
+                continue;
+            }
+        }
+        create_crate(list, ctx, object, template)?;
+    }
+    Ok(())
+}
+
+/// `CreateCrateDie::createCrate`: a weighted pick of the template's
+/// crates, placed near the dead (whose allies and neutrals do not block),
+/// or failing that at the edge of something large like rubble. Owning a
+/// crate by its maker is not ported; the crate's decal is the drawable's.
+fn create_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    template: &iron_dunes_data::crate_data::CrateTemplate,
+) -> io::Result<()> {
+    let (center, layer) = (list.objects[object].position, list.objects[object].layer);
+    let pick = ctx.random.real_f32(0.0, 1.0);
+    let mut total = 0.0;
+    let name = template.possible_crates.iter().find_map(|entry| {
+        total += entry.crate_chance;
+        (total > pick).then_some(entry.crate_name.as_slice())
+    });
+    let Some(crate_type) = name.and_then(|name| ctx.things.find_index(name)) else {
+        return Ok(());
+    };
+    let spot = if layer != LAYER_GROUND {
+        Some(center)
+    } else {
+        match find_position_around_ignoring_allies(list, ctx, center, 5.0, object)? {
+            Some(spot) => Some(spot),
+            None => find_position_around(list, ctx, center, 125.0, ANY_Z_DELTA, None)?,
+        }
+    };
+    let Some(spot) = spot else {
+        return Ok(());
+    };
+    if template.is_owned_by_maker {
+        return Err(unsupported(
+            "a crate owned by its maker is not ported".to_owned(),
+        ));
+    }
+    let made = crate::object::new_object(list, ctx, crate_type, None, 0)?;
+    crate::object::set_position(list, ctx, made, spot)?;
+    let angle = ctx.random.real_f32(0.0, std::f32::consts::TAU);
+    crate::object::set_orientation(list, ctx, made, angle)?;
+    crate::object::set_layer(list, ctx, made, layer)
+}
+
 fn create_object_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

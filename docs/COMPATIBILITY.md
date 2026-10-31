@@ -2876,6 +2876,8 @@ A move that finds no path now ends as retail's state machines end it. A unit rea
 
 A crushed vehicle's ends now crush as retail's do, to death; CreateObjectDie runs its list and may hand its damage and attackers on; a dying factory refunds its queue; a unit that may not stealth while firing its weapons stays seen.
 
+An object's `CreateCrateDie` leaves the crates it qualifies for near where it died, and a dead `TransportContain` hurts its riders, kills those who could not leave, and lets the rest scatter. Destroying a rider tells its container, and destroying a container destroys its riders.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

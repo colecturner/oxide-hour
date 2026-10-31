@@ -129,6 +129,66 @@ ObjectCreationList OCL_Fuse
     DispositionIntensity = 1.0
   End
 End
+CrateData Crate_Sure
+  CreationChance = 1.0
+  CrateObject = Goods 1.0
+End
+CrateData Crate_Veteran
+  CreationChance = 1.0
+  VeterancyLevel = HEROIC
+  CrateObject = Goods 1.0
+End
+CrateData Crate_Killer
+  CreationChance = 1.0
+  KilledByType = VEHICLE
+  CrateObject = Goods 1.0
+End
+Object Goods
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+End
+Object Pinata
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 33
+    MaxLifetime = 33
+  End
+  Behavior = CreateCrateDie ModuleTag_Death
+    CrateData = Crate_Sure
+    CrateData = Crate_Veteran
+    CrateData = Crate_Killer
+  End
+End
+Object Pallbearer
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+End
+Object Hearse
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 66
+    MaxLifetime = 66
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 3
+    Slots = 3
+    InitialPayload = Pallbearer 1
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+End
 Object Phoenix
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 10
@@ -1699,6 +1759,7 @@ fn new_object_follows_the_original() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -1834,6 +1895,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -1888,6 +1950,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -1936,6 +1999,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2044,6 +2108,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2113,6 +2178,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2229,6 +2295,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2314,6 +2381,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2426,6 +2494,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2493,6 +2562,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2599,6 +2669,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2675,6 +2746,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2810,6 +2882,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2876,6 +2949,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2940,6 +3014,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -2981,6 +3056,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
             payload_created: true,
             // LOADED and WEAPONSET_PLAYER_UPGRADE, at the update's check.
             condition_state: 1 << 70 | 1 << 17,
+            frame_exit_not_busy: 0,
         }
     );
     // Its rifle (not its knife) arms the transport.
@@ -3030,6 +3106,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3102,6 +3179,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3144,6 +3222,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             redirection_activated: true,
             payload_created: true,
             condition_state: 0,
+            frame_exit_not_busy: 0,
         }
     );
     let turret = &list.objects[1];
@@ -3206,6 +3285,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3306,6 +3386,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3410,6 +3491,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3565,6 +3647,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3712,6 +3795,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3836,6 +3920,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -3920,6 +4005,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -4028,6 +4114,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -4175,6 +4262,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -4310,6 +4398,7 @@ fn gather_a_warehouse_dry_as(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -4535,6 +4624,7 @@ fn run_a_scored_mood_search(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -4653,6 +4743,7 @@ fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5020,6 +5111,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5129,6 +5221,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5293,6 +5386,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5391,6 +5485,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5462,6 +5557,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5571,6 +5667,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -5641,6 +5738,54 @@ fn a_create_object_die_makes_its_list() {
     })
     .unwrap();
     assert_eq!(count.get(), 3);
+}
+
+#[test]
+fn a_create_crate_die_makes_the_crates_it_qualifies_for() {
+    let count = std::cell::Cell::new(0);
+    let dead = std::cell::Cell::new(None);
+    run_frames(b"Pinata", 4, |list, made, _| {
+        if dead.get().is_none() {
+            dead.set(Some(list.objects[made].id));
+        }
+        count.set(
+            list.objects
+                .iter()
+                .filter(|o| Some(o.id) != dead.get())
+                .count(),
+        );
+    })
+    .unwrap();
+    // Only the first: the dead is no hero and has no killer.
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_dead_transport_kills_a_rider_who_cannot_leave_and_lets_it_out() {
+    let seen = std::cell::Cell::new(None);
+    run_frames(b"Hearse", 6, |list, _, _| {
+        if let Some(rider) = list.objects.get(1) {
+            seen.set(Some((
+                rider.contained_by,
+                rider.effectively_dead,
+                rider.disabled_mask,
+                rider.status & (1 << 22 | 1 << 4),
+                rider.position,
+                list.partition.data[1].is_some(),
+            )));
+        }
+    })
+    .unwrap();
+    let (contained_by, dead, disabled, status, position, registered) = seen.get().unwrap();
+    assert_eq!(contained_by, None);
+    // It has no AI, so it cannot get out alive.
+    assert!(dead);
+    assert_eq!(disabled, 0);
+    assert_eq!(status, 0);
+    assert!(registered);
+    // Scattered to within half again the transport's radius.
+    let reach = (position[0] * position[0] + position[1] * position[1]).sqrt();
+    assert!((10.0..=15.0).contains(&reach), "{reach}");
 }
 
 #[test]
@@ -5716,6 +5861,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             ai_data: &data.ai_data,
             weapons: &data.weapons,
             ocls: &data.ocls,
+            crates: &data.crates,
             ranks: &data.ranks,
             special_powers: &data.special_powers,
             sciences: &data.sciences,
@@ -5812,6 +5958,7 @@ fn run_frames_with_art(
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -6601,6 +6748,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -6698,6 +6846,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -6780,6 +6929,7 @@ fn tunnels_join_their_players_tunnel_system() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -6863,6 +7013,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -7058,6 +7209,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,
@@ -7338,6 +7490,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
         sciences: &data.sciences,

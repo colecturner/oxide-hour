@@ -48,13 +48,14 @@ fn unsupported(message: String) -> io::Error {
 
 /// `GameLogic::destroyObject`, once: the object is flagged and joins the
 /// end of the destroy list, and stops looking and being worth anything
-/// (`Object::onDestroy`). No module with a destroy interface exists. An
-/// object in a container or with riders, a wall piece and a module with
-/// work to do on its deletion are not ported. An AI stops where it is, its
-/// path gone; its state machine halts on its deletion without exiting.
+/// (`Object::onDestroy`), a rider saying goodbye to its container and a
+/// container (`OpenContain::onDelete`) destroying its riders. No module
+/// with a destroy interface exists. A wall piece and a module with work to
+/// do on its deletion are not ported. An AI stops where it is, its path
+/// gone; its state machine halts on its deletion without exiting.
 pub fn destroy_object(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
     let o = &list.objects[object];
@@ -62,11 +63,6 @@ pub fn destroy_object(
         return Ok(());
     }
     let thing = &ctx.things.templates[o.template];
-    if o.contained_by.is_some() || list.objects.iter().any(|r| r.contained_by == Some(object)) {
-        return Err(unsupported(
-            "destroying a contained object or a container's riders is not ported".to_owned(),
-        ));
-    }
     if is_kind_of(thing, "WALK_ON_TOP_OF_WALL") {
         return Err(unsupported(
             "destroying a wall piece is not ported".to_owned(),
@@ -90,6 +86,15 @@ pub fn destroy_object(
         }
     }
     list.objects_to_destroy.push(object);
+    if let Some(container) = list.objects[object].contained_by {
+        crate::contain::remove_from_contain(list, ctx, container, object)?;
+    }
+    let riders: Vec<usize> = (0..list.objects.len())
+        .filter(|&r| list.objects[r].contained_by == Some(object))
+        .collect();
+    for rider in riders {
+        destroy_object(list, ctx, rider)?;
+    }
     handle_partition_cell_maintenance(list, ctx, object);
     Ok(())
 }

@@ -10,7 +10,7 @@
 
 use crate::ai::{ai, ai_mut};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms};
-use crate::build_assistant::find_position_around;
+use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
@@ -28,7 +28,6 @@ const DYNAMIC_APPROACH_VECTOR_FLAG: i32 = -1;
 /// `DEFAULT_APPROACH_VECTOR_SIZE`.
 const DEFAULT_APPROACH_VECTOR_SIZE: usize = 10;
 /// `FindPositionOptions`' default `maxZDelta`.
-const ANY_Z_DELTA: f32 = 1e10;
 /// `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 

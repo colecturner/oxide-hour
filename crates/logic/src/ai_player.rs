@@ -378,7 +378,7 @@ pub(crate) fn is_removable_for_construction(
 /// ported. The terrain's trees and props it also removes are the client's.
 fn clear_removable_for_construction(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     plan: usize,
     location: [f32; 3],
     angle: f32,
