@@ -133,6 +133,19 @@ impl SleepyUpdates {
         self.rebalance_child(objects, i);
     }
 
+    /// `eraseSleepyUpdate`: the final module takes the place of the one
+    /// erased, and the heap rebalances from there.
+    pub fn erase(&mut self, objects: &mut [Object], at: UpdateRef) {
+        let i = schedule(objects, at).index_in_logic as usize;
+        schedule(objects, at).index_in_logic = -1;
+        let last = self.heap.pop().expect("a listed module");
+        if i < self.heap.len() {
+            self.heap[i] = last;
+            schedule(objects, last).index_in_logic = i as i32;
+            self.rebalance(objects, i);
+        }
+    }
+
     /// `rebalanceSleepyUpdate`: up, then down.
     pub fn rebalance(&mut self, objects: &mut [Object], i: usize) {
         let i = self.rebalance_parent(objects, i);

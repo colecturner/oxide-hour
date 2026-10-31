@@ -151,8 +151,8 @@ leaving full-health riders unhealed, and moving crushers
 overlapping what they can crush, hijackers waiting to hijack, mob members waiting between their tasks, damaged base structures regenerating, hurt units finding no heal pad in range, paths clipped to the map, moves arriving at their ends and going idle, propaganda towers, mines not set off by what touches them, and
 special powers' timers with particle cannons charging by them, and the
 computer players' build lists (`PlayerList::newMap`) and base building
-timers (`PlayerList::update`), objects stuck to the terrain's slope aligned on it, and Chinooks taking their exit paths, flying units following their quick paths around tall buildings and hovering toward their goals, factories counting the frames of the dozers computer players queue, with
-which 136
+timers (`PlayerList::update`), objects stuck to the terrain's slope aligned on it, and Chinooks taking their exit paths, flying units following their quick paths around tall buildings and hovering toward their goals, factories counting the frames of the dozers computer players queue, objects destroyed at the frame's end, money crates paying out and sites cleared for construction, with
+which 139
 stock maps run their first frames.
 Next, the AI players' dozers placing structures and their work orders,
 moving idle units apart (the other locomotors' moves along

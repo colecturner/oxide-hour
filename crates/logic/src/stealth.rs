@@ -222,6 +222,9 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
     let at = list.objects[victim].position;
     let now = ctx.frame;
     for i in 0..list.objects.len() {
+        if !list.is_live(i) {
+            continue;
+        }
         let player = controlling_player(list, ctx, i);
         if ctx.players.players[player].relations.get(&owner) != Some(&Relationship::Enemies) {
             continue;
@@ -310,6 +313,7 @@ fn allowed_to_stealth(
         let black_market = (0..list.objects.len()).any(|i| {
             let other = &list.objects[i];
             is_kind_of(&ctx.things.templates[other.template], "FS_BLACK_MARKET")
+                && list.is_live(i)
                 && !other.effectively_dead
                 && other.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
                 && controlling_player(list, ctx, i) == player

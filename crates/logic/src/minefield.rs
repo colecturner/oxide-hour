@@ -357,7 +357,9 @@ fn near_bridge_or_wall(list: &ObjectList, ctx: &NewObjectContext<'_>, pt: [f32; 
     terrain_bridge
         || list.objects.iter().any(|o| {
             let thing = &ctx.things.templates[o.template];
-            if !thing.is_bridge && !is_kind_of(thing, "WALK_ON_TOP_OF_WALL") {
+            if o.id == crate::object::INVALID_ID
+                || (!thing.is_bridge && !is_kind_of(thing, "WALK_ON_TOP_OF_WALL"))
+            {
                 return false;
             }
             let reach = bounding_circle_radius(&o.geometry) + LAYER_GUARD_DISTANCE;

@@ -148,7 +148,8 @@ fn least_time_to_build(
     {
         let factories = (0..list.objects.len())
             .filter(|&i| {
-                controlling_player(list, ctx, i) == player
+                list.is_live(i)
+                    && controlling_player(list, ctx, i) == player
                     && production_module(list, ctx, i).is_some()
             })
             .count();

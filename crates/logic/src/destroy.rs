@@ -1,0 +1,131 @@
+// Based on EA's GameLogic.cpp and Object.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `GameLogic::destroyObject` and `processDestroyList`: an object flagged
+//! as destroyed stays in the world until the end of the frame. The others
+//! keep their indices, so a removed object's slot stays, without an ID or
+//! modules ([`ObjectList::is_live`]).
+use crate::game_logic::is_kind_of;
+use crate::module::{ModuleKind, ModuleState};
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED};
+use crate::partition::{handle_partition_cell_maintenance, unregister_object};
+use crate::pathfind::remove_object_from_pathfind_map;
+use crate::update::UpdateRef;
+use std::io;
+
+/// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
+/// is only their particles), which is not ported.
+const ON_DELETE_MODULES: [&[u8]; 21] = [
+    b"BridgeBehavior",
+    b"PropagandaTowerBehavior",
+    b"SpawnBehavior",
+    b"HelixContain",
+    b"OverchargeBehavior",
+    b"PropagandaCenterBehavior",
+    b"PrisonBehavior",
+    b"TransitionDamageFX",
+    b"BattlePlanUpdate",
+    b"NeutronMissileUpdate",
+    b"TunnelContain",
+    b"OverlordContain",
+    b"MissileAIUpdate",
+    b"POWTruckAIUpdate",
+    b"PowerPlantUpgrade",
+    b"JetAIUpdate",
+    b"WorkerAIUpdate",
+    b"DozerAIUpdate",
+    b"CostModifierUpgrade",
+    b"SpyVisionUpdate",
+    b"RadarUpgrade",
+];
+
+fn unsupported(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, message)
+}
+
+/// `GameLogic::destroyObject`, once: the object is flagged and joins the
+/// end of the destroy list, and stops looking and being worth anything
+/// (`Object::onDestroy`). No module with a destroy interface exists. An
+/// object in a container or with riders, a wall piece and a module with
+/// work to do on its deletion are not ported; nor is an AI, whose state machine the
+/// original leaves to stop when it is deleted.
+pub fn destroy_object(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.status & OBJECT_STATUS_DESTROYED != 0 {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    if o.contained_by.is_some() || list.objects.iter().any(|r| r.contained_by == Some(object)) {
+        return Err(unsupported(
+            "destroying a contained object or a container's riders is not ported".to_owned(),
+        ));
+    }
+    if is_kind_of(thing, "WALK_ON_TOP_OF_WALL") {
+        return Err(unsupported(
+            "destroying a wall piece is not ported".to_owned(),
+        ));
+    }
+    for module in &o.modules {
+        if matches!(module.state, ModuleState::Ai(_)) {
+            return Err(unsupported(
+                "destroying an object with an AI is not ported".to_owned(),
+            ));
+        }
+        if let ModuleKind::Behavior(i) = module.kind {
+            let name = thing.behavior_modules[i].name.as_slice();
+            if ON_DELETE_MODULES.contains(&name) {
+                return Err(unsupported(format!(
+                    "destroying an object with {} is not ported",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+        }
+    }
+    list.objects[object].status |= OBJECT_STATUS_DESTROYED;
+    list.objects_to_destroy.push(object);
+    handle_partition_cell_maintenance(list, ctx, object);
+    Ok(())
+}
+
+/// `GameLogic::processDestroyList` and `Object::~Object`, end of frame:
+/// each object's updates leave the heap, last found first, and it leaves
+/// the object list, the lookup, the pathfinder, its team and the
+/// partition manager. Its messages to the client and scripts are not
+/// kept.
+pub fn process_destroy_list(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let mut next = 0;
+    while next < list.objects_to_destroy.len() {
+        let object = list.objects_to_destroy[next];
+        next += 1;
+        let updates: Vec<UpdateRef> = list
+            .sleepy_updates
+            .heap
+            .iter()
+            .filter(|at| at.object == object)
+            .copied()
+            .collect();
+        for &at in updates.iter().rev() {
+            list.sleepy_updates.erase(&mut list.objects, at);
+        }
+        list.registered.retain(|&o| o != object);
+        remove_object_from_pathfind_map(list, ctx, object)?;
+        let team = list.objects[object].team;
+        ctx.teams.teams[team].members.retain(|&o| o != object);
+        unregister_object(list, object);
+        list.remove_from_lookup(object);
+        let o = &mut list.objects[object];
+        o.id = INVALID_ID;
+        o.modules.clear();
+        o.disabled_mask = 0;
+    }
+    list.objects_to_destroy.clear();
+    Ok(())
+}

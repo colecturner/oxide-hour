@@ -547,6 +547,30 @@ pub(crate) fn on_collide(
             crate::minefield::on_collide(list, ctx, object, module, other, d)?;
             continue;
         }
+        // MoneyCrateCollide::executeCrateBehavior: the crate pays the
+        // player that touched it (its first upgrade found once and for all,
+        // a function `static`, may add to that) and is gone. Its effects
+        // and sound are the client's.
+        if let ModuleData::MoneyCrateCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
+            let player = controlling_player(list, ctx, other);
+            let mut money = d.money_provided;
+            for pair in &d.upgrade_boost {
+                let mask = *list.money_crate_boost_upgrade.get_or_insert_with(|| {
+                    ctx.upgrades
+                        .find(&pair.upgrade_type, ctx.name_keys)
+                        .map(crate::upgrade::template_mask)
+                });
+                if mask.is_some_and(|m| ctx.players.players[player].upgrades_completed & m != 0) {
+                    money = money.wrapping_add(pair.amount as u32);
+                    break;
+                }
+            }
+            let p = &mut ctx.players.players[player];
+            p.money = p.money.wrapping_add(money);
+            p.money_earned = p.money_earned.wrapping_add(money as i32);
+            crate::destroy::destroy_object(list, ctx, object)?;
+            continue;
+        }
         // FireWeaponCollide::onCollide fires only when shouldFireWeapon
         // passes (m_everFired is never set, so FireOnce never stops it).
         if let ModuleData::FireWeaponCollide(d) = &ctx.things.module_data[nuggets[i].data].data {

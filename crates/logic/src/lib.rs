@@ -13,6 +13,7 @@ pub mod collide;
 pub mod contain;
 pub mod demo_trap;
 pub mod deposit;
+pub mod destroy;
 pub mod dict;
 pub mod flight_deck;
 pub mod frame;

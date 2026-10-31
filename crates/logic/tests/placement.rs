@@ -882,21 +882,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 136);
+    assert_eq!(updated, 139);
     assert_eq!(
         blocked,
         [
             ("CheckpointUpdate", 1),
             ("FireWeaponUpdate", 5),
-            ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             ("an AI player's dozer placing a structure is not ported", 7),
-            (
-                "destroying an object cleared for construction is not ported",
-                1
-            ),
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),

@@ -10,6 +10,7 @@
 //! waiting for a unit that is produced.
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::is_equivalent_to;
+use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -352,7 +353,7 @@ fn is_removable_for_construction(
 /// the site and not always selectable would be destroyed, which is not
 /// ported. The terrain's trees and props it also removes are the client's.
 fn clear_removable_for_construction(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     plan: usize,
     location: [f32; 3],
@@ -363,9 +364,7 @@ fn clear_removable_for_construction(
         let thing = &ctx.things.templates[list.objects[them].template];
         if is_removable_for_construction(list, ctx, them) && !is_kind_of(thing, "ALWAYS_SELECTABLE")
         {
-            return Err(unsupported(
-                "destroying an object cleared for construction is not ported",
-            ));
+            destroy_object(list, ctx, them)?;
         }
     }
     Ok(())
@@ -655,7 +654,8 @@ fn find_dozer(
     let mut closest: Option<(usize, f32)> = None;
     let mut need_dozer = true;
     for object in (0..list.objects.len()).rev() {
-        if controlling_player(list, ctx, object) != player
+        if !list.is_live(object)
+            || controlling_player(list, ctx, object) != player
             || !is_kind_of(
                 &ctx.things.templates[list.objects[object].template],
                 "DOZER",
@@ -868,7 +868,10 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
         "Only_By_AI" if p.ai.is_none() => return false,
         _ => {}
     }
-    let mine = || (0..list.objects.len()).filter(|&i| controlling_player(list, ctx, i) == player);
+    let mine = || {
+        (0..list.objects.len())
+            .filter(|&i| list.is_live(i) && controlling_player(list, ctx, i) == player)
+    };
     let satisfied = thing.prerequisites.iter().all(|pre| {
         pre.sciences.iter().all(|&s| p.has_science(s))
             && (pre.units.is_empty()

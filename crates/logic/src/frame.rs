@@ -673,9 +673,9 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
 /// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
-/// partition manager, the disabledness check, and the next frame. The
-/// script engine, terrain, CRC, recorder, commands, build assistant,
-/// destroy list, weapon and locomotor stores and victory conditions that
+/// partition manager, the disabledness check, the destroy list, and the
+/// next frame. The script engine, terrain, CRC, recorder, commands, build
+/// assistant, weapon and locomotor stores and victory conditions that
 /// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_sleepy_modules(list, ctx)?;
@@ -683,6 +683,7 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     ai_player::update_players(list, ctx)?;
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
+    crate::destroy::process_destroy_list(list, ctx)?;
     ctx.frame += 1;
     Ok(())
 }

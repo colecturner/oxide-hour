@@ -173,6 +173,11 @@ pub struct ObjectList {
     /// `evaluateMoraleBonus`'s function `static`s: the nationalism and
     /// fanaticism upgrades' masks, once looked up.
     pub morale_upgrades: Option<[Option<crate::upgrade::UpgradeMask>; 2]>,
+    /// `MoneyCrateCollide::getUpgradedSupplyBoost`'s function `static`,
+    /// the same way.
+    pub money_crate_boost_upgrade: Option<Option<crate::upgrade::UpgradeMask>>,
+    /// `m_objectsToDestroy`.
+    pub objects_to_destroy: Vec<usize>,
 }
 
 impl Default for ObjectList {
@@ -189,6 +194,8 @@ impl Default for ObjectList {
             sleepy_updates: SleepyUpdates::default(),
             auto_deposit_boost_upgrade: None,
             morale_upgrades: None,
+            money_crate_boost_upgrade: None,
+            objects_to_destroy: Vec::new(),
         }
     }
 }
@@ -206,9 +213,20 @@ impl ObjectList {
         self.lookup.get(&id).copied()
     }
 
+    /// Whether the object has not been removed, its slot staying behind
+    /// ([`crate::destroy::process_destroy_list`]).
+    pub fn is_live(&self, object: usize) -> bool {
+        self.objects[object].id != INVALID_ID
+    }
+
+    /// `removeObjectFromLookupTable`.
+    pub(crate) fn remove_from_lookup(&mut self, object: usize) {
+        self.lookup.remove(&self.objects[object].id);
+    }
+
     /// The objects in the order the original's list holds them.
     pub fn iter_list(&self) -> impl Iterator<Item = &Object> {
-        self.objects.iter().rev()
+        self.objects.iter().rev().filter(|o| o.id != INVALID_ID)
     }
 }
 

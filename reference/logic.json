@@ -2918,5 +2918,21 @@
     "path": "Core/GameEngine/Source/Common/Thing/ThingTemplate.cpp",
     "snapshot": "community-ThingTemplate.cpp",
     "sha256": "423586909297261fb46e79bb1e441c9429cc2913f21e7b5ca2e2b4c4c1aa2916"
+  },
+  {
+    "name": "ea",
+    "url": "https://github.com/electronicarts/CnC_Generals_Zero_Hour",
+    "commit": "0a05454d8574207440a5fb15241b98ad0b435590",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/MoneyCrateCollide.cpp",
+    "snapshot": "ea-MoneyCrateCollide.cpp",
+    "sha256": "ad367a193a0b3fa090ba1bda73fd8eb48a6a7916d37a3840d8e0f8997f747d07"
+  },
+  {
+    "name": "community",
+    "url": "https://github.com/TheSuperHackers/GeneralsGameCode",
+    "commit": "169b42f38569650c6f4aabc00694de0991ac923e",
+    "path": "GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Collide/CrateCollide/MoneyCrateCollide.cpp",
+    "snapshot": "community-MoneyCrateCollide.cpp",
+    "sha256": "3b4f756543a2124b61cb4a4e159107fcb4ac702129678d9736b7c89451e4f9d3"
   }
 ]

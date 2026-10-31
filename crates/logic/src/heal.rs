@@ -172,8 +172,9 @@ pub(crate) fn update_auto_heal(
     };
     let found = if data.affects_whole_player {
         let player = controlling_player(list, ctx, object);
-        (0..list.objects.len())
-            .any(|other| controlling_player(list, ctx, other) == player && healable(other))
+        (0..list.objects.len()).any(|other| {
+            list.is_live(other) && controlling_player(list, ctx, other) == player && healable(other)
+        })
     } else if data.radius == 0.0 {
         let (health, max_health) = health(list, object);
         if health >= max_health {
