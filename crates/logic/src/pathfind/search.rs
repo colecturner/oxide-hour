@@ -22,6 +22,7 @@ use super::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
+use crate::module::ModuleState;
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     LAYER_WALL,
@@ -670,6 +671,66 @@ pub(crate) fn line_cells(
         Ok(0)
     })?;
     Ok(cells)
+}
+
+/// `getSlaverID`.
+fn slaver_id(list: &ObjectList, object: usize) -> ObjectId {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match m.state {
+            ModuleState::Slaved { slaver, .. } | ModuleState::MobMemberSlaved { slaver, .. } => {
+                Some(slaver)
+            }
+            _ => None,
+        })
+        .unwrap_or(INVALID_ID)
+}
+
+/// `Pathfinder::isAttackViewBlockedByObstacle`'s obstacle part, from the
+/// attacker on the ground to its victim: the first obstacle along the
+/// line, unless it is one of theirs, or their container, or transparent,
+/// or holds the victim's cell. The view from or into another layer is not
+/// ported.
+pub(crate) fn is_view_blocked_by_obstacle(
+    list: &ObjectList,
+    attacker: usize,
+    victim: usize,
+) -> io::Result<bool> {
+    let (a, v) = (&list.objects[attacker], &list.objects[victim]);
+    if a.layer != LAYER_GROUND || v.layer != LAYER_GROUND {
+        return Err(unsupported("a view across layers is not ported"));
+    }
+    let (start, _) = world_to_cell(list, a.position);
+    let (end, _) = world_to_cell(list, v.position);
+    let pathfinder = &list.pathfinder;
+    let victim_cell = pathfinder.cell(end[0], end[1]);
+    let victim_cell_obstacle = victim_cell.map_or(INVALID_ID, |c| {
+        c.info.map_or(INVALID_ID, |info| info.obstacle)
+    });
+    let container =
+        |o: &crate::object::Object| o.contained_by.map_or(INVALID_ID, |c| list.objects[c].id);
+    let ignored = [
+        a.id,
+        v.id,
+        slaver_id(list, victim),
+        container(a),
+        slaver_id(list, attacker),
+        victim_cell_obstacle,
+    ];
+    let ret = iterate_cells_along_line(pathfinder, start, end, |_, to| {
+        let Some(to) = pathfinder.cell(to[0], to[1]) else {
+            return Ok(0);
+        };
+        if to.kind != CellType::Obstacle
+            || ignored.iter().any(|&id| is_obstacle_present(to, id))
+            || to.info.is_some_and(|info| info.obstacle_is_transparent)
+        {
+            return Ok(0);
+        }
+        Ok(1)
+    })?;
+    Ok(ret != 0)
 }
 
 /// `computeNormalRadialOffset`: a point `radius` from the object, along

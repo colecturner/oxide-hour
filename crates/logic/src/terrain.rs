@@ -524,6 +524,77 @@ impl<'a> Terrain<'a> {
         })
     }
 
+    /// `BaseHeightMapRenderObjClass::isClearLineOfSight`, by a Bresenham
+    /// walk over the height map's cells: the line must stay above the
+    /// highest corner of each, give or take a little slop. Off the map,
+    /// or above the highest height there can be and still rising, it is
+    /// clear.
+    pub fn is_clear_line_of_sight(&self, pos: [f32; 3], other: [f32; 3]) -> bool {
+        const LOS_FUDGE: f32 = 0.5;
+        let map = self.height_map;
+        let cell =
+            |v: f32| fast_float2long_round(fast_float_floor(v / MAP_XY_FACTOR)) + map.border_size;
+        let (start_x, start_y, end_x, end_y) =
+            (cell(pos[0]), cell(pos[1]), cell(other[0]), cell(other[1]));
+        let (delta_x, delta_y) = ((end_x - start_x).abs(), (end_y - start_y).abs());
+        let step = |end: i32, start: i32| if end >= start { 1 } else { -1 };
+        let (mut xinc1, mut xinc2) = (step(end_x, start_x), step(end_x, start_x));
+        let (mut yinc1, mut yinc2) = (step(end_y, start_y), step(end_y, start_y));
+        let (den, mut num, numadd, numpixels);
+        if delta_x >= delta_y {
+            xinc1 = 0;
+            yinc2 = 0;
+            den = delta_x;
+            num = delta_x / 2;
+            numadd = delta_y;
+            numpixels = delta_x;
+        } else {
+            xinc2 = 0;
+            yinc1 = 0;
+            den = delta_y;
+            num = delta_y / 2;
+            numadd = delta_x;
+            numpixels = delta_y;
+        }
+        let ns_inv = 1.0 / numpixels as f32;
+        let mut z = pos[2];
+        let zinc = (other[2] - z) * ns_inv;
+        let max_height = 255.0 * MAP_HEIGHT_SCALE;
+        let lowered = self.lowered.borrow();
+        let height = |x: i32, y: i32| {
+            lowered
+                .get(&(x, y))
+                .copied()
+                .unwrap_or_else(|| map.get_height(x, y))
+        };
+        let (mut x, mut y) = (start_x, start_y);
+        for _ in 0..numpixels {
+            if x < 0 || y < 0 || x >= map.width - 1 || y >= map.height - 1 {
+                break;
+            }
+            let high = height(x, y)
+                .max(height(x + 1, y))
+                .max(height(x, y + 1))
+                .max(height(x + 1, y + 1));
+            if f32::from(high) * MAP_HEIGHT_SCALE > z + LOS_FUDGE {
+                return false;
+            }
+            if z >= max_height && zinc > 0.0 {
+                break;
+            }
+            z += zinc;
+            num += numadd;
+            if num >= den {
+                num -= den;
+                x += xinc1;
+                y += yinc1;
+            }
+            x += xinc2;
+            y += yinc2;
+        }
+        true
+    }
+
     /// `W3DTerrainVisual::setRawMapHeight`: a cell of the map's own grid
     /// only ever lowers.
     fn set_raw_map_height(&self, x: i32, y: i32, height: i32) {

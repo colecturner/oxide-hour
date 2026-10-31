@@ -72,7 +72,7 @@ const ATTACK_CLOSE_ENOUGH_CELLS: i32 = 8;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// `KINDOFMASK_FS`, the faction structures.
-const FACTION_STRUCTURES: [&str; 14] = [
+pub(super) const FACTION_STRUCTURES: [&str; 14] = [
     "FS_FACTORY",
     "FS_BASE_DEFENSE",
     "FS_TECHNOLOGY",

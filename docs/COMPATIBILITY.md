@@ -2834,6 +2834,8 @@ An assault transport's passengers become its members, allowed to chase (wounded 
 
 The mood target search (`getNextMoodTarget`) sets the next mood check at the unit's check rate, drawing the random offset on the first check after a reset, takes the mood's range, and looks for the closest enemy with `findClosestEnemy`: nothing if `Object::isAbleToAttack` says no, then the filters for live enemies on the same side of the map's edge and for the buildings a unit does not acquire. An enemy past those needs the attack filters (weapon ranges, line of sight, fog), which are not ported.
 
+`findClosestEnemy` now has its filters: weapon range (a human's units), line of sight (`isClearLineOfSightTerrain` and `isViewBlockedByObstacle`, by Bresenham over the height map and the pathfinder's cells; a view across layers is not ported), `getAbleToAttackSpecificObject` with `getAbleToUseWeaponAgainstTarget` (the anti masks, the current weapon's range, the damage estimate through the armor), fog (a human's units), insignificant buildings and stealth. Finding a target stops the map: attacking is not ported.
+
 On the stock maps, 145 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a dozer's build task (10), a jet's airfield parking place (7), a mob member's tasks (5), a jet returning to base (2), a train stopping at a station, a wall on the pathfinder (1). Collisions only

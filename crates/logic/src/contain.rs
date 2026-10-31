@@ -574,7 +574,7 @@ fn let_riders_upgrade_weapon_set(
 
 /// `WeaponTemplate::isContactWeapon` (`RATIONALIZE_ATTACK_RANGE`): its
 /// range, less a quarter cell, is under a cell.
-fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
+pub(crate) fn is_contact_weapon(weapon: &WeaponTemplate) -> bool {
     weapon.attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
 }
 

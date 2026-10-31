@@ -4,27 +4,43 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `AIUpdateInterface::getNextMoodTarget` and `AI::findClosestEnemy`: what
-//! a unit looks for around it when it is free to acquire a target. An
-//! enemy that passes the cheap filters has to be judged by the attack
-//! filters, whose weapon sets, line of sight and fog are not ported, and
-//! attacking it is not either.
+//! a unit looks for around it when it is free to acquire a target, and
+//! the attack filters that decide whether it could. Attacking it is not
+//! ported yet.
 
+use super::moving::FACTION_STRUCTURES;
 use super::{ai, ai_mut, unsupported, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
-use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_STEALTHED};
-use crate::contain::{is_passenger_allowed_to_fire, relationship};
+use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_STEALTHED};
+use crate::contain::{
+    is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire, relationship,
+};
+use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
-    find_weapon_template_set, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    find_weapon_template_set, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::{closest_object, relationship_to_default_team};
+use crate::partition::{
+    boundary_distance_2d, closest_object, is_garrisonable, relationship_to_default_team,
+    CellShroudStatus,
+};
+use crate::pathfind::search::is_view_blocked_by_obstacle;
+use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::{PlayerType, Relationship};
+use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
-use crate::weapon::{compute_bonus, BONUS_RANGE};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
+use crate::weapon::{compute_bonus, BONUS_DAMAGE, BONUS_RANGE};
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::weapon::WeaponTemplate;
+use iron_dunes_data::thing::GEOMETRY_NAMES;
+use iron_dunes_data::weapon::{
+    WeaponBonus, WeaponTemplate, WEAPON_ANTI_AIRBORNE_INFANTRY, WEAPON_ANTI_AIRBORNE_VEHICLE,
+    WEAPON_ANTI_BALLISTIC_MISSILE, WEAPON_ANTI_GROUND, WEAPON_ANTI_MINE, WEAPON_ANTI_PARACHUTE,
+    WEAPON_ANTI_PROJECTILE, WEAPON_ANTI_SMALL_MISSILE,
+};
+use std::f32::consts::PI;
 use std::io;
 
 /// `AAS_Idle_Stealthed` and `AAS_Idle_Attack_Buildings`.
@@ -41,8 +57,8 @@ const OBJECT_STATUS_CAN_ATTACK: u128 = 1 << 2;
 const DISABLED_HACKED: u32 = 1 << 1;
 const DISABLED_EMP: u32 = 1 << 2;
 const DISABLED_SUBDUED: u32 = 1 << 10;
-/// `ATTACK_RANGE_FUDGE`.
-const ATTACK_RANGE_FUDGE: f32 = 1.05;
+/// `UNDERSIZE`, of a weapon's range.
+const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
 /// `getNextMoodTarget(TRUE, calledDuringIdle)`: nothing for the dead,
 /// those using an ability, or modules that do not acquire enemies while
@@ -119,7 +135,7 @@ pub(crate) fn next_mood_target(
         }
     }
     let attack_buildings = acquire & AAS_IDLE_ATTACK_BUILDINGS != 0;
-    if find_closest_enemy(list, ctx, object, range, attack_buildings)?.is_some() {
+    if find_closest_enemy(list, ctx, object, range, attack_buildings, is_human)?.is_some() {
         return Err(unsupported("attacking a mood target is not ported"));
     }
     Ok(())
@@ -167,8 +183,13 @@ fn current_weapons<'a>(
     weapons.map(|key| key.and_then(|key| ctx.weapons.get(key)))
 }
 
-/// `Object::getLargestWeaponRange`, with `WeaponTemplate::getAttackRange`'s
-/// fudge for pathfinding roundoff; -1 without a weapon.
+/// `WeaponTemplate::getAttackRange`, a quarter cell undersized so the goal
+/// does not teeter on the edge of firing range.
+fn attack_range(weapon: &WeaponTemplate, bonus: &WeaponBonus) -> f32 {
+    (weapon.attack_range * bonus[BONUS_RANGE] - RANGE_UNDERSIZE).max(0.0)
+}
+
+/// `Object::getLargestWeaponRange`; -1 without a weapon.
 fn largest_weapon_range(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -177,7 +198,7 @@ fn largest_weapon_range(
     let mut largest = -1.0;
     for weapon in current_weapons(list, ctx, object).into_iter().flatten() {
         let bonus = compute_bonus(list, ctx, object, weapon)?;
-        let range = weapon.attack_range * bonus[BONUS_RANGE] * ATTACK_RANGE_FUDGE;
+        let range = attack_range(weapon, &bonus);
         if range > largest {
             largest = range;
         }
@@ -185,30 +206,407 @@ fn largest_weapon_range(
     Ok(largest)
 }
 
-/// `AI::findClosestEnemy` with `CAN_ATTACK`: nothing if the unit cannot
-/// attack; otherwise the filters in order. Past the live enemies on the
-/// same side of the map's edge and the buildings it does not acquire,
-/// the rest are not ported.
+/// `AI::findClosestEnemy` with `CAN_ATTACK` and the attack filters the
+/// call asks for, in their order. `within_range_and_clear` is a human's:
+/// only targets in weapon range and clear of fog. No line of sight is
+/// ported, and neither is a target's attack priority.
 fn find_closest_enemy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     range: f32,
     attack_buildings: bool,
+    within_range_and_clear: bool,
 ) -> io::Result<Option<usize>> {
     if !is_able_to_attack(list, ctx, object)? {
         return Ok(None);
     }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let can_see =
+        ctx.ai_data.attack_uses_line_of_sight && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT");
     closest_object(list, object, range, |other| {
         if !live_map_enemy(list, ctx, object, other)
             || (!attack_buildings && !allow_building(list, ctx, object, other)?)
         {
             return Ok(false);
         }
-        Err(unsupported(
-            "judging an enemy in mood range by the attack filters is not ported",
-        ))
+        if within_range_and_clear {
+            let mut in_range = false;
+            for weapon in current_weapons(list, ctx, object).into_iter().flatten() {
+                if is_within_attack_range(list, ctx, object, other, weapon)? {
+                    in_range = true;
+                    break;
+                }
+            }
+            if !in_range {
+                return Ok(false);
+            }
+        }
+        if can_see && !has_line_of_sight(list, ctx, object, other)? {
+            return Ok(false);
+        }
+        if !is_able_to_attack_specific_object(list, ctx, object, other)? {
+            return Ok(false);
+        }
+        if within_range_and_clear && !is_clear_of_fog(list, ctx, object, other) {
+            return Ok(false);
+        }
+        if ctx.ai_data.attack_ignore_insignificant_buildings
+            && is_insignificant_building(list, ctx, other)
+        {
+            return Ok(false);
+        }
+        allow_stealthed_and_undetected(list, ctx, object, other)
     })
+}
+
+/// The top of an object's geometry, where its eyes are
+/// (`GeometryInfo::getMaxHeightAbovePosition`).
+fn eyes(list: &ObjectList, object: usize) -> [f32; 3] {
+    let o = &list.objects[object];
+    let [x, y, z] = o.position;
+    let above = if GEOMETRY_NAMES[o.geometry.geometry_type] == "SPHERE" {
+        o.geometry.major_radius
+    } else {
+        o.geometry.height
+    };
+    [x, y, z + above]
+}
+
+/// `PartitionFilterLineOfSight`: `isClearLineOfSightTerrain` from eye to
+/// eye, and no obstacle in `isViewBlockedByObstacle`, which ignores flying
+/// victims and checks the terrain again for mobile attackers: from
+/// `getFiringLineOfSightOrigin` to the victim's center.
+fn has_line_of_sight(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+) -> io::Result<bool> {
+    let Some(terrain) = ctx.terrain else {
+        return Ok(false);
+    };
+    if !terrain.is_clear_line_of_sight(eyes(list, me), eyes(list, other)) {
+        return Ok(false);
+    }
+    let v = &list.objects[other];
+    let height = v.position[2] - ground_height(ctx.terrain, v.position[0], v.position[1]);
+    if height > -(3.0 * 3.0) * ctx.minefield.gravity {
+        return Ok(true);
+    }
+    let thing = &ctx.things.templates[list.objects[me].template];
+    if current_weapons(list, ctx, me)[0].is_some() && !is_kind_of(thing, "IMMOBILE") {
+        let [x, y, z] = v.position;
+        let center = if GEOMETRY_NAMES[v.geometry.geometry_type] == "SPHERE" {
+            z
+        } else {
+            z + v.geometry.height * 0.5
+        };
+        if !terrain.is_clear_line_of_sight(eyes(list, me), [x, y, center]) {
+            return Ok(false);
+        }
+    }
+    Ok(!is_view_blocked_by_obstacle(list, me, other)?)
+}
+
+/// `Weapon::isWithinAttackRange` of an object, measured 2D between
+/// bounding spheres. A bridge's two attack points are not ported.
+fn is_within_attack_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    target: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    if is_kind_of(
+        &ctx.things.templates[list.objects[target].template],
+        "BRIDGE",
+    ) {
+        return Err(unsupported("a bridge's attack points are not ported"));
+    }
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let (_, dist_sqr) = boundary_distance_2d(list, source, target, f32::MAX);
+    let minimum = (weapon.minimum_attack_range - RANGE_UNDERSIZE).max(0.0);
+    let range = attack_range(weapon, &bonus);
+    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+}
+
+/// `Object::getAbleToAttackSpecificObject` for a new target from the AI,
+/// as `PartitionFilterPossibleToAttack` asks: whether it is possible, now
+/// or after moving. (A masked victim is the enclosed kind of passenger.)
+fn is_able_to_attack_specific_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+) -> io::Result<bool> {
+    let (s, v) = (&list.objects[source], &list.objects[victim]);
+    if s.effectively_dead
+        || v.effectively_dead
+        || s.status & OBJECT_STATUS_DESTROYED != 0
+        || v.status & OBJECT_STATUS_DESTROYED != 0
+        || source == victim
+        || v.status & (status_bit("MASKED") | status_bit("NO_ATTACK_FROM_AI")) != 0
+    {
+        return Ok(false);
+    }
+    let thing = &ctx.things.templates[v.template];
+    if is_kind_of(thing, "UNATTACKABLE") {
+        return Ok(false);
+    }
+    if s.status & status_bit("IGNORING_STEALTH") == 0
+        && v.status & OBJECT_STATUS_STEALTHED != 0
+        && v.status & status_bit("DETECTED") == 0
+    {
+        if !is_kind_of(thing, "DISGUISER") {
+            return Ok(false);
+        }
+        if v.status & status_bit("DISGUISED") != 0 {
+            return Err(unsupported("attacking a disguised unit is not ported"));
+        }
+    }
+    is_able_to_use_weapon_against(list, ctx, source, victim)
+}
+
+/// `getVictimAntiMask`.
+fn victim_anti_mask(list: &ObjectList, ctx: &NewObjectContext<'_>, victim: usize) -> u32 {
+    let v = &list.objects[victim];
+    let thing = &ctx.things.templates[v.template];
+    let is = |kind: &str| is_kind_of(thing, kind);
+    if is("SMALL_MISSILE") {
+        WEAPON_ANTI_SMALL_MISSILE
+    } else if is("BALLISTIC_MISSILE") {
+        WEAPON_ANTI_BALLISTIC_MISSILE
+    } else if is("PROJECTILE") {
+        WEAPON_ANTI_PROJECTILE
+    } else if is("MINE") || is("DEMOTRAP") {
+        WEAPON_ANTI_MINE | WEAPON_ANTI_GROUND
+    } else if v.status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
+        if is("VEHICLE") {
+            WEAPON_ANTI_AIRBORNE_VEHICLE
+        } else if is("INFANTRY") {
+            WEAPON_ANTI_AIRBORNE_INFANTRY
+        } else if is("PARACHUTE") {
+            WEAPON_ANTI_PARACHUTE
+        } else {
+            0
+        }
+    } else {
+        WEAPON_ANTI_GROUND
+    }
+}
+
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget`. The current weapon is the
+/// primary, as nothing has changed it yet, and that one alone is tested
+/// for range. A weapon set whose damage weapons can hit with one that
+/// estimates damage; else a passenger allowed to fire who can. A hive's
+/// slaves are not ported.
+fn is_able_to_use_weapon_against(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+) -> io::Result<bool> {
+    let anti = victim_anti_mask(list, ctx, victim);
+    let weapons = current_weapons(list, ctx, source);
+    let total_anti = weapons.iter().flatten().fold(0, |m, w| m | w.anti_mask);
+    let o = &list.objects[source];
+    let thing = &ctx.things.templates[o.template];
+    if let Some(weapon) = weapons[0] {
+        let in_range =
+            total_anti & anti != 0 && is_within_attack_range(list, ctx, source, victim, weapon)?;
+        if !in_range
+            && (is_kind_of(thing, "IMMOBILE")
+                || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+                || o.contained_by.is_some())
+        {
+            return Ok(false);
+        }
+    }
+    if weapons.iter().flatten().any(|w| is_damage_weapon(w)) {
+        if total_anti & anti == 0 {
+            return Ok(false);
+        }
+        let limited = |w: &&WeaponTemplate| is_pitch_limited(w);
+        if weapons.iter().flatten().any(limited) {
+            let mut any = false;
+            for weapon in weapons.iter().flatten() {
+                if is_within_target_pitch(list, source, victim, weapon)? {
+                    any = true;
+                    break;
+                }
+            }
+            if !any {
+                return Ok(false);
+            }
+        }
+        for weapon in weapons.iter().rev().flatten() {
+            if estimate_weapon_damage(list, ctx, source, victim, weapon)? != 0.0 {
+                // A hero's sniping needs its mode, not its primary weapon.
+                if DAMAGE_TYPE_NAMES[weapon.damage_type] == "KILL_PILOT"
+                    && is_kind_of(thing, "HERO")
+                {
+                    continue;
+                }
+                return Ok(true);
+            }
+        }
+    }
+    if let Some(riders) = contained(list, ctx, source) {
+        if !riders.is_empty() && is_passenger_allowed_to_fire(list, ctx, source, None)? {
+            for rider in riders {
+                if is_able_to_attack(list, ctx, rider)?
+                    && is_able_to_use_weapon_against(list, ctx, rider, victim)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    if thing
+        .behavior_modules
+        .iter()
+        .any(|b| b.name == b"SpawnBehavior")
+    {
+        return Err(unsupported(
+            "whether a unit's slaves can attack is not ported",
+        ));
+    }
+    Ok(false)
+}
+
+/// `Weapon::isPitchLimited`.
+fn is_pitch_limited(weapon: &WeaponTemplate) -> bool {
+    weapon.min_target_pitch > -PI || weapon.max_target_pitch < PI
+}
+
+/// `Weapon::isWithinTargetPitch`: always for a contact or unlimited weapon
+/// or a small height difference. The geometry's pitches are not ported.
+fn is_within_target_pitch(
+    list: &ObjectList,
+    source: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    const ACCEPTABLE_DZ: f32 = 10.0;
+    let dz = list.objects[victim].position[2] - list.objects[source].position[2];
+    if is_contact_weapon(weapon) || !is_pitch_limited(weapon) || dz.abs() < ACCEPTABLE_DZ {
+        return Ok(true);
+    }
+    Err(unsupported("a weapon's limited target pitch is not ported"))
+}
+
+/// `Weapon::estimateWeaponDamage` and `WeaponTemplate::estimateWeaponTemplateDamage`.
+/// (No weapon runs out of ammo yet.)
+fn estimate_weapon_damage(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<f32> {
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let amount = weapon.primary_damage * bonus[BONUS_DAMAGE];
+    let thing = &ctx.things.templates[list.objects[victim].template];
+    let damage = DAMAGE_TYPE_NAMES[weapon.damage_type];
+    if is_kind_of(thing, "SHRUBBERY") {
+        let burned = DEATH_NAMES[weapon.death_type] == "BURNED";
+        return Ok(if burned { 1.0 } else { 0.0 });
+    }
+    let riders = contained(list, ctx, victim);
+    if is_kind_of(thing, "STRUCTURE")
+        && damage == "SNIPER"
+        && riders.as_ref().is_some_and(|riders| riders.is_empty())
+    {
+        return Ok(0.0);
+    }
+    if (damage == "SURRENDER" || weapon.allow_attack_garrisoned_bldgs)
+        && riders.as_ref().is_some_and(|riders| !riders.is_empty())
+        && is_garrisonable(list, ctx, victim)
+    {
+        return Err(unsupported(
+            "a garrison's immunity to clearing is not ported",
+        ));
+    }
+    if damage == "DISARM" {
+        let target = is_kind_of(thing, "MINE")
+            || is_kind_of(thing, "BOOBY_TRAP")
+            || is_kind_of(thing, "DEMOTRAP");
+        return Ok(if target { 1.0 } else { 0.0 });
+    }
+    if damage == "DEPLOY" && list.objects[victim].status & OBJECT_STATUS_AIRBORNE_TARGET == 0 {
+        return Ok(1.0);
+    }
+    crate::body::estimate_damage(list, ctx, victim, weapon.damage_type, amount)
+}
+
+/// `PartitionFilterFreeOfFog`: an object is clear for a player if a cell
+/// it covers is, once the partition has updated.
+fn is_clear_of_fog(list: &ObjectList, ctx: &NewObjectContext<'_>, me: usize, other: usize) -> bool {
+    let player = controlling_player(list, ctx, me);
+    let pm = &list.partition;
+    let cells = pm.data[other].as_ref().map(|p| p.cells.as_slice());
+    pm.updated_since_last_reset
+        && cells
+            .unwrap_or_default()
+            .iter()
+            .any(|&cell| pm.cells[cell].shroud_status(player) == CellShroudStatus::Clear)
+}
+
+/// `PartitionFilterInsignificantBuildings(true, false)`, inverted: a
+/// structure of no faction, unless a garrison holds someone.
+fn is_insignificant_building(list: &ObjectList, ctx: &NewObjectContext<'_>, other: usize) -> bool {
+    let thing = &ctx.things.templates[list.objects[other].template];
+    if !is_kind_of(thing, "STRUCTURE")
+        || FACTION_STRUCTURES
+            .iter()
+            .any(|kind| is_kind_of(thing, kind))
+    {
+        return false;
+    }
+    contained(list, ctx, other)
+        .is_some_and(|riders| !is_garrisonable(list, ctx, other) || riders.is_empty())
+}
+
+/// `PartitionFilterStealthedAndUndetected(me, false)`: a stealthed,
+/// undetected object is rejected unless it is an undisguised disguiser,
+/// as is a container of an enemy's whose occupants are all stealthed and
+/// undetected. A disguised unit is not ported.
+fn allow_stealthed_and_undetected(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+) -> io::Result<bool> {
+    let o = &list.objects[other];
+    if o.status & OBJECT_STATUS_STEALTHED != 0 && o.status & status_bit("DETECTED") == 0 {
+        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
+            return Ok(false);
+        }
+        if o.status & status_bit("DISGUISED") != 0 {
+            return Err(unsupported("a disguised unit's stealth is not ported"));
+        }
+        return Ok(true);
+    }
+    let contain = o.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c),
+        _ => None,
+    });
+    if let Some(&first) = contain.and_then(|c| c.contained.first()) {
+        let contain = contain.expect("a contain");
+        let all = contain.stealth_units_contained == contain.contained.len() as i32;
+        let (mine, theirs) = (
+            controlling_player(list, ctx, me),
+            controlling_player(list, ctx, other),
+        );
+        if all
+            && list.objects[first].status & status_bit("DETECTED") == 0
+            && relationship_to_default_team(ctx, mine, theirs) == Relationship::Enemies
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `PartitionFilterLiveMapEnemies`.
@@ -243,18 +641,18 @@ fn allow_building(
     {
         return Ok(true);
     }
-    Ok(contain_count(list, ctx, other).is_some() && is_able_to_attack(list, ctx, other)?)
+    Ok(contained(list, ctx, other).is_some() && is_able_to_attack(list, ctx, other)?)
 }
 
 /// The riders in the object's contain module, if it has one: only
 /// transports hold any yet.
-fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+fn contained(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Vec<usize>> {
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     o.modules.iter().find_map(|m| match m.kind {
         ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => match &m.state {
-            ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.len()),
-            _ => Some(0),
+            ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.clone()),
+            _ => Some(Vec::new()),
         },
         _ => None,
     })
@@ -320,7 +718,7 @@ pub(crate) fn is_able_to_attack(
     if can_attack_kind || o.status & OBJECT_STATUS_CAN_ATTACK != 0 {
         return Ok(true);
     }
-    if contain_count(list, ctx, object).is_some_and(|riders| riders > 0)
+    if contained(list, ctx, object).is_some_and(|riders| !riders.is_empty())
         && is_passenger_allowed_to_fire(list, ctx, object, None)?
     {
         return Ok(true);

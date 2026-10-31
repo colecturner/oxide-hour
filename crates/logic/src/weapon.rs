@@ -31,7 +31,7 @@ use std::f32::consts::PI;
 use std::io;
 
 /// `WeaponBonus::Field`.
-const BONUS_DAMAGE: usize = 0;
+pub(crate) const BONUS_DAMAGE: usize = 0;
 const BONUS_RADIUS: usize = 1;
 pub(crate) const BONUS_RANGE: usize = 2;
 const BONUS_RATE_OF_FIRE: usize = 3;

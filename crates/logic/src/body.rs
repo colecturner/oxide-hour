@@ -386,6 +386,59 @@ fn adjust_damage(
     (amount * armor.damage_coefficient[damage_type]).max(0.0)
 }
 
+/// `Object::estimateDamage`: none without a body or, inactive, but for
+/// unresistable damage. Subdual only for those it can subdue; a garrison
+/// only if occupied; a structure being built is no sniper's target. Else
+/// what the armor leaves of it.
+pub(crate) fn estimate_damage(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    damage_type: usize,
+    amount: f32,
+) -> io::Result<f32> {
+    let o = &list.objects[object];
+    let Some(module) = o.body else {
+        return Ok(0.0);
+    };
+    let name = DAMAGE_TYPE_NAMES[damage_type];
+    let ModuleState::ActiveBody(state) = &o.modules[module].state else {
+        return Ok(if name == "UNRESISTABLE" { amount } else { 0.0 });
+    };
+    let thing = &ctx.things.templates[o.template];
+    if name.starts_with("SUBDUAL_") {
+        let cap = match crate::upgrade::module_data(list, ctx, object, module) {
+            Some(ModuleData::ActiveBody(d)) => d.subdual_damage_cap,
+            _ => 0.0,
+        };
+        if cap <= 0.0 {
+            return Ok(0.0);
+        }
+    }
+    if name == "KILL_GARRISONED" && crate::partition::is_garrisonable(list, ctx, object) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a garrison's immunity to clearing is not ported",
+        ));
+    }
+    if name == "KILL_GARRISONED" {
+        return Ok(0.0);
+    }
+    if name == "SNIPER"
+        && crate::game_logic::is_kind_of(thing, "STRUCTURE")
+        && o.status & crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+    {
+        return Ok(0.0);
+    }
+    Ok(adjust_damage(
+        thing,
+        ctx.armors,
+        state.armor_set_flags,
+        damage_type,
+        amount,
+    ))
+}
+
 /// What `attemptDamage` reads of a `DamageInfo`.
 pub(crate) struct DamageInfo {
     /// An index into [`DAMAGE_TYPE_NAMES`].

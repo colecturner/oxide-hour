@@ -220,7 +220,11 @@ Object Laborer
   GeometryMajorRadius = 5.0
 End
 Object Picket
+  ShroudClearingRange = 200.0
   KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+  End
   VisionRange = 50.0
   WeaponSet
     Weapon = PRIMARY Rifle
@@ -233,8 +237,10 @@ Object Picket
 End
 Weapon LongRifle
   AttackRange = 60.0
+  PrimaryDamage = 10.0
 End
 Object Sharpshooter
+  ShroudClearingRange = 200.0
   KindOf = INFANTRY
   TransportSlotCount = 1
   VisionRange = 50.0
@@ -248,6 +254,7 @@ Object Sharpshooter
   Locomotor = SET_NORMAL Legs
 End
 Object OpenBus
+  ShroudClearingRange = 200.0
   Behavior = AIUpdateInterface ModuleTag_AI
   End
   Locomotor = SET_NORMAL Legs
@@ -277,6 +284,9 @@ Object Pacifist
 End
 Object Outhouse
   KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+  End
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
@@ -3916,8 +3926,11 @@ fn a_mood_check_comes_at_the_check_rate_and_finds_no_one_out_of_range() {
 #[test]
 fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     use iron_dunes_logic::player::PlayerType;
-    let judged = "judging an enemy in mood range by the attack filters is not ported";
-    let err = |result: std::io::Result<()>| result.unwrap_err().to_string();
+    let judged = "attacking a mood target is not ported";
+    #[track_caller]
+    fn err(result: std::io::Result<()>) -> String {
+        result.unwrap_err().to_string()
+    }
 
     // An armed unit reaches an enemy soldier in range.
     let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Human, b"Picket", 40.0);
@@ -3937,6 +3950,29 @@ fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"ClosedBus", PlayerType::Human, b"Picket", 55.0);
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_hill_blocks_the_line_of_sight_over_the_terrain() {
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let mut data = vec![0; 41 * 41];
+    for row in data.chunks_mut(41) {
+        row[20] = 100;
+    }
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data,
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let (west, east) = ([50.0, 100.0], [350.0, 100.0]);
+    let at = |[x, y]: [f32; 2], z: f32| [x, y, z];
+    assert!(!terrain.is_clear_line_of_sight(at(west, 10.0), at(east, 10.0)));
+    assert!(terrain.is_clear_line_of_sight(at(west, 100.0), at(east, 100.0)));
+    assert!(terrain.is_clear_line_of_sight(at(west, 10.0), at([100.0, 100.0], 10.0)));
 }
 
 #[test]
