@@ -127,11 +127,24 @@ pub fn ai_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    let o = &list.objects[object];
-    if o.effectively_dead {
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
-    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+    ai_move_to_position_even_if_sleeping(list, ctx, object, module, pos, source)
+}
+
+/// `AIUpdateInterface::aiMoveToPositionEvenIfSleeping`: the same, but the
+/// unit's sleeping mood does not stop it (out of the way of construction).
+pub fn ai_move_to_position_even_if_sleeping(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
         return Ok(());
     }
     let thing = &ctx.things.templates[o.template];

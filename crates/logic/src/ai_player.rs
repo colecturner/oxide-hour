@@ -8,12 +8,13 @@
 //! their build lists, and `PlayerList::update`'s timers. Work orders are
 //! not kept: what would first queue one is an error, so no order can be
 //! waiting for a unit that is produced.
+use crate::ai::moving::ai_move_to_position_even_if_sleeping;
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::is_equivalent_to;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::ModuleState;
+use crate::module::{CommandSource, ModuleState};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -45,6 +46,8 @@ const LOGICFRAMES_PER_SECOND: i32 = 30;
 
 /// `BuildListInfo::UNLIMITED_REBUILDS`, as `getNumRebuilds` returns it.
 const UNLIMITED_REBUILDS: i32 = -1;
+
+const PI: f32 = std::f32::consts::PI;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -373,12 +376,13 @@ fn clear_removable_for_construction(
 /// `BuildAssistant::moveObjectsForConstruction`, over a box the size of
 /// the structure (its own geometry if a box). Mines and inert things
 /// stay, and neither what was cleared nor what is always selectable
-/// counts. A neutral or allied object with an AI would be sent to a
-/// random place around the site (not ported); the others cannot move,
-/// which a computer player ignores.
+/// counts. A neutral or allied object with an AI is sent to a random
+/// place around the site, between half and one and a half times the
+/// fudged distance to the box's corner, even if asleep; the others cannot
+/// move, which a computer player ignores.
 fn move_objects_for_construction(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     player: usize,
     plan: usize,
     location: [f32; 3],
@@ -399,6 +403,10 @@ fn move_objects_for_construction(
             minor_radius: own.major_radius,
         }
     };
+    let radius = (f64::from(geometry.major_radius).powi(2)
+        + f64::from(geometry.minor_radius).powi(2))
+    .sqrt() as f32
+        * 1.4;
     for them in potential_collisions(list, geometry, location, angle)? {
         let thing = &ctx.things.templates[list.objects[them].template];
         if is_kind_of(thing, "MINE")
@@ -414,10 +422,25 @@ fn move_objects_for_construction(
             .get(&owner)
             .copied()
             .unwrap_or(Relationship::Neutral);
-        if relation != Relationship::Enemies && ai_module(list, them).is_some() {
-            return Err(unsupported(
-                "moving objects out of the way of construction is not ported",
-            ));
+        if relation == Relationship::Enemies {
+            continue;
+        }
+        if let Some(module) = ai_module(list, them) {
+            let varied_radius = ctx.random.real_f32(0.5, 1.5) * radius;
+            let dir = ctx.random.real_f32(-PI, PI);
+            let destination = [
+                location[0] + dir.cos() * varied_radius,
+                location[1] + dir.sin() * varied_radius,
+                location[2],
+            ];
+            ai_move_to_position_even_if_sleeping(
+                list,
+                ctx,
+                them,
+                module,
+                destination,
+                CommandSource::Ai,
+            )?;
         }
     }
     Ok(())

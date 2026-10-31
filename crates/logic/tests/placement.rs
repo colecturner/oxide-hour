@@ -891,15 +891,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
+            ("a search onto a bridge's layer is not ported", 1),
             ("an AI player's dozer placing a structure is not ported", 7),
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
             ("landing on the ground is not ported", 1),
-            ("moving an ally out of a path's way is not ported", 1),
             (
-                "moving objects out of the way of construction is not ported",
-                3
+                "moving a FOUR_WHEELS locomotor toward a position is not ported",
+                1
             ),
+            ("moving an ally out of a path's way is not ported", 1),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
@@ -910,7 +911,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             ),
             (
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
-                3
+                4
             ),
         ]
     );
