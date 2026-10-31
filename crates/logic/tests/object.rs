@@ -3324,9 +3324,20 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
     update_objects(&mut list, &mut ctx).unwrap();
     let (p, _) = physics(&list, falling);
     assert_eq!((p.vel[2], list.objects[falling].position[2]), (-2.0, 2.0));
-    // Landing next frame is not ported.
-    let error = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(error.to_string(), "landing on the ground is not ported");
+    // It lands next frame, too slowly to be hurt, the ground taking back
+    // the speed it had left to fall.
+    let health = iron_dunes_logic::body::health(&list.objects[falling]);
+    update_objects(&mut list, &mut ctx).unwrap();
+    let (p, _) = physics(&list, falling);
+    assert_eq!((p.vel[2], list.objects[falling].position[2]), (-2.0, 0.0));
+    assert_eq!(
+        iron_dunes_logic::body::health(&list.objects[falling]),
+        health
+    );
+    update_objects(&mut list, &mut ctx).unwrap();
+    let (p, next) = physics(&list, falling);
+    assert_eq!((p.vel[2], list.objects[falling].position[2]), (0.0, 0.0));
+    assert_eq!(next, UPDATE_SLEEP_FOREVER);
 }
 
 #[test]

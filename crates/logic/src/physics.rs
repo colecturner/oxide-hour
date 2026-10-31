@@ -934,14 +934,18 @@ pub(crate) fn apply_force(
         return;
     }
     let now = ctx.frame;
+    let mass_inv = 1.0 / get_mass(list, ctx, object);
+    let dir = unit_direction_2d(&list.objects[object]);
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
-    assert!(
-        p.motive_force_expires <= now,
-        "a motive object's lateral force"
-    );
-    let mass_inv = 1.0 / p.mass;
+    let mut force = force;
+    // A motive object only accepts the lateral acceleration.
+    if p.motive_force_expires > now {
+        let lateral = force[0] * -dir[1] + force[1] * dir[0];
+        force[0] = lateral * -dir[1];
+        force[1] = lateral * dir[0];
+    }
     for (a, f) in p.accel.iter_mut().zip(force) {
         *a += f * mass_inv;
     }
@@ -955,6 +959,30 @@ pub(crate) fn apply_force(
         UPDATE_SLEEP_NONE,
         phase,
     );
+}
+
+/// `getForwardFriction` and `getLateralFriction`'s limits.
+fn friction(f: f32) -> f32 {
+    f.clamp(0.01, 0.99)
+}
+
+/// `getMass`: its own and that of what it carries.
+fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
+    let o = &list.objects[object];
+    let Some(module) = physics_module(list, ctx, object) else {
+        return 0.0;
+    };
+    let ModuleState::Physics(p) = &o.modules[module].state else {
+        unreachable!("a physics module");
+    };
+    let contained = o.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(&c.contained),
+        _ => None,
+    });
+    p.mass
+        + contained.map_or(0.0, |riders| {
+            riders.iter().map(|&r| get_mass(list, ctx, r)).sum()
+        })
 }
 
 /// `INVALID_VEL_MAG`.
@@ -1027,6 +1055,12 @@ pub(crate) fn update(
         unreachable!("a physics module");
     };
     let height_above = |pos: [f32; 3]| pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    let projectile = o.modules.iter().any(|m| match m.kind {
+        ModuleKind::Behavior(i) => {
+            PROJECTILE_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+        }
+        ModuleKind::Helper(_) => false,
+    });
     let airborne_at_start = height_above(o.position) > 0.0;
     let held = o.disabled_mask & DISABLED_HELD != 0;
     let significantly_above = height_above(o.position) > -(3.0 * 3.0) * globals.gravity;
@@ -1047,6 +1081,8 @@ pub(crate) fn update(
     } else {
         0.0
     };
+    let mass = get_mass(list, ctx, object);
+    let dir = unit_direction_2d(&list.objects[object]);
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
@@ -1055,6 +1091,10 @@ pub(crate) fn update(
     }
     p.prev_accel = p.accel;
     let mut new_pos = pos;
+    // `activeVelZ` and handleBounce's force.
+    let mut active_vel_z = 0.0;
+    let mut bounce_force = 0.0;
+    let mut rotation = rotation;
     if !held {
         if stick_to_slope {
             return Err(unsupported(
@@ -1065,7 +1105,27 @@ pub(crate) fn update(
         if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above || deck_taxiing {
             apply_ypr_damping(p, 1.0 - DEFAULT_LATERAL_FRICTION);
             if p.vel[0] != 0.0 || p.vel[1] != 0.0 {
-                return Err(unsupported("friction on a moving object is not ported"));
+                let lateral = p.vel[0] * -dir[1] + p.vel[1] * dir[0];
+                let lateral_vel = [lateral * -dir[1], lateral * dir[0]];
+                let lf = mass * friction(data.lateral_friction + p.extra_friction);
+                let mut accel = [-(lf * lateral_vel[0]), -(lf * lateral_vel[1]), 0.0];
+                let motive = p.motive_force_expires > now;
+                if !motive {
+                    let forward = p.vel[0] * dir[0] + p.vel[1] * dir[1];
+                    let forward_vel = [forward * dir[0], forward * dir[1]];
+                    let ff = mass * friction(data.forward_friction + p.extra_friction);
+                    accel[0] += -(ff * forward_vel[0]);
+                    accel[1] += -(ff * forward_vel[1]);
+                } else {
+                    // applyForce: only the lateral part.
+                    let lateral = accel[0] * -dir[1] + accel[1] * dir[0];
+                    accel[0] = lateral * -dir[1];
+                    accel[1] = lateral * dir[0];
+                }
+                let mass_inv = 1.0 / mass;
+                for (a, f) in p.accel.iter_mut().zip(accel) {
+                    *a += f * mass_inv;
+                }
             }
         } else {
             let aerodynamics = -data.aerodynamic_friction;
@@ -1104,7 +1164,7 @@ pub(crate) fn update(
         )?;
         let ground_z = layer_z + deck_height;
         // handleBounce: the angles it sets are replaced by the transform
-        // below unless the bounce pushes back.
+        // below, and a bounce rights the object at its yaw.
         if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {
             let stiffness = globals.ground_stiffness.clamp(0.01, 0.99);
             let vz = p.vel[2];
@@ -1114,11 +1174,16 @@ pub(crate) fn update(
                 0.0
             };
             apply_ypr_damping(p, 0.7);
-            if p.mass * desired_accel_z > 0.0 {
-                return Err(unsupported("a bounce off the ground is not ported"));
+            bounce_force = mass * desired_accel_z;
+            if bounce_force > 0.0 {
+                rotation = crate::art::orientation_rotation(
+                    f64::from(rotation[1][0]).atan2(f64::from(rotation[0][0])) as f32,
+                );
+            } else {
+                set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
             }
-            set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
         }
+        active_vel_z = p.vel[2];
         if new_pos[2] <= ground_z {
             let dz = ground_z - new_pos[2];
             p.vel[2] += dz;
@@ -1137,12 +1202,25 @@ pub(crate) fn update(
     p.accel = [0.0; 3];
     p.previous_overlap = p.current_overlap;
     p.current_overlap = INVALID_ID;
+    if bounce_force > 0.0 && p.flags & ALLOW_BOUNCE != 0 {
+        p.accel[2] += bounce_force * (1.0 / mass);
+    }
     let airborne_at_end = height_above(if held { pos } else { new_pos }) > 0.0;
-    if p.flags & WAS_AIRBORNE_LAST_FRAME != 0
+    // Compared with last frame, since something holding the object may have
+    // moved it. The speed tells how far it fell (v = sqrt(2*g*h)); a steep
+    // fall hurts unless it is a projectile, and going down hills does not.
+    let landed = p.flags & WAS_AIRBORNE_LAST_FRAME != 0
         && !airborne_at_end
-        && p.flags & IMMUNE_TO_FALLING_DAMAGE == 0
-    {
-        return Err(unsupported("landing on the ground is not ported"));
+        && p.flags & IMMUNE_TO_FALLING_DAMAGE == 0;
+    let mut falling_damage = None;
+    if landed {
+        let net_speed = -active_vel_z - data.min_fall_speed_for_damage(globals.gravity);
+        const MIN_ANGLE_TAN: f32 = 3.0;
+        const TINY_DELTA: f32 = 0.01;
+        let steep = |v: f32| v.abs() <= TINY_DELTA || (active_vel_z / v).abs() >= MIN_ANGLE_TAN;
+        if net_speed > 0.0 && !projectile && steep(p.vel[0]) && steep(p.vel[1]) {
+            falling_damage = Some(net_speed * mass * data.fall_height_damage_factor);
+        }
     }
     if !airborne_at_end {
         p.flags &= !IS_IN_FREEFALL;
@@ -1164,6 +1242,39 @@ pub(crate) fn update(
         list.objects[object].rotation = Some(rotation);
         let angle = (f64::from(s).atan2(f64::from(c))) as f32;
         set_transform(list, ctx, object, new_pos, angle)?;
+    }
+    if landed {
+        // Object::onCollide with the ground: of the collide modules, only a
+        // parachute acts on it, which is not ported. The bounce sound is
+        // the client's.
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        let parachute = o.modules.iter().any(|m| match m.kind {
+            ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"ParachuteContain",
+            ModuleKind::Helper(_) => false,
+        });
+        if parachute
+            && o.contained_by.is_none()
+            && o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0
+        {
+            return Err(unsupported("a parachute landing is not ported"));
+        }
+    }
+    if let Some(amount) = falling_damage {
+        let info = crate::body::DamageInfo {
+            damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+                .iter()
+                .position(|&n| n == "FALLING")
+                .expect("the falling damage type"),
+            death_type: iron_dunes_data::armor::DEATH_NAMES
+                .iter()
+                .position(|&n| n == "SPLATTED")
+                .expect("the splatted death type"),
+            source: Some(object),
+            amount,
+            kill: false,
+        };
+        crate::body::attempt_damage(list, ctx, object, &info)?;
     }
     let o = &list.objects[object];
     if !airborne_at_end && o.disabled_mask & DISABLED_FREEFALL != 0 {

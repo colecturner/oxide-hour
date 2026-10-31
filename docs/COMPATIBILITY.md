@@ -2814,9 +2814,11 @@ FlammableUpdate lights, hurts and burns its object, and starts its fire spreadin
 
 GarrisonContain's onDamage has no effect in the original.
 
-On the stock maps, 164 run frames 0 and 1 of their objects' and players'
+Physics now applies friction, bounces with a bounce force, and deals falling damage on a steep landing; a parachute's landing is not ported.
+
+On the stock maps, 165 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: SpectreGunshipUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), landing on the ground (1), moving an ally out of a path's way (1). Collisions only
+others stop at the first thing not ported: SpectreGunshipUpdate, whose update is not ported (1), a hurt unit getting healed at a heal pad (1), a move turned into an attack move (1), a search onto a bridge's layer (1), moving an ally out of a path's way (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
