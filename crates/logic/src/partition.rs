@@ -1103,6 +1103,37 @@ fn boundary_distance_3d(list: &ObjectList, a: usize, b: usize, max_dist_sqr: f32
     (dist_sqr < max_dist_sqr, dist_sqr)
 }
 
+/// `distCalcProc_BoundaryAndBoundary_3D` from a position, which has no
+/// geometry.
+fn boundary_distance_3d_from(
+    list: &ObjectList,
+    pos: [f32; 3],
+    b: usize,
+    max_dist_sqr: f32,
+) -> (bool, f32) {
+    let ob = &list.objects[b];
+    let z_delta = if GEOMETRY_NAMES[ob.geometry.geometry_type] == "SPHERE" {
+        0.0
+    } else {
+        ob.geometry.height * 0.5
+    };
+    let dx = ob.position[0] - pos[0];
+    let dy = ob.position[1] - pos[1];
+    let dz = (ob.position[2] + z_delta) - pos[2];
+    let actual = dx * dx + dy * dy + dz * dz;
+    let total = bounding_sphere_radius(&ob.geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    (dist_sqr < max_dist_sqr, dist_sqr)
+}
+
 /// `distCalcProc_CenterAndCenter_2D`'s squared distance, as
 /// `getDistanceSquared` measures it with no limit.
 pub(crate) fn center_distance_sqr_2d(list: &ObjectList, a: usize, b: usize) -> f32 {
@@ -1185,6 +1216,9 @@ fn closest_objects_from(
                         let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
                         let dist_sqr = dx * dx + dy * dy;
                         (dist_sqr < closest_dist_sqr, dist_sqr)
+                    }
+                    (DistanceCalc::BoundingSphere3d, None) => {
+                        boundary_distance_3d_from(list, pos, other, closest_dist_sqr)
                     }
                     (_, None) => unreachable!("a boundary distance from a position"),
                 };
@@ -1270,6 +1304,25 @@ pub(crate) fn objects_in_range_of_position(
         pos,
         max_dist,
         DistanceCalc::Center2d,
+        true,
+        allow,
+    )
+}
+
+/// `iterateObjectsInRange` from a position, measured
+/// `FROM_BOUNDINGSPHERE_3D`, in the order the search finds them.
+pub(crate) fn objects_in_range_of_position_3d(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::BoundingSphere3d,
         true,
         allow,
     )

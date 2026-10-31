@@ -11,7 +11,7 @@
 use crate::ai::moving::ai_follow_path;
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms, Matrix3D};
 use crate::body;
-use crate::contain::{is_equivalent_to, relationship};
+use crate::contain::relationship;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{
     new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
@@ -24,7 +24,6 @@ use crate::properties::{set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::module::{
     ModuleData, SlavedUpdateModuleData, SpawnBehaviorModuleData,
     SpawnPointProductionExitUpdateModuleData, SupplyCenterProductionExitUpdateModuleData,
@@ -226,9 +225,7 @@ fn compute_aggregate_states(
 /// a tunnel's doors are ported (a tunnel's exit makes its slaves
 /// selectable again), and leaving by budding ([`exit_by_budding`], a
 /// mob's); reclaiming orphans is not.
-/// `Player::onUnitCreated`'s score is not kept (nor read by the logic),
-/// and a spawn an AI player's work order may be for
-/// ([`may_fill_work_order`]) is not ported.
+/// `Player::onUnitCreated`'s score is not kept (nor read by the logic).
 fn create_spawn(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -259,12 +256,8 @@ fn create_spawn(
         .ok_or_else(|| unsupported("a spawner's missing template is not ported"))?;
     let team = list.objects[object].team;
     let made = new_object(list, ctx, template, Some(team), 0)?;
-    let player = &ctx.players.players[controlling_player(list, ctx, made)];
-    if player.ai.is_some() && may_fill_work_order(list, ctx, object, template) {
-        return Err(unsupported(
-            "a spawn that an AI player's work order may be for is not ported",
-        ));
-    }
+    let player = controlling_player(list, ctx, made);
+    crate::ai_player::on_unit_produced(ctx, player, list.objects[made].template);
     let s = spawn(list, object, module);
     s.template_index += 1;
     if s.template_index == names.len() {
@@ -437,49 +430,6 @@ enum Exit {
     /// A `TunnelContain`'s, which always has a door free.
     Tunnel(usize),
     Queue(usize),
-}
-
-/// Whether an AI player's work order may be for a spawn
-/// (`AIPlayer::onUnitProduced`). An order is for a unit from its
-/// factory, which `findFactory` picks only with a production update and
-/// a command set with a button to build something like the unit
-/// (`BuildAssistant::isPossibleToMakeUnit`, before its prerequisites).
-/// Otherwise no order is found, and only the AI player's state, which is
-/// not kept, changes: its team delay restarts, and a dozer (under a flag
-/// the original leaves unset) may restart its building timers.
-fn may_fill_work_order(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    spawner: usize,
-    unit: usize,
-) -> bool {
-    let produces = (0..list.objects[spawner].modules.len()).any(|m| {
-        matches!(
-            module_data(list, ctx, spawner, m),
-            Some(ModuleData::ProductionUpdate(_))
-        )
-    });
-    if !produces {
-        return false;
-    }
-    let o = &list.objects[spawner];
-    let name = if o.command_set_override.is_empty() {
-        &ctx.things.templates[o.template].command_set
-    } else {
-        &o.command_set_override
-    };
-    let Some(set) = ctx.commands.find_set(name) else {
-        return false;
-    };
-    ctx.commands.sets[set].buttons.iter().flatten().any(|&b| {
-        let button = &ctx.commands.buttons[b];
-        matches!(
-            GUI_COMMAND_NAMES[button.command],
-            "UNIT_BUILD" | "DOZER_CONSTRUCT"
-        ) && button
-            .thing_template
-            .is_some_and(|t| is_equivalent_to(ctx, t, unit))
-    })
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update

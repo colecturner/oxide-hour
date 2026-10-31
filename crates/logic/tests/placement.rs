@@ -6,6 +6,7 @@ use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
@@ -158,6 +159,7 @@ fn placement_follows_the_original() {
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         commands: &data.commands,
+        ai_data: &data.ai_data,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
         armors: &data.armor,
@@ -440,6 +442,7 @@ End
         force_idle_frames: 0,
         upgrades: &data.upgrades,
         commands: &data.commands,
+        ai_data: &data.ai_data,
         weapons: &data.weapons,
         special_powers: &data.special_powers,
         armors: &data.armor,
@@ -678,6 +681,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 force_idle_frames: data.ai_data.force_idle_frames_count,
                 upgrades: &data.upgrades,
                 commands: &data.commands,
+                ai_data: &data.ai_data,
                 weapons: &data.weapons,
                 special_powers: &data.special_powers,
                 armors: &data.armor,
@@ -757,6 +761,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             // and 1 of the objects' updates, as far as they are ported: the
             // first part that is not stops the map.
             let frames = partition::update(&mut list, &mut ctx)
+                .and_then(|()| new_map(&mut list, &mut ctx))
                 .and_then(|()| update_objects(&mut list, &mut ctx))
                 .and_then(|()| update_objects(&mut list, &mut ctx));
             match frames {
@@ -877,29 +882,34 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 131);
+    assert_eq!(updated, 122);
     assert_eq!(
         blocked,
         [
+            ("CheckpointUpdate", 1),
             ("FireWeaponUpdate", 4),
             ("MoneyCrateCollide's onCollide is not ported", 2),
             ("PilotFindVehicleUpdate", 1),
             ("a hurt unit getting healed at a heal pad is not ported", 1),
             ("a point defense laser's firing is not ported", 3),
             (
-                "a spawn that an AI player's work order may be for is not ported",
-                19
-            ),
-            (
                 "a unit with ChinookAIUpdate following a path is not ported",
-                1
+                9
             ),
+            ("an AI player queueing a dozer is not ported", 5),
+            ("an AI player's dozer placing a structure is not ported", 6),
             (
-                "firing a damaged object's continuous weapon is not ported",
+                "destroying an object cleared for construction is not ported",
                 1
             ),
             ("killing a mob member without its mob is not ported", 1),
             ("killing an object resting on the ground is not ported", 1),
+            ("landing on the ground is not ported", 1),
+            ("moving an ally out of a path's way is not ported", 1),
+            (
+                "moving objects out of the way of construction is not ported",
+                3
+            ),
             (
                 "the current locomotor, which the pathfinder's cells pick, is not known",
                 2
@@ -912,6 +922,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 "the zones of landmark bridges' and walls' pathfinding layers are not ported",
                 2
             ),
+            ("turning an object aligned on the terrain is not ported", 3),
         ]
     );
     Ok(())

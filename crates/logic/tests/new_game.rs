@@ -225,7 +225,11 @@ fn new_game_follows_the_original() {
     );
 
     assert_eq!(computer.player_type, PlayerType::Computer);
-    assert_eq!(computer.ai, Some(AiKind::Campaign));
+    assert_eq!(
+        computer.ai.as_ref().map(|ai| ai.kind),
+        Some(AiKind::Campaign)
+    );
+    assert!(!computer.can_build_units);
     assert_eq!(computer.money, 1000);
     assert_eq!(computer.color, 0xff00_ff00);
     assert_eq!(computer.night_color, 0xff00_0007);

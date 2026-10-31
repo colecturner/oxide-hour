@@ -31,6 +31,16 @@ pub struct BuildListInfo {
     pub whiner: bool,
     pub unsellable: bool,
     pub repairable: bool,
+    /// `m_objectID`: the object made for it, in play.
+    pub object_id: u32,
+    /// `m_objectTimestamp`, in play.
+    pub object_timestamp: u32,
+    /// `m_isSupplyBuilding`, in play.
+    pub is_supply_building: bool,
+    /// `m_desiredGatherers`, in play.
+    pub desired_gatherers: i32,
+    /// `m_currentGatherers`, in play.
+    pub current_gatherers: i32,
 }
 
 impl Default for BuildListInfo {
@@ -47,6 +57,11 @@ impl Default for BuildListInfo {
             whiner: true,
             unsellable: false,
             repairable: true,
+            object_id: 0,
+            object_timestamp: 0,
+            is_supply_building: false,
+            desired_gatherers: 0,
+            current_gatherers: 0,
         }
     }
 }

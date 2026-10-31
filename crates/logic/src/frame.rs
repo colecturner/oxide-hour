@@ -8,6 +8,7 @@
 //! Module updates that are not ported yet stop the frame with an error
 //! naming the module.
 use crate::ai;
+use crate::ai_player;
 use crate::bonefx;
 use crate::contain;
 use crate::deposit;
@@ -680,6 +681,7 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_sleepy_modules(list, ctx)?;
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
+    ai_player::update_players(list, ctx)?;
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     ctx.frame += 1;

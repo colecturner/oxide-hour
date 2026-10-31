@@ -2020,15 +2020,11 @@ same order.
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
    spawner's team, its producer the spawner. For an AI player
-   (`AIPlayer::onUnitProduced`), a work order is for a unit from its
-   factory, which `findFactory` picks only with a production update
-   and a command set with a button to build something like the unit
-   (`BuildAssistant::isPossibleToMakeUnit`, the control bar's buttons
-   and sets loaded as `ControlBar::init` loads them); such a spawn is an
-   error, as the AI players' work orders are not kept. Otherwise no
-   order is found, and only the AI player's state, not kept, changes
-   (the team delay, and for a dozer, under a flag the original leaves
-   unset, the building timers). The score is not kept. Its first slaved update is enslaved:
+   (`AIPlayer::onUnitProduced`), no work order is kept, so none is found,
+   and the team delay restarts; for a dozer, the original reads
+   `supplyTruck` uninitialized when no order is found, which is taken as
+   false here, so its building timers restart too (to be measured against
+   retail). The score is not kept. Its first slaved update is enslaved:
    `SlavedUpdate` takes the slaver, a guard point offset by its guard
    range in a logic random whole number of radians 0 to 6, and makes it
    unselectable (a stealthed slaver's grant is an error);
@@ -2748,25 +2744,54 @@ same order.
    as a sub-object (whose transform
    depends on whether the hierarchy was evaluated before), and the
    name keys each cached bone allocates.
-10. Not ported: the partition's other queries, `PlayerList::newMap` and the
-    single player rank points at the end of `startNewGame`, and every
-    other part of the frame above.
+10. `PlayerList::newMap`, which ends `startNewGame` after its partition
+    update, and `PlayerList::update`, from `AI::update` after the
+    pathfinding queue (`crates/logic/src/ai_player.rs`). A computer player's
+    `AIPlayer` starts its team and structure timers at 2 and, for a campaign
+    AI, turns off unit building. `newMap` puts each factory it finds at the
+    head of the build list with no rebuilds (its loop over the entries then
+    starts from the list's old head, so these are skipped), takes the base's
+    center and radius, gives each entry that is not initially built one more
+    rebuild, and builds the initially built ones now: `buildObjectNow`, with
+    what would be cleared from the site (`iteratePotentialCollisions`) and a
+    neutral or allied unit that would be moved each an error, the pathfinder
+    footprint added, removed (now ported, clearing impassable cells within
+    two cells) and added again, then the entry's name, health and unsellable
+    flag as map properties, the status cleared, the upgrades updated, and
+    `checkForSupplyCenter`, whose desired gatherers come from `AIData` at
+    the global difficulty (normal; choosing another is not ported). Its
+    rally point stays: the original's `gotOffset;` never takes effect.
+    `update` runs `doBaseBuilding`: the timer falls to ready on frame 1, when
+    `processBaseBuilding` walks the list. `findDozer` finds the closest
+    idle dozer; none means `queueDozer`, whose factory search
+    (`findFactory`, `isPossibleToMakeUnit`, `Player::canBuild` with
+    prerequisites and `canBuildMoreOfType`) is ported but whose queueing is an
+    error, as is a dozer placing a structure. No work order is kept. Scripts
+    do not run, so neither do the entry's script and nothing turns on a
+    campaign AI's unit building; a player allowed to build units is an error.
+    Power, which `onStructureConstructionComplete` adjusts, is not kept.
+    Not ported: the partition's other queries, the single player rank
+    points at the end of `startNewGame`, and every other part of the frame
+    above.
 
-On the stock maps, collisions, at the first partition update (which ends
-`startNewGame`) or on frame 1, stop 4 maps: idle units on top of each
+On the stock maps, collisions, at the first partition update (which comes
+before `newMap`) or on frame 1, stop 4 maps: idle units on top of each
 other (2: on one the zones of a landmark bridge's or walls' layers are
 unknown, on one the cells; on the others the units find paths apart and
 walk them) and `MoneyCrateCollide` (2); no weapon collide meets its
-statuses, no mine is set off, and trains only shove what they meet. Of the others, 131 run frames 0 and 1 of their
-objects' updates; the rest first need a spawn an AI player's work order
-may be for (19: the supply centers' and stashes' first trucks and
-workers, which frame 0's scripts or the AI players' update may have
-ordered),
-`FireWeaponUpdate` (4), a point defense laser's firing (3), a unit on a water grid map whose locomotor is unknown (2), and a
-Chinook following its exit path,
-`PilotFindVehicleUpdate`, a hurt unit getting healed at a heal pad, killing a mob member without its mob,
-firing a damaged object's continuous weapon, killing an object resting on the ground and a railed transport's path
-across the zones of a landmark bridge's or walls' layers (one each). Tunnel defenders, starting on frame
+statuses, no mine is set off, and trains only shove what they meet.
+Building the AI players' lists stops 4 more: objects in a site's way that
+would move (3) or be destroyed (one). Of the others, 122 run frames 0 and
+1 of their objects' updates and players' updates; the rest first need a
+Chinook following its exit path (9), an AI player's dozer placing a
+structure (6) or a dozer queued (5), `FireWeaponUpdate` (4), a point defense
+laser's firing (3), turning an object aligned on the terrain (3), a unit on
+a water grid map whose locomotor is unknown (2), and
+`PilotFindVehicleUpdate`, `CheckpointUpdate`, a hurt unit getting healed at
+a heal pad, killing a mob member without its mob, killing an object resting
+on the ground, landing on the ground, moving an ally out of a path's way
+and a railed transport's path across the zones of a landmark bridge's or
+walls' layers (one each, that one two). Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the
 zones are calculated again on frame 2, find no path and take the
 closest one out. On the way, hovering and flying units

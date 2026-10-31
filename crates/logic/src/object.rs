@@ -233,6 +233,8 @@ pub struct NewObjectContext<'a> {
     pub upgrades: &'a UpgradeCenter,
     /// The control bar's command buttons and sets.
     pub commands: &'a iron_dunes_data::command::CommandButtons,
+    /// `TheAI`'s `AIData`.
+    pub ai_data: &'a iron_dunes_data::ai_data::AiData,
     /// `TheWeaponStore`.
     pub weapons: &'a WeaponStore,
     /// `TheSpecialPowerStore`.

@@ -563,13 +563,15 @@ impl Pathfinder {
         (touched, changed)
     }
 
-    /// `internal_classifyObjectFootprint`, inserting: the cells under a
-    /// box (stepped in half cells) or a circle become obstacles, then,
-    /// within two cells, clear cells with too few clear neighbors become
-    /// impassable and clear cells beside an obstacle are pinched. As in
-    /// `classifyFence`, the last row and column never take an obstacle.
-    /// The zones are dirty, and the changed cells' zones are refilled.
-    fn internal_classify_footprint(&mut self, obstacle: &Footprint, frame: u32) {
+    /// `internal_classifyObjectFootprint`: the cells under a box (stepped
+    /// in half cells) or a circle become obstacles, or give up the
+    /// object; removing, the impassable cells within two cells clear.
+    /// Then, within two cells, clear cells with too few clear neighbors
+    /// become impassable and clear cells beside an obstacle are pinched.
+    /// As in `classifyFence`, the last row and column never take an
+    /// obstacle. The zones are dirty, and the changed cells' zones are
+    /// refilled.
+    fn internal_classify_footprint(&mut self, obstacle: &Footprint, frame: u32, insert: bool) {
         self.zones.mark_zones_dirty(frame);
         let pos = obstacle.position;
         let start = [
@@ -585,7 +587,7 @@ impl Pathfinder {
                     pos[0] - half_x * c - half_y * s,
                     pos[1] + half_y * c - half_x * s,
                 ];
-                self.step_rect(obstacle, half_x, half_y, top_left, false, true)
+                self.step_rect(obstacle, half_x, half_y, top_left, false, insert)
                     .0
             }
             // Spheres too: "not quite right, but close enough".
@@ -606,7 +608,11 @@ impl Pathfinder {
                         let dx = i as f32 + 0.5 - center[0];
                         let dy = j as f32 + 0.5 - center[1];
                         if dx * dx + dy * dy <= r2 && i >= 0 && j >= 0 && i < hx && j < hy {
-                            self.mark_obstacle(i, j, obstacle, false);
+                            if insert {
+                                self.mark_obstacle(i, j, obstacle, false);
+                            } else {
+                                self.remove_obstacle(i, j, obstacle.id);
+                            }
                             touched.push((i, j));
                         }
                     }
@@ -624,6 +630,15 @@ impl Pathfinder {
         let lo = [(lo[0] - 2).max(0), (lo[1] - 2).max(0)];
         let hi = [(hi[0] + 2).min(hx), (hi[1] + 2).min(hy)];
 
+        if !insert {
+            for j in lo[1]..=hi[1] {
+                for i in lo[0]..=hi[0] {
+                    if self.get(i, j).kind == CellType::Impassable {
+                        self.set_type(i, j, CellType::Clear);
+                    }
+                }
+            }
+        }
         // Pinched cells are closed off.
         for j in lo[1]..=hi[1] {
             for i in lo[0]..=hi[0] {
@@ -807,17 +822,13 @@ pub fn add_object_to_pathfind_map(
     }
 }
 
-fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+fn object_footprint(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Footprint {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    let kind = |name| is_kind_of(thing, name);
-    if kind("MINE") || kind("PROJECTILE") || kind("BRIDGE_TOWER") {
-        return;
-    }
     let is_rubble = o.body.is_some_and(|b| {
         matches!(&o.modules[b].state, ModuleState::ActiveBody(body) if body.damage_state == BODY_RUBBLE)
     });
-    let footprint = Footprint {
+    Footprint {
         id: o.id,
         position: o.position,
         angle: o.orientation,
@@ -825,8 +836,18 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
         major_radius: o.geometry.major_radius,
         minor_radius: o.geometry.minor_radius,
         is_rubble,
-        is_transparent: kind("CAN_SEE_THROUGH_STRUCTURE"),
-    };
+        is_transparent: is_kind_of(thing, "CAN_SEE_THROUGH_STRUCTURE"),
+    }
+}
+
+fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let kind = |name| is_kind_of(thing, name);
+    if kind("MINE") || kind("PROJECTILE") || kind("BRIDGE_TOWER") {
+        return;
+    }
+    let footprint = object_footprint(list, ctx, object);
     if thing.fence_width > 0.0 && !kind("DEFENSIVE_WALL") {
         let (width, offset) = (thing.fence_width, thing.fence_x_offset);
         list.pathfinder
@@ -842,14 +863,14 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
         return;
     }
     list.pathfinder
-        .internal_classify_footprint(&footprint, ctx.frame);
+        .internal_classify_footprint(&footprint, ctx.frame, true);
 }
 
 /// `removeObjectFromPathfindMap` (`classifyObjectFootprint`, removing):
 /// mines, projectiles and bridge towers were never added; a fence that
 /// is not a defensive wall gives up its line. Any other object leaves
-/// as a unit (`removeUnitFromPathfindMap`); a wall piece, and a
-/// structure's footprint, leaving are not ported. Blast craters stay.
+/// as a unit (`removeUnitFromPathfindMap`), and a structure gives up its
+/// footprint; a wall piece leaving is not ported. Blast craters stay.
 pub fn remove_object_from_pathfind_map(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -862,19 +883,7 @@ pub fn remove_object_from_pathfind_map(
         return Ok(());
     }
     if thing.fence_width > 0.0 && !kind("DEFENSIVE_WALL") {
-        let is_rubble = o.body.is_some_and(|b| {
-            matches!(&o.modules[b].state, ModuleState::ActiveBody(body) if body.damage_state == BODY_RUBBLE)
-        });
-        let footprint = Footprint {
-            id: o.id,
-            position: o.position,
-            angle: o.orientation,
-            geometry_type: GEOMETRY_NAMES[o.geometry.geometry_type],
-            major_radius: o.geometry.major_radius,
-            minor_radius: o.geometry.minor_radius,
-            is_rubble,
-            is_transparent: kind("CAN_SEE_THROUGH_STRUCTURE"),
-        };
+        let footprint = object_footprint(list, ctx, object);
         let (width, offset) = (thing.fence_width, thing.fence_x_offset);
         list.pathfinder
             .classify_fence(&footprint, width, offset, ctx.frame, false);
@@ -898,9 +907,9 @@ pub fn remove_object_from_pathfind_map(
         && !o.geometry.is_small
         && z - ground_height(ctx.terrain, x, y) <= PATHFIND_CELL_SIZE_F
     {
-        return Err(unsupported(
-            "removing a structure's footprint from the pathfinder is not ported",
-        ));
+        let footprint = object_footprint(list, ctx, object);
+        list.pathfinder
+            .internal_classify_footprint(&footprint, ctx.frame, false);
     }
     Ok(())
 }

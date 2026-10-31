@@ -7,6 +7,7 @@
 //! map's sides, with `TeamFactory::initFromSides` between. Only what a new
 //! game sets is kept, with each player's rank and sciences; objects,
 //! energy, AI, scores and the user interface are not ported yet.
+use crate::ai_player::AiPlayer;
 use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
@@ -97,7 +98,7 @@ pub struct Player {
     pub name: Vec<u8>,
     pub name_key: NameKey,
     pub player_type: PlayerType,
-    pub ai: Option<AiKind>,
+    pub ai: Option<AiPlayer>,
     pub observer: bool,
     pub is_player_dead: bool,
     pub is_preorder: bool,
@@ -327,9 +328,14 @@ impl Player {
         self.player_type = player_type;
         self.ai = match player_type {
             PlayerType::Human => None,
-            PlayerType::Computer if skirmish || force => Some(AiKind::Skirmish),
-            PlayerType::Computer => Some(AiKind::Campaign),
+            PlayerType::Computer if skirmish || force => Some(AiPlayer::new(AiKind::Skirmish)),
+            PlayerType::Computer => Some(AiPlayer::new(AiKind::Campaign)),
         };
+        // The constructors: a campaign AI's production starts off, a
+        // skirmish AI's on.
+        if let Some(ai) = &self.ai {
+            self.can_build_units = ai.kind == AiKind::Skirmish;
+        }
     }
 
     /// `setPlayerRelationship`.

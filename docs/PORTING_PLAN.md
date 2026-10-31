@@ -149,16 +149,18 @@ centers (straight out, as from a factory), and crushers toppling trees
 and sandbags, and containers stealthed by their riders' rules, and transports
 leaving full-health riders unhealed, and moving crushers
 overlapping what they can crush, hijackers waiting to hijack, mob members waiting between their tasks, damaged base structures regenerating, hurt units finding no heal pad in range, paths clipped to the map, moves arriving at their ends and going idle, propaganda towers, mines not set off by what touches them, and
-special powers' timers with particle cannons charging by them, with
-which 131
+special powers' timers with particle cannons charging by them, and the
+computer players' build lists (`PlayerList::newMap`) and base building
+timers (`PlayerList::update`), with
+which 122
 stock maps run their first frames.
-Next, moving idle units apart (the other locomotors' moves along
+Next, the AI players' dozers placing structures and their work orders,
+moving idle units apart (the other locomotors' moves along
 their paths, following paths past their legs, and the
 searches across bridges' layers, and the walls' and landmark
 bridges' layers), crushing an object to death,
 the supply trucks' and
-workers' forced wanting state, the AI players'
-work orders (which frame 0's `AIPlayer::update` may start), a
+workers' forced wanting state, a
 tunnel's exit, the art's animated bones (the first animation
 frame, which initial transport riders and parking places need),
 physics for moving objects, the mood target
