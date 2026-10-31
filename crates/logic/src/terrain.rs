@@ -328,7 +328,7 @@ fn point_in_triangle_2d(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], t: [f32; 2]) -
 
 /// `LineInRegion`: whether the segment, clipped (Cohen-Sutherland, as
 /// the original steps it) to the region, lies within it.
-fn line_in_region(p1: [f32; 2], p2: [f32; 2], region: [[f32; 2]; 2]) -> bool {
+pub(crate) fn line_in_region(p1: [f32; 2], p2: [f32; 2], region: [[f32; 2]; 2]) -> bool {
     const LEFT: u8 = 1;
     const RIGHT: u8 = 2;
     const BOTTOM: u8 = 4;

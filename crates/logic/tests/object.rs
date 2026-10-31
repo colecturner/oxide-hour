@@ -3182,6 +3182,131 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
 }
 
 #[test]
+fn a_unit_moves_out_of_the_way_of_an_allys_path() {
+    use iron_dunes_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiState, CommandSource, ModuleState};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        special_powers: &data.special_powers,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let mover = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    let ally = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[mover].position = [55.0, 205.0, 0.0];
+    list.objects[ally].position = [205.0, 205.0, 0.0];
+    let module = pathfind::ai_module(&list, mover).unwrap();
+    let ai_of = |list: &ObjectList, at: usize| -> AiState {
+        match &list.objects[at].modules[module].state {
+            ModuleState::Ai(ai) => ai.as_ref().clone(),
+            _ => unreachable!(),
+        }
+    };
+
+    // The mover's path runs along a row of cells, past the ally.
+    ai_move_to_position(
+        &mut list,
+        &ctx,
+        mover,
+        module,
+        [355.0, 205.0, 0.0],
+        CommandSource::Ai,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    assert!(ai_of(&list, mover).path.is_some());
+    let mover_id = list.objects[mover].id;
+
+    // Without a path, the unit only notes who it moved from.
+    let ally_id = list.objects[ally].id;
+    ai_move_away_from_unit(&mut list, &ctx, mover, module, ally).unwrap();
+    let state = ai_of(&list, mover);
+    assert_eq!(state.move_out_of_way[0], ally_id);
+    assert!(state.machine.unwrap().temporary.is_none());
+
+    // The ally finds a way clear of the path, in the temporary state, for
+    // at most ten seconds; the current state stays idle, so it is not
+    // moving, as the original's isMoving has it.
+    ai_move_away_from_unit(&mut list, &ctx, ally, module, mover).unwrap();
+    let state = ai_of(&list, ally);
+    let machine = state.machine.as_ref().unwrap();
+    let temporary = machine.temporary.as_ref().expect("a temporary state");
+    assert_eq!(temporary.frame_end, ctx.frame + 300);
+    assert!(temporary.move_to.waiting_for_path);
+    assert_eq!(state.move_out_of_way[0], mover_id);
+    assert!(state.is_idle() && !state.is_moving());
+    assert!(!state.waiting_for_path);
+    let path = state.path.as_ref().expect("a path");
+    let end = path.nodes[path.last().unwrap()].position;
+    assert!((end[1] - 205.0).abs() >= 5.0, "still in the way at {end:?}");
+
+    // Told again by the same unit, it goes on as it was.
+    let before = state.path.clone();
+    ai_move_away_from_unit(&mut list, &ctx, ally, module, mover).unwrap();
+    assert_eq!(ai_of(&list, ally).path, before);
+
+    // A walker without physics never gets there, so the state runs out of
+    // time on the frame after its last: the path goes, and the units it
+    // moved from are forgotten.
+    let frame_end = temporary.frame_end;
+    while ai_of(&list, ally).machine.unwrap().temporary.is_some() {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+        assert!(ctx.frame <= frame_end + 2, "still moving out of the way");
+    }
+    assert_eq!(ctx.frame, frame_end + 2);
+    let state = ai_of(&list, ally);
+    assert!(state.path.is_none());
+    assert_eq!(state.move_out_of_way, [0, 0]);
+    assert!(!state.can_path_through_units);
+    assert!(state.movement_complete || !state.is_moving);
+}
+
+#[test]
 fn a_move_waits_for_the_path_the_pathfinder_finds() {
     use iron_dunes_logic::ai::moving::ai_move_to_position;
     use iron_dunes_logic::frame::update_objects;

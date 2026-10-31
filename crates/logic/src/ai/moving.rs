@@ -27,7 +27,9 @@ use crate::pathfind::destination::{
 };
 use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
 use crate::pathfind::path::{Path, PointOnPath};
-use crate::pathfind::search::{find_closest_path, find_path, is_line_passable};
+use crate::pathfind::search::{
+    find_closest_path, find_path, get_move_away_from_path, is_line_passable,
+};
 use crate::pathfind::{
     ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal,
     update_goal, PATHFIND_CELL_SIZE_F,
@@ -410,6 +412,24 @@ fn internal_on_enter(
     module: usize,
     state: &mut MoveToState,
 ) -> io::Result<()> {
+    let adjusts = internal_on_enter_before_path(list, ctx, object, module, state)?;
+    // computePath.
+    state.waiting_for_path = true;
+    request_path(list, ctx, object, module, state.goal_position, adjusts)?;
+    starting_move(ai_mut(list, object, module));
+    internal_on_enter_after_path(list, object, module);
+    Ok(())
+}
+
+/// [`internal_on_enter`] up to `computePath`: whether the destination may
+/// be adjusted.
+fn internal_on_enter_before_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    state: &mut MoveToState,
+) -> io::Result<bool> {
     let now = ctx.frame;
     let o = &list.objects[object];
     if o.status & OBJECT_STATUS_IMMOBILE != 0 {
@@ -432,14 +452,14 @@ fn internal_on_enter(
         let layer = layer_for_destination(list, ctx, state.goal_position)?;
         update_goal(list, ctx, object, state.goal_position, layer)?;
     }
-    // computePath.
-    state.waiting_for_path = true;
-    request_path(list, ctx, object, module, state.goal_position, adjusts)?;
-    starting_move(ai_mut(list, object, module));
+    Ok(adjusts)
+}
+
+/// [`internal_on_enter`] after `computePath`.
+fn internal_on_enter_after_path(list: &mut ObjectList, object: usize, module: usize) {
     let ai_state = ai_mut(list, object, module);
     ai_state.path_extra_distance = 0.0;
     ai_state.desired_speed = FAST_AS_POSSIBLE;
-    Ok(())
 }
 
 /// `AIUpdateInterface::friend_startingMove`.
@@ -898,10 +918,15 @@ pub(crate) fn update_follow_waypoint_path(
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// The machine's `AIInternalMoveToState`, of the move-to or follow-path
-/// state.
+/// The machine's `AIInternalMoveToState`: of the temporary state if it
+/// has one, whose update stands in for the current state's, or of the
+/// move-to or follow-path state.
 fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToState {
-    match &mut machine(list, object, module).state {
+    let m = machine(list, object, module);
+    if let Some(temporary) = &mut m.temporary {
+        return &mut temporary.move_to;
+    }
+    match &mut m.state {
         AiStateId::MoveTo(state) => state,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
@@ -927,6 +952,7 @@ fn update_internal_move_to(
         .path
         .as_ref()
         .map(|p| p.nodes[p.last().expect("a node")].position);
+    let temporary = machine(list, object, module).temporary.is_some();
     let state = internal(list, object, module);
     if state.waiting_for_path {
         state.path_timestamp = now;
@@ -934,6 +960,9 @@ fn update_internal_move_to(
             return Ok(false);
         }
         let Some(last) = last else {
+            if temporary {
+                return Ok(true);
+            }
             return Err(unsupported("a move that found no path is not ported"));
         };
         state.waiting_for_path = false;
@@ -967,11 +996,24 @@ fn update_internal_move_to(
         && (force_recompute
             || !is_same_position(pos, state.path_goal_position, state.goal_position))
     {
-        return Err(unsupported(
-            "finding a moving unit's path again is not ported",
-        ));
+        if !temporary {
+            return Err(unsupported(
+                "finding a moving unit's path again is not ported",
+            ));
+        }
+        // AIMoveOutOfTheWayState::computePath: the path it has stays, a
+        // stuck unit pathing through units from now on.
+        state.waiting_for_path = true;
+        let ai_state = ai_mut(list, object, module);
+        if ai_state.is_blocked_and_stuck {
+            ai_state.can_path_through_units = true;
+        }
+        if ai_state.path.is_none() {
+            return Ok(false);
+        }
+        ai_state.locomotor_goal = LocomotorGoalType::PositionOnPath;
     }
-    let adjusts = state.adjusts_destination;
+    let adjusts = internal(list, object, module).adjusts_destination;
     let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
     let state = ai(list, object, module);
     let Some(current) = state.current_locomotor else {
@@ -1399,10 +1441,9 @@ fn compute_quick_path(
 /// `Pathfinder::moveAlliesAwayFromDestination`: along the line of cells
 /// from the unit to the destination (on the ground; another layer is not
 /// ported), an idle ally standing there, other than the unit and the one
-/// it ignores, not busy nor using an ability, would move away from the
-/// unit (`aiMoveAwayFromUnit`), which is not ported.
+/// it ignores, not busy nor using an ability, moves away from the unit.
 fn move_allies_away_from_destination(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
@@ -1423,52 +1464,240 @@ fn move_allies_away_from_destination(
             "moving allies away along a line off the ground layer is not ported",
         ));
     }
+    let id = o.id;
     let ignore = ai(list, object, module).ignore_obstacle;
-    crate::pathfind::search::cells_along_line(list, o.position, destination, |cell| {
+    let cells = crate::pathfind::search::line_cells(list, o.position, destination)?;
+    for [x, y] in cells {
+        let cell = list.pathfinder.cell(x, y).expect("a cell on the line");
         let pos_unit = cell.info.map_or(INVALID_ID, |info| info.pos_unit);
-        if pos_unit == INVALID_ID || pos_unit == o.id || pos_unit == ignore {
-            return Ok(());
+        if pos_unit == INVALID_ID || pos_unit == id || pos_unit == ignore {
+            continue;
         }
         let Some(other) = list.find(pos_unit) else {
-            return Ok(());
+            continue;
         };
         if relationship(list, ctx, object, other) != Relationship::Allies {
-            return Ok(());
+            continue;
         }
         let Some(m) = ai_module(list, other) else {
-            return Ok(());
+            continue;
         };
         if ai(list, other, m).is_moving() {
-            return Ok(());
+            continue;
         }
         // isBusy: no busy state is ported.
         if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
-            return Ok(());
+            continue;
         }
-        Err(unsupported(
-            "moving an ally away from a unit leaving its factory is not ported",
-        ))
-    })
+        ai_move_away_from_unit(list, ctx, other, m, object)?;
+    }
+    Ok(())
+}
+
+/// `AIUpdateInterface::isMovingAwayFrom`: in its temporary state, away
+/// from this unit.
+pub(crate) fn is_moving_away_from(state: &crate::module::AiState, id: ObjectId) -> bool {
+    state
+        .machine
+        .as_ref()
+        .is_some_and(|m| m.temporary.is_some())
+        && state.move_out_of_way.contains(&id)
+}
+
+/// `AIUpdateInterface::destroyPath`.
+fn destroy_path(state: &mut crate::module::AiState) {
+    state.path = None;
+    state.waiting_for_path = false;
+    state.locomotor_goal = LocomotorGoalType::None;
+}
+
+/// `AIUpdateInterface::aiMoveAwayFromUnit`, from the AI, through
+/// `aiDoCommand`: the dead, and a computer player's units asleep, ignore
+/// it. Then `privateMoveAwayFromUnit`: nor will an AI dead or an object
+/// that cannot move (a jet's own rules are not ported). A unit already
+/// moving away from this one only stops colliding for two seconds if
+/// blocked. Otherwise it notes the two units it is moving from, and,
+/// when the unit has a path, looks for a way clear of both their paths
+/// (pathing through units if it must), which it takes in the temporary
+/// `AI_MOVE_OUT_OF_THE_WAY` state for at most ten seconds, moving its own
+/// allies out of the way.
+pub fn ai_move_away_from_unit(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    unit: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    if ai(list, object, module).is_ai_dead || is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0
+    {
+        return Ok(());
+    }
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+        return Err(unsupported(&format!(
+            "a unit with {} moving out of the way is not ported",
+            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+        )));
+    }
+    let no_collide = is_kind_of(thing, "NO_COLLIDE");
+    let id = list.objects[unit].id;
+    let now = ctx.frame;
+    let state = ai_mut(list, object, module);
+    if is_moving_away_from(state, id) {
+        if state.is_blocked {
+            state.ignore_collisions_until = now + 2 * LOGICFRAMES_PER_SECOND;
+        }
+        return Ok(());
+    }
+    state.move_out_of_way[1] = state.move_out_of_way[0];
+    state.move_out_of_way[0] = id;
+    let other2 = state.move_out_of_way[1];
+    let path_of = |list: &ObjectList, at: usize| {
+        ai_module(list, at).and_then(|m| ai(list, at, m).path.clone())
+    };
+    let path2 = list.find(other2).and_then(|at| path_of(list, at));
+    let Some(unit_path) = path_of(list, unit) else {
+        return Ok(());
+    };
+    let path2 = path2.as_ref();
+    let mut new_path = get_move_away_from_path(list, ctx, object, unit, &unit_path, path2)?;
+    if new_path.is_none() && !ai(list, object, module).can_path_through_units {
+        ai_mut(list, object, module).can_path_through_units = true;
+        new_path = get_move_away_from_path(list, ctx, object, unit, &unit_path, path2)?;
+    }
+    let Some(new_path) = new_path else {
+        return Ok(());
+    };
+    let state = ai_mut(list, object, module);
+    destroy_path(state);
+    state.path = Some(new_path);
+    wake_up_now(list, ctx, object, module);
+    set_temporary_move_out_of_the_way(list, ctx, object, module)?;
+    if ai(list, object, module).path.is_some() && !no_collide {
+        move_allies(list, ctx, object, module)?;
+    }
+    Ok(())
+}
+
+/// `AIStateMachine::setTemporaryState(AI_MOVE_OUT_OF_THE_WAY)`: a state
+/// already there exits, losing the path just found, so that the new one
+/// has none to take and fails at once. `AIMoveOutOfTheWayState::onEnter`
+/// heads for the path's end, adjusting it, and keeps the path
+/// (`computePath`).
+fn set_temporary_move_out_of_the_way(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if machine(list, object, module).temporary.is_some() {
+        exit_temporary_state(list, object, module);
+    }
+    let Some(path) = &ai(list, object, module).path else {
+        exit_temporary_state(list, object, module);
+        return Ok(());
+    };
+    let goal = path.nodes[path.last().expect("a node")].position;
+    let mut move_to = new_move_to(list, object, module, goal, true);
+    internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
+    move_to.waiting_for_path = true;
+    let state = ai_mut(list, object, module);
+    if state.is_blocked_and_stuck {
+        state.can_path_through_units = true;
+    }
+    internal_on_enter_after_path(list, object, module);
+    machine(list, object, module).temporary = Some(crate::module::TemporaryState {
+        move_to,
+        frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
+    });
+    Ok(())
+}
+
+/// `AIMoveOutOfTheWayState::onExit`: the move ends and its path goes, it
+/// stops pathing through units and forgets the units it moved from.
+fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
+    let state = ai_mut(list, object, module);
+    state.movement_complete = true;
+    state.is_moving = false;
+    destroy_path(state);
+    state.can_path_through_units = false;
+    state.move_out_of_way = [INVALID_ID; 2];
+    machine(list, object, module).temporary = None;
+}
+
+/// `AIStateMachine::updateStateMachine` of a temporary state, the dead
+/// leaving it and any other updating ([`update_internal_move_to`]): it
+/// ends on arriving or running out of time. Whether it ended, so that the
+/// current state updates this frame too.
+pub(crate) fn update_temporary_state(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let arrived = list.objects[object].effectively_dead
+        || update_internal_move_to(list, ctx, object, module)?;
+    let frame_end = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .expect("a temporary state")
+        .frame_end;
+    if !arrived && frame_end >= ctx.frame {
+        return Ok(false);
+    }
+    exit_temporary_state(list, object, module);
+    Ok(true)
 }
 
 /// `Pathfinder::moveAllies`: only for a path blocked by allies (or any
-/// dozer's or harvester's), the allies standing on the cells around its
-/// nodes, from the end back to before the first, would be asked to move
-/// out of the way, which is not ported: not infantry by infantry, nor
-/// vehicles by infantry unless the path is blocked, nor allies moving,
-/// attacking, busy or using an ability.
+/// dozer's or harvester's), and not over two calls deep, the allies
+/// standing on the cells around its nodes, from the end back to before
+/// the first, move out of the way: not infantry by infantry, nor vehicles
+/// by infantry unless the path is blocked, nor the one it ignores, nor
+/// allies moving, attacking, busy or using an ability.
 fn move_allies(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    let path: &Path = ai(list, object, module).path.as_ref().expect("a path");
+    let path: Path = ai(list, object, module).path.clone().expect("a path");
     if !is_kind_of(thing, "DOZER") && !is_kind_of(thing, "HARVESTER") && !path.blocked_by_ally {
         return Ok(());
     }
+    list.pathfinder.move_allies_depth += 1;
+    let result = if list.pathfinder.move_allies_depth > 2 {
+        Ok(())
+    } else {
+        move_allies_on_path(list, ctx, object, module, &path)
+    };
+    list.pathfinder.move_allies_depth -= 1;
+    result
+}
+
+fn move_allies_on_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    path: &Path,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let id = o.id;
+    let thing = &ctx.things.templates[o.template];
+    let ignore = ai(list, object, module).ignore_obstacle;
     let (radius, center) = radius_and_center(&o.geometry);
     let above = radius + i32::from(center);
     let infantry = is_kind_of(thing, "INFANTRY");
@@ -1484,7 +1713,7 @@ fn move_allies(
                     continue;
                 };
                 let pos_unit = c.info.map_or(INVALID_ID, |info| info.pos_unit);
-                if pos_unit == INVALID_ID || pos_unit == o.id {
+                if pos_unit == INVALID_ID || pos_unit == id || pos_unit == ignore {
                     continue;
                 }
                 let Some(other) = list.find(pos_unit) else {
@@ -1510,9 +1739,7 @@ fn move_allies(
                 {
                     continue;
                 }
-                return Err(unsupported(
-                    "moving an ally out of a path's way is not ported",
-                ));
+                ai_move_away_from_unit(list, ctx, other, their_module, object)?;
             }
         }
         node = path.nodes[n].prev;

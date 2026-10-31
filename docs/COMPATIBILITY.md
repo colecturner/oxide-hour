@@ -2601,7 +2601,7 @@ same order.
    the way in a clear line), a repath within three frames, an immobile unit's failure,
    clipping a path to the map, a hierarchical path across a bridge,
    patching a stuck unit's path,
-   moving allies out of a path's way, a move that found no path, finding
+   a move that found no path, finding
    a moving unit's path again (with none, blocked and stuck or for two
    seconds, or ten frames after a path when the goal has moved more than
    a tenth of the way), following a path or waypoint path to a leg's end, a unit far from its goal cell as its move completes (snapped to the grid), measuring in 3D, through the air or
@@ -2821,9 +2821,11 @@ A computer player's alert or aggressive unit (not a mob member) turns a move int
 
 A slave spawned on a bridge leaves onto the spawner's layer, at that layer's height.
 
-On the stock maps, 166 run frames 0 and 1 of their objects' and players'
+Allies move out of a unit's way (`moveAllies`, `moveAlliesAwayFromDestination`, and a vehicle's or deadlocked unit's collision): `getMoveAwayFromPath` searches for the nearest cell clear of the paths, from the start's quirked indexes for a unit between cells, and the unit follows it in the machine's temporary `AI_MOVE_OUT_OF_THE_WAY` state for at most ten seconds, whose `onExit` also loses a path just found when it replaces a temporary state already there. As in retail, clearing the machine leaves the temporary state alone. Not ported: a jet's rules, the other AI modules moving away, and moving away on a bridge's layer.
+
+On the stock maps, 168 run frames 0 and 1 of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
-others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1), moving an ally out of a path's way (2). Collisions only
+others stop at the first thing not ported: a hurt unit getting healed at a heal pad (1), a search onto a bridge's layer (1). Collisions only
 shove, topple or note what they touch: no weapon collide meets its statuses and
 no mine is set off. Tunnel defenders, starting on frame
 1 in their tunnels' footprints, whose cells have no zone until the

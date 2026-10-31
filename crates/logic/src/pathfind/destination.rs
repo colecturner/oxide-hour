@@ -557,6 +557,24 @@ pub fn adjust_destination(
     Ok(false)
 }
 
+/// `Pathfinder::snapPosition`: the middle (or, for a unit between cells,
+/// the corner) of the cell it is in, on the ground layer.
+pub(crate) fn snap_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> [f32; 3] {
+    let (_, center) = radius_and_center(&list.objects[object].geometry);
+    let mut adjust = pos;
+    if !center {
+        adjust[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let (cell, _) = world_to_cell(list, adjust);
+    adjust_coord_to_cell(ctx, cell, center)
+}
+
 /// `Pathfinder::snapClosestGoalPosition` on the ground layer: the
 /// destination goes to its cell, then to the first cell around it (by
 /// column) the unit can claim; failing that, a unit claiming a single

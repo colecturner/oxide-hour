@@ -453,12 +453,12 @@ fn need_to_rotate(
 /// through others, is not pushed; one whose fellow has no AI, or either of which is
 /// not moving on the ground, ignores the collision. A moving unit that
 /// is blocked marks it and, unless its fellow too moves and waits for a
-/// path, caps its speed; a vehicle would tell infantry to move out of
-/// its way, which is not ported. A unit that needs to turn
+/// path, caps its speed; a vehicle tells infantry not moving away from
+/// it already to move out of its way. A unit that needs to turn
 /// ([`need_to_rotate`]) counts a single blocked frame; one facing the
 /// right way is stuck against a fellow at rest, waits on a moving one
 /// it does not block, and when deadlocked the one without path priority
-/// would move out of the other's way, which is not ported. Two
+/// moves out of the other's way. Two
 /// units at rest half a pathfinding cell or more apart ignore each
 /// other; closer, unless using an ability, each that is idle moves to
 /// the nearest place it can stand (`adjustToPossibleDestination`).
@@ -499,16 +499,18 @@ fn process_collision(
         if max_speed < state.cur_max_blocked_speed {
             state.cur_max_blocked_speed = max_speed;
         }
-        // isMovingAwayFrom: no unit moves out of the way yet.
+        let other_module = ai_module(list, other).expect("an AI module");
+        let id = list.objects[object].id;
+        let moving_away =
+            crate::ai::moving::is_moving_away_from(crate::ai::ai(list, other, other_module), id);
         let kind =
             |x: usize, name| is_kind_of(&ctx.things.templates[list.objects[x].template], name);
-        if kind(other, "INFANTRY") && !kind(object, "INFANTRY") {
+        if !moving_away && kind(other, "INFANTRY") && !kind(object, "INFANTRY") {
             if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
                 return Ok(false);
             }
-            return Err(unsupported(
-                "infantry moving out of a vehicle's way is not ported",
-            ));
+            crate::ai::moving::ai_move_away_from_unit(list, ctx, other, other_module, object)?;
+            return Ok(false);
         }
         let state = ai_mut(list, object, module);
         if state.blocked_frames == 0 {
@@ -529,9 +531,7 @@ fn process_collision(
             && !need_to_rotate(list, ctx, other, other_module)?
             && !has_higher_path_priority(list, ctx, object, other)
         {
-            return Err(unsupported(
-                "a deadlocked unit moving out of the other's way is not ported",
-            ));
+            crate::ai::moving::ai_move_away_from_unit(list, ctx, object, module, other)?;
         }
         // Otherwise it waits.
         return Ok(false);

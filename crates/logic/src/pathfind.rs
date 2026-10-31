@@ -140,6 +140,12 @@ pub struct Pathfinder {
     pub open_list: Option<usize>,
     pub closed_list: Option<usize>,
     pub is_tunneling: bool,
+    /// `m_moveAlliesDepth`: how deep `moveAllies` has called itself.
+    pub move_allies_depth: i32,
+    /// The start of `getMoveAwayFromPath`, a cell whose info holds the
+    /// indexes of the cell the search starts from, which for a unit
+    /// between cells is not its own.
+    pub start_alias: Option<(usize, [i32; 2])>,
     /// `m_ignoreObstacleID`, which `computePath` sets to the unit's
     /// ignored obstacle for its search.
     pub ignore_obstacle: ObjectId,

@@ -440,6 +440,9 @@ pub struct AiState {
     pub ignore_collisions_until: u32,
     /// `m_canPathThroughUnits`.
     pub can_path_through_units: bool,
+    /// `m_moveOutOfWay1` and `m_moveOutOfWay2`: the units it last moved
+    /// out of the way of.
+    pub move_out_of_way: [crate::object::ObjectId; 2],
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
@@ -505,6 +508,18 @@ pub struct AiMachine {
     pub goal_position: [f32; 3],
     /// `AIStateMachine::m_goalPath`, the points a unit follows.
     pub goal_path: Vec<[f32; 3]>,
+    /// `m_temporaryState`, the only one ported being
+    /// `AI_MOVE_OUT_OF_THE_WAY`, and `m_temporaryStateFramEnd`.
+    pub temporary: Option<TemporaryState>,
+}
+
+/// `AIMoveOutOfTheWayState`, an `AIInternalMoveToState` in the machine's
+/// temporary state, which updates in place of the current state until it
+/// ends, or until the frame it runs out of time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemporaryState {
+    pub move_to: MoveToState,
+    pub frame_end: u32,
 }
 
 /// The AI states ported.
@@ -749,6 +764,7 @@ impl AiState {
             locomotor_goal: LocomotorGoalType::None,
             bump_speed_limit: FAST_AS_POSSIBLE,
             ignore_obstacle: crate::object::INVALID_ID,
+            move_out_of_way: [crate::object::INVALID_ID; 2],
             ignore_collisions_until: 0,
             can_path_through_units: false,
             dozer: None,
@@ -890,6 +906,7 @@ impl Module {
                 state: AiStateId::Idle,
                 goal_position: [0.0; 3],
                 goal_path: Vec::new(),
+                temporary: None,
             });
         }
         if let ModuleData::JetAiUpdate(_) = data {

@@ -26,7 +26,7 @@ use crate::locomotor::surface;
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::partition::real_to_int_floor;
 use crate::player::{PlayerType, Relationship};
-use crate::terrain::ground_height;
+use crate::terrain::{ground_height, line_in_region};
 use crate::upgrade::controlling_player;
 use std::io;
 
@@ -72,8 +72,14 @@ struct Searcher {
 }
 
 impl Pathfinder {
-    /// The cell at an index of `cells`.
+    /// The indexes of a cell at an index of `cells` (`getXIndex` and
+    /// `getYIndex`, from its info).
     fn xy(&self, at: usize) -> [i32; 2] {
+        if let Some((alias, xy)) = self.start_alias {
+            if alias == at {
+                return xy;
+            }
+        }
         let column = (self.extent_hi[1] + 1) as usize;
         [(at / column) as i32, (at % column) as i32]
     }
@@ -586,25 +592,21 @@ fn clip_destination(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Resu
 }
 
 /// `Pathfinder::iterateCellsAlongLine` from one world position to
-/// another on the ground layer, calling `proc` with each cell on the
-/// line (a callback that never stops it).
-pub(crate) fn cells_along_line<F>(
+/// another on the ground layer: each cell on the line (for a callback that
+/// never stops it), to look at while what it does changes them.
+pub(crate) fn line_cells(
     list: &ObjectList,
     start: [f32; 3],
     end: [f32; 3],
-    mut proc: F,
-) -> io::Result<()>
-where
-    F: FnMut(&PathfindCell) -> io::Result<()>,
-{
+) -> io::Result<Vec<[i32; 2]>> {
     let (start, _) = world_to_cell(list, start);
     let (end, _) = world_to_cell(list, end);
-    let pathfinder = &list.pathfinder;
-    iterate_cells_along_line(pathfinder, start, end, |_, to| {
-        proc(pathfinder.cell(to[0], to[1]).expect("a cell on the line"))?;
+    let mut cells = Vec::new();
+    iterate_cells_along_line(&list.pathfinder, start, end, |_, to| {
+        cells.push(to);
         Ok(0)
     })?;
-    Ok(())
+    Ok(cells)
 }
 
 /// `computeNormalRadialOffset`: a point `radius` from the object, along
@@ -1068,7 +1070,8 @@ pub(crate) fn find_closest_path(
         }
         if !found_goal {
             check_change_layers(&list.pathfinder, parent)?;
-            count += examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
+            count +=
+                examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
         }
     }
     if let Some(closest) = closest {
@@ -1518,11 +1521,140 @@ fn internal_find_path(
         }
         list.pathfinder.put_on_closed_list(parent);
         check_change_layers(&list.pathfinder, parent)?;
-        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, goal, start)?;
+        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, Some(goal), start)?;
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
     pf.release(goal);
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
+/// Whether the unit's box over a cell touches the optimized segments of
+/// a path it is moving away from.
+fn overlaps_path(path: &Path, bounds: [[f32; 2]; 2]) -> bool {
+    let mut node = path.first();
+    while let Some(n) = node {
+        let Some(next) = path.nodes[n].next_optimized else {
+            break;
+        };
+        let (a, b) = (path.nodes[n].position, path.nodes[next].position);
+        if line_in_region([a[0], a[1]], [b[0], b[1]], bounds) {
+            return true;
+        }
+        node = Some(next);
+    }
+    false
+}
+
+/// `Pathfinder::getMoveAwayFromPath` on the ground layer: an A* search
+/// with no goal from the unit to the nearest cell it can claim where it
+/// stays clear of the paths it is moving away from, and at least a cell
+/// from where it starts. The search starts from indexes half a cell
+/// twice along x (as the original adds them) from a unit between cells,
+/// which its start's info holds, though the cell is the unit's own.
+pub(crate) fn get_move_away_from_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    avoid: &Path,
+    avoid2: Option<&Path>,
+) -> io::Result<Option<Path>> {
+    known_zones(list)?;
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let o = &list.objects[object];
+    if o.layer != LAYER_GROUND {
+        return Err(unsupported(
+            "moving out of the way on a bridge's layer is not ported",
+        ));
+    }
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    let (other_radius, other_center) = radius_and_center(&list.objects[other].geometry);
+    let (radius, center) = radius_and_center(&o.geometry);
+    let from = o.position;
+    let mut start_pos = from;
+    if !center {
+        start_pos[0] += PATHFIND_CELL_SIZE_F * 0.5;
+        start_pos[0] += PATHFIND_CELL_SIZE_F * 0.5;
+    }
+    let (start, _) = world_to_cell(list, start_pos);
+    let (cell, _) = world_to_cell(list, from);
+    let Some(module) = ai_module(list, object) else {
+        return Ok(None);
+    };
+    let crate::module::ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let (surfaces, downhill_only) = (
+        ai.locomotor_set.valid_surfaces,
+        ai.locomotor_set.downhill_only,
+    );
+    let s = Searcher {
+        object,
+        ignore: ignored_obstacle(list, object),
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human,
+        radius,
+        center,
+    };
+    let pf = &mut list.pathfinder;
+    pf.set_all_passable(true);
+    let first = pf.at(cell[0], cell[1]);
+    pf.is_tunneling =
+        !valid_movement_cell(&pf.cells[first], pf.ignore_obstacle, s.crusher, surfaces);
+    let mut info = Movement::default();
+    if !check_for_movement(list, ctx, &s, start, false, &mut info) || info.enemy_fixed {
+        list.pathfinder.is_tunneling = true;
+    }
+    let pf = &mut list.pathfinder;
+    if !pf.allocate(first) {
+        return Ok(None);
+    }
+    pf.start_alias = (start != cell).then_some((first, start));
+    pf.start_pathfind(first, None);
+    pf.open_list = Some(first);
+    pf.closed_list = None;
+    let mut box_half_width = radius as f32 * PATHFIND_CELL_SIZE_F - PATHFIND_CELL_SIZE_F / 4.0;
+    if center {
+        box_half_width += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    box_half_width += other_radius as f32 * PATHFIND_CELL_SIZE_F;
+    if other_center {
+        box_half_width += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        let parent_xy = list.pathfinder.xy(parent);
+        let at = adjust_coord_to_cell(ctx, parent_xy, center);
+        let bounds = [
+            [at[0] - box_half_width, at[1] - box_half_width],
+            [at[0] + box_half_width, at[1] + box_half_width],
+        ];
+        let overlap = overlaps_path(avoid, bounds)
+            || avoid2.is_some_and(|path| overlaps_path(path, bounds))
+            // It didn't move: it always moves at least a cell.
+            || parent_xy == start;
+        if !overlap && check_destination(list, ctx, object, parent_xy, radius, center)? {
+            list.pathfinder.is_tunneling = false;
+            let path = build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
+            let pf = &mut list.pathfinder;
+            pf.start_alias = None;
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        check_change_layers(&list.pathfinder, parent)?;
+        examine_neighboring_cells(list, ctx, &s, downhill_only, parent, None, start)?;
+    }
+    let pf = &mut list.pathfinder;
+    pf.start_alias = None;
+    pf.is_tunneling = false;
     pf.clean_open_and_closed_lists();
     Ok(None)
 }
@@ -1533,20 +1665,20 @@ fn internal_find_path(
 /// neighbors, a diagonal only beside an open orthogonal one. A neighbor
 /// costs more for each turn, for a pinch, a cliff no higher than a
 /// cell, allies standing in it or moving near the start, a block not
-/// marked passable, or an obstacle. The count of cells newly given
-/// infos.
+/// marked passable, or an obstacle. With no goal, no line is tried and
+/// no cost remains. The count of cells newly given infos.
 fn examine_neighboring_cells(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     s: &Searcher,
     downhill_only: bool,
     parent: usize,
-    goal: usize,
+    goal: Option<usize>,
     start: [i32; 2],
 ) -> io::Result<i32> {
     let thing = &ctx.things.templates[list.objects[s.object].template];
     let can_path_through_units = ai_can_path_through_units(list, s.object);
-    if !list.pathfinder.is_tunneling && !downhill_only {
+    if let Some(goal) = goal.filter(|_| !list.pathfinder.is_tunneling && !downhill_only) {
         let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
         let mut cells = Vec::new();
         // The line's cells are visited in order; each is examined as the
@@ -1662,7 +1794,7 @@ fn examine_neighboring_cells(
             }
             new_cost += 3 * COST_DIAGONAL;
         }
-        let mut cost_remaining = pf.cost_to_goal(new, goal);
+        let mut cost_remaining = goal.map_or(0, |goal| pf.cost_to_goal(new, goal));
         if not_zone_passable {
             new_cost += 100 * COST_ORTHOGONAL;
         }

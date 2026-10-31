@@ -185,10 +185,10 @@ fn dead_update(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize,
 /// `AIUpdateInterface::update` once the machine has completed a move:
 /// no path is queued, the path is destroyed (no longer waited for, nor
 /// an attack path) and the locomotor has no goal. The moving model
-/// condition is the drawable's. A unit with a goal cell more than a cell
-/// away would snap its position to the grid, which is not ported; one
-/// nearer sets its final position (which nothing uses) and claims its
-/// goal there. The move is no longer complete, and no obstacle is
+/// condition is the drawable's. A unit with a goal cell a cell or more
+/// away takes its own position snapped to the grid as the goal instead;
+/// either way it sets its final position (which nothing uses) and claims
+/// the goal there. The move is no longer complete, and no obstacle is
 /// ignored.
 fn complete_movement(
     list: &mut ObjectList,
@@ -201,13 +201,11 @@ fn complete_movement(
     ai.path = None;
     ai.waiting_for_path = false;
     ai.locomotor_goal = LocomotorGoalType::None;
-    if let Some(goal) = goal_position(list, ctx, object) {
+    if let Some(mut goal) = goal_position(list, ctx, object) {
         let pos = list.objects[object].position;
         let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
         if dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
-            return Err(unsupported(
-                "snapping a unit far from its goal to the grid is not ported",
-            ));
+            goal = crate::pathfind::destination::snap_position(list, ctx, object, pos);
         }
         let layer = list.objects[object].layer;
         update_goal(list, ctx, object, goal, layer)?;
@@ -516,6 +514,9 @@ fn check_for_idle_mood_target(
     next_mood_target(list, ctx, object, module, true)
 }
 
+/// `AIStateMachine::updateStateMachine`: a temporary state updates in
+/// place of the current state until it ends
+/// ([`moving::update_temporary_state`]). Then
 /// `StateMachine::updateStateMachine`: asleep, it sleeps on (the idle,
 /// move-to and follow-path states have no transitions to check); awake, the state
 /// updates, and the idle state may sleep. Returns the frames to sleep,
@@ -530,6 +531,13 @@ fn update_state_machine(
     let Some(machine) = &mut ai_mut(list, object, module).machine else {
         return Err(unsupported("an AI without its state machine"));
     };
+    if machine.temporary.is_some() && !moving::update_temporary_state(list, ctx, object, module)? {
+        return Ok(None);
+    }
+    let machine = ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine");
     if machine.sleep_till != 0 && now < machine.sleep_till {
         return Ok(Some(machine.sleep_till - now));
     }
