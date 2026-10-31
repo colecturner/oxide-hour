@@ -56,6 +56,15 @@ Weapon PlaceMissileGun
   DelayBetweenShots = 10000
   ProjectileObject = PlaceMissile
 End
+Weapon StreamGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10
+  ProjectileObject = TestShell
+  ProjectileStreamName = TestStream
+End
 Weapon SlowRifle
   AttackRange = 100.0
   PrimaryDamage = 30.0
@@ -491,6 +500,30 @@ Object PlaceMissileTank
   VisionRange = 200.0
   WeaponSet
     Weapon = PRIMARY PlaceMissileGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Object TestStream
+  Behavior = ProjectileStreamUpdate ModuleTag_Stream
+  End
+End
+Object StreamTank
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY StreamGun
   End
   Behavior = AIUpdateInterface ModuleTag_AI
     AutoAcquireEnemiesWhenIdle = Yes
@@ -4480,6 +4513,22 @@ fn a_missile_flies_to_its_victim_and_hurts_it_on_arrival() {
         assert_eq!(health, 70.0);
         assert!(!dead);
     }
+}
+
+#[test]
+fn a_stream_weapon_fires_again_on_its_stream() {
+    use iron_dunes_logic::player::PlayerType;
+    let (.., result, (health, _)) = run_a_mood_search_for(
+        40,
+        None,
+        b"StreamTank",
+        PlayerType::Human,
+        b"ShellTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert!(health < 70.0, "{health}");
 }
 
 #[test]

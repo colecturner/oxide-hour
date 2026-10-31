@@ -78,6 +78,8 @@ pub struct Weapon {
     pub cur_barrel: usize,
     /// `m_numShotsForCurBarrel`.
     pub num_shots_for_cur_barrel: i32,
+    /// `m_projectileStreamID`.
+    pub projectile_stream: ObjectId,
 }
 
 /// `WeaponSet`, as it is first looked at: the template set in use, its
@@ -109,6 +111,7 @@ impl Weapon {
             pre_attack_finished_frame: 0,
             cur_barrel: 0,
             num_shots_for_cur_barrel: template.shots_per_barrel,
+            projectile_stream: INVALID_ID,
         }
     }
 
@@ -430,6 +433,7 @@ pub(crate) fn fire_weapon_at_object(
     }
     let shot = Shot {
         wslot: slot,
+        from_weapon_set: true,
         barrel: weapon.cur_barrel,
         ..Shot::new(&bonus)
     };
@@ -575,6 +579,9 @@ pub(crate) fn fire_temp_weapon_at_position(
 /// What a shot of `fireWeaponTemplate` is, besides its victim.
 struct Shot<'a> {
     wslot: usize,
+    /// Whether the weapon firing is the one in the slot, and not a
+    /// temporary one that forgets its projectile stream with the shot.
+    from_weapon_set: bool,
     barrel: usize,
     bonus: &'a WeaponBonus,
     is_projectile_detonation: bool,
@@ -585,6 +592,7 @@ impl<'a> Shot<'a> {
     fn new(bonus: &'a WeaponBonus) -> Self {
         Self {
             wslot: 0,
+            from_weapon_set: false,
             barrel: 0,
             bonus,
             is_projectile_detonation: false,
@@ -719,6 +727,7 @@ fn fire_template(
             target,
             destination,
             victim,
+            victim_pos,
             shot,
         );
     }
@@ -767,9 +776,9 @@ fn fire_template(
 /// The projectile part of `fireWeaponTemplate`: on the firer's default
 /// team, made by it, launched by the module with a
 /// `ProjectileUpdateInterface`, or, with none, put at the destination.
-/// `original` is the victim a missile's countermeasures would look at.
-/// Battle plans, a stream and a special power's completion are not
-/// ported, nor is launching anything but a dumb projectile.
+/// `original` is the victim a missile's countermeasures would look at, and
+/// the stream's, with `victim_pos`. Battle plans and a special power's
+/// completion are not ported, nor is launching a neutron missile.
 #[allow(clippy::too_many_arguments)]
 fn launch_projectile(
     list: &mut ObjectList,
@@ -779,14 +788,12 @@ fn launch_projectile(
     target: Option<usize>,
     destination: [f32; 3],
     original: Option<usize>,
+    victim_pos: [f32; 3],
     shot: &Shot<'_>,
 ) -> io::Result<()> {
     let Some(plan) = ctx.things.find_index(&template.projectile_name) else {
         return Err(unsupported("a weapon's missing projectile is not ported"));
     };
-    if !template.projectile_stream_name.is_empty() {
-        return Err(unsupported("a weapon's projectile stream is not ported"));
-    }
     let player = controlling_player(list, ctx, source);
     let team = ctx.players.players[player].default_team;
     let projectile = new_object(list, ctx, plan, team, 0)?;
@@ -802,6 +809,9 @@ fn launch_projectile(
             "a projectile's special power completion is not ported",
         ));
     }
+    new_projectile_fired(
+        list, ctx, source, template, projectile, original, victim_pos, shot,
+    )?;
     let launch_transform = calc_projectile_launch_position(list, ctx, source, shot)?;
     match crate::projectile::projectile_module(list, ctx, projectile) {
         Some(module) => {
@@ -847,6 +857,56 @@ fn launch_projectile(
     }
     Ok(())
 }
+/// `Weapon::newProjectileFired`: a weapon with a stream makes one on the
+/// firer's default team, if the one it has is gone, and tells it of the
+/// projectile, the stream at the firer.
+#[allow(clippy::too_many_arguments)]
+fn new_projectile_fired(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+    projectile: usize,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    shot: &Shot<'_>,
+) -> io::Result<()> {
+    if template.projectile_stream_name.is_empty() {
+        return Ok(());
+    }
+    let existing = if shot.from_weapon_set {
+        let weapon = list.objects[source].weapon_set.weapons[shot.wslot]
+            .as_ref()
+            .expect("a weapon to fire");
+        list.find(weapon.projectile_stream)
+    } else {
+        None
+    };
+    let stream = match existing {
+        Some(stream) => stream,
+        None => {
+            let Some(plan) = ctx.things.find_index(&template.projectile_stream_name) else {
+                return Ok(());
+            };
+            let player = controlling_player(list, ctx, source);
+            let team = ctx.players.players[player].default_team;
+            let stream = new_object(list, ctx, plan, team, 0)?;
+            if shot.from_weapon_set {
+                let id = list.objects[stream].id;
+                list.objects[source].weapon_set.weapons[shot.wslot]
+                    .as_mut()
+                    .expect("a weapon to fire")
+                    .projectile_stream = id;
+            }
+            stream
+        }
+    };
+    let pos = list.objects[source].position;
+    crate::projectile::add_to_stream(
+        list, ctx, stream, pos, source, projectile, victim, victim_pos,
+    )
+}
+
 /// `Weapon::createLaser`: a thing on the firer's default team, at the
 /// firer. Its `LaserUpdate` is the drawable's.
 fn create_laser(

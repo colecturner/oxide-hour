@@ -76,6 +76,8 @@ pub enum ModuleKind {
 pub enum ModuleState {
     /// A helper, whose state is not modelled yet.
     Helper,
+    /// `ProjectileStreamUpdate`, once told of a projectile.
+    ProjectileStream(Box<crate::projectile::ProjectileStream>),
     /// A behavior module whose constructor is not ported yet: its
     /// schedule is only what `registerObject` gives a module that sets
     /// none.

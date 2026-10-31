@@ -51,6 +51,115 @@ pub struct DumbProjectile {
     pub has_detonated: bool,
 }
 
+/// `MAX_PROJECTILE_STREAM`.
+const MAX_PROJECTILE_STREAM: usize = 20;
+
+/// `ProjectileStreamUpdate`'s members: a circular list of the projectiles
+/// of a stream, of which the drawable draws the line.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProjectileStream {
+    pub projectiles: [ObjectId; MAX_PROJECTILE_STREAM],
+    pub next_free: usize,
+    pub first_valid: usize,
+    pub owner: ObjectId,
+    pub target_object: ObjectId,
+    pub target_position: [f32; 3],
+}
+
+impl ProjectileStream {
+    /// `addProjectile`: a change of target leaves a hole, to break the line.
+    fn add(&mut self, source: ObjectId, new: ObjectId, victim: ObjectId, victim_pos: [f32; 3]) {
+        if self.owner == INVALID_ID {
+            self.owner = source;
+        }
+        if victim != INVALID_ID {
+            if victim != self.target_object {
+                self.push(INVALID_ID);
+                self.target_object = victim;
+            }
+            self.target_position = [0.0; 3];
+        } else {
+            if self.target_position != victim_pos {
+                self.push(INVALID_ID);
+                self.target_position = victim_pos;
+            }
+            self.target_object = INVALID_ID;
+        }
+        self.push(new);
+    }
+
+    fn push(&mut self, id: ObjectId) {
+        self.projectiles[self.next_free] = id;
+        self.next_free = (self.next_free + 1) % MAX_PROJECTILE_STREAM;
+    }
+}
+
+/// `Weapon::newProjectileFired`'s use of a `ProjectileStreamUpdate`, if the
+/// stream has one (its members made as it is first told of a projectile).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_to_stream(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    stream: usize,
+    pos: [f32; 3],
+    source: usize,
+    projectile: usize,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+) -> io::Result<()> {
+    let nuggets = &ctx.things.templates[list.objects[stream].template].behavior_modules;
+    let module = list.objects[stream]
+        .modules
+        .iter()
+        .position(|m| match m.kind {
+            crate::module::ModuleKind::Behavior(i) => nuggets[i].name == b"ProjectileStreamUpdate",
+            crate::module::ModuleKind::Helper(_) => false,
+        });
+    let Some(module) = module else {
+        return Ok(());
+    };
+    set_position(list, ctx, stream, pos)?;
+    let (source, projectile) = (list.objects[source].id, list.objects[projectile].id);
+    let victim = victim.map_or(INVALID_ID, |v| list.objects[v].id);
+    let state = &mut list.objects[stream].modules[module].state;
+    if !matches!(state, ModuleState::ProjectileStream(_)) {
+        *state = ModuleState::ProjectileStream(Box::default());
+    }
+    let ModuleState::ProjectileStream(state) = state else {
+        unreachable!("a projectile stream");
+    };
+    state.add(source, projectile, victim, victim_pos);
+    Ok(())
+}
+
+/// `ProjectileStreamUpdate::update`: projectiles gone from the front of the
+/// list leave it (those gone from the middle are a break in the line), and
+/// with none to watch and its owner gone, the stream goes too.
+pub(crate) fn update_stream(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let ModuleState::ProjectileStream(state) = &list.objects[object].modules[module].state else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    let mut state = state.clone();
+    while state.first_valid != state.next_free
+        && list.find(state.projectiles[state.first_valid]).is_none()
+    {
+        state.first_valid = (state.first_valid + 1) % MAX_PROJECTILE_STREAM;
+    }
+    let dying = state.first_valid == state.next_free
+        && state.owner != INVALID_ID
+        && list.find(state.owner).is_none();
+    list.objects[object].modules[module].state = ModuleState::ProjectileStream(state);
+    if dying {
+        destroy_object(list, ctx, object)?;
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
 /// `Coord3D::length`.
 fn length(v: [f32; 3]) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()

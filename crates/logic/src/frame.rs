@@ -125,6 +125,9 @@ fn update_module(
             return ai::update(list, ctx, at.object, at.module)
         }
         "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
+        "ProjectileStreamUpdate" => {
+            return crate::projectile::update_stream(list, ctx, at.object, at.module)
+        }
         "BaseRegenerateUpdate" => return base_regenerate(list, ctx, at),
         // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
         // sets the drawable's firing conditions (client state), every
