@@ -483,7 +483,9 @@ pub(super) fn is_pitch_limited(weapon: &WeaponTemplate) -> bool {
 }
 
 /// `Weapon::isWithinTargetPitch`: always for a contact or unlimited weapon
-/// or a small height difference. The geometry's pitches are not ported.
+/// or a small height difference; otherwise any overlap of the weapon's
+/// pitches and those of the victim's top and bottom from the source's center
+/// (`GeometryInfo::calcPitches`).
 pub(super) fn is_within_target_pitch(
     list: &ObjectList,
     source: usize,
@@ -495,7 +497,27 @@ pub(super) fn is_within_target_pitch(
     if is_contact_weapon(weapon) || !is_pitch_limited(weapon) || dz.abs() < ACCEPTABLE_DZ {
         return Ok(true);
     }
-    Err(unsupported("a weapon's limited target pitch is not ported"))
+    let (s, v) = (&list.objects[source], &list.objects[victim]);
+    let center_above = if GEOMETRY_NAMES[s.geometry.geometry_type] == "SPHERE" {
+        0.0
+    } else {
+        s.geometry.height * 0.5
+    };
+    let z = s.position[2] + center_above;
+    let (dx, dy) = (v.position[0] - s.position[0], v.position[1] - s.position[1]);
+    let dxy = (dx * dx + dy * dy).sqrt();
+    let (above, below) = if GEOMETRY_NAMES[v.geometry.geometry_type] == "SPHERE" {
+        (v.geometry.major_radius, v.geometry.major_radius)
+    } else {
+        (v.geometry.height, 0.0)
+    };
+    let atan2 = |y: f32, x: f32| f64::from(y).atan2(f64::from(x)) as f32;
+    let max_pitch = atan2(v.position[2] + above - z, dxy);
+    let min_pitch = atan2(v.position[2] - below - z, dxy);
+    let (lo, hi) = (weapon.min_target_pitch, weapon.max_target_pitch);
+    Ok((min_pitch >= lo && min_pitch <= hi)
+        || (max_pitch >= lo && max_pitch <= hi)
+        || (min_pitch <= lo && max_pitch >= hi))
 }
 
 /// `Weapon::estimateWeaponDamage` and `WeaponTemplate::estimateWeaponTemplateDamage`.

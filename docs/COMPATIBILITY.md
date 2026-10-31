@@ -2852,6 +2852,8 @@ A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `A
 
 A unit whose weapon is not on a turret turns to its victim before firing: in place, as `setLocomotorGoalOrientation`, or heading for it if its locomotor has a least speed, as `setLocomotorGoalPositionExplicit`.
 
+A stealth detector now marks stealthed units in its range, and those in a garrison, as detected for as long as its scan lasts, so they can be targeted again. A weapon with a limited target pitch now tests the victim's whole height against its pitch range, and a path that starts off the map is clipped to its edge.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

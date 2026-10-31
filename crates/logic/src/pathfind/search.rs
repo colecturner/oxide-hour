@@ -650,16 +650,6 @@ fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> ([f32; 3], [f32; 3])
 
 /// [`clip`] for the searches that use the start both clipped and not:
 /// a start moved onto the map is not ported there.
-fn clip_destination(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> io::Result<[f32; 3]> {
-    let (clip_from, to) = clip(list, from, to);
-    if clip_from != from {
-        return Err(unsupported(
-            "clipping a path's start to the map is not ported",
-        ));
-    }
-    Ok(to)
-}
-
 /// `Pathfinder::iterateCellsAlongLine` from one world position to
 /// another: each cell's place on the line (for a callback that never
 /// stops it), to look at while what it does changes them.
@@ -1117,7 +1107,7 @@ pub(crate) fn find_closest_path(
         to[0] += PATHFIND_CELL_SIZE_F / 2.0;
         to[1] += PATHFIND_CELL_SIZE_F / 2.0;
     }
-    let to = clip_destination(list, from, to)?;
+    let (clip_from, to) = clip(list, from, to);
     let destination_layer = layer_for_destination(list, ctx, to)?;
     let (goal_xy, _) = world_to_cell(list, to);
     let pf = &list.pathfinder;
@@ -1157,9 +1147,10 @@ pub(crate) fn find_closest_path(
     }
     let (start, _) = world_to_cell(list, from);
     let layer = list.objects[object].layer;
+    let (clipped, _) = world_to_cell(list, clip_from);
     let parent = list
         .pathfinder
-        .on(layer, start[0], start[1])
+        .on(layer, clipped[0], clipped[1])
         .expect("a clipped cell");
     if !valid_movement_cell(
         list.pathfinder.c(parent),

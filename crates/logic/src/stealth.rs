@@ -2,6 +2,7 @@
 //! has passed, and is revealed while detected.
 
 use crate::contain::relationship;
+use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectId, ObjectList};
@@ -380,9 +381,10 @@ fn allowed_to_stealth(
 /// detection range (its vision range without one), center to center
 /// across the ground, that is stealthed or a garrison holding stealthy
 /// units, an enemy or neutral, of its extra kinds and on the map exactly
-/// when it is: marking a living one detected (and its feedback) is not
-/// ported, so finding one is an error. Its
-/// pings and particle effects are the client's. It sleeps its rate.
+/// when it is. A living one with stealth is detected until just after the
+/// next look; otherwise, the garrison's riders with stealth, of other
+/// players and not allies, a frame longer. Its pings, particle effects and
+/// feedback are the client's. It sleeps its rate.
 pub(crate) fn update_detector(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -415,6 +417,7 @@ pub(crate) fn update_detector(
         o.vision_range
     };
     let [x, y, _] = o.position;
+    let mine = controlling_player(list, ctx, object);
     for other in 0..list.objects.len() {
         if !list.partition.data.get(other).is_some_and(Option::is_some) {
             continue;
@@ -426,7 +429,10 @@ pub(crate) fn update_detector(
         }
         let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
             || (is_garrisonable(list, ctx, other)
-                && list.objects.iter().any(|r| r.contained_by == Some(other)));
+                && list.objects.iter().any(|r| {
+                    r.contained_by == Some(other)
+                        && is_kind_of(&ctx.things.templates[r.template], "STEALTH_GARRISON")
+                }));
         if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
             continue;
         }
@@ -437,9 +443,70 @@ pub(crate) fn update_detector(
         {
             continue;
         }
-        if !them.effectively_dead {
-            return Err(unsupported("detecting a stealthed object is not ported"));
+        if them.effectively_dead {
+            continue;
+        }
+        if let Some((module, stealth)) = stealth_of(list, ctx, other) {
+            mark_as_detected(list, ctx, other, module, stealth, data.update_rate + 1)?;
+        } else if is_garrisonable(list, ctx, other) {
+            let riders: Vec<usize> = (0..list.objects.len())
+                .filter(|&r| list.objects[r].contained_by == Some(other))
+                .collect();
+            for rider in riders {
+                let Some((module, stealth)) = stealth_of(list, ctx, rider) else {
+                    continue;
+                };
+                if controlling_player(list, ctx, rider) != mine
+                    && relationship(list, ctx, object, rider) != Relationship::Allies
+                {
+                    mark_as_detected(list, ctx, rider, module, stealth, data.update_rate + 2)?;
+                }
+            }
         }
     }
     Ok(data.update_rate)
+}
+
+/// `StealthUpdate::markAsDetected` for some frames: detected until at least
+/// then, and enemies who can see it may be told to attack it, by the rules of
+/// whoever owns the stealth. Removing a disguise is not ported.
+fn mark_as_detected(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &StealthUpdateModuleData,
+    frames: u32,
+) -> io::Result<()> {
+    let owner = stealth_owner(list, object, data)?;
+    let order_idles = if owner == object {
+        data.order_idle_enemies_to_attack_me_upon_reveal
+    } else {
+        let Some((_, rider)) = stealth_of(list, ctx, owner) else {
+            return Err(unsupported(
+                "stealth by a rider without stealth, whose delay is not set, is not ported",
+            ));
+        };
+        rider.order_idle_enemies_to_attack_me_upon_reveal
+    };
+    if list.objects[object].status & status_bit("DISGUISED") != 0 {
+        return Err(unsupported(
+            "removing a detected unit's disguise is not ported",
+        ));
+    }
+    let now = ctx.frame;
+    let ModuleState::Stealth {
+        detection_expires_frame,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    if *detection_expires_frame < now + frames {
+        *detection_expires_frame = now + frames;
+    }
+    if order_idles {
+        wake_enemies_in_range(list, ctx, object);
+    }
+    Ok(())
 }

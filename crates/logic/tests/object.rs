@@ -360,6 +360,59 @@ Object WideTurner
   End
   Locomotor = SET_NORMAL Wheels
 End
+Object Sneak
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 0
+  End
+End
+Object BlindPicket
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Object DetectingPicket
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+  Behavior = StealthDetectorUpdate ModuleTag_Detect
+    DetectionRate = 100
+  End
+  Locomotor = SET_NORMAL Spinner
+End
 Object QuickGunTower
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -4184,6 +4237,21 @@ fn a_unit_turns_to_its_victim_before_it_fires() {
         assert_eq!(health, 0.0);
         assert!(dead);
     }
+}
+
+#[test]
+fn a_stealthed_unit_is_shot_only_once_detected() {
+    use iron_dunes_logic::player::PlayerType;
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"BlindPicket", PlayerType::Human, b"Sneak", 40.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    assert!(!dead);
+    let (.., result, (health, dead)) =
+        run_a_mood_search(b"DetectingPicket", PlayerType::Human, b"Sneak", 40.0, false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 0.0);
+    assert!(dead);
 }
 
 #[test]
