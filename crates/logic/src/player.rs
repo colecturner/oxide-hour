@@ -107,6 +107,10 @@ pub struct Player {
     pub is_player_dead: bool,
     pub is_preorder: bool,
     pub mp_start_index: i32,
+    /// `m_skillPointsModifier`.
+    pub skill_points_modifier: f32,
+    /// `m_teamRelations`: overrides toward teams, by index.
+    pub team_relations: BTreeMap<usize, Relationship>,
     /// `Player::getCurrentEnemy`, the AI's enemy; none until it picks one.
     pub current_enemy: Option<usize>,
     /// `m_playerRelations`, by player index.
@@ -190,6 +194,8 @@ impl Player {
             is_player_dead: false,
             is_preorder: false,
             mp_start_index: 0,
+            skill_points_modifier: 1.0,
+            team_relations: BTreeMap::new(),
             current_enemy: None,
             relations: BTreeMap::new(),
             attacked_by: std::collections::BTreeSet::new(),
@@ -321,7 +327,7 @@ impl Player {
     /// `resetRank`: rank 1, with the purchase points of the template and
     /// rank 1, then `resetSciences`: the template's intrinsic sciences as
     /// listed, then each science rank 1 grants that is not already known.
-    fn reset_rank(&mut self, template: Option<&PlayerTemplate>, ranks: &RankStore) {
+    pub(crate) fn reset_rank(&mut self, template: Option<&PlayerTemplate>, ranks: &RankStore) {
         let rank = |level: i32| {
             usize::try_from(level - 1)
                 .ok()

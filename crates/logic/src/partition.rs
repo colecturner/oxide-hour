@@ -424,6 +424,39 @@ impl PartitionManager {
         }
     }
 
+    /// `revealMapForPlayer`: a look and an end to it on every cell clears
+    /// the passive shroud.
+    pub fn reveal_map_for_player(&mut self, player: usize) {
+        for cell in &mut self.cells {
+            cell.add_looker(player);
+            cell.remove_looker(player);
+        }
+    }
+
+    /// `undoRevealMapForPlayerPermanently`.
+    pub fn undo_reveal_map_for_player_permanently(&mut self, player: usize, player_count: usize) {
+        self.process_entire_pending_undo_shroud_reveals(player_count);
+        for cell in &mut self.cells {
+            cell.remove_looker(player);
+        }
+    }
+
+    /// `shroudMapForPlayer`: a pulse of shroud on every cell.
+    pub fn shroud_map_for_player(&mut self, player: usize, player_count: usize) {
+        self.process_entire_pending_undo_shroud_reveals(player_count);
+        for cell in &mut self.cells {
+            cell.add_shrouder(player);
+            cell.remove_shrouder(player);
+        }
+    }
+
+    /// `processEntirePendingUndoShroudRevealQueue`.
+    fn process_entire_pending_undo_shroud_reveals(&mut self, player_count: usize) {
+        while let Some(s) = self.pending_undo_shroud_reveals.pop_front() {
+            self.shroud_reveal(&s, player_count, false);
+        }
+    }
+
     /// `makeDirty`: an object not yet in the dirty list joins its front.
     pub(crate) fn make_dirty(&mut self, object: usize, need_cells: bool) {
         let data = self.data[object].as_mut().expect("a registered object");
@@ -558,7 +591,7 @@ impl PartitionManager {
     }
 
     /// `doShroudReveal` and `undoShroudReveal`.
-    fn shroud_reveal(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
+    pub(crate) fn shroud_reveal(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
         let (circle, ..) = self.circle(s.location[0], s.location[1], s.how_far);
         for p in players_in(s.for_whom, player_count) {
             self.each_cell(&circle, |cell, _, _| {
@@ -572,7 +605,7 @@ impl PartitionManager {
     }
 
     /// `doShroudCover` and `undoShroudCover`.
-    fn shroud_cover(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
+    pub(crate) fn shroud_cover(&mut self, s: &SightingInfo, player_count: usize, add: bool) {
         let (circle, ..) = self.circle(s.location[0], s.location[1], s.how_far);
         for p in players_in(s.for_whom, player_count) {
             self.each_cell(&circle, |cell, _, _| {

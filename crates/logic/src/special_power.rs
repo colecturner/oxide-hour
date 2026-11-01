@@ -249,13 +249,12 @@ pub(crate) fn add_skill_points(
     player: usize,
     delta: i32,
 ) -> io::Result<()> {
-    /// `m_rankLevelLimit`, which only a script changes.
-    const RANK_LEVEL_LIMIT: i32 = 1000;
+    let delta = (ctx.players.players[player].skill_points_modifier * delta as f32).ceil() as i32;
     if delta == 0 {
         return Ok(());
     }
     let ranks = ctx.ranks;
-    let cap = RANK_LEVEL_LIMIT.min(ranks.ranks.len() as i32);
+    let cap = list.rank_level_limit.min(ranks.ranks.len() as i32);
     let point_cap = usize::try_from(cap - 1)
         .ok()
         .and_then(|i| ranks.ranks.get(i))
@@ -272,8 +271,8 @@ pub(crate) fn add_skill_points(
 
 /// `Player::setRankLevel`, upward: each rank's purchase points and
 /// sciences, and the next rank's points to reach. The notices are the
-/// client's. Nothing lowers a rank yet.
-fn set_rank_level(
+/// client's. Going down a rank loses everything.
+pub(crate) fn set_rank_level(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -285,6 +284,29 @@ fn set_rank_level(
             .ok()
             .and_then(|i| ranks.ranks.get(i))
     };
+    let level = level
+        .min(ranks.ranks.len() as i32)
+        .max(1)
+        .min(list.rank_level_limit);
+    if level == ctx.players.players[player].rank_level {
+        return Ok(());
+    }
+    if level < ctx.players.players[player].rank_level {
+        // resetRank, whose resetSciences tells the modules of rank 1's.
+        let template = ctx.players.players[player]
+            .template
+            .and_then(|t| ctx.player_templates.templates.get(t));
+        let intrinsic = template.map_or(Vec::new(), |t| t.intrinsic_sciences.clone());
+        ctx.players.players[player].reset_rank(template, ranks);
+        for &science in rank(1).map_or(&[][..], |r| &r.sciences_granted) {
+            if !intrinsic.contains(&science) {
+                ctx.players.players[player]
+                    .sciences
+                    .retain(|&s| s != science);
+                add_science(list, ctx, player, science)?;
+            }
+        }
+    }
     for i in ctx.players.players[player].rank_level + 1..=level {
         let Some(rank) = rank(i) else {
             continue;

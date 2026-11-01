@@ -187,6 +187,10 @@ pub struct ObjectList {
     pub pathfinder: Pathfinder,
     /// `TheScriptEngine`, if the game runs scripts.
     pub scripts: Option<Box<crate::script_engine::ScriptEngine>>,
+    /// `GameLogic::m_hulkMaxLifetimeOverride`, frames; -1 for none.
+    pub hulk_max_lifetime_override: i32,
+    /// `GameLogic::m_rankLevelLimit`.
+    pub rank_level_limit: i32,
     /// `ScriptEngine::m_frameObjectCountChanged`.
     pub frame_object_count_changed: u32,
     /// The teams with `m_enteredOrExited` set, by index.
@@ -223,6 +227,8 @@ impl Default for ObjectList {
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
             scripts: None,
+            hulk_max_lifetime_override: -1,
+            rank_level_limit: 1000,
             frame_object_count_changed: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),
@@ -446,7 +452,12 @@ pub fn new_object(
         status,
         weapons: ctx.weapons,
     };
-    let mut changes = ObjectChanges::default();
+    let mut changes = ObjectChanges {
+        hulk_lifetime: (list.hulk_max_lifetime_override != -1
+            && is_kind_of(&things.templates[template], "HULK"))
+        .then_some(list.hulk_max_lifetime_override as u32),
+        ..ObjectChanges::default()
+    };
     for (i, nugget) in modules.iter().enumerate() {
         let data = &things.module_data[nugget.data].data;
         made.push(Module::behavior(
@@ -511,7 +522,10 @@ pub fn new_object(
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
         // start of every game.
-        is_receiving_difficulty_bonus: true,
+        is_receiving_difficulty_bonus: list
+            .scripts
+            .as_ref()
+            .is_none_or(|e| e.objects_should_receive_difficulty_bonus),
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
         off_map: false,

@@ -4,9 +4,8 @@
 // See LICENSE.md.
 //! `SlowDeathBehavior`: a dying object picks one of its slow deaths by
 //! their probabilities, sinks, runs each phase's effects, and is destroyed
-//! at the end. The level of detail's scale for slow deaths is taken as 1
-//! (and scripts' hulk lifetime as unset); the effects and model conditions
-//! are the client's. The jet, helicopter, battle bus and neutron missile
+//! at the end. The level of detail's scale for slow deaths is taken as 1;
+//! the effects and model conditions are the client's. The jet, helicopter, battle bus and neutron missile
 //! slow deaths are not ported.
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
@@ -118,16 +117,24 @@ fn begin_slow_death(
     if state_mut(list, object, module).flags & SLOW_DEATH_ACTIVATED != 0 {
         return Ok(());
     }
-    let mut sink_frame =
-        d.sink_delay + ctx.random.inclusive_i32(0, d.sink_delay_variance as i32) as u32;
-    let mut destruction_frame = d.destruction_delay
-        + ctx
-            .random
-            .inclusive_i32(0, d.destruction_delay_variance as i32) as u32;
-    let mut midpoint_frame = ctx.random.inclusive_i32(
-        (BEGIN_MIDPOINT_RATIO * destruction_frame as f32) as i32,
-        (END_MIDPOINT_RATIO * destruction_frame as f32) as i32,
-    ) as u32;
+    let hulk = is_kind_of(&ctx.things.templates[list.objects[object].template], "HULK");
+    let (mut sink_frame, mut midpoint_frame, mut destruction_frame) = if hulk
+        && list.hulk_max_lifetime_override != -1
+    {
+        // Scripts don't want hulks around, so they start sinking at once.
+        (1, 16, 31)
+    } else {
+        let sink = d.sink_delay + ctx.random.inclusive_i32(0, d.sink_delay_variance as i32) as u32;
+        let destruction = d.destruction_delay
+            + ctx
+                .random
+                .inclusive_i32(0, d.destruction_delay_variance as i32) as u32;
+        let midpoint = ctx.random.inclusive_i32(
+            (BEGIN_MIDPOINT_RATIO * destruction as f32) as i32,
+            (END_MIDPOINT_RATIO * destruction as f32) as i32,
+        ) as u32;
+        (sink, midpoint, destruction)
+    };
     let now = ctx.frame;
     let mut flags = SLOW_DEATH_ACTIVATED;
     if d.fling_force > 0.0 {

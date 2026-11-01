@@ -110,10 +110,24 @@ pub(crate) fn relationship(
     from: usize,
     to: usize,
 ) -> Relationship {
+    let (from_team, to_team) = (list.objects[from].team, list.objects[to].team);
     let (from, to) = (
         controlling_player(list, ctx, from),
         controlling_player(list, ctx, to),
     );
+    // Team::getRelationship and Player::getRelationship: overrides of the
+    // team toward that team and its player, then of its player toward that
+    // team, before its player's view of that player.
+    let team = &ctx.teams.teams[from_team];
+    let player = &ctx.players.players[from];
+    if let Some(&relation) = team
+        .team_relations
+        .get(&to_team)
+        .or_else(|| team.player_relations.get(&to))
+        .or_else(|| player.team_relations.get(&to_team))
+    {
+        return relation;
+    }
     ctx.players.players[from]
         .relations
         .get(&to)
@@ -1014,6 +1028,22 @@ pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
             _ => None,
         })
         .unwrap_or(0)
+}
+
+/// `Team::evacuateTeam`, and `removeAllContained` of a default team's: not
+/// yet for anything holding riders.
+pub(crate) fn evacuate_all(
+    list: &mut ObjectList,
+    _ctx: &mut NewObjectContext<'_>,
+    objects: &[usize],
+) -> io::Result<()> {
+    if objects.iter().any(|&o| contain_count(list, o) > 0) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "emptying a team's containers is not ported",
+        ));
+    }
+    Ok(())
 }
 
 /// `getPlayerWhoEntered`.

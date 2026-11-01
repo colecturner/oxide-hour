@@ -8811,3 +8811,78 @@ fn script_conditions_ask_of_named_objects_and_players() {
     )
     .unwrap();
 }
+
+#[test]
+fn script_actions_set_money_relations_and_lists() {
+    use iron_dunes_map::script_templates::action;
+    // Scripts run in order, so this asks after the money has changed.
+    let credits = script(
+        b"Credits",
+        vec![when(
+            iron_dunes_map::script_templates::condition::PLAYER_HAS_CREDITS,
+            vec![
+                int_parameter(75),
+                int_parameter(2),
+                name_parameter(b"Player_1"),
+            ],
+        )],
+        vec![then(
+            action::SET_FLAG,
+            vec![name_parameter(b"Credits"), int_parameter(1)],
+        )],
+    );
+    let scripts = ScriptList {
+        scripts: vec![
+            script(
+                b"Once",
+                vec![when(
+                    iron_dunes_map::script_templates::condition::CONDITION_TRUE,
+                    Vec::new(),
+                )],
+                vec![
+                    then(
+                        action::PLAYER_SET_MONEY,
+                        vec![name_parameter(b"Player_1"), int_parameter(100)],
+                    ),
+                    then(
+                        action::PLAYER_GIVE_MONEY,
+                        vec![name_parameter(b"Player_1"), int_parameter(-30)],
+                    ),
+                    then(
+                        action::PLAYER_GIVE_MONEY,
+                        vec![name_parameter(b"Player_1"), int_parameter(5)],
+                    ),
+                    then(
+                        action::PLAYER_AFFECT_RECEIVING_EXPERIENCE,
+                        vec![name_parameter(b"Player_1"), real_parameter(0.5)],
+                    ),
+                    then(
+                        action::PLAYER_DISABLE_UNIT_CONSTRUCTION,
+                        vec![name_parameter(b"Player_1")],
+                    ),
+                    then(
+                        action::SCRIPTING_OVERRIDE_HULK_LIFETIME,
+                        vec![real_parameter(2.0)],
+                    ),
+                ],
+            ),
+            credits,
+        ],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        1,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            if frame == 1 {
+                let engine = list.scripts.as_ref().unwrap();
+                assert_eq!(engine.flag(b"Credits"), Some(true));
+                assert_eq!(list.hulk_max_lifetime_override, 60);
+            }
+        },
+    )
+    .unwrap();
+}

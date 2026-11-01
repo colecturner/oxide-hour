@@ -48,6 +48,15 @@ const LOCAL_PLAYER: &[u8] = b"<Local Player>";
 /// `THIS_PLAYER_ENEMY`.
 pub(crate) const THIS_PLAYER_ENEMY: &[u8] = b"<This Player's Enemy>";
 
+/// `NamedReveal`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedReveal {
+    pub name: Vec<u8>,
+    pub waypoint: Vec<u8>,
+    pub radius: f32,
+    pub player: Vec<u8>,
+}
+
 /// A condition's `m_customData` and `m_customFrame`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ConditionCache {
@@ -112,6 +121,12 @@ pub struct ScriptEngine {
     pub calling_object: Option<usize>,
     /// `m_namedObjects`: the object by each name, none once it has gone.
     named: HashMap<Vec<u8>, Option<usize>>,
+    /// `m_namedReveals`.
+    pub named_reveals: Vec<NamedReveal>,
+    /// `m_toppleDirections`, by object name.
+    pub topple_directions: HashMap<Vec<u8>, [f32; 3]>,
+    /// `m_objectsShouldReceiveDifficultyBonus`.
+    pub objects_should_receive_difficulty_bonus: bool,
     /// `m_allObjectTypeLists`, by name.
     pub object_type_lists: HashMap<Vec<u8>, Vec<Vec<u8>>>,
     /// Each player parameter's resolved player, by its address.
@@ -124,7 +139,7 @@ pub struct ScriptEngine {
     pub(crate) transport_statuses: HashMap<crate::object::ObjectId, (u32, usize)>,
 }
 
-fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
+pub(crate) fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
     list.scripts.as_mut().expect("the script engine")
 }
 
@@ -150,6 +165,7 @@ pub fn new_map(
     let mut engine = ScriptEngine {
         end_game_timer: -1,
         first_update: true,
+        objects_should_receive_difficulty_bonus: true,
         ..ScriptEngine::default()
     };
     for side in sides {
@@ -270,6 +286,16 @@ pub(crate) fn add_object_to_cache(list: &mut ObjectList, object: usize) {
     let entry = e.named.entry(name).or_insert(None);
     if entry.is_none() {
         *entry = Some(object);
+    }
+}
+
+/// The name a script gives a new object: `transferObjectName` if the name
+/// has been used, else `addObjectToCache`. A transfer's indicator color is
+/// the client's.
+pub(crate) fn name_new_object(list: &mut ObjectList, object: usize) {
+    let name = list.objects[object].name.clone();
+    if let Some(e) = &mut list.scripts {
+        e.named.insert(name, Some(object));
     }
 }
 

@@ -163,6 +163,10 @@ pub struct Team {
     /// `m_created`: true when first activated, until the next update of
     /// the teams' states.
     pub created: bool,
+    /// `m_teamRelations` and `m_playerRelations`: overrides toward teams
+    /// and players, by index.
+    pub team_relations: BTreeMap<usize, crate::player::Relationship>,
+    pub player_relations: BTreeMap<usize, crate::player::Relationship>,
     /// `m_state`, set by scripts.
     pub state: Vec<u8>,
     /// `m_seeEnemy` and `m_prevSeeEnemy`.
@@ -302,6 +306,17 @@ impl TeamFactory {
         Some(team)
     }
 
+    /// `createTeam`: a singleton's existing team, or a new one, active.
+    pub fn create_team(&mut self, name: &[u8], name_keys: &mut NameKeyGenerator) -> Option<usize> {
+        let proto = self.find_team_prototype(name, name_keys)?;
+        let team = match self.prototypes[proto].instances.first() {
+            Some(&team) if self.prototypes[proto].is_singleton => team,
+            _ => self.new_team(proto),
+        };
+        self.teams[team].set_active();
+        Some(team)
+    }
+
     /// `findTeam`: the prototype's newest team, creating an inactive one
     /// when a team that is not a singleton has none.
     pub fn find_team(&mut self, name: &[u8], name_keys: &mut NameKeyGenerator) -> Option<usize> {
@@ -327,6 +342,8 @@ impl TeamFactory {
             check_enemy_sighted: !template.script_on_all_clear.is_empty()
                 || !template.script_on_enemy_sighted.is_empty(),
             created: false,
+            team_relations: BTreeMap::new(),
+            player_relations: BTreeMap::new(),
             state: Vec::new(),
             see_enemy: false,
             prev_see_enemy: false,

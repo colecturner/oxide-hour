@@ -125,10 +125,12 @@ pub(crate) fn topple_object(
     if len != 0.0 {
         dir = dir.map(|v| v / len);
     }
-    if !list.objects[object].name.is_empty() {
-        return Err(unsupported(
-            "a named object's topple direction, which a script may set, is not ported",
-        ));
+    // adjustToppleDirection.
+    if let Some(e) = &list.scripts {
+        if let Some(&to) = e.topple_directions.get(&list.objects[object].name) {
+            let len = f64::from(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt() as f32;
+            dir = if len != 0.0 { to.map(|v| v / len) } else { to };
+        }
     }
     let angular_velocity = speed * d.initial_velocity_percent;
     let cur_angle_x = normalize_angle(list.objects[object].orientation)?;

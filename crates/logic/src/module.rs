@@ -275,6 +275,8 @@ pub enum ModuleState {
 /// What module constructors change on the object being made.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ObjectChanges {
+    /// `getHulkMaxLifetimeOverride`, for a hulk.
+    pub(crate) hulk_lifetime: Option<u32>,
     /// Status bits set, indexed by `OBJECT_STATUS_NAMES`.
     pub status: u128,
     /// The last orientation set, not yet normalized.
@@ -1674,9 +1676,7 @@ impl Module {
                     target_scale,
                 }
             }
-            // DeletionUpdate.cpp and LifetimeUpdate.cpp. A hulk's lifetime
-            // is overridden only once a script sets it, never as a game
-            // starts.
+            // DeletionUpdate.cpp and LifetimeUpdate.cpp.
             ModuleData::DeletionUpdate(d) => {
                 let delay = calc_sleep_delay(d.min_frames, d.max_frames, random);
                 wake(delay);
@@ -1685,7 +1685,11 @@ impl Module {
                 }
             }
             ModuleData::LifetimeUpdate(d) => {
-                let delay = calc_sleep_delay(d.min_frames, d.max_frames, random);
+                let (min, max) = match changes.hulk_lifetime {
+                    Some(frames) => (frames, frames),
+                    None => (d.min_frames, d.max_frames),
+                };
+                let delay = calc_sleep_delay(min, max, random);
                 wake(delay);
                 ModuleState::Lifetime {
                     die_frame: now.wrapping_add(delay),
