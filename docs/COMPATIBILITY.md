@@ -2912,6 +2912,8 @@ Scripts move objects between teams (`Object::setTeam` with `onCapture`), which p
 
 Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. Nothing notes a special power as triggered yet, as powers are not fired.
 
+Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, or until no member is contained, looping as asked. A team's group holds members as `AIGroup::add` does.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

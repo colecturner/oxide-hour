@@ -13,7 +13,11 @@ use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
 use crate::partition::SightingInfo;
 use crate::player::{PlayerType, Relationship};
-use crate::script_engine::{engine, player_named, team_named, unit_named};
+use crate::script_engine::{
+    append_sequential_script, engine, find_script_by_name, notify_of_team_destruction,
+    player_named, remove_all_object_sequential_scripts, set_sequential_timer, team_named,
+    unit_named, SequentialScript,
+};
 use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
 use std::io;
@@ -856,6 +860,95 @@ pub(crate) fn execute_action(
                 {
                     destroy_object(list, ctx, object)?;
                 }
+            }
+            Ok(())
+        }
+        action::TEAM_EXECUTE_SEQUENTIAL_SCRIPT | action::TEAM_EXECUTE_SEQUENTIAL_SCRIPT_LOOPING => {
+            // doTeamStartSequentialScript: the team idles so it may start.
+            let times = if a.action_type == action::TEAM_EXECUTE_SEQUENTIAL_SCRIPT {
+                0
+            } else {
+                p[2].int - 1
+            };
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(script) = find_script_by_name(list, &p[1].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
+            }
+            append_sequential_script(
+                list,
+                &SequentialScript {
+                    team: Some(team),
+                    object: crate::object::INVALID_ID,
+                    script,
+                    current_instruction: -1,
+                    times_to_loop: times,
+                    frames_to_wait: -1,
+                    dont_advance_instruction: false,
+                    next: None,
+                },
+            );
+            Ok(())
+        }
+        action::UNIT_EXECUTE_SEQUENTIAL_SCRIPT | action::UNIT_EXECUTE_SEQUENTIAL_SCRIPT_LOOPING => {
+            let times = if a.action_type == action::UNIT_EXECUTE_SEQUENTIAL_SCRIPT {
+                0
+            } else {
+                p[2].int - 1
+            };
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(script) = find_script_by_name(list, &p[1].string) else {
+                return Ok(());
+            };
+            let object = list.objects[unit].id;
+            append_sequential_script(
+                list,
+                &SequentialScript {
+                    team: None,
+                    object,
+                    script,
+                    current_instruction: -1,
+                    times_to_loop: times,
+                    frames_to_wait: -1,
+                    dont_advance_instruction: false,
+                    next: None,
+                },
+            );
+            Ok(())
+        }
+        action::TEAM_STOP_SEQUENTIAL_SCRIPT => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                notify_of_team_destruction(list, team);
+            }
+            Ok(())
+        }
+        action::UNIT_STOP_SEQUENTIAL_SCRIPT => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                remove_all_object_sequential_scripts(list, unit);
+            }
+            Ok(())
+        }
+        action::UNIT_IDLE_FOR_FRAMECOUNT => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if ai_module_of(list, unit).is_some() {
+                    crate::ai_player::ai_idle_from(list, ctx, unit, CommandSource::Script)?;
+                    set_sequential_timer(list, Some(unit), None, p[1].int);
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_IDLE_FOR_FRAMECOUNT => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
+                }
+                set_sequential_timer(list, None, Some(team), p[1].int);
             }
             Ok(())
         }

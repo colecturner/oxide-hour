@@ -99,6 +99,26 @@ struct ScriptAt {
     script: usize,
 }
 
+/// `MAX_SPIN_COUNT`.
+const MAX_SPIN_COUNT: i32 = 20;
+
+/// `SequentialScript`: a script a team or an object runs an action at a time,
+/// and those to follow it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SequentialScript {
+    pub team: Option<usize>,
+    pub object: crate::object::ObjectId,
+    pub script: Rc<Script>,
+    /// `m_currentInstruction`, starting at -1.
+    pub current_instruction: i32,
+    /// `m_timesToLoop`: 0 is once, above it counts down, and below loops on.
+    pub times_to_loop: i32,
+    /// `m_framesToWait`: -1 is none, 0 goes on, and above counts down.
+    pub frames_to_wait: i32,
+    pub dont_advance_instruction: bool,
+    pub next: Option<Box<SequentialScript>>,
+}
+
 /// `FRAMES_TO_SHOW_WIN_LOSE_MESSAGE`.
 pub(crate) const FRAMES_TO_SHOW_WIN_LOSE_MESSAGE: i32 = 120;
 /// `ATTACK_PRIORITY_DEFAULT`.
@@ -156,6 +176,10 @@ pub struct ScriptEngine {
     named: HashMap<Vec<u8>, Option<usize>>,
     /// `m_objectCounts`, by player and the type's name.
     pub object_counts: HashMap<(usize, Vec<u8>), i32>,
+    /// `m_sequentialScripts`.
+    pub sequential_scripts: Vec<SequentialScript>,
+    /// `m_conditionObject`.
+    pub condition_object: Option<usize>,
     /// `m_freezeByScript`: the rest of the frame does not run.
     pub freeze_by_script: bool,
     /// `TheCampaignManager->SetVictorious`, once a script ends the game.
@@ -373,6 +397,9 @@ pub(crate) fn notify_of_object_destruction(list: &mut ObjectList, object: usize)
     if e.calling_object == Some(object) {
         e.calling_object = None;
     }
+    if e.condition_object == Some(object) {
+        e.condition_object = None;
+    }
 }
 
 /// `addObjectToCache`: a name once dead goes to its new object. A name in
@@ -405,7 +432,7 @@ pub(crate) fn name_new_object(list: &mut ObjectList, object: usize) {
 pub(crate) fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
     if name == THIS_OBJECT {
-        return e.calling_object;
+        return e.calling_object.or(e.condition_object);
     }
     e.named.get(name).copied().flatten()
 }
@@ -517,7 +544,274 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
         }
         engine(list).current_player = None;
     }
-    update_team_states(list, ctx)
+    update_team_states(list, ctx)?;
+    evaluate_and_progress_all_sequential_scripts(list, ctx)
+}
+
+/// `appendSequentialScript`: after whatever else its team or object has, or
+/// as a new one. It starts again, with nothing to follow.
+pub(crate) fn append_sequential_script(list: &mut ObjectList, script: &SequentialScript) {
+    let mut new = script.clone();
+    new.next = None;
+    new.current_instruction = -1;
+    let scripts = &mut engine(list).sequential_scripts;
+    let found = scripts.iter_mut().find(|s| {
+        (script.object != crate::object::INVALID_ID && script.object == s.object)
+            || (script.team.is_some() && script.team == s.team)
+    });
+    let Some(mut last) = found else {
+        scripts.push(new);
+        return;
+    };
+    while last.next.is_some() {
+        last = last.next.as_mut().expect("just checked");
+    }
+    last.next = Some(Box::new(new));
+}
+
+/// `cleanupSequentialScript`: without danglers those to follow take its place.
+fn cleanup_sequential_script(list: &mut ObjectList, at: usize, clean_danglers: bool) {
+    let scripts = &mut engine(list).sequential_scripts;
+    match scripts[at].next.take() {
+        Some(next) if !clean_danglers => scripts[at] = *next,
+        _ => {
+            scripts.remove(at);
+        }
+    }
+}
+
+/// `removeAllSequentialScripts` of an object.
+pub(crate) fn remove_all_object_sequential_scripts(list: &mut ObjectList, object: usize) {
+    let id = list.objects[object].id;
+    let mut at = 0;
+    while at < engine(list).sequential_scripts.len() {
+        if engine(list).sequential_scripts[at].object == id {
+            cleanup_sequential_script(list, at, true);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// `notifyOfTeamDestruction`, which also removes a team's sequential scripts.
+pub(crate) fn notify_of_team_destruction(list: &mut ObjectList, team: usize) {
+    if list.scripts.is_none() {
+        return;
+    }
+    let mut at = 0;
+    while at < engine(list).sequential_scripts.len() {
+        if engine(list).sequential_scripts[at].team == Some(team) {
+            cleanup_sequential_script(list, at, true);
+        } else {
+            at += 1;
+        }
+    }
+    let e = engine(list);
+    if e.calling_team == Some(team) {
+        e.calling_team = None;
+    }
+    if e.condition_team == Some(team) {
+        e.condition_team = None;
+    }
+}
+
+/// `setSequentialTimer` of the first script of an object or a team.
+pub(crate) fn set_sequential_timer(
+    list: &mut ObjectList,
+    object: Option<usize>,
+    team: Option<usize>,
+    frames: i32,
+) {
+    let id = object.map(|o| list.objects[o].id);
+    let found = engine(list)
+        .sequential_scripts
+        .iter_mut()
+        .find(|s| match (id, team) {
+            (Some(id), _) => s.object == id,
+            (_, Some(_)) => s.team == team,
+            _ => false,
+        });
+    if let Some(script) = found {
+        script.frames_to_wait = frames;
+    }
+}
+
+/// `AIGroup::isIdle` of a team: each member with an AI idle or dead.
+fn team_is_idle(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
+    ctx.teams.teams[team].members.iter().all(|&member| {
+        let o = &list.objects[member];
+        o.effectively_dead
+            || o.modules
+                .iter()
+                .rev()
+                .find_map(|m| match &m.state {
+                    crate::module::ModuleState::Ai(ai) => Some(ai),
+                    _ => None,
+                })
+                .is_none_or(|ai| ai.is_idle())
+    })
+}
+
+/// `getAIUpdateInterface`, and whether it is idle.
+fn object_ai_is_idle(list: &ObjectList, object: usize) -> Option<bool> {
+    list.objects[object]
+        .modules
+        .iter()
+        .rev()
+        .find_map(|m| match &m.state {
+            crate::module::ModuleState::Ai(ai) => Some(ai.is_idle()),
+            _ => None,
+        })
+}
+
+/// `AIGroup::isGroupAiDead` of a team. A group holds only members with an AI,
+/// structures and what is always selectable.
+fn team_is_dead(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
+    ctx.teams.teams[team].members.iter().all(|&member| {
+        let o = &list.objects[member];
+        let thing = &ctx.things.templates[o.template];
+        o.effectively_dead
+            || !(object_ai_is_idle(list, member).is_some()
+                || crate::game_logic::is_kind_of(thing, "STRUCTURE")
+                || crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE"))
+    })
+}
+
+/// `evaluateTeamIsContained`: each member inside something, and at least one
+/// to ask of; or any.
+fn team_is_contained(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    all: bool,
+) -> bool {
+    let members = &ctx.teams.teams[team].members;
+    let inside = |&member: &usize| list.objects[member].contained_by.is_some();
+    if all {
+        !members.is_empty() && members.iter().all(inside)
+    } else {
+        members.iter().any(inside)
+    }
+}
+
+/// `evaluateAndProgressAllSequentialScripts`.
+fn evaluate_and_progress_all_sequential_scripts(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let mut at = 0;
+    let mut last_at = usize::MAX;
+    let mut spin_count = 0;
+    while at < engine(list).sequential_scripts.len() {
+        if at == last_at {
+            spin_count += 1;
+        } else {
+            spin_count = 0;
+        }
+        if spin_count > MAX_SPIN_COUNT {
+            at += 1;
+            continue;
+        }
+        last_at = at;
+        let seq = &engine(list).sequential_scripts[at];
+        let team = seq.team;
+        let id = seq.object;
+        let obj = list.find(id);
+        if obj.is_none() && team.is_none() {
+            cleanup_sequential_script(list, at, false);
+            continue;
+        }
+        // Only a skirmish computer is the current player here.
+        let player = match (obj, team) {
+            (Some(o), _) => Some(crate::upgrade::controlling_player(list, ctx, o)),
+            (_, Some(t)) => Some(ctx.teams.prototypes[ctx.teams.teams[t].prototype].owner),
+            _ => None,
+        };
+        let skirmish = player.filter(|&p| {
+            ctx.players.players[p]
+                .ai
+                .as_ref()
+                .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish)
+        });
+        engine(list).current_player = skirmish;
+        let ai_idle = obj.and_then(|o| object_ai_is_idle(list, o));
+        let mut advanced = false;
+        // A team's group exists even when empty; an object needs its AI.
+        if ai_idle.is_some() || team.is_some() {
+            let idle = ai_idle == Some(true) || team.is_some_and(|t| team_is_idle(list, ctx, t));
+            let wait = engine(list).sequential_scripts[at].frames_to_wait;
+            if (idle && wait < 1) || wait == 0 {
+                let seq = &mut engine(list).sequential_scripts[at];
+                if seq.dont_advance_instruction {
+                    seq.dont_advance_instruction = false;
+                } else {
+                    seq.current_instruction += 1;
+                }
+                let instruction = seq.current_instruction as usize;
+                let script = Rc::clone(&seq.script);
+                if let Some(action) = script.actions.get(instruction) {
+                    let e = engine(list);
+                    e.condition_team = team;
+                    e.condition_object = obj;
+                    e.sequential_scripts[at].frames_to_wait = -1;
+                    let wait_all = action.action_type == action::TEAM_WAIT_FOR_NOT_CONTAINED_ALL;
+                    if wait_all || action.action_type == action::TEAM_WAIT_FOR_NOT_CONTAINED_PARTIAL
+                    {
+                        let named = team_named(list, ctx, &action.parameters[0].string);
+                        if named.is_some_and(|t| team_is_contained(list, ctx, t, wait_all)) {
+                            engine(list).sequential_scripts[at].dont_advance_instruction = true;
+                        }
+                    } else {
+                        execute_actions(list, ctx, std::slice::from_ref(action))?;
+                    }
+                    // The action may have changed the scripts themselves.
+                    let same = engine(list)
+                        .sequential_scripts
+                        .get(at)
+                        .is_some_and(|s| s.team == team && s.object == id);
+                    if !same {
+                        continue;
+                    }
+                    if engine(list).sequential_scripts[at].dont_advance_instruction {
+                        at += 1;
+                        continue;
+                    }
+                    let team_idle = team.is_some_and(|t| team_is_idle(list, ctx, t));
+                    if obj.and_then(|o| object_ai_is_idle(list, o)) == Some(true) || team_idle {
+                        // As if advanced, to allow several checks this frame.
+                        advanced = true;
+                    }
+                    if advanced {
+                        let dead = obj.is_some_and(|o| list.objects[o].effectively_dead)
+                            || team.is_some_and(|t| team_is_dead(list, ctx, t));
+                        if dead {
+                            cleanup_sequential_script(list, at, true);
+                            continue;
+                        }
+                    }
+                } else {
+                    let seq = &mut engine(list).sequential_scripts[at];
+                    if seq.times_to_loop != 0 {
+                        if seq.times_to_loop != -1 {
+                            seq.times_to_loop -= 1;
+                        }
+                        seq.frames_to_wait = -1;
+                        let again = seq.clone();
+                        append_sequential_script(list, &again);
+                    }
+                    cleanup_sequential_script(list, at, false);
+                    advanced = true;
+                }
+            } else if wait > 0 {
+                engine(list).sequential_scripts[at].frames_to_wait -= 1;
+            }
+        }
+        if !advanced {
+            at += 1;
+        }
+    }
+    engine(list).current_player = None;
+    Ok(())
 }
 
 /// `ThePlayerList->updateTeamStates`: each team's state, then each
@@ -538,7 +832,16 @@ fn update_team_states(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
                     || default_team == Some(team)
                     || !teams[team].active
             };
+            let gone: Vec<usize> = ctx.teams.prototypes[proto]
+                .instances
+                .iter()
+                .copied()
+                .filter(|team| !keep(team))
+                .collect();
             ctx.teams.prototypes[proto].instances.retain(keep);
+            for team in gone {
+                notify_of_team_destruction(list, team);
+            }
         }
     }
     Ok(())
@@ -705,6 +1008,12 @@ fn execute_group(
         }
     }
     Ok(())
+}
+
+/// `findScriptByName`, for what it holds.
+pub(crate) fn find_script_by_name(list: &mut ObjectList, name: &[u8]) -> Option<Rc<Script>> {
+    let at = find_script(list, name)?;
+    Some(Rc::clone(&script_at(list, at).script))
 }
 
 fn script_at(list: &mut ObjectList, at: ScriptAt) -> &mut RunningScript {

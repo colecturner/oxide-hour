@@ -9120,3 +9120,65 @@ fn script_actions_give_a_unit_orders_by_name_and_change_its_flags() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_sequential_script_runs_its_actions_in_turn_and_waits_when_told() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let team = || name_parameter(b"teamPlayer_1");
+    let set = |flag: &[u8]| {
+        then(
+            action::SET_FLAG,
+            vec![name_parameter(flag), int_parameter(1)],
+        )
+    };
+    let sequence = Script {
+        is_subroutine: true,
+        ..script(
+            b"Sequence",
+            Vec::new(),
+            vec![
+                set(b"First"),
+                then(
+                    action::TEAM_IDLE_FOR_FRAMECOUNT,
+                    vec![team(), int_parameter(5)],
+                ),
+                set(b"Second"),
+            ],
+        )
+    };
+    let start = Script {
+        is_one_shot: true,
+        ..script(
+            b"Start",
+            vec![when(condition::CONDITION_TRUE, Vec::new())],
+            vec![then(
+                action::TEAM_EXECUTE_SEQUENTIAL_SCRIPT,
+                vec![team(), name_parameter(b"Sequence")],
+            )],
+        )
+    };
+    let scripts = ScriptList {
+        scripts: vec![sequence, start],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        8,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            let engine = list.scripts.as_ref().unwrap();
+            if frame >= 1 {
+                assert_eq!(engine.flag(b"First"), Some(true));
+            }
+            // The first update starts the count; five more use it up.
+            assert_eq!(engine.flag(b"Second") == Some(true), frame >= 6, "{frame}");
+            assert_eq!(
+                engine.sequential_scripts.is_empty(),
+                frame == 0 || frame >= 6
+            );
+        },
+    )
+    .unwrap();
+}
