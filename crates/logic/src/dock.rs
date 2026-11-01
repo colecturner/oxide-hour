@@ -31,10 +31,6 @@ const DEFAULT_APPROACH_VECTOR_SIZE: usize = 10;
 /// `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 /// `DockUpdate`'s state, with `SupplyWarehouseDockUpdate`'s
 /// `m_boxesStored`; a center keeps no boxes.
 #[derive(Debug, Clone, PartialEq)]
@@ -562,9 +558,7 @@ fn center_action(
         player.money = player.money.wrapping_add(value as u32);
         player.money_earned = player.money_earned.wrapping_add(value);
         if grant_stealth_frames > 0 && list.objects[object].status & OBJECT_STATUS_STEALTHED != 0 {
-            return Err(unsupported(
-                "the stealth a stealthed supply center grants is not ported",
-            ));
+            crate::stealth::grant_temporary_stealth(list, ctx, docker, grant_stealth_frames)?;
         }
     }
     Ok(false)

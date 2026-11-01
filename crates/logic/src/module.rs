@@ -227,6 +227,8 @@ pub enum ModuleState {
         /// `m_detectionExpiresFrame` and `m_nextBlackMarketCheckFrame`.
         detection_expires_frame: u32,
         next_black_market_check_frame: u32,
+        /// `m_framesGranted`: what is left of temporary stealth.
+        frames_granted: u32,
     },
     /// `ParkingPlaceBehavior`: whether its spaces and runways are built,
     /// and how many. Their places, the art's bones, are not ported;
@@ -1545,6 +1547,7 @@ impl Module {
                     enabled: !d.team_disguised,
                     detection_expires_frame: 0,
                     next_black_market_check_frame: 0,
+                    frames_granted: 0,
                 }
             }
             // FireWeaponWhenDeadBehavior.cpp: an active one gives itself its

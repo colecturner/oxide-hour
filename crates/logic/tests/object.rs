@@ -2465,6 +2465,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             enabled: true,
             detection_expires_frame: 0,
             next_black_market_check_frame: 0,
+            frames_granted: 0,
         }
     );
     assert!(matches!(

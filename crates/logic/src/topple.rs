@@ -6,6 +6,7 @@
 //! over, falling about the axis across the direction they were pushed.
 
 use crate::art::{condition_bit, object_transform};
+use crate::body::{attempt_damage, DamageInfo};
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectId,
     ObjectList,
@@ -13,6 +14,7 @@ use crate::object::{
 use crate::pathfind::remove_object_from_pathfind_map;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{ModuleData, ToppleUpdateModuleData};
 use iron_dunes_map::map_object::normalize_angle;
 use std::io;
@@ -198,16 +200,40 @@ fn set_wake(
     );
 }
 
+/// `deathByToppling`: toppled things may have their own die modules.
+fn death_by_toppling(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    /// `HUGE_DAMAGE_AMOUNT`.
+    const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
+    let info = DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|n| *n == "UNRESISTABLE")
+            .expect("a damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|n| *n == "TOPPLED")
+            .expect("a death type"),
+        source: None,
+        amount: HUGE_DAMAGE_AMOUNT,
+        kill: false,
+    };
+    attempt_damage(list, ctx, object, &info)
+}
+
 /// `ToppleUpdate::update`: upright or down, it sleeps forever. Falling,
 /// it first turns about z for its frames left, then falls about the
 /// axis across its direction by its speed, up to the limit. Reaching
 /// the limit falling, it bounces back by its bounce percentage (the
 /// bounce FX is the client's), or stops if too slow or told not to
-/// bounce, which kills it or its stump (not ported); short of it, it
-/// speeds up. Every frame.
+/// bounce, which kills it (its rubble reoriented if it says so) or its
+/// stump with `DEATH_TOPPLED`; short of it, it speeds up. Every frame.
 pub(crate) fn update(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &ToppleUpdateModuleData,
@@ -241,8 +267,22 @@ pub(crate) fn update(
         {
             t.angular_velocity = 0.0;
             t.state = ToppleState::Down;
-            if data.kill_when_toppled || data.kill_stump_when_toppled {
-                return Err(unsupported("death by toppling is not ported"));
+            let stump = t.stump_id;
+            if data.kill_when_toppled {
+                death_by_toppling(list, ctx, object)?;
+                if data.reorient_toppled_rubble {
+                    let height = crate::ai::max_height_above_position(&list.objects[object]);
+                    let pos =
+                        object_transform(list, ctx, object)?.transform_vector([0.0, 0.0, height]);
+                    set_position(list, ctx, object, pos)?;
+                    let angle = list.objects[object].orientation;
+                    set_orientation(list, ctx, object, angle)?;
+                }
+            }
+            if data.kill_stump_when_toppled {
+                if let Some(stump) = list.find(stump) {
+                    death_by_toppling(list, ctx, stump)?;
+                }
             }
         }
     } else {

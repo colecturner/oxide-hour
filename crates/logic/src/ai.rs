@@ -735,7 +735,7 @@ fn turret_aim_update(
 }
 
 /// `GeometryInfo::getMaxHeightAbovePosition`.
-fn max_height_above_position(o: &crate::object::Object) -> f32 {
+pub(crate) fn max_height_above_position(o: &crate::object::Object) -> f32 {
     match GEOMETRY_NAMES[o.geometry.geometry_type] {
         "SPHERE" => o.geometry.major_radius,
         _ => o.geometry.height,

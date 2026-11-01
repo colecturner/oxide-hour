@@ -917,7 +917,7 @@ pub(crate) fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
 /// The rest of `PhysicsBehavior::onCollide`: the force of the collision.
 fn collide_force(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     other: usize,
@@ -992,8 +992,25 @@ fn collide_force(
                 &ctx.things.templates[list.objects[other].template],
                 "STRUCTURE",
             );
-            if structure || vehicle {
-                return Err(unsupported("falling onto something immobile is not ported"));
+            // A vehicle falling on something crashes; into a building, it
+            // blows up, and whatever falls on one is destroyed (it does not die).
+            let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module)
+            else {
+                unreachable!("a physics module");
+            };
+            let weapon = if structure {
+                data.vehicle_crashes_into_building_weapon
+            } else {
+                data.vehicle_crashes_into_non_building_weapon
+            };
+            if vehicle {
+                if let Some(template) = weapon.and_then(|key| ctx.weapons.get(key)) {
+                    let pos = list.objects[object].position;
+                    crate::weapon::fire_temp_weapon_at_position(list, ctx, object, template, pos)?;
+                }
+            }
+            if structure {
+                return crate::destroy::destroy_object(list, ctx, object);
             }
         }
         let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {

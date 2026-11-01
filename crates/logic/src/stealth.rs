@@ -1,16 +1,16 @@
 //! `StealthUpdate`: an object that stealths once allowed and its delay
 //! has passed, and is revealed while detected.
 
-use crate::contain::relationship;
+use crate::contain::{contain_module_data, relationship};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
-use crate::module::ModuleState;
+use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectId, ObjectList};
 use crate::partition::is_garrisonable;
 use crate::pathfind::ai_module;
 use crate::physics::physics_module;
 use crate::player::Relationship;
-use crate::properties::OBJECT_STATUS_SCRIPT_UNSTEALTHED;
+use crate::properties::{FOREVER, OBJECT_STATUS_SCRIPT_UNSTEALTHED};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{
@@ -46,9 +46,84 @@ fn unsupported(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, what.to_owned())
 }
 
+/// `StealthUpdate::receiveGrant`, on the object's stealth if it can take
+/// it: on, it may stealth at once for the frames; off, it cannot. What can
+/// disguise does not take it, and a bike's rider, which would, is not
+/// ported.
+pub(crate) fn receive_grant(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    active: bool,
+    frames: u32,
+) -> io::Result<()> {
+    let Some(ModuleData::StealthUpdate(d)) = module_data(list, ctx, object, module) else {
+        unreachable!("a stealth module");
+    };
+    if d.team_disguised {
+        return Ok(());
+    }
+    if matches!(
+        contain_module_data(list, ctx, object),
+        Some(ModuleData::RiderChangeContain(_))
+    ) {
+        return Err(unsupported("a bike's rider taking a grant is not ported"));
+    }
+    let now = ctx.frame;
+    let o = &mut list.objects[object];
+    if active {
+        o.status |= status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED;
+    } else {
+        o.status &= !(status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED);
+    }
+    let ModuleState::Stealth {
+        enabled,
+        stealth_allowed_frame,
+        frames_granted,
+        ..
+    } = &mut o.modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    *enabled = active;
+    if active {
+        *stealth_allowed_frame = now;
+        *frames_granted = frames;
+        crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
+    } else {
+        *stealth_allowed_frame = FOREVER;
+        *frames_granted = 0;
+    }
+    Ok(())
+}
+
+/// `SupplyCenterDockUpdate::action`'s grant to a docker of a stealthed
+/// center: its stealth takes the grant if temporary already, or if it could
+/// not stealth otherwise. (Without stealth the original only complains.)
+pub(crate) fn grant_temporary_stealth(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    docker: usize,
+    frames: u32,
+) -> io::Result<()> {
+    let Some((module, _)) = stealth_of(list, ctx, docker) else {
+        return Ok(());
+    };
+    let ModuleState::Stealth { frames_granted, .. } = list.objects[docker].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    if frames_granted > 0 || list.objects[docker].status & status_bit("CAN_STEALTH") == 0 {
+        receive_grant(list, ctx, docker, module, true, frames)?;
+    }
+    Ok(())
+}
+
 /// `StealthUpdate::update`, for an object with no saved disguise to
-/// restore, no disguise transition, no victim (none attacks yet) and no
-/// granted frames: a disabled one sleeps forever. Its own rules apply
+/// restore, no disguise transition and no victim (none attacks yet): a
+/// disabled one sleeps forever. Temporary stealth counts down, and ends at
+/// once when its player commands the unit. Its own rules apply
 /// (or, with `UseRiderStealth`, its first rider's, [`stealth_owner`]);
 /// allowed, it stealths once its
 /// allowed frame comes, otherwise it waits its delay from now and
@@ -79,6 +154,20 @@ pub(crate) fn update(
             ));
         };
         stealth_delay = rider.stealth_delay;
+    }
+    if let ModuleState::Stealth { frames_granted, .. } =
+        &mut list.objects[object].modules[module].state
+    {
+        if *frames_granted > 0 {
+            *frames_granted -= 1;
+            let left = *frames_granted;
+            let commanded = ai_module(list, object).is_some_and(|ai| {
+                crate::ai::ai(list, object, ai).last_command_source == CommandSource::Player
+            });
+            if commanded || left == 0 {
+                receive_grant(list, ctx, object, module, false, 0)?;
+            }
+        }
     }
     // A reveal distance from the target needs the AI's current victim:
     // none attacks yet.

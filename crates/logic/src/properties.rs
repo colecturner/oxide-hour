@@ -31,7 +31,7 @@ pub const DISABLED_SCRIPT_UNDERPOWERED: usize = 12;
 const _: () = assert!(DISABLED_SCRIPT_UNDERPOWERED < DISABLED_COUNT);
 
 /// `FOREVER`, the frame `setDisabled` disables until.
-const FOREVER: u32 = 0x3fff_ffff;
+pub(crate) const FOREVER: u32 = 0x3fff_ffff;
 
 /// `OBJECT_STATUS_UNSELECTABLE`.
 const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;

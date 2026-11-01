@@ -27,13 +27,12 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 31] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 30] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
     b"CaveContain",
     b"DamDie",
-    b"EjectPilotDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
     b"GarrisonContain",
@@ -255,6 +254,17 @@ pub(crate) fn on_die(
         if name == b"TransportContain" {
             if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, object, module) {
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
+            }
+        }
+        if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
+            // EjectPilotDie::onDie: the voices are the client's.
+            if is_die_applicable(list, object, &d.die.die_mux, info) {
+                let ocl = if crate::ai::chase::is_significantly_above_terrain(list, ctx, object) {
+                    d.ocl_in_air
+                } else {
+                    d.ocl_on_ground
+                };
+                crate::ocl::create(list, ctx, ocl, object, info.source, 0)?;
             }
         }
         if let Some(ModuleData::CrushDie(d)) = module_data(list, ctx, object, module) {
