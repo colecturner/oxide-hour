@@ -868,8 +868,17 @@ fn update_state_machine(
             attack::update_attack(list, ctx, object, module)?;
             return Ok(None);
         }
-        AiStateId::ReturnToDeadAirfield(_) => {
-            jet::update_return_to_dead_airfield(list, ctx, object, module)?;
+        AiStateId::ReturningForLanding(_)
+        | AiStateId::ReturnToDeadAirfield(_)
+        | AiStateId::CirclingDeadAirfield { .. }
+        | AiStateId::AwaitingRunway { .. }
+        | AiStateId::JetFlight(_)
+        | AiStateId::HeliFlight(_)
+        | AiStateId::Taxi(_)
+        | AiStateId::PauseBeforeTakeoff(_)
+        | AiStateId::ParkOrient
+        | AiStateId::ReloadAmmo { .. } => {
+            jet::update_state(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::FollowPath(_) => {

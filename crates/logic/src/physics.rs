@@ -196,6 +196,10 @@ pub(crate) fn is_doing_ground_movement(
     object: usize,
     ai: &AiState,
 ) -> io::Result<bool> {
+    // JetAIUpdate::isDoingGroundMovement: never, even taxiing.
+    if ai.jet.is_some() {
+        return Ok(false);
+    }
     let o = &list.objects[object];
     let template = &ctx.things.templates[o.template];
     if o.disabled_mask & DISABLED_UNMANNED != 0 && is_kind_of(template, "PRODUCED_AT_HELIPAD") {
@@ -464,7 +468,7 @@ fn need_to_rotate(
 /// the nearest place it can stand (`adjustToPossibleDestination`).
 fn process_collision(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
 ) -> io::Result<bool> {

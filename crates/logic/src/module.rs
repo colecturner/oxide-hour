@@ -230,14 +230,8 @@ pub enum ModuleState {
         /// `m_framesGranted`: what is left of temporary stealth.
         frames_granted: u32,
     },
-    /// `ParkingPlaceBehavior`: whether its spaces and runways are built,
-    /// and how many. Their places, the art's bones, are not ported;
-    /// nothing reads them until an aircraft parks.
-    ParkingPlace {
-        got_info: bool,
-        spaces: u32,
-        runways: u32,
-    },
+    /// `ParkingPlaceBehavior`.
+    ParkingPlace(ParkingPlace),
     /// `PointDefenseLaserUpdate`.
     PointDefenseLaser {
         best_target: crate::object::ObjectId,
@@ -551,6 +545,41 @@ pub enum ChinookFlightStatus {
     Flying,
 }
 
+/// `ParkingPlaceBehavior`'s state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkingPlace {
+    pub got_info: bool,
+    pub spaces: Vec<ParkingSpace>,
+    pub runways: Vec<ParkingRunway>,
+    /// `m_healing`: those it heals, in the order they came.
+    pub healing: Vec<crate::object::ObjectId>,
+    pub next_heal_frame: u32,
+}
+
+/// `ParkingPlaceBehavior::ParkingPlaceInfo`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkingSpace {
+    pub hangar_start: [f32; 3],
+    pub hangar_start_orient: f32,
+    pub location: [f32; 3],
+    pub orientation: f32,
+    pub prep: [f32; 3],
+    pub runway: usize,
+    pub door: usize,
+    pub object_in_space: crate::object::ObjectId,
+    pub reserved_for_exit: bool,
+}
+
+/// `ParkingPlaceBehavior::RunwayInfo`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkingRunway {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub in_use_by: crate::object::ObjectId,
+    pub next_in_line_for_takeoff: crate::object::ObjectId,
+    pub was_in_line: bool,
+}
+
 /// `JetAIUpdate`'s state, so far as ported.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Jet {
@@ -560,6 +589,88 @@ pub struct Jet {
     pub producer_location: [f32; 3],
     /// `m_returnToBaseFrame`, 0 for none.
     pub return_to_base_frame: u32,
+    /// The `TAKEOFF_IN_PROGRESS`, `LANDING_IN_PROGRESS`,
+    /// `TAXI_IN_PROGRESS`, `ALLOW_CIRCLING`, `USE_SPECIAL_RETURN_LOCO` and
+    /// `HAS_PENDING_COMMAND` flags.
+    pub takeoff_in_progress: bool,
+    pub landing_in_progress: bool,
+    pub taxi_in_progress: bool,
+    pub allow_circling: bool,
+    pub use_special_return_loco: bool,
+    pub has_pending_command: bool,
+    /// A helicopter landed, whose `onExit` chooses its taxiing locomotors,
+    /// which are drawn when its caller has the random numbers to hand.
+    pub choose_taxi_set: bool,
+    /// `m_mostRecentCommand`.
+    pub most_recent_command: Option<(AiCommand, CommandSource)>,
+    /// `m_attackLocoExpireFrame`, 0 for none.
+    pub attack_loco_expire_frame: u32,
+    /// The data's locomotor sets that `chooseLocomotorSet` asks for.
+    pub attacking_locomotor: usize,
+    pub returning_locomotor: usize,
+    /// `m_landingPosForHelipadStuff`.
+    pub landing_pos_for_helipad: [f32; 3],
+}
+
+/// `AICommandParms`, of the commands a jet may have to keep for later.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AiCommand {
+    Idle,
+    MoveTo([f32; 3]),
+    MoveToObject(crate::object::ObjectId),
+    FollowPath {
+        path: Vec<[f32; 3]>,
+        ignore: crate::object::ObjectId,
+        exit_production: bool,
+    },
+    FollowWaypointPath(usize),
+    AttackMove([f32; 3]),
+    AttackObject {
+        victim: crate::object::ObjectId,
+        max_shots: Option<i32>,
+    },
+    MoveAwayFromUnit(crate::object::ObjectId),
+}
+
+/// `TaxiType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaxiMode {
+    FromHangar,
+    FromParking,
+    ToParking,
+}
+
+/// `JetOrHeliTaxiState`, an `AIMoveOutOfTheWayState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaxiState {
+    pub move_to: MoveToState,
+    pub mode: TaxiMode,
+}
+
+/// `JetTakeoffOrLandingState`, an `AIFollowPathState`, with its `m_maxLift`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JetFlightState {
+    pub follow: FollowPathState,
+    pub landing: bool,
+    pub max_lift: f32,
+}
+
+/// `HeliTakeoffOrLandingState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeliFlightState {
+    pub path: [[f32; 3]; 2],
+    pub index: usize,
+    pub landing: bool,
+}
+
+/// `JetPauseBeforeTakeoffState`, an `AIFaceState`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PauseBeforeTakeoffState {
+    pub when_takeoff: u32,
+    pub when_transfer: u32,
+    pub waited_for_taxi: crate::object::ObjectId,
+    pub reset_timer: bool,
+    pub can_turn_in_place: bool,
 }
 
 /// `AIStateMachine`, as `initDefaultState` leaves it: in `AI_IDLE`, the
@@ -602,8 +713,34 @@ pub struct TemporaryState {
 pub enum AiStateId {
     Idle,
     MoveTo(MoveToState),
+    /// `RETURNING_FOR_LANDING`, `JetOrHeliReturnForLandingState`.
+    ReturningForLanding(MoveToState),
     /// `RETURN_TO_DEAD_AIRFIELD`, `JetOrHeliReturningToDeadAirfieldState`.
     ReturnToDeadAirfield(MoveToState),
+    /// `CIRCLING_DEAD_AIRFIELD`, `JetOrHeliCirclingDeadAirfieldState`.
+    CirclingDeadAirfield {
+        check_airfield: i32,
+    },
+    /// `TAKING_OFF_AWAIT_CLEARANCE` and `LANDING_AWAIT_CLEARANCE`,
+    /// `JetAwaitingRunwayState`.
+    AwaitingRunway {
+        landing: bool,
+    },
+    /// `TAKING_OFF` and `LANDING` of a jet.
+    JetFlight(Box<JetFlightState>),
+    /// `TAKING_OFF` and `LANDING` of a helicopter.
+    HeliFlight(Box<HeliFlightState>),
+    /// `TAXI_TO_TAKEOFF`, `TAXI_FROM_LANDING` and `TAXI_FROM_HANGAR`.
+    Taxi(TaxiState),
+    /// `PAUSE_BEFORE_TAKEOFF`.
+    PauseBeforeTakeoff(PauseBeforeTakeoffState),
+    /// `ORIENT_FOR_PARKING_PLACE`, `JetOrHeliParkOrientState`.
+    ParkOrient,
+    /// `RELOAD_AMMO`, `JetOrHeliReloadAmmoState`.
+    ReloadAmmo {
+        reload_time: u32,
+        reload_done_frame: u32,
+    },
     FollowPath(FollowPathState),
     FollowWaypointPath(FollowWaypointPathState),
     /// `AI_ATTACK_MOVE_TO`.
@@ -981,9 +1118,16 @@ impl AiState {
         Ok(state)
     }
 
+    /// `isIdle`, of whichever AI: `JetAIUpdate`'s never claims to be while
+    /// a command waits, briefly idle though it may be between takeoff and
+    /// landing.
+    pub fn is_idle(&self) -> bool {
+        !self.jet.as_ref().is_some_and(|j| j.has_pending_command) && self.is_idle_base()
+    }
+
     /// `AIUpdateInterface::isIdle`: in the idle state (a machine not made
     /// yet counts too).
-    pub fn is_idle(&self) -> bool {
+    pub fn is_idle_base(&self) -> bool {
         self.machine
             .as_ref()
             .is_none_or(|m| m.state == AiStateId::Idle)
@@ -1009,11 +1153,13 @@ impl AiState {
         random: &mut Random,
         surfaces: Option<u32>,
     ) -> bool {
-        // JetAIUpdate::chooseLocomotorSet: on the ground it taxis.
-        let set = if self.jet.as_ref().is_some_and(|j| !j.allow_air_loco) {
-            LOCOMOTORSET_TAXIING
-        } else {
-            set
+        // JetAIUpdate::chooseLocomotorSet: on the ground it taxis, then it
+        // keeps to its attack or return locomotors.
+        let set = match &self.jet {
+            Some(j) if !j.allow_air_loco => LOCOMOTORSET_TAXIING,
+            Some(j) if j.attack_loco_expire_frame != 0 => j.attacking_locomotor,
+            Some(j) if j.use_special_return_loco => j.returning_locomotor,
+            _ => set,
         };
         let set = if set == LOCOMOTORSET_NORMAL && self.upgraded_locomotors {
             LOCOMOTORSET_NORMAL_UPGRADED
@@ -1396,12 +1542,24 @@ impl Module {
             _ if data.ai_update().is_some() => {
                 let ai = data.ai_update().expect("AI module data");
                 let mut state = AiState::new(ai, refs, now, random)?;
-                if let ModuleData::JetAiUpdate(_) = data {
+                if let ModuleData::JetAiUpdate(d) = data {
                     state.jet = Some(Jet {
                         allow_air_loco: false,
                         has_producer_location: false,
                         producer_location: [0.0; 3],
                         return_to_base_frame: 0,
+                        takeoff_in_progress: false,
+                        landing_in_progress: false,
+                        taxi_in_progress: false,
+                        allow_circling: false,
+                        use_special_return_loco: false,
+                        has_pending_command: false,
+                        choose_taxi_set: false,
+                        most_recent_command: None,
+                        attack_loco_expire_frame: 0,
+                        attacking_locomotor: d.attacking_locomotor,
+                        returning_locomotor: d.returning_locomotor,
+                        landing_pos_for_helipad: [0.0; 3],
                     });
                 }
                 if let ModuleData::MissileAiUpdate(d) = data {
@@ -1612,11 +1770,13 @@ impl Module {
             // ParkingPlaceBehavior.cpp: no heal is due, waking next frame.
             ModuleData::ParkingPlaceBehavior(_) => {
                 wake(UPDATE_SLEEP_NONE);
-                ModuleState::ParkingPlace {
+                ModuleState::ParkingPlace(ParkingPlace {
                     got_info: false,
-                    spaces: 0,
-                    runways: 0,
-                }
+                    spaces: Vec::new(),
+                    runways: Vec::new(),
+                    healing: Vec::new(),
+                    next_heal_frame: UPDATE_SLEEP_FOREVER,
+                })
             }
             // PointDefenseLaserUpdate.cpp: waking next frame.
             ModuleData::PointDefenseLaserUpdate(_) => {

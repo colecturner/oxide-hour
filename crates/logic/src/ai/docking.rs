@@ -111,6 +111,9 @@ pub(crate) fn ai_dock(
     {
         return Ok(());
     }
+    if ai(list, object, module).jet.is_some() {
+        return Err(unsupported("a jet docking is not ported"));
+    }
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());

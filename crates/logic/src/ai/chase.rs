@@ -379,6 +379,7 @@ fn pursue_update_internal(
 ) -> io::Result<Step> {
     let goal = attack(list, object, module).goal;
     let Some(victim) = list.find(goal) else {
+        super::jet::notify_victim_is_dead(list, ctx, object, module);
         ai_mut(list, object, module).current_victim = INVALID_ID;
         return Ok(Step::Failure);
     };
@@ -613,6 +614,7 @@ fn approach_update_internal(
 ) -> io::Result<Step> {
     let goal = attack(list, object, module).goal;
     let Some(victim) = list.find(goal) else {
+        super::jet::notify_victim_is_dead(list, ctx, object, module);
         ai_mut(list, object, module).current_victim = INVALID_ID;
         return Ok(Step::Failure);
     };
@@ -674,7 +676,7 @@ pub(super) fn exit_approach(
 /// place to attack from; one short of that, near the unit, unstacks it.
 pub(super) fn compute_attack_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     victim: Option<usize>,

@@ -107,6 +107,24 @@ impl Path {
         node
     }
 
+    /// `Path::appendNode`: a new node at the tail (none for a repeat of
+    /// the tail on an optimized path), the optimized links followed.
+    pub fn append_at_tail(&mut self, pos: [f32; 3], layer: u8) {
+        if let Some(tail) = self.tail {
+            let at = self.nodes[tail].position;
+            if self.is_optimized && pos[0] == at[0] && pos[1] == at[1] {
+                return;
+            }
+            let node = self.append_node(tail, pos, layer);
+            if self.is_optimized {
+                self.set_next_optimized(tail, Some(node));
+            }
+            self.tail = Some(node);
+        } else {
+            self.prepend_node(pos, layer);
+        }
+    }
+
     /// `computeFlightDistToGoal`: the node to head for and how far off it
     /// is. From the most recent start, each optimized segment adds the
     /// position's distance before its end along it, the first one that

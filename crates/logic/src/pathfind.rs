@@ -809,7 +809,7 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
 /// have given back `PATHFIND_CELLS_PER_FRAME` cells.
 pub fn process_pathfind_queue(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     frame: u32,
 ) -> io::Result<()> {
     let pathfinder = &mut list.pathfinder;

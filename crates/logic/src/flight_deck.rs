@@ -5,12 +5,12 @@
 //! Its own AI is a stump: the base AI update never runs.
 
 use crate::ai::{ai, ai_mut, OBJECT_STATUS_AIRBORNE_TARGET};
-use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::module::{FlightDeck, FlightDeckSpace};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use crate::parking_place::bone_position_and_angle;
 use crate::pathfind::ai_module;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
@@ -32,26 +32,6 @@ fn deck(list: &mut ObjectList, object: usize, module: usize) -> &mut FlightDeck 
         .flight_deck
         .as_mut()
         .expect("a flight deck's state")
-}
-
-/// `Object::getSingleLogicalBonePosition` with its transform's
-/// `Get_Z_Rotation`: the art's bone of that name through the object's
-/// transform, else the object's position and transform.
-fn bone_position_and_angle(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-    name: &[u8],
-) -> io::Result<([f32; 3], f32)> {
-    let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
-    let transform = object_transform(list, ctx, object)?;
-    Ok(match bones.first() {
-        Some(bone) => {
-            let world = Matrix3D::multiply(&transform, bone);
-            (world.translation(), world.z_rotation())
-        }
-        None => (list.objects[object].position, transform.z_rotation()),
-    })
 }
 
 /// `FlightDeckBehavior::buildInfo`, making its jets: none while the

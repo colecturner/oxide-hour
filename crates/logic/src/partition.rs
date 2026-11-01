@@ -42,7 +42,7 @@ const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 
 /// `HUGE_DIST`.
-const HUGE_DIST: f32 = 1_000_000.0;
+pub(crate) const HUGE_DIST: f32 = 1_000_000.0;
 
 /// `REAL_TO_INT_CEIL`.
 pub(crate) fn real_to_int_ceil(f: f32) -> i32 {

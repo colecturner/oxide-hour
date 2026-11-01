@@ -1239,6 +1239,38 @@ Object Airfield
     HealAmountPerSecond = 10
   End
 End
+Locomotor JetTaxi
+  Surfaces = GROUND
+  Appearance = TREADS
+  Speed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 180
+End
+Object Raptor
+  Behavior = JetAIUpdate ModuleTag_AI
+    ReturnToBaseIdleTime = 1000
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Wing
+  Locomotor = SET_TAXIING JetTaxi
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object AirStrip
+  KindOf = FS_AIRFIELD STRUCTURE IMMOBILE
+  Behavior = ParkingPlaceBehavior ModuleTag_Parking
+    NumRows = 1
+    NumCols = 2
+    HasRunways = Yes
+    HealAmountPerSecond = 30
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10.0
+  GeometryMinorRadius = 10.0
+End
 Object Laser
   Behavior = PointDefenseLaserUpdate ModuleTag_Laser
     WeaponTemplate = Gun
@@ -3742,11 +3774,11 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
     // 20 by 20 boundary's cells, less the last) and finds no paths, none
     // being queued.
     let mut later = list.clone();
-    pathfind::process_pathfind_queue(&mut later, &ctx, 1).unwrap();
+    pathfind::process_pathfind_queue(&mut later, &mut ctx, 1).unwrap();
     assert_eq!(later.pathfinder.logical_extent, [[0, 0], [19, 19]]);
     later.pathfinder.logical_extent = [[0, 0]; 2];
     assert_eq!(later.pathfinder, list.pathfinder);
-    pathfind::process_pathfind_queue(&mut later, &ctx, 2).unwrap();
+    pathfind::process_pathfind_queue(&mut later, &mut ctx, 2).unwrap();
     let pathfinder = &later.pathfinder;
     let (zones, zone) = (&pathfinder.zones, |x, y| {
         pathfinder.cell(x, y).unwrap().zone
@@ -4059,7 +4091,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
 
     ai_move_to_position(
         &mut list,
-        &ctx,
+        &mut ctx,
         made,
         module,
         [73.0, 42.0, 0.0],
@@ -4169,7 +4201,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
     // The mover's path runs along a row of cells, past the ally.
     ai_move_to_position(
         &mut list,
-        &ctx,
+        &mut ctx,
         mover,
         module,
         [355.0, 205.0, 0.0],
@@ -4185,7 +4217,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
 
     // Without a path, the unit only notes who it moved from.
     let ally_id = list.objects[ally].id;
-    ai_move_away_from_unit(&mut list, &ctx, mover, module, ally).unwrap();
+    ai_move_away_from_unit(&mut list, &mut ctx, mover, module, ally).unwrap();
     let state = ai_of(&list, mover);
     assert_eq!(state.move_out_of_way[0], ally_id);
     assert!(state.machine.unwrap().temporary.is_none());
@@ -4193,7 +4225,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
     // The ally finds a way clear of the path, in the temporary state, for
     // at most ten seconds; the current state stays idle, so it is not
     // moving, as the original's isMoving has it.
-    ai_move_away_from_unit(&mut list, &ctx, ally, module, mover).unwrap();
+    ai_move_away_from_unit(&mut list, &mut ctx, ally, module, mover).unwrap();
     let state = ai_of(&list, ally);
     let machine = state.machine.as_ref().unwrap();
     let temporary = machine.temporary.as_ref().expect("a temporary state");
@@ -4208,7 +4240,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
 
     // Told again by the same unit, it goes on as it was.
     let before = state.path.clone();
-    ai_move_away_from_unit(&mut list, &ctx, ally, module, mover).unwrap();
+    ai_move_away_from_unit(&mut list, &mut ctx, ally, module, mover).unwrap();
     assert_eq!(ai_of(&list, ally).path, before);
 
     // A walker without physics never gets there, so the state runs out of
@@ -4327,7 +4359,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
     // on the deck, at the deck's height.
     ai_move_to_position(
         &mut list,
-        &ctx,
+        &mut ctx,
         mover,
         module,
         [305.0, 205.0, 1.0],
@@ -4352,7 +4384,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
     iron_dunes_logic::object::set_layer(&mut list, &ctx, leaver, deck).unwrap();
     ai_move_to_position(
         &mut list,
-        &ctx,
+        &mut ctx,
         leaver,
         module,
         [505.0, 205.0, 0.0],
@@ -4875,7 +4907,7 @@ fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
     set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, unit).unwrap();
-    ai_follow_waypoint_path(&mut list, &ctx, unit, module, 0, CommandSource::Ai).unwrap();
+    ai_follow_waypoint_path(&mut list, &mut ctx, unit, module, 0, CommandSource::Ai).unwrap();
     let mut furthest: f32 = 0.0;
     for _ in 0..3000 {
         update_objects(&mut list, &mut ctx).unwrap();
@@ -5364,7 +5396,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
     // moves there, and the unit claims it. The path is queued.
     ai_move_to_position(
         &mut list,
-        &ctx,
+        &mut ctx,
         made,
         module,
         [73.0, 42.0, 0.0],
@@ -6131,7 +6163,6 @@ fn a_dozer_goes_clear_mines_and_gets_bored() {
 
 #[test]
 fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
-    use iron_dunes_logic::module::Jet;
     run_frames(b"Fighter", 40, |list, made, frame| {
         let o = &list.objects[made];
         let state = last_ai(o);
@@ -6148,15 +6179,10 @@ fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
             if frame > 31 {
                 assert!(state.is_moving);
             }
-            assert_eq!(
-                jet,
-                Jet {
-                    allow_air_loco: true,
-                    has_producer_location: true,
-                    producer_location: o.position,
-                    return_to_base_frame,
-                }
-            );
+            assert!(jet.allow_air_loco);
+            assert!(jet.has_producer_location);
+            assert_eq!(jet.producer_location, o.position);
+            assert_eq!(jet.return_to_base_frame, return_to_base_frame);
             assert_eq!(state.current_locomotor_set, Some(0));
         }
     })
@@ -6185,6 +6211,157 @@ fn a_jet_on_a_flight_deck_taxis_and_heals_there() {
     })
     .unwrap();
     assert!(last.get() >= 56.0 && last.get() < 80.0, "{}", last.get());
+}
+
+#[test]
+fn a_jet_lands_at_an_allied_airfield_parks_and_takes_off_when_told() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let strip = data.things.find_index(b"AirStrip").unwrap();
+    let fighter = data.things.find_index(b"Raptor").unwrap();
+    let airfield = new_object(&mut list, &mut ctx, strip, team, 0).unwrap();
+    let jet = new_object(&mut list, &mut ctx, fighter, team, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, airfield, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, jet, [120.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let mut seen = Vec::new();
+    let mut parked_on = None;
+    let airfield_id = list.objects[airfield].id;
+    for frame in 0..2400 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let state = last_ai(&list.objects[jet]);
+        let name = match &state.machine.as_ref().unwrap().state {
+            AiStateId::Idle => "idle",
+            AiStateId::ReturningForLanding(_) => "returning",
+            AiStateId::AwaitingRunway { landing: true } => "awaiting",
+            AiStateId::JetFlight(_) => "landing",
+            AiStateId::Taxi(_) => "taxi",
+            AiStateId::ParkOrient => "orient",
+            AiStateId::ReloadAmmo { .. } => "reload",
+            other => panic!("{other:?}"),
+        };
+        if seen.last() != Some(&name) {
+            seen.push(name);
+        }
+        if name == "idle" && seen.len() > 1 && !state.jet.as_ref().unwrap().allow_air_loco {
+            parked_on = Some(frame);
+            break;
+        }
+    }
+    assert!(parked_on.is_some(), "{seen:?}");
+    assert_eq!(
+        seen,
+        [
+            "idle",
+            "returning",
+            "awaiting",
+            "landing",
+            "taxi",
+            "orient",
+            "reload",
+            "idle"
+        ]
+    );
+    assert_eq!(list.objects[jet].producer, airfield_id);
+    let jet_id = list.objects[jet].id;
+    let held = |list: &ObjectList| {
+        list.objects[airfield]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::ParkingPlace(state) => Some(state.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(held(&list).spaces[0].object_in_space, jet_id);
+    assert_eq!(held(&list).runways[0].in_use_by, 0);
+
+    // Told to move, it keeps the command for after it has taken off.
+    let module = list.objects[jet]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let goal = [400.0, 200.0, 0.0];
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        jet,
+        module,
+        goal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let jet_state = last_ai(&list.objects[jet]).jet.clone().unwrap();
+    assert!(jet_state.has_pending_command);
+    assert!(jet_state.takeoff_in_progress);
+    let mut moved = false;
+    for _ in 0..600 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let state = last_ai(&list.objects[jet]);
+        if matches!(state.machine.as_ref().unwrap().state, AiStateId::MoveTo(_)) {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved);
+    let jet_state = last_ai(&list.objects[jet]).jet.clone().unwrap();
+    assert!(jet_state.allow_air_loco && !jet_state.has_pending_command);
+    // It keeps its space while airborne, by default.
+    assert_eq!(held(&list).spaces[0].object_in_space, jet_id);
 }
 
 #[test]
@@ -6973,7 +7150,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
     let to = [150.0, 150.0, 0.0];
     ai_follow_path(
         &mut list,
-        &ctx,
+        &mut ctx,
         unit,
         module,
         vec![to],
@@ -7390,19 +7567,15 @@ fn an_airfield_builds_its_empty_spaces_on_its_first_update() {
         let state = o
             .modules
             .iter()
-            .find(|m| matches!(m.state, ModuleState::ParkingPlace { .. }))
-            .map(|m| m.state.clone())
+            .find_map(|m| match &m.state {
+                ModuleState::ParkingPlace(state) => Some(state),
+                _ => None,
+            })
             .unwrap();
         let built = frame > 1;
-        assert_eq!(
-            state,
-            ModuleState::ParkingPlace {
-                got_info: built,
-                spaces: if built { 6 } else { 0 },
-                runways: if built { 3 } else { 0 },
-            },
-            "frame {frame}"
-        );
+        assert_eq!(state.got_info, built, "frame {frame}");
+        assert_eq!(state.spaces.len(), if built { 6 } else { 0 });
+        assert_eq!(state.runways.len(), if built { 3 } else { 0 });
     })
     .unwrap();
 }

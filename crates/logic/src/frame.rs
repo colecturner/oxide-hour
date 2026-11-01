@@ -363,31 +363,8 @@ fn update_module(
         Some(ModuleData::DynamicShroudClearingRangeUpdate(d)) => Ok(crate::shroud_range::update(
             list, ctx, at.object, at.module, d,
         )),
-        // ParkingPlaceBehavior.cpp: once built and not sold, its spaces
-        // (rows by columns, a door each) and runways (a column each, if
-        // it has them) are made, empty. Nothing parks, lands or takes off
-        // yet, so none are purged, and no one is healed (its next heal
-        // frame is never). Every frame.
         Some(ModuleData::ParkingPlaceBehavior(d)) => {
-            let status = list.objects[at.object].status;
-            let ModuleState::ParkingPlace {
-                got_info,
-                spaces,
-                runways,
-            } = &mut list.objects[at.object].modules[at.module].state
-            else {
-                unreachable!("a ParkingPlaceBehavior");
-            };
-            if !*got_info && status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0 {
-                *spaces = (d.num_rows.max(0) * d.num_cols.max(0)) as u32;
-                *runways = if d.has_runways {
-                    d.num_cols.max(0) as u32
-                } else {
-                    0
-                };
-                *got_info = true;
-            }
-            Ok(UPDATE_SLEEP_NONE)
+            crate::parking_place::update(list, ctx, at.object, at.module, d)
         }
         // FireOCLAfterWeaponCooldownUpdate.cpp: the current weapon is the
         // primary one of the template's weapon set (nothing attacks yet

@@ -82,7 +82,7 @@ pub fn update(
 /// one is not ported, nor asking whether its collide modules would.
 pub fn update_pilot(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &PilotFindVehicleUpdateModuleData,

@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 30] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 29] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -50,7 +50,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 30] = [
     b"OpenContain",
     b"OverlordContain",
     b"ParachuteContain",
-    b"ParkingPlaceBehavior",
     b"PropagandaTowerBehavior",
     b"RebuildHoleBehavior",
     b"RebuildHoleExposeDie",
@@ -98,6 +97,30 @@ pub(crate) fn kill(
         source: None,
         amount: body::max_health(&list.objects[object]),
         kill: true,
+    };
+    body::attempt_damage(list, ctx, object, &info)
+}
+
+/// `attemptDamage` of unresistable damage with no source, as for running
+/// out of fuel.
+pub(crate) fn damage_unresistable(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    amount: f32,
+) -> io::Result<()> {
+    let info = DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|n| *n == "UNRESISTABLE")
+            .expect("a damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|n| *n == "NORMAL")
+            .expect("a death type"),
+        source: None,
+        amount,
+        kill: false,
     };
     body::attempt_damage(list, ctx, object, &info)
 }
@@ -239,6 +262,9 @@ pub(crate) fn on_die(
                 "{}'s onDie is not ported",
                 String::from_utf8_lossy(name)
             )));
+        }
+        if let Some(ModuleData::ParkingPlaceBehavior(_)) = module_data(list, ctx, object, module) {
+            crate::parking_place::kill_all_parked_units(list, ctx, object, module)?;
         }
         if let Some(ModuleData::FireWeaponWhenDeadBehavior(d)) =
             module_data(list, ctx, object, module)

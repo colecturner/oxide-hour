@@ -888,6 +888,11 @@ pub(crate) fn ai_idle(
     if dead || (computer && state.attitude == AI_SLEEP) {
         return Ok(());
     }
+    let command = crate::module::AiCommand::Idle;
+    let source = CommandSource::Ai;
+    if crate::ai::jet::intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
     crate::ai::moving::exit_state_to_clear(list, ctx, object, module)?;
     let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AI module");

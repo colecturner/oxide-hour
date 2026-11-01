@@ -1,34 +1,113 @@
-//! `JetAIUpdate` (JetAIUpdate.cpp): a jet's own update, its parking place
-//! and its return to base. The states of landing at and taking off from
-//! an airfield are not ported.
+//! `JetAIUpdate` (JetAIUpdate.cpp): a jet's or helicopter's own update and
+//! commands, its machine of returning to an airfield, landing, taxiing,
+//! reloading and taking off. A flight deck's parking is not ported past
+//! holding and healing the jets it made. Guarding, docking and the jet's
+//! lockon are not ported, nor are its attackers made to miss.
 
+use super::locomotion::{scrub_velocity_2d, std_angle_diff};
+use super::mood::current_weapons;
 use super::moving::{
-    ending_move, exit_move_to_idle, internal_move_status, internal_on_enter, new_move_to,
-    MoveStatus,
+    ai_attack_move_to_position, ai_follow_path, ai_follow_waypoint_path, ai_move_away_from_unit,
+    ai_move_to_object, ai_move_to_position_even_if_sleeping, ending_move, enter_idle,
+    exit_follow_path, exit_out_of_the_way, exit_state_to_clear, follow_path_on_enter,
+    follow_path_status, internal_move_status, internal_on_enter, new_move_to,
+    out_of_the_way_on_enter, MoveStatus,
 };
-use super::{ai, ai_mut, unsupported, update};
+use super::{ai, ai_mut, attack, unsupported, update};
 use crate::contain::relationship;
+use crate::death::status_bit;
 use crate::flight_deck;
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, CommandSource, LOCOMOTORSET_NORMAL};
-use crate::object::{
-    NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+use crate::locomotor::{ALLOW_INVALID_POSITION, BIGNUM, PRECISE_Z_POS, ULTRA_ACCURATE};
+use crate::module::{
+    AiCommand, AiStateId, CommandSource, HeliFlightState, JetFlightState, LocomotorGoalType,
+    ModuleState, PauseBeforeTakeoffState, TaxiMode, TaxiState, LOCOMOTORSET_NORMAL,
+    LOCOMOTORSET_TAXIING,
 };
+use crate::object::{
+    set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::parking_place::{self, PpInfo};
+use crate::partition::{closest_object_to_position, HUGE_DIST};
+use crate::pathfind::destination::adjust_destination;
+use crate::pathfind::path::{Path, MAX_CPOP};
+use crate::pathfind::{ai_module, update_goal};
+use crate::physics::{physics_module, relative_angle_2d, unit_direction_2d};
 use crate::player::Relationship;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
+use crate::weapon::{compute_bonus, WeaponStatus, BONUS_RATE_OF_FIRE};
 use iron_dunes_data::module::{JetAiUpdateModuleData, ModuleData};
+use iron_dunes_data::weapon::WEAPON_RELOAD_NAMES;
+use std::f32::consts::PI;
 use std::io;
 
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+const OBJECT_STATUS_AIRBORNE_TARGET: u128 = super::OBJECT_STATUS_AIRBORNE_TARGET;
+/// `HOW_OFTEN_TO_CHECK`, a second.
+const HOW_OFTEN_TO_CHECK: i32 = 30;
 
 /// A `ParkingPlaceBehaviorInterface`: the airfield's index and its module.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum ParkingPlace {
     FlightDeck(usize, usize),
-    /// Nothing reserves its spaces (a factory's exit is not ported), so it
-    /// holds and heals no jet.
-    Airfield,
+    Airfield(usize, usize),
+}
+
+/// The states of `JetAIStateMachine` and `HeliAIStateMachine`, and idle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Next {
+    Idle,
+    ReturningForLanding,
+    AwaitClearance { landing: bool },
+    TaxiToTakeoff,
+    PauseBeforeTakeoff,
+    TakingOff,
+    Landing,
+    TaxiFromLanding,
+    TaxiFromHangar,
+    ParkOrient,
+    ReloadAmmo,
+    ReturnToDeadAirfield,
+    CirclingDeadAirfield,
+}
+
+/// `StateReturnType`.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Continue,
+    Success,
+    Failure,
+}
+
+/// The machines' `defineState`s: where success and failure go.
+fn transitions(state: Next, needs_runway: bool) -> (Next, Next) {
+    use Next::*;
+    if needs_runway {
+        match state {
+            ReturningForLanding => (AwaitClearance { landing: true }, ReturnToDeadAirfield),
+            AwaitClearance { landing: false } => (TaxiToTakeoff, Idle),
+            TaxiToTakeoff => (PauseBeforeTakeoff, Idle),
+            PauseBeforeTakeoff => (TakingOff, Idle),
+            AwaitClearance { landing: true } => (Landing, Idle),
+            Landing => (TaxiFromLanding, Idle),
+            TaxiFromLanding | TaxiFromHangar => (ParkOrient, Idle),
+            ParkOrient => (ReloadAmmo, Idle),
+            ReturnToDeadAirfield => (CirclingDeadAirfield, ReturnToDeadAirfield),
+            TakingOff | ReloadAmmo | CirclingDeadAirfield | Idle => (Idle, Idle),
+        }
+    } else {
+        match state {
+            ReturningForLanding => (AwaitClearance { landing: true }, ReturnToDeadAirfield),
+            AwaitClearance { landing: false } => (TakingOff, Idle),
+            AwaitClearance { landing: true } => (ParkOrient, Idle),
+            ParkOrient => (Landing, Idle),
+            Landing => (ReloadAmmo, Idle),
+            ReturnToDeadAirfield => (CirclingDeadAirfield, ReturnToDeadAirfield),
+            _ => (Idle, Idle),
+        }
+    }
 }
 
 /// `getPP`: a live airfield's first parking place behavior.
@@ -42,7 +121,7 @@ fn get_pp(list: &ObjectList, ctx: &NewObjectContext<'_>, id: ObjectId) -> Option
     }
     (0..a.modules.len()).find_map(|m| match module_data(list, ctx, airfield, m) {
         Some(ModuleData::FlightDeckBehavior(_)) => Some(ParkingPlace::FlightDeck(airfield, m)),
-        Some(ModuleData::ParkingPlaceBehavior(_)) => Some(ParkingPlace::Airfield),
+        Some(ModuleData::ParkingPlaceBehavior(_)) => Some(ParkingPlace::Airfield(airfield, m)),
         _ => None,
     })
 }
@@ -53,68 +132,61 @@ fn has_reserved_space(list: &ObjectList, pp: Option<ParkingPlace>, id: ObjectId)
             let deck = ai(list, airfield, m).flight_deck.as_ref();
             flight_deck::has_reserved_space(deck.expect("a flight deck's state"), id)
         }
-        _ => false,
+        Some(ParkingPlace::Airfield(airfield, m)) => {
+            parking_place::has_reserved_space(list, airfield, m, id)
+        }
+        None => false,
     }
 }
 
 /// `ParkingPlaceBehaviorInterface::setHealee`.
 fn set_healee(list: &mut ObjectList, pp: Option<ParkingPlace>, id: ObjectId, add: bool, now: u32) {
-    if let Some(ParkingPlace::FlightDeck(airfield, m)) = pp {
-        let deck = ai_mut(list, airfield, m).flight_deck.as_mut();
-        flight_deck::set_healee(deck.expect("a flight deck's state"), id, add, now);
+    match pp {
+        Some(ParkingPlace::FlightDeck(airfield, m)) => {
+            let deck = ai_mut(list, airfield, m).flight_deck.as_mut();
+            flight_deck::set_healee(deck.expect("a flight deck's state"), id, add, now);
+        }
+        Some(ParkingPlace::Airfield(airfield, m)) => {
+            parking_place::set_healee(list, airfield, m, id, add, now);
+        }
+        None => {}
     }
 }
 
-/// `JetAIUpdate::update`, every frame. The first time
-/// (`getProducerLocation`), the producer's location is kept (its own
-/// without one), and with no parking place reserved (a jet placed on the
-/// map, or spawned by a script) it may fly, on its normal locomotors, or
-/// else it taxis. Idle, it heals at its parking place while it may not
-/// fly; a helicopter healed would take off, which is not ported. Allowed
-/// to fly, it starts a return to base timer, if it has an idle time, and
-/// on it returns for landing. Busy, it heals no more and its timer stops.
-/// Its weapons start with full clips, so none is out of the ammo it must
-/// return to reload. The AI update runs last, its sleep ignored. The
-/// engines' ambient sound, the minimum height drawn, the exhaust and
-/// lockon drawables are client effects.
-pub(crate) fn update_jet(
+/// `reserveSpace`. A flight deck's is not ported.
+fn reserve_space(
     list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+    ctx: &NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+    offset: f32,
+) -> io::Result<Option<PpInfo>> {
+    match pp {
+        ParkingPlace::FlightDeck(..) => Err(unsupported(
+            "reserving a space on a flight deck is not ported",
+        )),
+        ParkingPlace::Airfield(airfield, m) => {
+            parking_place::reserve_space(list, ctx, airfield, m, id, offset)
+        }
+    }
+}
+
+fn airfield_of(pp: ParkingPlace) -> (usize, usize) {
+    match pp {
+        ParkingPlace::FlightDeck(a, m) | ParkingPlace::Airfield(a, m) => (a, m),
+    }
+}
+
+fn jet_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
     object: usize,
     module: usize,
-    data: &JetAiUpdateModuleData,
-) -> io::Result<u32> {
-    let now = ctx.frame;
-    get_producer_location(list, ctx, object, module, data);
-    let id = list.objects[object].id;
-    let pp = get_pp(list, ctx, list.objects[object].producer);
-    let allow_air = jet_state(list, object, module).allow_air_loco;
-    if ai(list, object, module).is_idle() {
-        if pp.is_some() {
-            let o = &list.objects[object];
-            if !allow_air
-                && is_kind_of(&ctx.things.templates[o.template], "PRODUCED_AT_HELIPAD")
-                && crate::body::health(o) == crate::body::max_health(o)
-            {
-                return Err(unsupported("a healed helicopter's takeoff is not ported"));
-            }
-            set_healee(list, pp, id, !allow_air, now);
-        }
-        let return_frame = jet_state(list, object, module).return_to_base_frame;
-        if return_frame != 0 && now >= return_frame && allow_air {
-            jet_state_mut(list, object, module).return_to_base_frame = 0;
-            ai_mut(list, object, module).last_command_source = CommandSource::Ai;
-            return_for_landing(list, ctx, object, module)?;
-        } else if return_frame == 0 && data.return_to_base_idle_time > 0 && allow_air {
-            jet_state_mut(list, object, module).return_to_base_frame =
-                now.wrapping_add(data.return_to_base_idle_time);
-        }
-    } else {
-        set_healee(list, pp, id, false, now);
-        jet_state_mut(list, object, module).return_to_base_frame = 0;
+) -> &'a JetAiUpdateModuleData {
+    match module_data(list, ctx, object, module) {
+        Some(ModuleData::JetAiUpdate(d)) => d,
+        _ => unreachable!("a jet's data"),
     }
-    update(list, ctx, object, module)?;
-    Ok(UPDATE_SLEEP_NONE)
 }
 
 fn jet_state(list: &ObjectList, object: usize, module: usize) -> &crate::module::Jet {
@@ -131,13 +203,234 @@ fn jet_state_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut cr
         .expect("a jet's state")
 }
 
-/// `JetAIUpdate::getProducerLocation`: see [`update_jet`].
-fn get_producer_location(
+fn machine_state_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiStateId {
+    &mut ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine")
+        .state
+}
+
+fn is_helipad_craft(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PRODUCED_AT_HELIPAD",
+    )
+}
+
+/// `friend_isTakeoffOrLandingInProgress`, of whatever jet it is.
+pub(crate) fn is_takeoff_or_landing_in_progress(list: &ObjectList, object: usize) -> bool {
+    list.objects[object].modules.iter().any(|m| match &m.state {
+        ModuleState::Ai(state) => state
+            .jet
+            .as_ref()
+            .is_some_and(|j| j.takeoff_in_progress || j.landing_in_progress),
+        _ => false,
+    })
+}
+
+/// `isOutOfSpecialReloadAmmo`: with at least one weapon to return to base
+/// to reload, and every such weapon out of ammo.
+pub(crate) fn is_out_of_special_reload_ammo(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    let templates = current_weapons(list, ctx, object);
+    let now = ctx.frame;
+    let (mut specials, mut out) = (0, 0);
+    for (slot, template) in templates.iter().enumerate() {
+        let Some(template) = template else {
+            continue;
+        };
+        let Some(weapon) = list.objects[object].weapon_set.weapons[slot].as_mut() else {
+            continue;
+        };
+        if WEAPON_RELOAD_NAMES[template.reload_type] != "RETURN_TO_BASE" {
+            continue;
+        }
+        specials += 1;
+        if weapon.get_status(now) == WeaponStatus::OutOfAmmo {
+            out += 1;
+        }
+    }
+    specials > 0 && out == specials
+}
+
+/// `chooseLocomotorSet`, whose choices [`crate::module::AiState`] makes.
+fn choose_set(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    set: usize,
+) {
+    let [x, y, _] = list.objects[object].position;
+    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+    let now = ctx.frame;
+    let data = jet_data(list, ctx, object, module);
+    ai_mut(list, object, module).choose_locomotor_set(
+        &data.ai,
+        set,
+        ctx.locomotors,
+        now,
+        ctx.random,
+        surfaces,
+    );
+}
+
+/// The current locomotor's flags, with those set and cleared.
+fn set_locomotor_flags(list: &mut ObjectList, object: usize, module: usize, set: u32, clear: u32) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        let flags = &mut state.locomotor_set.locomotors[current].flags;
+        *flags = (*flags | set) & !clear;
+    }
+}
+
+fn set_max_lift(list: &mut ObjectList, object: usize, module: usize, lift: f32) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].max_lift = lift;
+    }
+}
+
+/// `setLocomotorGoalNone`: taking off or landing with its air locomotors
+/// and not allowed to circle, it flies on ahead instead.
+fn set_locomotor_goal_none(list: &mut ObjectList, object: usize, module: usize) {
+    let jet = jet_state(list, object, module);
+    let onward = (jet.takeoff_in_progress || jet.landing_in_progress)
+        && jet.allow_air_loco
+        && !jet.allow_circling;
+    let goal = if onward {
+        let o = &list.objects[object];
+        let dir = unit_direction_2d(o);
+        let mut desired = o.position;
+        desired[0] += dir[0] * 1000.0;
+        desired[1] += dir[1] * 1000.0;
+        LocomotorGoalType::PositionExplicit(desired)
+    } else {
+        LocomotorGoalType::None
+    };
+    ai_mut(list, object, module).locomotor_goal = goal;
+}
+
+/// `JetAIUpdate::update`, every frame. The first time, the producer's
+/// location is kept ([`get_producer_location`]). Idle or reloading, it
+/// heals at its parking place while it may not fly, unless a helicopter
+/// is healed in full and takes off; out of ammo it returns to reload, a
+/// pending command is done (once any reload ends), and an idle time runs
+/// out and returns it to base. Busy, it heals no more and its timer
+/// stops. Attacking keeps the attack locomotors from expiring, and the
+/// AI update runs last, its sleep ignored. Interrupting a guard to reload
+/// is not ported, as guarding is not. The engines' ambient sound, the
+/// minimum height drawn, the exhaust and lockon drawables are client
+/// effects.
+pub(crate) fn update_jet(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &JetAiUpdateModuleData,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    get_producer_location(list, ctx, object, module);
+    choose_taxi_set_if_landed(list, ctx, object, module);
+    let id = list.objects[object].id;
+    let pp = get_pp(list, ctx, list.objects[object].producer);
+    let state = ai(list, object, module);
+    let reloading = matches!(
+        state.machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::ReloadAmmo { .. })
+    );
+    if state.is_idle_base() || reloading {
+        if pp.is_some() {
+            let o = &list.objects[object];
+            let jet = jet_state(list, object, module);
+            if !jet.allow_air_loco
+                && !jet.has_pending_command
+                && is_helipad_craft(list, ctx, object)
+                && crate::body::health(o) == crate::body::max_health(o)
+            {
+                set_healee(list, pp, id, false, now);
+                jet_state_mut(list, object, module).allow_air_loco = true;
+                exit_state_to_clear(list, ctx, object, module)?;
+                ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+                set_state(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    Next::AwaitClearance { landing: false },
+                )?;
+            } else {
+                let add = !jet.allow_air_loco;
+                set_healee(list, pp, id, add, now);
+            }
+        }
+        let jet = jet_state(list, object, module);
+        let (allow_air, pending, return_frame) = (
+            jet.allow_air_loco,
+            jet.has_pending_command,
+            jet.return_to_base_frame,
+        );
+        if is_out_of_special_reload_ammo(list, ctx, object) && allow_air {
+            let jet = jet_state_mut(list, object, module);
+            jet.return_to_base_frame = 0;
+            jet.use_special_return_loco = true;
+            ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+            set_state(list, ctx, object, module, Next::ReturningForLanding)?;
+        } else if pending && !is_reloading(list, object, module) {
+            let jet = jet_state_mut(list, object, module);
+            jet.return_to_base_frame = 0;
+            jet.has_pending_command = false;
+            do_recent_command(list, ctx, object, module)?;
+        } else if return_frame != 0 && now >= return_frame && allow_air {
+            let jet = jet_state_mut(list, object, module);
+            jet.return_to_base_frame = 0;
+            jet.use_special_return_loco = false;
+            ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+            set_state(list, ctx, object, module, Next::ReturningForLanding)?;
+        } else if return_frame == 0 && data.return_to_base_idle_time > 0 && allow_air {
+            jet_state_mut(list, object, module).return_to_base_frame =
+                now.wrapping_add(data.return_to_base_idle_time);
+        }
+    } else {
+        set_healee(list, pp, id, false, now);
+        jet_state_mut(list, object, module).return_to_base_frame = 0;
+    }
+    let attacking = list.objects[object].status & status_bit("IS_ATTACKING") != 0;
+    let jet = jet_state_mut(list, object, module);
+    if attacking {
+        jet.attack_loco_expire_frame = now + data.attack_locomotor_persist_time;
+    } else if jet.attack_loco_expire_frame != 0 && now >= jet.attack_loco_expire_frame {
+        jet.attack_loco_expire_frame = 0;
+    }
+    if jet.attack_loco_expire_frame != 0 {
+        choose_set(list, ctx, object, module, data.attacking_locomotor);
+    } else if jet.use_special_return_loco {
+        choose_set(list, ctx, object, module, data.returning_locomotor);
+    }
+    update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+fn is_reloading(list: &ObjectList, object: usize, module: usize) -> bool {
+    matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::ReloadAmmo { .. })
+    )
+}
+
+/// `JetAIUpdate::getProducerLocation`: the producer's location is kept
+/// (its own without one), and with no parking place reserved (a jet placed
+/// on the map, or spawned by a script) it may fly, on its normal
+/// locomotors, or else it taxis.
+fn get_producer_location(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
 ) {
     if jet_state(list, object, module).has_producer_location {
         return;
@@ -147,64 +440,530 @@ fn get_producer_location(
     let location = list
         .find(o.producer)
         .map_or(o.position, |a| list.objects[a].position);
-    let [x, y, _] = o.position;
     let pp = get_pp(list, ctx, o.producer);
     let allow_air = !has_reserved_space(list, pp, id);
-    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
-    let now = ctx.frame;
-    let state = ai_mut(list, object, module);
-    let jet = state.jet.as_mut().expect("a jet's state");
+    let jet = jet_state_mut(list, object, module);
     jet.producer_location = location;
     jet.allow_air_loco = allow_air;
     jet.has_producer_location = true;
     // On the ground it stays taxiing, as JetAIUpdate::chooseLocomotorSet
     // insists.
-    state.choose_locomotor_set(
-        &data.ai,
-        LOCOMOTORSET_NORMAL,
-        ctx.locomotors,
-        now,
-        ctx.random,
-        surfaces,
-    );
+    choose_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
 }
 
-/// `findSuitableAirfield`, for whether there is one: reserving a space at
-/// it is not ported, so finding one stops the map.
-fn is_suitable_airfield_around(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+/// `aiDoCommand` before the base's, for a jet: whether the jet took the
+/// command to itself. Taking off or landing it waits; so does an order to
+/// idle while reloading. An order to idle in the air sends it back to base.
+/// Parked, it keeps the command for after it takes off, unless it is to
+/// idle or leave a factory. The caller has asked
+/// `isAllowedToRespondToAiCommands`.
+pub(crate) fn intercept_command(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
-) -> bool {
-    (0..list.objects.len()).any(|other| {
-        if !list.is_live(other) {
-            return false;
+    module: usize,
+    command: AiCommand,
+    source: CommandSource,
+) -> io::Result<bool> {
+    if ai(list, object, module).jet.is_none() {
+        return Ok(false);
+    }
+    get_producer_location(list, ctx, object, module);
+    let is_idle_command = command == AiCommand::Idle;
+    let leaves_factory = matches!(
+        command,
+        AiCommand::FollowPath {
+            exit_production: true,
+            ..
         }
-        let a = &list.objects[other];
-        is_kind_of(&ctx.things.templates[a.template], "FS_AIRFIELD")
-            && a.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
-            && !a.effectively_dead
-            && relationship(list, ctx, object, other) == Relationship::Allies
-            && get_pp(list, ctx, a.id).is_some()
-    })
+    );
+    let jet = jet_state_mut(list, object, module);
+    jet.most_recent_command = Some((command, source));
+    if jet.takeoff_in_progress || jet.landing_in_progress {
+        jet.has_pending_command = true;
+        return Ok(true);
+    }
+    if is_idle_command && is_reloading(list, object, module) {
+        jet_state_mut(list, object, module).has_pending_command = true;
+        return Ok(true);
+    }
+    if is_idle_command
+        && list.objects[object].status & OBJECT_STATUS_AIRBORNE_TARGET != 0
+        && !is_helipad_craft(list, ctx, object)
+    {
+        exit_state_to_clear(list, ctx, object, module)?;
+        ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+        set_state(list, ctx, object, module, Next::ReturningForLanding)?;
+        return Ok(true);
+    }
+    if !jet_state(list, object, module).allow_air_loco && !is_idle_command && !leaves_factory {
+        jet_state_mut(list, object, module).has_pending_command = true;
+        exit_state_to_clear(list, ctx, object, module)?;
+        ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+        set_state(
+            list,
+            ctx,
+            object,
+            module,
+            Next::AwaitClearance { landing: false },
+        )?;
+        return Ok(true);
+    }
+    jet_state_mut(list, object, module).has_pending_command = false;
+    Ok(false)
 }
 
-/// `setState(RETURNING_FOR_LANDING)`, `JetOrHeliReturnForLandingState::onEnter`:
-/// a dead producer is forgotten and a suitable airfield sought; landing at
-/// one is not ported. With none it fails, for `RETURN_TO_DEAD_AIRFIELD`.
-fn return_for_landing(
+/// `m_mostRecentCommand.reconstitute` and `aiDoCommand`.
+fn do_recent_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    if get_pp(list, ctx, list.objects[object].producer).is_some()
-        || is_suitable_airfield_around(list, ctx, object)
-    {
-        return Err(unsupported("a jet's landing at an airfield is not ported"));
+    let Some((command, source)) = jet_state(list, object, module).most_recent_command.clone()
+    else {
+        return Ok(());
+    };
+    match command {
+        AiCommand::Idle => crate::ai_player::ai_idle(list, ctx, object),
+        AiCommand::MoveTo(pos) => {
+            ai_move_to_position_even_if_sleeping(list, ctx, object, module, pos, source)
+        }
+        AiCommand::MoveToObject(goal) => match list.find(goal) {
+            Some(goal) => ai_move_to_object(list, ctx, object, module, goal, source),
+            None => Ok(()),
+        },
+        AiCommand::FollowPath {
+            path,
+            ignore,
+            exit_production,
+        } => ai_follow_path(
+            list,
+            ctx,
+            object,
+            module,
+            path,
+            ignore,
+            source,
+            exit_production,
+        ),
+        AiCommand::FollowWaypointPath(waypoint) => {
+            ai_follow_waypoint_path(list, ctx, object, module, waypoint, source)
+        }
+        AiCommand::AttackMove(pos) => {
+            ai_attack_move_to_position(list, ctx, object, module, pos, source)
+        }
+        AiCommand::AttackObject { victim, max_shots } => match list.find(victim) {
+            Some(victim) => match max_shots {
+                Some(shots) => attack::ai_attack_object_with_max_shots(
+                    list, ctx, object, module, victim, shots, source,
+                ),
+                None => attack::attack_object_from(list, ctx, object, module, victim, source),
+            },
+            None => Ok(()),
+        },
+        AiCommand::MoveAwayFromUnit(unit) => match list.find(unit) {
+            Some(unit) => ai_move_away_from_unit(list, ctx, object, module, unit),
+            None => Ok(()),
+        },
     }
-    list.objects[object].producer = INVALID_ID;
-    enter_return_to_dead_airfield(list, ctx, object, module)
+}
+
+/// `privateFollowPath` of a path out of a factory: the jet taxis from its
+/// hangar, and a helicopter takes off.
+pub(crate) fn follow_exit_production_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    ignore: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    exit_state_to_clear(list, ctx, object, module)?;
+    let state = ai_mut(list, object, module);
+    if ignore != INVALID_ID {
+        state.ignore_obstacle = ignore;
+    }
+    state.last_command_source = source;
+    let next = if is_helipad_craft(list, ctx, object) {
+        Next::AwaitClearance { landing: false }
+    } else {
+        Next::TaxiFromHangar
+    };
+    set_state(list, ctx, object, module, next)
+}
+
+/// `notifyVictimIsDead`: a jet with a runway to land on heads back now.
+pub(crate) fn notify_victim_is_dead(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    if ai(list, object, module).jet.is_none() {
+        return;
+    }
+    if jet_data(list, ctx, object, module).needs_runway {
+        jet_state_mut(list, object, module).return_to_base_frame = ctx.frame;
+    }
+}
+
+/// `isAllowedToMoveAwayFromUnit`: not parked, nor landing or taking off.
+pub(crate) fn is_allowed_to_move_away(list: &ObjectList, object: usize, module: usize) -> bool {
+    ai(list, object, module).jet.as_ref().is_none_or(|jet| {
+        jet.allow_air_loco && !jet.takeoff_in_progress && !jet.landing_in_progress
+    })
+}
+
+/// `findSuitableAirfield`: the closest allied airfield built and not sold,
+/// with a parking place. The filter reserves a space at each one it allows
+/// as it searches, so one found further off may keep a space it never uses.
+fn find_suitable_airfield(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Option<usize>> {
+    let id = list.objects[object].id;
+    let suitable = |list: &ObjectList, other: usize| {
+        let a = &list.objects[other];
+        is_kind_of(&ctx.things.templates[a.template], "FS_AIRFIELD")
+            && a.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
+            && !a.effectively_dead
+            && relationship(list, ctx, object, other) == Relationship::Allies
+    };
+    // What the filter's reservations would purge and build first.
+    for other in 0..list.objects.len() {
+        if list.is_live(other) && suitable(list, other) {
+            if let Some(ParkingPlace::Airfield(a, m)) = get_pp(list, ctx, list.objects[other].id) {
+                parking_place::purge_dead(list, ctx, a, m)?;
+            }
+        }
+    }
+    let mut reserved = Vec::new();
+    let pos = list.objects[object].position;
+    let closest = closest_object_to_position(list, pos, HUGE_DIST, |other| {
+        if !suitable(list, other) {
+            return Ok(false);
+        }
+        match get_pp(list, ctx, list.objects[other].id) {
+            Some(ParkingPlace::Airfield(a, m)) => {
+                if parking_place::can_reserve_space(list, a, m, id) {
+                    reserved.push((a, m));
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Some(ParkingPlace::FlightDeck(..)) => Err(unsupported(
+                "reserving a space on a flight deck is not ported",
+            )),
+            None => Ok(false),
+        }
+    })?;
+    for (a, m) in reserved {
+        parking_place::reserve_space(list, ctx, a, m, id, 0.0)?;
+    }
+    Ok(closest)
+}
+
+/// `StateMachine::setState`: the state it is in exits and the next enters,
+/// and one that ends on entering goes on to the state it ends in.
+fn set_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mut next: Next,
+) -> io::Result<()> {
+    let needs_runway = jet_data(list, ctx, object, module).needs_runway;
+    loop {
+        exit_state_to_clear(list, ctx, object, module)?;
+        choose_taxi_set_if_landed(list, ctx, object, module);
+        ai_mut(list, object, module)
+            .machine
+            .as_mut()
+            .expect("a machine")
+            .sleep_till = 0;
+        if next == Next::Idle {
+            enter_idle(list, ctx, object, module);
+            return Ok(());
+        }
+        let (success, failure) = transitions(next, needs_runway);
+        match on_enter(list, ctx, object, module, next, needs_runway)? {
+            Step::Continue => return Ok(()),
+            Step::Success => next = success,
+            Step::Failure => next = failure,
+        }
+    }
+}
+
+/// What a helicopter's landing `onExit` left to do.
+fn choose_taxi_set_if_landed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    if std::mem::take(&mut jet_state_mut(list, object, module).choose_taxi_set) {
+        choose_set(list, ctx, object, module, LOCOMOTORSET_TAXIING);
+    }
+}
+
+fn on_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    next: Next,
+    needs_runway: bool,
+) -> io::Result<Step> {
+    match next {
+        Next::Idle => unreachable!("idle is entered by the machine"),
+        Next::ReturningForLanding => enter_returning_for_landing(list, ctx, object, module),
+        Next::ReturnToDeadAirfield => enter_return_to_dead_airfield(list, ctx, object, module),
+        Next::CirclingDeadAirfield => enter_circling(list, ctx, object, module),
+        Next::AwaitClearance { landing } => {
+            // A helicopter's machine has a SuccessState for this.
+            if !needs_runway {
+                return Ok(Step::Success);
+            }
+            *machine_state_mut(list, object, module) = AiStateId::AwaitingRunway { landing };
+            let jet = jet_state_mut(list, object, module);
+            jet.takeoff_in_progress = !landing;
+            jet.landing_in_progress = landing;
+            jet.allow_circling = true;
+            Ok(Step::Continue)
+        }
+        Next::TakingOff | Next::Landing => {
+            let landing = next == Next::Landing;
+            if needs_runway {
+                enter_jet_flight(list, ctx, object, module, landing)
+            } else {
+                enter_heli_flight(list, ctx, object, module, landing)
+            }
+        }
+        Next::TaxiToTakeoff => enter_taxi(list, ctx, object, module, TaxiMode::FromParking),
+        Next::TaxiFromLanding => enter_taxi(list, ctx, object, module, TaxiMode::ToParking),
+        Next::TaxiFromHangar => enter_taxi(list, ctx, object, module, TaxiMode::FromHangar),
+        Next::PauseBeforeTakeoff => enter_pause(list, ctx, object, module),
+        Next::ParkOrient => enter_park_orient(list, ctx, object, module),
+        Next::ReloadAmmo => enter_reload(list, ctx, object, module),
+    }
+}
+
+fn current_state(list: &ObjectList, object: usize, module: usize) -> Next {
+    match &ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine")
+        .state
+    {
+        AiStateId::ReturningForLanding(_) => Next::ReturningForLanding,
+        AiStateId::ReturnToDeadAirfield(_) => Next::ReturnToDeadAirfield,
+        AiStateId::CirclingDeadAirfield { .. } => Next::CirclingDeadAirfield,
+        AiStateId::AwaitingRunway { landing } => Next::AwaitClearance { landing: *landing },
+        AiStateId::JetFlight(state) => {
+            if state.landing {
+                Next::Landing
+            } else {
+                Next::TakingOff
+            }
+        }
+        AiStateId::HeliFlight(state) => {
+            if state.landing {
+                Next::Landing
+            } else {
+                Next::TakingOff
+            }
+        }
+        AiStateId::Taxi(state) => match state.mode {
+            TaxiMode::ToParking => Next::TaxiFromLanding,
+            TaxiMode::FromParking => Next::TaxiToTakeoff,
+            TaxiMode::FromHangar => Next::TaxiFromHangar,
+        },
+        AiStateId::PauseBeforeTakeoff(_) => Next::PauseBeforeTakeoff,
+        AiStateId::ParkOrient => Next::ParkOrient,
+        AiStateId::ReloadAmmo { .. } => Next::ReloadAmmo,
+        _ => unreachable!("a jet's state"),
+    }
+}
+
+/// `StateMachine::updateStateMachine` of a jet's own states.
+pub(super) fn update_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = current_state(list, object, module);
+    let needs_runway = jet_data(list, ctx, object, module).needs_runway;
+    let step = match state {
+        Next::Idle => unreachable!("a jet's state"),
+        Next::ReturningForLanding | Next::ReturnToDeadAirfield => {
+            match internal_move_status(list, ctx, object, module)? {
+                MoveStatus::Continue => Step::Continue,
+                MoveStatus::Arrived => Step::Success,
+                MoveStatus::Failed => Step::Failure,
+            }
+        }
+        Next::CirclingDeadAirfield => update_circling(list, ctx, object, module)?,
+        Next::AwaitClearance { landing } => update_awaiting(list, ctx, object, module, landing)?,
+        Next::TakingOff | Next::Landing => {
+            if needs_runway {
+                update_jet_flight(list, ctx, object, module)?
+            } else {
+                update_heli_flight(list, ctx, object, module)?
+            }
+        }
+        Next::TaxiToTakeoff | Next::TaxiFromLanding | Next::TaxiFromHangar => {
+            if list.objects[object].effectively_dead {
+                Step::Failure
+            } else {
+                match internal_move_status(list, ctx, object, module)? {
+                    MoveStatus::Continue => Step::Continue,
+                    MoveStatus::Arrived => Step::Success,
+                    MoveStatus::Failed => Step::Failure,
+                }
+            }
+        }
+        Next::PauseBeforeTakeoff => update_pause(list, ctx, object, module)?,
+        Next::ParkOrient => update_park_orient(list, ctx, object, module)?,
+        Next::ReloadAmmo => update_reload(list, ctx, object, module)?,
+    };
+    let (success, failure) = transitions(state, needs_runway);
+    match step {
+        Step::Continue => Ok(()),
+        Step::Success => set_state(list, ctx, object, module, success),
+        Step::Failure => set_state(list, ctx, object, module, failure),
+    }
+}
+
+/// Each state's `onExit`, the machine left idle by its caller.
+pub(super) fn on_exit(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = current_state(list, object, module);
+    let needs_runway = jet_data(list, ctx, object, module).needs_runway;
+    let jet = jet_state_mut(list, object, module);
+    match state {
+        Next::Idle => {}
+        Next::ReturningForLanding | Next::ReturnToDeadAirfield => {
+            ending_move(ai_mut(list, object, module));
+        }
+        Next::CirclingDeadAirfield => {}
+        Next::AwaitClearance { .. } => {
+            jet.takeoff_in_progress = false;
+            jet.landing_in_progress = false;
+            jet.allow_circling = false;
+        }
+        Next::TakingOff | Next::Landing => {
+            let landing = state == Next::Landing;
+            let dead = list.objects[object].effectively_dead;
+            if needs_runway {
+                exit_follow_path(ai_mut(list, object, module));
+            }
+            let jet = jet_state_mut(list, object, module);
+            jet.takeoff_in_progress = false;
+            jet.landing_in_progress = false;
+            set_locomotor_flags(list, object, module, 0, PRECISE_Z_POS | ULTRA_ACCURATE);
+            // Not if dead: it may fight with JetSlowDeathBehavior.
+            if !dead {
+                set_max_lift(list, object, module, BIGNUM);
+            }
+            ai_mut(list, object, module).ignore_obstacle = INVALID_ID;
+            let id = list.objects[object].id;
+            let pp = get_pp(list, ctx, list.objects[object].producer);
+            let keeps = jet_data(list, ctx, object, module).keeps_parking_space_when_airborne;
+            if !landing && !keeps {
+                if let Some(ParkingPlace::Airfield(a, m)) = pp {
+                    parking_place::release_space(list, ctx, a, m, id)?;
+                }
+            }
+            if needs_runway {
+                if let Some(ParkingPlace::Airfield(a, m)) = pp {
+                    parking_place::release_runway(list, ctx, a, m, id)?;
+                }
+            } else if landing {
+                let jet = jet_state_mut(list, object, module);
+                jet.allow_air_loco = false;
+                jet.choose_taxi_set = true;
+            }
+        }
+        Next::TaxiToTakeoff | Next::TaxiFromLanding | Next::TaxiFromHangar => {
+            set_locomotor_flags(
+                list,
+                object,
+                module,
+                0,
+                PRECISE_Z_POS | ULTRA_ACCURATE | ALLOW_INVALID_POSITION,
+            );
+            let jet = jet_state_mut(list, object, module);
+            jet.takeoff_in_progress = false;
+            jet.landing_in_progress = false;
+            jet.taxi_in_progress = false;
+            exit_out_of_the_way(list, object, module);
+        }
+        Next::PauseBeforeTakeoff | Next::ParkOrient => {
+            jet.takeoff_in_progress = false;
+            jet.landing_in_progress = false;
+            if state == Next::ParkOrient {
+                ai_mut(list, object, module).ignore_obstacle = INVALID_ID;
+            }
+        }
+        Next::ReloadAmmo => {
+            jet.takeoff_in_progress = false;
+            jet.landing_in_progress = false;
+        }
+    }
+    Ok(())
+}
+
+/// `JetOrHeliReturnForLandingState::onEnter`: a dead producer is forgotten
+/// and a suitable airfield found, or else it fails. A helicopter heads for
+/// its landing place; a jet reserves a space and heads for the runway's
+/// approach, or a parking space if it needs no runway.
+fn enter_returning_for_landing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let state = new_move_to(list, object, module, [0.0; 3], false);
+    *machine_state_mut(list, object, module) = AiStateId::ReturningForLanding(state);
+    let mut pp = get_pp(list, ctx, list.objects[object].producer);
+    if pp.is_none() {
+        list.objects[object].producer = INVALID_ID;
+        if let Some(airfield) = find_suitable_airfield(list, ctx, object)? {
+            pp = get_pp(list, ctx, list.objects[airfield].id);
+            if pp.is_some() {
+                list.objects[object].producer = list.objects[airfield].id;
+            }
+        }
+    }
+    let Some(pp) = pp else {
+        return Ok(Step::Failure);
+    };
+    let goal = if is_helipad_craft(list, ctx, object) {
+        jet_state(list, object, module).landing_pos_for_helipad
+    } else {
+        let data = jet_data(list, ctx, object, module);
+        let id = list.objects[object].id;
+        let Some(info) = reserve_space(list, ctx, pp, id, data.parking_offset)? else {
+            return Ok(Step::Failure);
+        };
+        if data.needs_runway {
+            info.runway_approach
+        } else {
+            info.parking_space
+        }
+    };
+    let mut state = new_move_to(list, object, module, goal, false);
+    internal_on_enter(list, ctx, object, module, &mut state)?;
+    *machine_state_mut(list, object, module) = AiStateId::ReturningForLanding(state);
+    Ok(Step::Continue)
 }
 
 /// `JetOrHeliReturningToDeadAirfieldState::onEnter`: a move to where the
@@ -214,40 +973,700 @@ fn enter_return_to_dead_airfield(
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<()> {
+) -> io::Result<Step> {
     let goal = jet_state(list, object, module).producer_location;
-    let machine = ai_mut(list, object, module)
-        .machine
-        .as_mut()
-        .expect("a machine");
-    machine.sleep_till = 0;
     let mut state = new_move_to(list, object, module, goal, true);
     internal_on_enter(list, ctx, object, module, &mut state)?;
-    ai_mut(list, object, module)
-        .machine
-        .as_mut()
-        .expect("a machine")
-        .state = AiStateId::ReturnToDeadAirfield(state);
-    Ok(())
+    *machine_state_mut(list, object, module) = AiStateId::ReturnToDeadAirfield(state);
+    Ok(Step::Continue)
 }
 
-/// `AIInternalMoveToState::update` in `RETURN_TO_DEAD_AIRFIELD`: failing,
-/// it enters itself again. Arrived, `CIRCLING_DEAD_AIRFIELD` would be
-/// next, but its producer forgotten and its ammo not out, that fails on
-/// entering, and the jet goes back to idle.
-pub(super) fn update_return_to_dead_airfield(
+/// `JetOrHeliCirclingDeadAirfieldState::onEnter`: placed on the map and not
+/// out of ammo, it goes back to idle. It stays where it is. The low fuel
+/// voice is the client's.
+fn enter_circling(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if !is_out_of_special_reload_ammo(list, ctx, object)
+        && list.objects[object].producer == INVALID_ID
+    {
+        return Ok(Step::Failure);
+    }
+    *machine_state_mut(list, object, module) = AiStateId::CirclingDeadAirfield {
+        check_airfield: HOW_OFTEN_TO_CHECK,
+    };
+    set_locomotor_goal_none(list, object, module);
+    Ok(Step::Continue)
+}
+
+/// `JetOrHeliCirclingDeadAirfieldState::update`: out of ammo it takes
+/// damage for it, and looks for a new airfield every second.
+fn update_circling(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<()> {
-    match internal_move_status(list, ctx, object, module)? {
-        MoveStatus::Continue => {}
-        MoveStatus::Arrived => exit_move_to_idle(list, ctx, object, module),
-        MoveStatus::Failed => {
-            ending_move(ai_mut(list, object, module));
-            enter_return_to_dead_airfield(list, ctx, object, module)?;
+) -> io::Result<Step> {
+    set_locomotor_goal_none(list, object, module);
+    let rate = jet_data(list, ctx, object, module).out_of_ammo_damage_per_second;
+    if rate > 0.0 {
+        let amount = rate * (1.0 / 30.0) * crate::body::max_health(&list.objects[object]);
+        crate::death::damage_unresistable(list, ctx, object, amount)?;
+    }
+    let AiStateId::CirclingDeadAirfield { check_airfield } =
+        machine_state_mut(list, object, module)
+    else {
+        return Ok(Step::Continue);
+    };
+    *check_airfield -= 1;
+    if *check_airfield <= 0 {
+        *check_airfield = HOW_OFTEN_TO_CHECK;
+        if let Some(airfield) = find_suitable_airfield(list, ctx, object)? {
+            list.objects[object].producer = list.objects[airfield].id;
+            return Ok(Step::Success);
         }
     }
-    Ok(())
+    Ok(Step::Continue)
+}
+
+/// `JetAwaitingRunwayState::update`: with no airfield it goes on, the
+/// retail way. It needs a space to reserve a runway; without a runway it
+/// waits.
+fn update_awaiting(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    landing: bool,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let Some(pp) = get_pp(list, ctx, list.objects[object].producer) else {
+        return Ok(Step::Success);
+    };
+    let id = list.objects[object].id;
+    let offset = jet_data(list, ctx, object, module).parking_offset;
+    if reserve_space(list, ctx, pp, id, offset)?.is_none() {
+        return Ok(Step::Failure);
+    }
+    let (a, m) = airfield_of(pp);
+    if parking_place::reserve_runway(list, ctx, a, m, id, landing)? {
+        return Ok(Step::Success);
+    }
+    set_locomotor_goal_none(list, object, module);
+    Ok(Step::Continue)
+}
+
+/// `JetTakeoffOrLandingState::onEnter`: flying now, on normal locomotors,
+/// with a precise height. Landing it slows to its least speed down the
+/// runway from the approach; taking off it has no lift at first and heads
+/// off the end of the runway. No airfield skips this, the retail way.
+fn enter_jet_flight(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    landing: bool,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = !landing;
+    jet.landing_in_progress = landing;
+    jet.allow_air_loco = true;
+    choose_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
+    set_max_lift(list, object, module, BIGNUM);
+    let damage = crate::body::damage_state(list, object);
+    let state = ai_mut(list, object, module);
+    let mut max_lift = 0.0;
+    if let Some(current) = state.current_locomotor {
+        let locomotor = &mut state.locomotor_set.locomotors[current];
+        max_lift = super::locomotion::max_lift(ctx, locomotor, damage);
+        if landing {
+            locomotor.max_speed = super::template(ctx, locomotor).min_speed;
+        } else {
+            locomotor.max_lift = 0.0;
+        }
+    }
+    set_locomotor_flags(list, object, module, PRECISE_Z_POS | ULTRA_ACCURATE, 0);
+    let producer = list.objects[object].producer;
+    ai_mut(list, object, module).ignore_obstacle = producer;
+    let move_to = new_move_to(list, object, module, [0.0; 3], false);
+    *machine_state_mut(list, object, module) = AiStateId::JetFlight(Box::new(JetFlightState {
+        follow: crate::module::FollowPathState {
+            move_to,
+            exit_production: false,
+            index: 0,
+            adjust_final: false,
+            retry_count: 10,
+        },
+        landing,
+        max_lift,
+    }));
+    let Some(pp) = get_pp(list, ctx, producer) else {
+        return Ok(Step::Success);
+    };
+    let id = list.objects[object].id;
+    let offset = jet_data(list, ctx, object, module).parking_offset;
+    let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
+        return Ok(Step::Failure);
+    };
+    let (a, m) = airfield_of(pp);
+    if landing && !parking_place::reserve_runway(list, ctx, a, m, id, landing)? {
+        return Ok(Step::Failure);
+    }
+    let path = if landing {
+        vec![info.runway_approach, info.runway_end, info.runway_start]
+    } else {
+        let mut end = info.runway_end;
+        end[2] = info.runway_approach[2];
+        vec![end, info.runway_exit]
+    };
+    ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine")
+        .goal_path = path;
+    let follow = follow_path_on_enter(list, ctx, object, module, false, false)?;
+    *machine_state_mut(list, object, module) = AiStateId::JetFlight(Box::new(JetFlightState {
+        follow,
+        landing,
+        max_lift,
+    }));
+    Ok(Step::Continue)
+}
+
+/// `JetTakeoffOrLandingState::update`: landing it has all its lift; taking
+/// off it gives up its runway to the next in line, and its lift grows, by
+/// the square, as it nears the end of the runway. The wheels' screech is the
+/// client's.
+fn update_jet_flight(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let AiStateId::JetFlight(state) = machine_state_mut(list, object, module) else {
+        unreachable!("a jet's flight");
+    };
+    let (landing, max_lift) = (state.landing, state.max_lift);
+    if landing {
+        set_max_lift(list, object, module, BIGNUM);
+    } else {
+        let id = list.objects[object].id;
+        if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
+            let (a, m) = airfield_of(pp);
+            parking_place::transfer_runway_reservation(list, ctx, a, m, id)?;
+            if let Some(info) = parking_place::calc_pp_info(list, ctx, a, m, id) {
+                let pos = list.objects[object].position;
+                let d = [0, 1, 2].map(|i| info.runway_end[i] - pos[i]);
+                let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let mut ratio = 1.0 - dist / info.runway_takeoff_dist;
+                ratio *= ratio;
+                let ratio = ratio.clamp(0.0, 1.0);
+                set_max_lift(list, object, module, max_lift * ratio);
+            }
+        }
+    }
+    Ok(match follow_path_status(list, ctx, object, module)? {
+        MoveStatus::Continue => Step::Continue,
+        MoveStatus::Arrived => Step::Success,
+        MoveStatus::Failed => Step::Failure,
+    })
+}
+
+/// `HeliTakeoffOrLandingState::onEnter`: straight up from where it stands,
+/// or down from over where it is to land.
+fn enter_heli_flight(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    landing: bool,
+) -> io::Result<Step> {
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = !landing;
+    jet.landing_in_progress = landing;
+    jet.allow_air_loco = true;
+    choose_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
+    set_locomotor_flags(list, object, module, PRECISE_Z_POS | ULTRA_ACCURATE, 0);
+    let producer = list.objects[object].producer;
+    ai_mut(list, object, module).ignore_obstacle = producer;
+    let pos = list.objects[object].position;
+    *machine_state_mut(list, object, module) = AiStateId::HeliFlight(Box::new(HeliFlightState {
+        path: [pos; 2],
+        index: 0,
+        landing,
+    }));
+    let Some(pp) = get_pp(list, ctx, producer) else {
+        return Ok(Step::Success);
+    };
+    let parking_loc;
+    let mut approach;
+    if is_helipad_craft(list, ctx, object) {
+        parking_loc = if landing {
+            jet_state(list, object, module).landing_pos_for_helipad
+        } else {
+            pos
+        };
+        approach = parking_loc;
+        let (a, m) = airfield_of(pp);
+        let d = match module_data(list, ctx, a, m) {
+            Some(ModuleData::ParkingPlaceBehavior(d)) => d,
+            _ => {
+                return Err(unsupported(
+                    "a helicopter landing on a flight deck is not ported",
+                ))
+            }
+        };
+        approach[2] += d.approach_height + d.landing_deck_height_offset;
+    } else {
+        let id = list.objects[object].id;
+        let offset = jet_data(list, ctx, object, module).parking_offset;
+        let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
+            return Ok(Step::Failure);
+        };
+        parking_loc = info.parking_space;
+        approach = parking_loc;
+        approach[2] += info.runway_approach[2] - info.runway_end[2];
+    }
+    let path = if landing {
+        [approach, parking_loc]
+    } else {
+        [parking_loc, approach]
+    };
+    *machine_state_mut(list, object, module) = AiStateId::HeliFlight(Box::new(HeliFlightState {
+        path,
+        index: 0,
+        landing,
+    }));
+    Ok(Step::Continue)
+}
+
+/// `HeliTakeoffOrLandingState::update`: toward each point in turn, until
+/// within three units of it.
+fn update_heli_flight(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let AiStateId::HeliFlight(state) = machine_state_mut(list, object, module) else {
+        unreachable!("a helicopter's flight");
+    };
+    let (landing, index) = (state.landing, state.index);
+    let mut goal = state.path[index];
+    if is_helipad_craft(list, ctx, object) || !landing {
+        adjust_destination(list, ctx, object, &mut goal)?;
+        update_goal(list, ctx, object, goal, LAYER_GROUND)?;
+    }
+    ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionExplicit(goal);
+    let pos = list.objects[object].position;
+    let d = [0, 1, 2].map(|i| pos[i] - goal[i]);
+    let AiStateId::HeliFlight(state) = machine_state_mut(list, object, module) else {
+        unreachable!("a helicopter's flight");
+    };
+    state.path[index] = goal;
+    if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 3.0 * 3.0 {
+        state.index += 1;
+    }
+    Ok(if state.index >= 2 {
+        Step::Success
+    } else {
+        Step::Continue
+    })
+}
+
+/// `intersectInfiniteLine2D`.
+fn intersect_infinite_line_2d(a: [f32; 3], ao: f32, c: [f32; 3], co: f32) -> Option<[f32; 2]> {
+    let (bx, by) = (a[0] + ao.cos(), a[1] + ao.sin());
+    let (dx, dy) = (c[0] + co.cos(), c[1] + co.sin());
+    let denom = (bx - a[0]) * (dy - c[1]) - (by - a[1]) * (dx - c[0]);
+    if denom == 0.0 {
+        return None;
+    }
+    let r = ((a[1] - c[1]) * (dx - c[0]) - (a[0] - c[0]) * (dy - c[1])) / denom;
+    Some([a[0] + r * (bx - a[0]), a[1] + r * (by - a[1])])
+}
+
+/// `Path::appendNode`s of a path made by hand, from where the jet stands.
+fn taxi_path(pos: [f32; 3], points: &[[f32; 3]]) -> Path {
+    let mut path = Path {
+        cpop_countdown: MAX_CPOP,
+        ..Path::default()
+    };
+    path.prepend_node(pos, LAYER_GROUND);
+    path.is_optimized = true;
+    for &point in points {
+        path.append_at_tail(point, LAYER_GROUND);
+    }
+    path
+}
+
+/// `JetOrHeliTaxiState::onEnter`: on its taxiing locomotors, along a path
+/// made by hand from the space's points, through units, with a precise
+/// height. From landing, flares are reloaded at once (which needs nothing
+/// yet, as none are ever used). No airfield skips this, the retail way.
+fn enter_taxi(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mode: TaxiMode,
+) -> io::Result<Step> {
+    let move_to = new_move_to(list, object, module, [0.0; 3], true);
+    *machine_state_mut(list, object, module) = AiStateId::Taxi(TaxiState { move_to, mode });
+    ai_mut(list, object, module).can_path_through_units = true;
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = mode != TaxiMode::ToParking;
+    jet.landing_in_progress = mode == TaxiMode::ToParking;
+    jet.taxi_in_progress = true;
+    jet.allow_air_loco = false;
+    choose_set(list, ctx, object, module, LOCOMOTORSET_TAXIING);
+    let producer = list.objects[object].producer;
+    let Some(pp) = get_pp(list, ctx, producer) else {
+        return Ok(Step::Success);
+    };
+    let id = list.objects[object].id;
+    let offset = jet_data(list, ctx, object, module).parking_offset;
+    let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
+        return Ok(Step::Failure);
+    };
+    let mut intermed = None;
+    let orient = super::locomotion::atan2(
+        info.runway_prep[1] - info.parking_space[1],
+        info.runway_prep[0] - info.parking_space[0],
+    );
+    if std_angle_diff(orient, info.parking_orientation)?.abs() > PI / 128.0 {
+        intermed = intersect_infinite_line_2d(
+            info.parking_space,
+            info.parking_orientation,
+            info.runway_prep,
+            info.parking_orientation + PI / 2.0,
+        )
+        .map(|[x, y]| [x, y, (info.parking_space[2] + info.runway_prep[2]) * 0.5]);
+    }
+    let mut points = Vec::new();
+    match mode {
+        TaxiMode::ToParking => {
+            points.push(info.runway_prep);
+            points.extend(intermed);
+            points.push(info.parking_space);
+        }
+        TaxiMode::FromParking => {
+            points.extend(intermed);
+            points.push(info.runway_prep);
+            points.push(info.runway_start);
+        }
+        TaxiMode::FromHangar => points.push(info.parking_space),
+    }
+    let pos = list.objects[object].position;
+    super::moving::destroy_path(ai_mut(list, object, module));
+    ai_mut(list, object, module).path = Some(taxi_path(pos, &points));
+    set_locomotor_flags(
+        list,
+        object,
+        module,
+        PRECISE_Z_POS | ULTRA_ACCURATE | ALLOW_INVALID_POSITION,
+        0,
+    );
+    ai_mut(list, object, module).ignore_obstacle = producer;
+    let move_to = out_of_the_way_on_enter(list, ctx, object, module)?;
+    *machine_state_mut(list, object, module) = AiStateId::Taxi(TaxiState { move_to, mode });
+    Ok(Step::Continue)
+}
+
+/// `JetPauseBeforeTakeoffState::onEnter`, with `AIFaceState`'s: it faces
+/// down the runway. No airfield or space skips this.
+fn enter_pause(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    *machine_state_mut(list, object, module) =
+        AiStateId::PauseBeforeTakeoff(PauseBeforeTakeoffState::default());
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = true;
+    jet.landing_in_progress = false;
+    let Some(pp) = get_pp(list, ctx, list.objects[object].producer) else {
+        return Ok(Step::Success);
+    };
+    let id = list.objects[object].id;
+    let offset = jet_data(list, ctx, object, module).parking_offset;
+    let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
+        return Ok(Step::Success);
+    };
+    let state = ai_mut(list, object, module);
+    let can_turn = state
+        .current_locomotor
+        .is_some_and(|c| super::template(ctx, &state.locomotor_set.locomotors[c]).min_speed == 0.0);
+    let machine = state.machine.as_mut().expect("a machine");
+    machine.goal_position = info.runway_end;
+    if let AiStateId::PauseBeforeTakeoff(pause) = &mut machine.state {
+        pause.can_turn_in_place = can_turn;
+    }
+    Ok(Step::Continue)
+}
+
+/// `AIFaceState::update`, facing the machine's goal position: whether it
+/// does, within about two degrees. Otherwise it turns in place to it, or
+/// heads for it.
+fn update_face(list: &mut ObjectList, object: usize, module: usize, can_turn: bool) -> bool {
+    let machine = ai(list, object, module).machine.as_ref();
+    let pos = machine.expect("a machine").goal_position;
+    let o = &list.objects[object];
+    let rel = relative_angle_2d(o, pos);
+    if rel.abs() < 0.035 {
+        return true;
+    }
+    let goal = if can_turn {
+        LocomotorGoalType::Angle(o.orientation + rel)
+    } else {
+        LocomotorGoalType::PositionExplicit(pos)
+    };
+    ai_mut(list, object, module).locomotor_goal = goal;
+    false
+}
+
+/// `findWaiter`: a jet on another runway still taxiing to take off, the
+/// first of which is noted as waited for.
+fn find_waiter(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let Some(pp) = get_pp(list, ctx, list.objects[object].producer) else {
+        return Ok(false);
+    };
+    let (a, m) = airfield_of(pp);
+    let own = list.objects[object].id;
+    for runway in 0..parking_place::runway_count(list, a, m) {
+        let id = parking_place::runway_reservation(list, ctx, a, m, runway)?;
+        let Some(other) = list.find(id) else {
+            continue;
+        };
+        if id == own {
+            continue;
+        }
+        let Some(other_ai) = ai_module(list, other) else {
+            continue;
+        };
+        let taxiing = matches!(
+            ai(list, other, other_ai).machine.as_ref().map(|m| &m.state),
+            Some(AiStateId::Taxi(TaxiState {
+                mode: TaxiMode::FromParking,
+                ..
+            }))
+        );
+        if taxiing {
+            if let AiStateId::PauseBeforeTakeoff(pause) = machine_state_mut(list, object, module) {
+                if pause.waited_for_taxi == INVALID_ID {
+                    pause.waited_for_taxi = id;
+                }
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `JetPauseBeforeTakeoffState::update`, the retail way: facing all the
+/// while, it waits for jets taxiing on other runways, then for its pause,
+/// giving up its runway on the way. The afterburners are the client's.
+fn update_pause(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let AiStateId::PauseBeforeTakeoff(pause) = machine_state_mut(list, object, module) else {
+        unreachable!("a pause before takeoff");
+    };
+    let can_turn = pause.can_turn_in_place;
+    let faced = update_face(list, object, module, can_turn);
+    if find_waiter(list, ctx, object, module)? {
+        return Ok(Step::Continue);
+    }
+    let now = ctx.frame;
+    let id = list.objects[object].id;
+    let takeoff_pause = jet_data(list, ctx, object, module).takeoff_pause;
+    let AiStateId::PauseBeforeTakeoff(pause) = machine_state_mut(list, object, module) else {
+        unreachable!("a pause before takeoff");
+    };
+    if !pause.reset_timer {
+        pause.when_takeoff = now + takeoff_pause;
+        if pause.waited_for_taxi == INVALID_ID {
+            pause.waited_for_taxi = id;
+            pause.when_transfer = now + 1;
+        } else {
+            // 2 seems odd, but is correct
+            pause.when_transfer = now + 2;
+        }
+        pause.reset_timer = true;
+    }
+    let (when_takeoff, when_transfer) = (pause.when_takeoff, pause.when_transfer);
+    if now >= when_transfer {
+        if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
+            let (a, m) = airfield_of(pp);
+            parking_place::transfer_runway_reservation(list, ctx, a, m, id)?;
+        }
+    }
+    if now >= when_takeoff && faced {
+        return Ok(Step::Success);
+    }
+    Ok(Step::Continue)
+}
+
+/// `JetOrHeliParkOrientState::onEnter`: a helicopter need not.
+fn enter_park_orient(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if is_helipad_craft(list, ctx, object) {
+        return Ok(Step::Success);
+    }
+    *machine_state_mut(list, object, module) = AiStateId::ParkOrient;
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = false;
+    jet.landing_in_progress = true;
+    let producer = list.objects[object].producer;
+    ai_mut(list, object, module).ignore_obstacle = producer;
+    Ok(Step::Continue)
+}
+
+/// `JetOrHeliParkOrientState::update`: put on its space by magic, it turns
+/// to the space's orientation.
+fn update_park_orient(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    if list.objects[object].effectively_dead {
+        return Ok(Step::Failure);
+    }
+    let Some(pp) = get_pp(list, ctx, list.objects[object].producer) else {
+        return Ok(Step::Failure);
+    };
+    let id = list.objects[object].id;
+    let offset = jet_data(list, ctx, object, module).parking_offset;
+    let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
+        return Ok(Step::Failure);
+    };
+    let orientation = list.objects[object].orientation;
+    if std_angle_diff(orientation, info.parking_orientation)?.abs() <= 0.001 {
+        return Ok(Step::Success);
+    }
+    if let Some(p) = physics_module(list, ctx, object) {
+        if let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state {
+            scrub_velocity_2d(physics, 0.0);
+        }
+    }
+    let mut hover = info.parking_space;
+    hover[2] = list.objects[object].position[2];
+    set_position(list, ctx, object, hover)?;
+    ai_mut(list, object, module).locomotor_goal =
+        LocomotorGoalType::Angle(info.parking_orientation);
+    Ok(Step::Continue)
+}
+
+/// `JetOrHeliReloadAmmoState::onEnter`: the time is that of the weapon
+/// that would take longest to fill from what it has, at least a frame.
+fn enter_reload(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let jet = jet_state_mut(list, object, module);
+    jet.takeoff_in_progress = false;
+    jet.landing_in_progress = false;
+    jet.use_special_return_loco = false;
+    let templates = current_weapons(list, ctx, object);
+    let now = ctx.frame;
+    let mut reload_time = 0;
+    for (slot, template) in templates.iter().enumerate() {
+        let Some(template) = template else {
+            continue;
+        };
+        let bonus = compute_bonus(list, ctx, object, template)?;
+        let Some(weapon) = list.objects[object].weapon_set.weapons[slot].as_mut() else {
+            continue;
+        };
+        let remaining = weapon.remaining_ammo(now);
+        let clip_size = template.clip_size;
+        let mut time =
+            (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as i32;
+        if clip_size > 0 {
+            time = (time * (clip_size - remaining)) / clip_size;
+        }
+        reload_time = reload_time.max(time.max(0) as u32);
+    }
+    let reload_time = reload_time.max(1);
+    *machine_state_mut(list, object, module) = AiStateId::ReloadAmmo {
+        reload_time,
+        reload_done_frame: now + reload_time,
+    };
+    Ok(Step::Continue)
+}
+
+/// `JetOrHeliReloadAmmoState::update`, the retail way, whatever became of
+/// the airfield: each weapon fills as the time goes, and it is done when
+/// all are full.
+fn update_reload(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let AiStateId::ReloadAmmo {
+        reload_time,
+        reload_done_frame,
+    } = *machine_state_mut(list, object, module)
+    else {
+        unreachable!("a reload");
+    };
+    let templates = current_weapons(list, ctx, object);
+    let now = ctx.frame;
+    let mut all_done = true;
+    for (slot, template) in templates.iter().enumerate() {
+        let Some(template) = template else {
+            continue;
+        };
+        let Some(weapon) = list.objects[object].weapon_set.weapons[slot].as_mut() else {
+            continue;
+        };
+        let percent = if now >= reload_done_frame {
+            1.0
+        } else {
+            (reload_time - (reload_done_frame - now)) as f32 / reload_time as f32
+        };
+        weapon.set_clip_percent_full(template, percent, false, now);
+        if weapon.remaining_ammo(now) != template.clip_size {
+            all_done = false;
+        }
+    }
+    Ok(if all_done {
+        Step::Success
+    } else {
+        Step::Continue
+    })
 }

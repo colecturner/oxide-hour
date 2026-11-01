@@ -10,6 +10,7 @@
 //! path. `aiFollowPath` and `aiFollowExitProductionPath` put it in
 //! `AI_FOLLOW_PATH` (or `AI_FOLLOW_EXITPRODUCTION_PATH`), which moves
 //! to each point of a list in turn the same way.
+use super::jet::intercept_command;
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -18,9 +19,9 @@ use crate::locomotor::{
     PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiStateId, AttackMoveToState, AttackStage, CommandSource, EnterState, FollowPathState,
-    FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState, MoveToState,
-    FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    AiCommand, AiStateId, AttackMoveToState, AttackStage, CommandSource, EnterState,
+    FollowPathState, FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState,
+    MoveToState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -103,7 +104,8 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 6] = [
+const MOVING_AI_MODULES: [&[u8]; 7] = [
+    b"JetAIUpdate",
     b"MissileAIUpdate",
     b"AIUpdateInterface",
     b"DozerAIUpdate",
@@ -180,7 +182,7 @@ pub(super) fn is_computer_controlled(
 /// which is not ported, nor are the other AI modules' moves.
 pub fn ai_move_to_position(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     pos: [f32; 3],
@@ -196,7 +198,7 @@ pub fn ai_move_to_position(
 /// unit's sleeping mood does not stop it (out of the way of construction).
 pub fn ai_move_to_position_even_if_sleeping(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     pos: [f32; 3],
@@ -221,6 +223,9 @@ pub fn ai_move_to_position_even_if_sleeping(
     }
     if source == CommandSource::Player {
         return Err(unsupported("a player's move command is not ported"));
+    }
+    if intercept_command(list, ctx, object, module, AiCommand::MoveTo(pos), source)? {
+        return Ok(());
     }
     if source == CommandSource::Ai && !ai(list, object, module).is_idle() {
         // Generated internally, perhaps by the state itself, which may not
@@ -259,7 +264,7 @@ pub fn ai_move_to_position_even_if_sleeping(
 /// position), and it enters `AI_MOVE_TO`.
 pub(crate) fn ai_move_to_object(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     goal: usize,
@@ -273,6 +278,17 @@ pub(crate) fn ai_move_to_object(
         return Ok(());
     }
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    let id = list.objects[goal].id;
+    if intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::MoveToObject(id),
+        source,
+    )? {
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;
@@ -302,7 +318,7 @@ pub(crate) fn ai_move_to_object(
 #[allow(clippy::too_many_arguments)]
 pub fn ai_follow_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     path: Vec<[f32; 3]>,
@@ -317,6 +333,18 @@ pub fn ai_follow_path(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    let command = AiCommand::FollowPath {
+        path: path.clone(),
+        ignore,
+        exit_production,
+    };
+    if intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    if exit_production && ai(list, object, module).jet.is_some() {
+        return super::jet::follow_exit_production_path(list, ctx, object, module, ignore, source);
+    }
+    let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
@@ -389,11 +417,25 @@ fn enter_follow_path(
     exit_production: bool,
 ) -> io::Result<()> {
     machine(list, object, module).sleep_till = 0;
+    let state = follow_path_on_enter(list, ctx, object, module, exit_production, true)?;
+    machine(list, object, module).state = AiStateId::FollowPath(state);
+    Ok(())
+}
+
+/// [`enter_follow_path`], to whichever state wraps it, its destination
+/// adjusted as the state is set to.
+pub(super) fn follow_path_on_enter(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    exit_production: bool,
+    mut adjusts: bool,
+) -> io::Result<FollowPathState> {
     let path = machine(list, object, module).goal_path.clone();
     let Some(&pos) = path.first() else {
         return Err(unsupported("following an empty path is not ported"));
     };
-    let mut adjusts = true;
     if exit_production {
         let state = ai_mut(list, object, module);
         state.can_path_through_units = true;
@@ -421,14 +463,36 @@ fn enter_follow_path(
             ));
         }
     }
-    machine(list, object, module).state = AiStateId::FollowPath(FollowPathState {
+    Ok(FollowPathState {
         move_to,
         exit_production,
         index: 0,
         adjust_final,
         retry_count: 10,
-    });
-    Ok(())
+    })
+}
+
+/// `AIFollowPathState::update`, as a state: see [`follow_path_status`].
+/// Ended, it goes idle.
+pub(crate) fn update_follow_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    if follow_path_status(list, ctx, object, module)? != MoveStatus::Continue {
+        exit_follow_path(ai_mut(list, object, module));
+        enter_idle(list, ctx, object, module);
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+fn follow_state(list: &mut ObjectList, object: usize, module: usize) -> &mut FollowPathState {
+    match &mut machine(list, object, module).state {
+        AiStateId::FollowPath(state) => state,
+        AiStateId::JetFlight(state) => &mut state.follow,
+        _ => unreachable!("a followed path"),
+    }
 }
 
 /// `AIFollowPathState::update`: the machine's goal is the point it heads
@@ -437,24 +501,22 @@ fn enter_follow_path(
 /// again, up to its retries), skipping those within a cell of the unit,
 /// with the obstacle it left no longer ignored. Past the last, it is done;
 /// otherwise the move starts afresh, the last point's destination adjusted
-/// if the unit is on the ground (failing there, it stops).
-pub(crate) fn update_follow_path(
+/// if the unit is on the ground (failing there, it fails).
+pub(super) fn follow_path_status(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<u32> {
+) -> io::Result<MoveStatus> {
     let goal = internal(list, object, module).goal_position;
     machine(list, object, module).goal_position = goal;
     let status = internal_move_status(list, ctx, object, module)?;
     if status == MoveStatus::Continue {
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(MoveStatus::Continue);
     }
     let path = machine(list, object, module).goal_path.clone();
     let [x, y, _] = list.objects[object].position;
-    let AiStateId::FollowPath(state) = &mut machine(list, object, module).state else {
-        unreachable!("a followed path");
-    };
+    let state = follow_state(list, object, module);
     if status == MoveStatus::Failed && state.retry_count > 0 {
         state.retry_count -= 1;
     } else {
@@ -472,9 +534,7 @@ pub(crate) fn update_follow_path(
     let adjust_final = state.adjust_final;
     ai_mut(list, object, module).ignore_obstacle = crate::object::INVALID_ID;
     let Some(&pos) = path.get(index) else {
-        exit_follow_path(ai_mut(list, object, module));
-        enter_idle(list, ctx, object, module);
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(MoveStatus::Arrived);
     };
     starting_move(ai_mut(list, object, module));
     let mut goal = pos;
@@ -491,9 +551,7 @@ pub(crate) fn update_follow_path(
             adjust_final && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
         if adjusts {
             if !adjust_destination(list, ctx, object, &mut goal)? {
-                exit_follow_path(ai_mut(list, object, module));
-                enter_idle(list, ctx, object, module);
-                return Ok(UPDATE_SLEEP_NONE);
+                return Ok(MoveStatus::Failed);
             }
             let layer = layer_for_destination(list, ctx, goal)?;
             update_goal(list, ctx, object, goal, layer)?;
@@ -511,12 +569,12 @@ pub(crate) fn update_follow_path(
     state.adjusts_destination = adjusts;
     state.waiting_for_path = true;
     request_path(list, ctx, object, module, goal, adjusts)?;
-    Ok(UPDATE_SLEEP_NONE)
+    Ok(MoveStatus::Continue)
 }
 
 /// `AIFollowPathState::onExit`: the move ends, and it no longer paths
 /// through units nor keeps a precise height.
-fn exit_follow_path(state: &mut crate::module::AiState) {
+pub(super) fn exit_follow_path(state: &mut crate::module::AiState) {
     ending_move(state);
     state.can_path_through_units = false;
     if let Some(current) = state.current_locomotor {
@@ -833,9 +891,9 @@ pub(crate) fn update_move_to(
 /// `AI_ATTACK_MOVE_TO`. The current weapon's shots are left unlimited,
 /// as they are until an attack limits them. The other AI modules' attack
 /// moves are not ported.
-fn ai_attack_move_to_position(
+pub(super) fn ai_attack_move_to_position(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     pos: [f32; 3],
@@ -848,6 +906,17 @@ fn ai_attack_move_to_position(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    if intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::AttackMove(pos),
+        source,
+    )? {
+        return Ok(());
+    }
+    let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
@@ -902,6 +971,9 @@ pub(crate) fn ai_get_healed(
     heal_pad: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    if ai(list, object, module).jet.is_some() {
+        return Err(unsupported("a jet getting healed is not ported"));
+    }
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(());
@@ -1107,8 +1179,8 @@ fn exit_enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usi
     exit_move_to_idle(list, ctx, object, module);
 }
 
-/// `AIAttackMoveToState::update`: a jet out of ammunition would go back
-/// to reload, which is not ported. With its attack machine idle, a crate
+/// `AIAttackMoveToState::update`: a jet out of ammunition ends it, to go
+/// back to reload. With its attack machine idle, a crate
 /// it made would be picked up, but `checkForCrateToPickup` forgets the
 /// crate before finding it, so none ever is; its mood target comes next
 /// (attacking one is not ported). A move sleeping after ending short
@@ -1123,12 +1195,12 @@ pub(crate) fn update_attack_move_to(
     module: usize,
 ) -> io::Result<u32> {
     let now = ctx.frame;
-    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
-        unreachable!("an AI behavior module");
-    };
-    let thing = &ctx.things.templates[list.objects[object].template];
-    if thing.behavior_modules[i].name == b"JetAIUpdate" {
-        return Err(unsupported("a jet's attack move is not ported"));
+    if ai(list, object, module).jet.is_some()
+        && super::jet::is_out_of_special_reload_ammo(list, ctx, object)
+    {
+        // We need to return to base to reload!
+        exit_move_to_idle(list, ctx, object, module);
+        return Ok(UPDATE_SLEEP_NONE);
     }
     if super::mood::next_mood_target(list, ctx, object, module, false)?.is_some() {
         return Err(unsupported("an attack move's mood target is not ported"));
@@ -1210,9 +1282,27 @@ pub(crate) fn exit_state_to_clear(
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
-        AiStateId::MoveTo(_) | AiStateId::ReturnToDeadAirfield(_) => {
+        AiStateId::MoveTo(_) => {
             ending_move(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
+        AiStateId::ReturningForLanding(_)
+        | AiStateId::ReturnToDeadAirfield(_)
+        | AiStateId::CirclingDeadAirfield { .. }
+        | AiStateId::AwaitingRunway { .. }
+        | AiStateId::JetFlight(_)
+        | AiStateId::HeliFlight(_)
+        | AiStateId::Taxi(_)
+        | AiStateId::PauseBeforeTakeoff(_)
+        | AiStateId::ParkOrient
+        | AiStateId::ReloadAmmo { .. } => {
+            super::jet::on_exit(list, ctx, object, module)?;
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
             Ok(())
         }
         _ => Err(unsupported("stopping a unit's other state is not ported")),
@@ -1271,7 +1361,7 @@ fn move_becomes_attack_move(
 /// state would exit first, is not ported.
 pub fn ai_follow_waypoint_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     waypoint: usize,
@@ -1284,6 +1374,11 @@ pub fn ai_follow_waypoint_path(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    let command = AiCommand::FollowWaypointPath(waypoint);
+    if intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
@@ -1548,7 +1643,11 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         return &mut temporary.move_to;
     }
     match &mut m.state {
-        AiStateId::MoveTo(state) | AiStateId::ReturnToDeadAirfield(state) => state,
+        AiStateId::MoveTo(state)
+        | AiStateId::ReturningForLanding(state)
+        | AiStateId::ReturnToDeadAirfield(state) => state,
+        AiStateId::JetFlight(state) => &mut state.follow.move_to,
+        AiStateId::Taxi(state) => &mut state.move_to,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => &mut state.move_to,
@@ -1558,9 +1657,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
             AttackStage::Pursue => &mut state.pursue_move,
             _ => &mut state.approach_move,
         },
-        AiStateId::Idle | AiStateId::Dead => {
-            unreachable!("a move state")
-        }
+        _ => unreachable!("a move state"),
     }
 }
 
@@ -1600,8 +1697,9 @@ pub(super) fn internal_move_status(
         let node = &p.nodes[p.last().expect("a node")];
         (node.position, node.layer)
     });
+    let taxiing = matches!(machine(list, object, module).state, AiStateId::Taxi(_));
     let temporary = machine(list, object, module).temporary.as_ref();
-    let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to);
+    let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to) || taxiing;
     let temporary = temporary.is_some();
     let attacking = matches!(machine(list, object, module).state, AiStateId::Attack(_));
     let state = internal(list, object, module);
@@ -2027,7 +2125,7 @@ fn object_interacts_with_bridge_layer(
 /// near the victim, which it now ignores as an obstacle.
 pub(crate) fn do_pathfind(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -2090,7 +2188,7 @@ pub(crate) fn do_pathfind(
 /// unit's ignored obstacle for the search.
 pub(super) fn compute_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     destination: [f32; 3],
@@ -2265,7 +2363,7 @@ fn compute_quick_path(
 /// it ignores, not busy nor using an ability, moves away from the unit.
 fn move_allies_away_from_destination(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     destination: [f32; 3],
@@ -2318,6 +2416,11 @@ pub(crate) fn is_moving_away_from(state: &crate::module::AiState, id: ObjectId) 
         && state.move_out_of_way.contains(&id)
 }
 
+/// The source of commands the AI gives its own units.
+fn source_ai() -> CommandSource {
+    CommandSource::Ai
+}
+
 /// `AIUpdateInterface::destroyPath`.
 pub(crate) fn destroy_path(state: &mut crate::module::AiState) {
     state.path = None;
@@ -2337,7 +2440,7 @@ pub(crate) fn destroy_path(state: &mut crate::module::AiState) {
 /// allies out of the way.
 pub fn ai_move_away_from_unit(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     unit: usize,
@@ -2349,6 +2452,21 @@ pub fn ai_move_away_from_unit(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    let id = list.objects[unit].id;
+    if intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::MoveAwayFromUnit(id),
+        source_ai(),
+    )? {
+        return Ok(());
+    }
+    if !super::jet::is_allowed_to_move_away(list, object, module) {
+        return Ok(());
+    }
+    let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
@@ -2417,10 +2535,28 @@ fn set_temporary_move_out_of_the_way(
     if machine(list, object, module).temporary.is_some() {
         exit_temporary_state(list, object, module);
     }
-    let Some(path) = &ai(list, object, module).path else {
+    if ai(list, object, module).path.is_none() {
         exit_temporary_state(list, object, module);
         return Ok(());
-    };
+    }
+    let move_to = out_of_the_way_on_enter(list, ctx, object, module)?;
+    machine(list, object, module).temporary = Some(crate::module::TemporaryState {
+        move_to,
+        frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
+        is_move_to: false,
+    });
+    Ok(())
+}
+
+/// `AIMoveOutOfTheWayState::onEnter`, the unit having a path: it heads for
+/// the path's end, and its `computePath` only keeps the path it has.
+pub(super) fn out_of_the_way_on_enter(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<MoveToState> {
+    let path = ai(list, object, module).path.as_ref().expect("a path");
     let goal = path.nodes[path.last().expect("a node")].position;
     let mut move_to = new_move_to(list, object, module, goal, true);
     internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
@@ -2430,12 +2566,17 @@ fn set_temporary_move_out_of_the_way(
         state.can_path_through_units = true;
     }
     internal_on_enter_after_path(list, object, module);
-    machine(list, object, module).temporary = Some(crate::module::TemporaryState {
-        move_to,
-        frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
-        is_move_to: false,
-    });
-    Ok(())
+    Ok(move_to)
+}
+
+/// `AIMoveOutOfTheWayState::onExit`, but for the machine's temporary state.
+pub(super) fn exit_out_of_the_way(list: &mut ObjectList, object: usize, module: usize) {
+    let state = ai_mut(list, object, module);
+    state.movement_complete = true;
+    state.is_moving = false;
+    destroy_path(state);
+    state.can_path_through_units = false;
+    state.move_out_of_way = [INVALID_ID; 2];
 }
 
 /// `AIStateMachine::setTemporaryState(AI_MOVE_TO)`: a state already there
@@ -2472,12 +2613,7 @@ fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
         ending_move(ai_mut(list, object, module));
         return;
     }
-    let state = ai_mut(list, object, module);
-    state.movement_complete = true;
-    state.is_moving = false;
-    destroy_path(state);
-    state.can_path_through_units = false;
-    state.move_out_of_way = [INVALID_ID; 2];
+    exit_out_of_the_way(list, object, module);
     machine(list, object, module).temporary = None;
 }
 
@@ -2519,7 +2655,7 @@ pub(crate) fn update_temporary_state(
 /// allies moving, attacking, busy or using an ability.
 pub(super) fn move_allies(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -2541,7 +2677,7 @@ pub(super) fn move_allies(
 
 fn move_allies_on_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     path: &Path,

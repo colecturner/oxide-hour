@@ -31,6 +31,7 @@ pub mod minefield;
 pub mod module;
 pub mod object;
 pub mod ocl;
+pub mod parking_place;
 pub mod partition;
 pub mod pathfind;
 pub mod physics;

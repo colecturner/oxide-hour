@@ -68,6 +68,22 @@ pub(super) fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damag
     speed.min(locomotor.max_speed)
 }
 
+/// `Locomotor::getMaxLift`.
+pub(super) fn max_lift(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+    let t = template(ctx, locomotor);
+    let lift = if is_condition_better(ctx, damage) {
+        t.lift
+    } else {
+        t.lift_damaged
+    };
+    lift.min(locomotor.max_lift)
+}
+
+/// `stdAngleDiff`.
+pub(super) fn std_angle_diff(a1: f32, a2: f32) -> io::Result<f32> {
+    iron_dunes_map::map_object::normalize_angle(a1 - a2)
+}
+
 /// `Locomotor::getMaxTurnRate`: twice as fast ultra-accurate.
 fn max_turn_rate(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
     let t = template(ctx, locomotor);
@@ -118,7 +134,7 @@ fn calc_slow_down_dist(cur_speed: f32, desired_speed: f32, max_braking: f32) -> 
 }
 
 /// `atan2` on floats, through the double precision library function.
-fn atan2(y: f32, x: f32) -> f32 {
+pub(super) fn atan2(y: f32, x: f32) -> f32 {
     f64::from(y).atan2(f64::from(x)) as f32
 }
 

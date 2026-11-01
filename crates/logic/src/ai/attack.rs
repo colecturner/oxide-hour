@@ -17,7 +17,9 @@ use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType};
+use crate::module::{
+    AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType,
+};
 use crate::object::{find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::can_crush_or_squish;
 use crate::pathfind::search::is_view_blocked_by_obstacle;
@@ -239,7 +241,16 @@ pub(crate) fn ai_attack_object_with_max_shots(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
-    attack_object_from(list, ctx, object, module, victim, source)?;
+    let command = AiCommand::AttackObject {
+        victim: list.objects[victim].id,
+        max_shots: Some(max_shots),
+    };
+    if !list.objects[object].effectively_dead
+        && super::jet::intercept_command(list, ctx, object, module, command, source)?
+    {
+        return Ok(());
+    }
+    attack_object_from_after_command(list, ctx, object, module, victim, source)?;
     let set = &mut list.objects[object].weapon_set;
     let current = set.current;
     if let Some(weapon) = set.weapons[current].as_mut() {
@@ -248,7 +259,29 @@ pub(crate) fn ai_attack_object_with_max_shots(
     Ok(())
 }
 
-fn attack_object_from(
+pub(super) fn attack_object_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    let command = AiCommand::AttackObject {
+        victim: list.objects[victim].id,
+        max_shots: None,
+    };
+    if super::jet::intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    attack_object_from_after_command(list, ctx, object, module, victim, source)
+}
+
+/// `privateAttackObject`, past `aiDoCommand`.
+fn attack_object_from_after_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -324,6 +357,7 @@ fn on_enter(
         .find(goal)
         .filter(|&v| !list.objects[v].effectively_dead);
     let Some(victim) = victim else {
+        super::jet::notify_victim_is_dead(list, ctx, object, module);
         return Ok(Step::Failure);
     };
     let source = ai(list, object, module).last_command_source;
@@ -898,6 +932,7 @@ fn attack_step(
     }
     let victim = victim_of(list, object, module).filter(|&v| !list.objects[v].effectively_dead);
     let Some(victim) = victim else {
+        super::jet::notify_victim_is_dead(list, ctx, object, module);
         return Ok(Step::Success);
     };
     let id = list.objects[victim].id;
@@ -906,6 +941,7 @@ fn attack_step(
     if attack(list, object, module).victim_team != Some(team)
         && relationship(list, ctx, object, victim) != Relationship::Enemies
     {
+        super::jet::notify_victim_is_dead(list, ctx, object, module);
         return Ok(Step::Failure);
     }
     let source = ai(list, object, module).last_command_source;

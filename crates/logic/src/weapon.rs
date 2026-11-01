@@ -36,7 +36,7 @@ use std::io;
 pub(crate) const BONUS_DAMAGE: usize = 0;
 const BONUS_RADIUS: usize = 1;
 pub(crate) const BONUS_RANGE: usize = 2;
-const BONUS_RATE_OF_FIRE: usize = 3;
+pub(crate) const BONUS_RATE_OF_FIRE: usize = 3;
 pub(crate) const BONUS_PRE_ATTACK: usize = 4;
 
 /// `WeaponAffectsMaskType`.
@@ -156,6 +156,42 @@ impl Weapon {
             };
         }
         self.status
+    }
+}
+
+impl Weapon {
+    /// `getRemainingAmmo`.
+    pub(crate) fn remaining_ammo(&mut self, now: u32) -> i32 {
+        if self.get_status(now) == WeaponStatus::ReloadingClip {
+            0
+        } else {
+            self.ammo_in_clip
+        }
+    }
+
+    /// `setClipPercentFull`, its status as the original sets it, the wrong
+    /// way round, until `getStatus` is next asked after the time set here.
+    pub(crate) fn set_clip_percent_full(
+        &mut self,
+        template: &WeaponTemplate,
+        percent: f32,
+        allow_reduction: bool,
+        now: u32,
+    ) {
+        if template.clip_size == 0 {
+            return;
+        }
+        let ammo = (template.clip_size as f32 * percent).floor() as i32;
+        if ammo > self.ammo_in_clip || (allow_reduction && ammo < self.ammo_in_clip) {
+            self.ammo_in_clip = ammo;
+            self.status = if ammo != 0 {
+                WeaponStatus::OutOfAmmo
+            } else {
+                WeaponStatus::ReadyToFire
+            };
+            self.when_last_reload_started = now;
+            self.when_we_can_fire_again = now;
+        }
     }
 }
 

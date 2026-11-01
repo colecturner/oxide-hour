@@ -1122,10 +1122,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 169);
-    assert_eq!(
-        blocked,
-        [("a jet's landing at an airfield is not ported", 1)]
-    );
+    assert_eq!(updated, 170);
+    assert_eq!(blocked, Vec::<(&str, usize)>::new());
     Ok(())
 }

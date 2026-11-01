@@ -41,6 +41,8 @@ pub struct DoorInfo {
     pub opened_frame: u32,
     pub wait_open_frame: u32,
     pub closed_frame: u32,
+    /// `m_holdOpen`.
+    pub hold_open: bool,
 }
 
 /// `DOOR_COUNT_MAX`.
@@ -236,7 +238,7 @@ fn update_doors(p: &mut Production, d: &ProductionUpdateModuleData, now: u32) {
                 p.flags_dirty = true;
             }
         } else if door.wait_open_frame != 0 {
-            if now.wrapping_sub(door.wait_open_frame) > d.door_wait_open_time {
+            if now.wrapping_sub(door.wait_open_frame) > d.door_wait_open_time && !door.hold_open {
                 door.wait_open_frame = 0;
                 door.closed_frame = now;
                 p.clear_flags |= condition_bit(WAITING_OPEN_FLAGS[i]);
@@ -245,6 +247,7 @@ fn update_doors(p: &mut Production, d: &ProductionUpdateModuleData, now: u32) {
                 p.flags_dirty = true;
             }
         } else if door.closed_frame != 0
+            && !door.hold_open
             && now.wrapping_sub(door.closed_frame) > d.door_closing_time
         {
             door.closed_frame = 0;
@@ -252,6 +255,32 @@ fn update_doors(p: &mut Production, d: &ProductionUpdateModuleData, now: u32) {
             p.set_flags &= !condition_bit(CLOSING_FLAGS[i]);
             p.flags_dirty = true;
         }
+    }
+}
+
+/// `ProductionUpdate::setHoldDoorOpen`, by a door's number, on a factory
+/// (the airfield may be none): a door held from shut begins to open.
+pub(crate) fn set_hold_door_open(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    door: usize,
+    hold: bool,
+) {
+    if door >= DOOR_COUNT_MAX {
+        return;
+    }
+    let Some(module) = production_module(list, ctx, object) else {
+        return;
+    };
+    let now = ctx.frame;
+    let p = state(list, object, module);
+    let info = &mut p.doors[door];
+    info.hold_open = hold;
+    if hold && info.opened_frame == 0 && info.wait_open_frame == 0 && info.closed_frame == 0 {
+        info.opened_frame = now;
+        p.set_flags |= condition_bit(OPENING_FLAGS[door]);
+        p.flags_dirty = true;
     }
 }
 
