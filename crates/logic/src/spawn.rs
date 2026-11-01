@@ -503,10 +503,9 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
 /// out along the point, through the object's transform.
 fn natural_rally_point(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
     object: usize,
     point: iron_dunes_data::fields::Coord3D,
-) -> io::Result<[f32; 3]> {
+) -> [f32; 3] {
     let p = [point.x, point.y, point.z];
     let len2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
     let mut offset = p;
@@ -518,7 +517,7 @@ fn natural_rally_point(
     for (r, o) in rally.iter_mut().zip(offset) {
         *r += o * (2.0 * PATHFIND_CELL_SIZE_F);
     }
-    Ok(object_transform(list, ctx, object)?.transform_vector(rally))
+    object_transform(list, object).transform_vector(rally)
 }
 
 /// `DefaultProductionExitUpdate::exitObjectViaDoor`: the new object stands
@@ -543,13 +542,13 @@ fn exit_default(
         d.unit_create_point.z,
     ];
     let (angle, layer) = (list.objects[object].orientation, list.objects[object].layer);
-    let [x, y, _] = object_transform(list, ctx, object)?.transform_vector(create);
+    let [x, y, _] = object_transform(list, object).transform_vector(create);
     let pos = [x, y, crate::ai::layer_height(list, ctx, x, y, layer)?];
     set_position(list, ctx, made, pos)?;
     set_orientation(list, ctx, made, angle)?;
     crate::object::set_layer(list, ctx, made, layer)?;
     add_object_to_pathfind_map(list, ctx, made);
-    let rally = natural_rally_point(list, ctx, object, d.natural_rally_point)?;
+    let rally = natural_rally_point(list, object, d.natural_rally_point);
     if let Some(ai) = ai_module(list, made) {
         let id = list.objects[object].id;
         ai_follow_path(
@@ -592,7 +591,7 @@ fn exit_queue(
         d.unit_create_point.z,
     ];
     let angle = list.objects[object].orientation;
-    let [x, y, mut z] = object_transform(list, ctx, object)?.transform_vector(create);
+    let [x, y, mut z] = object_transform(list, object).transform_vector(create);
     let ground = ground_height(ctx.terrain, x, y);
     let in_air = z != ground;
     if in_air && !d.allow_airborne_creation {
@@ -604,7 +603,7 @@ fn exit_queue(
         crate::contain::take_velocity_of(list, ctx, object, made, STARTING_PITCH_COEFF);
     }
     add_object_to_pathfind_map(list, ctx, made);
-    let rally = natural_rally_point(list, ctx, object, d.natural_rally_point)?;
+    let rally = natural_rally_point(list, object, d.natural_rally_point);
     let rally = crate::pathfind::destination::snap_position(list, ctx, made, rally)?;
     if let Some(ai) = ai_module(list, made) {
         let id = list.objects[object].id;
@@ -656,7 +655,7 @@ fn exit_supply_center(
         d.natural_rally_point.y,
         d.natural_rally_point.z,
     ];
-    let transform = object_transform(list, ctx, object)?;
+    let transform = object_transform(list, object);
     let [x, y, _] = transform.transform_vector(create);
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     set_position(list, ctx, made, pos)?;
@@ -718,7 +717,7 @@ fn initialize_bone_positions(
         1,
         MAX_SPAWN_POINTS,
     )?;
-    let transform = object_transform(list, ctx, object)?;
+    let transform = object_transform(list, object);
     let exit = spawn_point_exit(list, object, module);
     for bone in &bones {
         let world = Matrix3D::multiply(&transform, bone);

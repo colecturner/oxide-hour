@@ -107,15 +107,11 @@ pub(super) fn is_accepting_commands(list: &ObjectList, object: usize, module: us
 }
 
 /// `getUnitDirectionVector3D`'s value from the object's transform.
-pub(crate) fn unit_direction_3d(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) -> io::Result<[f32; 3]> {
-    let transform = crate::art::object_transform(list, ctx, object)?;
+pub(crate) fn unit_direction_3d(list: &ObjectList, object: usize) -> [f32; 3] {
+    let transform = crate::art::object_transform(list, object);
     let x = [transform.0[0][0], transform.0[1][0], transform.0[2][0]];
     let length = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
-    Ok(x.map(|v| v / length))
+    x.map(|v| v / length)
 }
 
 /// `FROM_CENTER_2D`'s squared distance.
@@ -424,7 +420,7 @@ fn on_enter(
                 0,
             );
             ai_move_to_position(list, ctx, object, module, exit, CommandSource::Ai)?;
-            let facing = unit_direction_3d(list, ctx, object)?;
+            let facing = unit_direction_3d(list, object);
             let d = deliver(list, object, module);
             d.accepting_commands = false;
             d.facing = facing;
@@ -506,7 +502,7 @@ fn state_update(
                 )
             });
             if turning {
-                let now = unit_direction_3d(list, ctx, object)?;
+                let now = unit_direction_3d(list, object);
                 let facing = deliver(list, object, module).facing;
                 let dot = facing[0] * now[0] + facing[1] * now[1] + facing[2] * now[2];
                 if dot < 0.3 {

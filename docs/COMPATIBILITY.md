@@ -2902,6 +2902,8 @@ An object creation list's `DeliverPayload` makes its aircraft, with its payload 
 
 An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
 
+An object aligned on the terrain's slope gives its stored transform to whatever asks. A heal pad's death has nothing yet to do, as nothing enters it.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

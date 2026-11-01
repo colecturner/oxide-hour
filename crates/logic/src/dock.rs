@@ -239,7 +239,7 @@ fn compute_approach_position(
     let state = dock(list, object, module);
     let bone = state.approach_positions[index];
     let boneless = state.number_approach_position_bones == 0;
-    let mut working = object_transform(list, ctx, object)?.transform_vector(bone);
+    let mut working = object_transform(list, object).transform_vector(bone);
     if boneless {
         let ours = list.objects[object].position;
         let theirs = list.objects[for_whom].position;
@@ -345,7 +345,7 @@ pub(crate) fn inner_position(
         return Ok(list.objects[docker].position);
     }
     let bone = pick(state);
-    Ok(object_transform(list, ctx, object)?.transform_vector(bone))
+    Ok(object_transform(list, object).transform_vector(bone))
 }
 
 fn clear_and_set_conditions(list: &mut ObjectList, object: usize, clear: u128, set: u128) {

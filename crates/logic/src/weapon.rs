@@ -1410,7 +1410,7 @@ fn calc_projectile_launch_position(
         attach.post_mul(&tmp);
     }
     Ok(Matrix3D::multiply(
-        &object_transform(list, ctx, launcher)?,
+        &object_transform(list, launcher),
         &attach,
     ))
 }

@@ -12,7 +12,6 @@
 //! The original computes them with the x87 unit at 24-bit precision
 //! (`setFPMode`), so each operation rounds to single precision and the
 //! single-precision arithmetic here, in the same order, matches it.
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
 use crate::object::{NewObjectContext, ObjectList};
@@ -1108,27 +1107,16 @@ pub(crate) fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
 }
 
 /// The object's transform: its rotation (`setOrientation`'s unless set
-/// whole) and its position. One aligned on the terrain's slope is not
-/// modelled.
-pub(crate) fn object_transform(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) -> io::Result<Matrix3D> {
+/// whole, as one aligned on the terrain's slope is) and its position.
+pub(crate) fn object_transform(list: &ObjectList, object: usize) -> Matrix3D {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "STICK_TO_TERRAIN_SLOPE") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a tilted object's transform is not ported",
-        ));
-    }
     let r = o
         .rotation
         .unwrap_or_else(|| orientation_rotation(o.orientation));
     let p = o.position;
-    Ok(Matrix3D([
+    Matrix3D([
         [r[0][0], r[0][1], r[0][2], p[0]],
         [r[1][0], r[1][1], r[1][2], p[1]],
         [r[2][0], r[2][1], r[2][2], p[2]],
-    ]))
+    ])
 }

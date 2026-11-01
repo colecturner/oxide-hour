@@ -71,7 +71,7 @@ pub(crate) fn bone_position_and_angle(
     name: &[u8],
 ) -> io::Result<([f32; 3], f32)> {
     let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
-    let transform = object_transform(list, ctx, object)?;
+    let transform = object_transform(list, object);
     Ok(match bones.first() {
         Some(bone) => {
             let world = Matrix3D::multiply(&transform, bone);

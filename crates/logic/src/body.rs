@@ -936,7 +936,7 @@ fn transition_damage_fx(
             source.filter(|_| ocl.effect.is_some() && allows(data.damage_ocl_types))
         {
             let local = local_effect_pos(list, ctx, object, &ocl.loc_info)?;
-            let pos = crate::art::object_transform(list, ctx, object)?.transform_vector(local);
+            let pos = crate::art::object_transform(list, object).transform_vector(local);
             let target = list.objects[source].position;
             crate::ocl::create_at(list, ctx, ocl.effect, object, pos, Some(target), None)?;
         }

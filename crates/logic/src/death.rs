@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 24] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 23] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -35,7 +35,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 24] = [
     b"DamDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
-    b"HealContain",
     b"HelicopterSlowDeathBehavior",
     b"HelixContain",
     b"HijackerUpdate",

@@ -157,7 +157,7 @@ fn do_ocl_at_bone(
     let info = &data.ocl[state][slot];
     let bones = crate::art::pristine_bone_transforms(list, ctx, object, &info.bone_name, 0, 1)?;
     let local = bones.first().map_or([0.0; 3], |b| b.translation());
-    let pos = crate::art::object_transform(list, ctx, object)?.transform_vector(local);
+    let pos = crate::art::object_transform(list, object).transform_vector(local);
     crate::ocl::create_at(list, ctx, info.effect, object, pos, None, None)?;
     Ok(())
 }

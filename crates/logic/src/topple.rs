@@ -245,7 +245,7 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     if t.num_angle_delta_x != 0 {
-        let mut xfrm = object_transform(list, ctx, object)?;
+        let mut xfrm = object_transform(list, object);
         xfrm.pre_rotate_z(t.angle_delta_x);
         set_transform_matrix(list, ctx, object, &xfrm)?;
         topple(list, object, module).num_angle_delta_x -= 1;
@@ -254,7 +254,7 @@ pub(crate) fn update(
     if t.angular_accumulation + vel > ANGULAR_LIMIT {
         vel = ANGULAR_LIMIT - t.angular_accumulation;
     }
-    let mut xfrm = object_transform(list, ctx, object)?;
+    let mut xfrm = object_transform(list, object);
     xfrm.pre_rotate_x(-vel * t.topple_direction[1]);
     xfrm.pre_rotate_y(vel * t.topple_direction[0]);
     set_transform_matrix(list, ctx, object, &xfrm)?;
@@ -272,8 +272,7 @@ pub(crate) fn update(
                 death_by_toppling(list, ctx, object)?;
                 if data.reorient_toppled_rubble {
                     let height = crate::ai::max_height_above_position(&list.objects[object]);
-                    let pos =
-                        object_transform(list, ctx, object)?.transform_vector([0.0, 0.0, height]);
+                    let pos = object_transform(list, object).transform_vector([0.0, 0.0, height]);
                     set_position(list, ctx, object, pos)?;
                     let angle = list.objects[object].orientation;
                     set_orientation(list, ctx, object, angle)?;

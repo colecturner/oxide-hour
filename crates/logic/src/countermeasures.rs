@@ -211,7 +211,7 @@ fn launch_volley(
             i as f32 / (volley_size - 1.0) * 2.0 - 1.0
         };
         let angle = ratio * d.volley_arc_angle;
-        let dir = crate::ai::deliver::unit_direction_3d(list, ctx, object)?;
+        let dir = crate::ai::deliver::unit_direction_3d(list, object);
         let length = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
         let (x, y) = if length != 0.0 {
             (dir[0] / length, dir[1] / length)

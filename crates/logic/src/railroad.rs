@@ -702,7 +702,7 @@ fn update_position_track_distance(
     let dx = puller.tow_hitch_position[0] - turn[0];
     let dy = puller.tow_hitch_position[1] - turn[1];
     let desired_angle = f64::from(dy).atan2(f64::from(dx)) as f32;
-    let transform = object_transform(list, ctx, object)?;
+    let transform = object_transform(list, object);
     let rel_angle = normalize_angle(desired_angle - transform.z_rotation())?;
     let mut tmp = Matrix3D::IDENTITY;
     tmp.translate([turn[0], turn[1], 0.0]);

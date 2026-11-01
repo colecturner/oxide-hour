@@ -201,9 +201,9 @@ fn position_rider(
         (p.para_attach_bone, p.rider_attach_bone)
     };
     let chute = list.objects[object].position;
-    let para = object_transform(list, ctx, object)?.transform_vector(para_bone);
+    let para = object_transform(list, object).transform_vector(para_bone);
     let them = list.objects[rider].position;
-    let theirs = object_transform(list, ctx, rider)?.transform_vector(rider_bone);
+    let theirs = object_transform(list, rider).transform_vector(rider_bone);
     let offset = [0, 1, 2].map(|k| (para[k] - chute[k]) - (theirs[k] - them[k]));
     state(list, object, module).rider_attach_offset = offset;
     let mut pos = [0, 1, 2].map(|k| chute[k] + offset[k]);

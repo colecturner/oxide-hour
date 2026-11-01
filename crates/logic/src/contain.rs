@@ -669,7 +669,7 @@ pub(crate) fn redeploy_occupants(
         }
         return Ok(());
     }
-    let transform = object_transform(list, ctx, container)?;
+    let transform = object_transform(list, container);
     let fire_points: Vec<Matrix3D> = bones
         .iter()
         .map(|bone| Matrix3D::multiply(&transform, bone))
@@ -842,7 +842,7 @@ fn single_logical_bone_position(
     let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
     match bones.first() {
         Some(bone) => {
-            let transform = object_transform(list, ctx, object)?;
+            let transform = object_transform(list, object);
             Ok(transform.transform_vector(bone.translation()))
         }
         None => Ok(list.objects[object].position),
@@ -1134,7 +1134,7 @@ fn remove_from_contain_via_iterator(
     if !d.exit_bone.is_empty() {
         let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
         if let Some(bone) = bones.first() {
-            let transform = object_transform(list, ctx, container)?;
+            let transform = object_transform(list, container);
             let world = transform.transform_vector(bone.translation());
             set_position(list, ctx, rider, world)?;
         }

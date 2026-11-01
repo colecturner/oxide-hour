@@ -566,7 +566,7 @@ fn create_generic(
             {
                 return Ok(None);
             }
-            let mtx = crate::art::object_transform(list, ctx, primary)?;
+            let mtx = crate::art::object_transform(list, primary);
             let (pos, orientation) = (
                 list.objects[primary].position,
                 list.objects[primary].orientation,
