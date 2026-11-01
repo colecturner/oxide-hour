@@ -434,11 +434,25 @@ fn force_fire_weapon(
     fire_template(list, ctx, object, template, None, pos, &shot)?;
 
     let now = ctx.frame;
+    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.last_fire_frame = now;
     weapon.ammo_in_clip -= 1;
     if weapon.ammo_in_clip <= 0 {
-        return Err(unsupported("a weapon emptying its clip is not ported"));
+        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+            weapon.ammo_in_clip = if template.clip_size > 0 {
+                template.clip_size
+            } else {
+                i32::MAX
+            };
+            weapon.status = WeaponStatus::ReloadingClip;
+            weapon.when_last_reload_started = now;
+            weapon.when_we_can_fire_again = now.wrapping_add(reload);
+        } else {
+            weapon.status = WeaponStatus::OutOfAmmo;
+            weapon.when_we_can_fire_again = 0x7fff_ffff;
+        }
+        return Ok(());
     }
     weapon.status = WeaponStatus::BetweenFiringShots;
     let delay = delay_between_shots(ctx, template, &bonus);

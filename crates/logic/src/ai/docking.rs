@@ -166,7 +166,7 @@ pub(crate) fn update_dock(
 /// The machine going to `AI_IDLE`, with `AIDockState::onExit`: the dock
 /// machine's halt says goodbye to the dock (no state's exit runs), and the
 /// unit no longer paths through units or ignores an obstacle.
-fn exit_dock_state(
+pub(super) fn exit_dock_state(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

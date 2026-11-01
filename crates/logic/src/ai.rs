@@ -647,7 +647,13 @@ fn turret_aim_update(
     attack::update_weapon_set(list, ctx, object);
     let primary = attack::goal_object(list, object, module) == goal;
     let able = mood::is_able_to_attack(list, ctx, object)?
-        && mood::is_able_to_attack_specific_object(list, ctx, object, enemy, CommandSource::Ai)?;
+        && mood::is_able_to_attack_specific_object(
+            list,
+            ctx,
+            object,
+            enemy,
+            ai(list, object, module).last_command_source,
+        )?;
     let weapons = mood::current_weapons(list, ctx, object);
     let mut in_range = false;
     for (i, weapon) in weapons.iter().enumerate() {

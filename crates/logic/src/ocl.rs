@@ -25,6 +25,7 @@ use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::OclUpdateModuleData;
 use iron_dunes_data::ocl::{ApplyRandomForceNugget, GenericNugget, OclNugget};
+use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::f32::consts::{PI, TAU};
 use std::io;
 
@@ -84,7 +85,7 @@ fn set_next_creation_frame(
 /// creation frame has come and the object is built, the first time only
 /// starts the timer; later, the timer starts again and the list (the
 /// faction's, if faction triggered) is run where it stands, toward itself,
-/// at its orientation. Creating it at the map's edge is not ported.
+/// at its orientation, or at the nearest point of the map's edge.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -133,13 +134,13 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_NONE);
     }
     set_next_creation_frame(state, data, ctx);
-    if data.is_create_at_edge {
-        return Err(unsupported(
-            "an OCLUpdate's creation at the map's edge is not ported",
-        ));
-    }
     let o = &list.objects[object];
     let (pos, angle) = (o.position, o.orientation);
+    let creation = if data.is_create_at_edge {
+        find_closest_edge_point(ctx, pos)
+    } else {
+        pos
+    };
     let ocl = if data.is_faction_triggered {
         let side = ctx.players.players[player]
             .template
@@ -154,8 +155,41 @@ pub(crate) fn update(
     } else {
         data.ocl
     };
-    create_at(list, ctx, ocl, object, pos, Some(pos), Some(angle))?;
+    create_at(list, ctx, ocl, object, creation, Some(pos), Some(angle))?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `TerrainLogic::findClosestEdgePoint`: on the extent's nearest side, the
+/// first of equals in the order top, right, bottom and left, at the
+/// ground's height.
+fn find_closest_edge_point(ctx: &NewObjectContext<'_>, closest_to: [f32; 3]) -> [f32; 3] {
+    let hi = ctx
+        .terrain
+        .and_then(|t| t.height_map.boundaries.first())
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        });
+    let distances = [
+        closest_to[1].abs(),
+        (closest_to[0] - hi[0]).abs(),
+        (closest_to[1] - hi[1]).abs(),
+        closest_to[0].abs(),
+    ];
+    let mut best = 0;
+    for side in 1..4 {
+        if distances[side] < distances[best] {
+            best = side;
+        }
+    }
+    let mut point = closest_to;
+    match best {
+        0 => point[1] = 0.0,
+        1 => point[0] = hi[0],
+        2 => point[1] = hi[1],
+        _ => point[0] = 0.0,
+    }
+    point[2] = ground_height(ctx.terrain, point[0], point[1]);
+    point
 }
 
 /// `HUGE_DAMAGE_AMOUNT`.

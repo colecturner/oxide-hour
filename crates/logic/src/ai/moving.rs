@@ -1285,11 +1285,11 @@ pub(super) fn exit_move_to_idle(
 }
 
 /// The current state's `onExit` as `AIStateMachine::clear` calls it: a
-/// move ends. Any other busy state and a temporary move out of the way are
+/// move ends. A dead unit's machine and a temporary move out of the way are
 /// not ported; a temporary move stays, as it does in the retail game.
 pub(crate) fn exit_state_to_clear(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -1345,7 +1345,19 @@ pub(crate) fn exit_state_to_clear(
                 .state = AiStateId::Idle;
             Ok(())
         }
-        _ => Err(unsupported("stopping a unit's other state is not ported")),
+        AiStateId::FollowWaypointPath(_) => {
+            exit_follow_waypoint_path(list, ctx, object, module);
+            Ok(())
+        }
+        AiStateId::Enter(_) => {
+            exit_enter(list, ctx, object, module);
+            Ok(())
+        }
+        AiStateId::Dock(_) => {
+            super::docking::exit_dock_state(list, ctx, object, module);
+            Ok(())
+        }
+        AiStateId::Dead => Err(unsupported("stopping a dead unit's state is not ported")),
     }
 }
 

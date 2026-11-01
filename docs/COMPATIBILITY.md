@@ -2896,6 +2896,8 @@ An object whose deletion update's time is up is destroyed, not killed.
 
 A train kills, hurts, lifts and flings what it runs over and kills faction buildings and demo traps in its way. A disarming shot destroys a mine or leaves a regenerating one empty and masked, and spends a round without firing. A slave's death queues its replacement, and a spawner's death frees its slaves and kills those that need it. A minefield laid on death is placed, and a garrison holds nothing yet. An object closed to the AI's attacks is open to other commands.
 
+An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
