@@ -1,0 +1,617 @@
+// Based on EA's ScriptEngine.cpp and Scripts.cpp; see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `ScriptEngine`: each frame, before the objects' updates, every side's
+//! active scripts test their conditions and run their actions. Counters,
+//! timers, flags and calling scripts live here; the other conditions and
+//! actions are in [`crate::script_conditions`] and
+//! [`crate::script_actions`]. Script debugging and the screen's fades are
+//! not part of the game's logic.
+
+use crate::object::{NewObjectContext, ObjectList};
+use crate::team::TeamFactory;
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_core::random::Random;
+use iron_dunes_map::script::{Script, ScriptAction, ScriptList};
+use iron_dunes_map::script_templates::{action, condition, parameter};
+use std::collections::HashMap;
+use std::io;
+use std::rc::Rc;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: u32 = 30;
+/// `LOGICFRAMES_PER_MSEC_REAL`.
+const LOGICFRAMES_PER_MSEC: f32 = 30.0 / 1000.0;
+
+/// `TCounter`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Counter {
+    pub name: Vec<u8>,
+    pub value: i32,
+    pub is_countdown_timer: bool,
+}
+
+/// One script's own state beside what the map says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningScript {
+    pub script: Rc<Script>,
+    pub active: bool,
+    /// `m_frameToEvaluate`.
+    pub frame_to_evaluate: u32,
+    /// `m_conditionTeamName`.
+    pub condition_team_name: Vec<u8>,
+}
+
+/// One group's own state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningGroup {
+    pub name: Vec<u8>,
+    pub active: bool,
+    pub is_subroutine: bool,
+    pub scripts: Vec<RunningScript>,
+}
+
+/// A side's `ScriptList`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SideScripts {
+    pub scripts: Vec<RunningScript>,
+    pub groups: Vec<RunningGroup>,
+}
+
+/// Where a script is kept: its side, its group if any, and its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScriptAt {
+    side: usize,
+    group: Option<usize>,
+    script: usize,
+}
+
+/// The engine's state, `None` on the object list when no scripts are run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScriptEngine {
+    pub sides: Vec<SideScripts>,
+    /// `m_counters`, starting at 1 in the original. Found by name.
+    pub counters: Vec<Counter>,
+    counter_at: HashMap<Vec<u8>, usize>,
+    /// `m_flags`, found by name.
+    pub flags: Vec<(Vec<u8>, bool)>,
+    flag_at: HashMap<Vec<u8>, usize>,
+    /// `m_endGameTimer`, -1 until the game is ending.
+    pub end_game_timer: i32,
+    pub first_update: bool,
+    /// `m_currentPlayer`.
+    pub current_player: Option<usize>,
+    /// `m_conditionTeam` and `m_callingTeam`, indexes into the teams.
+    pub condition_team: Option<usize>,
+    pub calling_team: Option<usize>,
+}
+
+fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
+    list.scripts.as_mut().expect("the script engine")
+}
+
+fn running(script: &Script) -> RunningScript {
+    RunningScript {
+        script: Rc::new(script.clone()),
+        active: script.is_active,
+        frame_to_evaluate: 0,
+        condition_team_name: Vec::new(),
+    }
+}
+
+/// `ScriptEngine::newMap`, as a new game starts, before the map's objects
+/// are made, given the sides' scripts in order: `m_firstUpdate`, and for
+/// every script, even inactive ones, its first time to evaluate, drawn if
+/// it evaluates periodically, and the team its conditions look at.
+pub fn new_map(
+    teams: &TeamFactory,
+    name_keys: &mut NameKeyGenerator,
+    random: &mut Random,
+    sides: &[Option<&ScriptList>],
+) -> Box<ScriptEngine> {
+    let mut engine = ScriptEngine {
+        end_game_timer: -1,
+        first_update: true,
+        ..ScriptEngine::default()
+    };
+    for side in sides {
+        let Some(side) = side else {
+            engine.sides.push(SideScripts::default());
+            continue;
+        };
+        let mut scripts = SideScripts {
+            scripts: side.scripts.iter().map(running).collect(),
+            groups: side
+                .groups
+                .iter()
+                .map(|group| RunningGroup {
+                    name: group.name.clone(),
+                    active: group.is_active,
+                    is_subroutine: group.is_subroutine,
+                    scripts: group.scripts.iter().map(running).collect(),
+                })
+                .collect(),
+        };
+        for script in &mut scripts.scripts {
+            check_conditions_for_team_names(teams, name_keys, random, script);
+        }
+        for group in &mut scripts.groups {
+            for script in &mut group.scripts {
+                check_conditions_for_team_names(teams, name_keys, random, script);
+            }
+        }
+        engine.sides.push(scripts);
+    }
+    Box::new(engine)
+}
+
+/// `checkConditionsForTeamNames`: a delay on evaluation is offset by a
+/// random number of frames. If its conditions speak of a team, it is the
+/// one defined many times if any (the first such, or the last singleton).
+fn check_conditions_for_team_names(
+    teams: &TeamFactory,
+    name_keys: &mut NameKeyGenerator,
+    random: &mut Random,
+    script: &mut RunningScript,
+) {
+    script.frame_to_evaluate = if script.script.delay_evaluation_seconds > 0 {
+        random.inclusive_i32(0, 2 * LOGICFRAMES_PER_SECOND as i32) as u32
+    } else {
+        0
+    };
+    let (mut singleton_name, mut multi_name) = (Vec::new(), Vec::new());
+    for term in &script.script.or_conditions {
+        for condition in term {
+            for p in &condition.parameters {
+                if p.parameter_type != parameter::TEAM {
+                    continue;
+                }
+                let Some(proto) = teams.find_team_prototype(&p.string, name_keys) else {
+                    continue;
+                };
+                let proto = &teams.prototypes[proto];
+                if proto.is_singleton || proto.template.max_instances < 2 {
+                    singleton_name.clone_from(&p.string);
+                } else if multi_name.is_empty() {
+                    multi_name.clone_from(&p.string);
+                }
+            }
+        }
+    }
+    if !multi_name.is_empty() {
+        script.condition_team_name = multi_name;
+    } else if !singleton_name.is_empty() {
+        script.condition_team_name = singleton_name;
+    }
+}
+
+/// `ScriptEngine::update`. A game ending only counts down. Timers count
+/// down to -1 and stop, then each side's scripts and groups run in turn;
+/// subroutines only when called. Sequential scripts and team states follow.
+pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    if list.scripts.is_none() {
+        return Ok(());
+    }
+    let e = engine(list);
+    e.first_update = false;
+    if e.end_game_timer > 0 {
+        e.end_game_timer -= 1;
+    }
+    if e.end_game_timer >= 0 {
+        return Ok(());
+    }
+    for counter in &mut e.counters {
+        if counter.is_countdown_timer && counter.value >= 0 {
+            counter.value -= 1;
+        }
+    }
+    for side in 0..engine(list).sides.len() {
+        engine(list).current_player = Some(side);
+        for script in 0..engine(list).sides[side].scripts.len() {
+            let at = ScriptAt {
+                side,
+                group: None,
+                script,
+            };
+            if !script_at(list, at).script.is_subroutine {
+                execute_script(list, ctx, at)?;
+            }
+        }
+        for group in 0..engine(list).sides[side].groups.len() {
+            execute_group(list, ctx, side, group, false)?;
+        }
+        engine(list).current_player = None;
+    }
+    Ok(())
+}
+
+/// `executeScripts` of a group, inactive ones not run; subroutine groups
+/// run only when called.
+fn execute_group(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    side: usize,
+    group: usize,
+    called: bool,
+) -> io::Result<()> {
+    let g = &engine(list).sides[side].groups[group];
+    if !g.active || (g.is_subroutine && !called) {
+        return Ok(());
+    }
+    for script in 0..engine(list).sides[side].groups[group].scripts.len() {
+        let at = ScriptAt {
+            side,
+            group: Some(group),
+            script,
+        };
+        if !script_at(list, at).script.is_subroutine {
+            execute_script(list, ctx, at)?;
+        }
+    }
+    Ok(())
+}
+
+fn script_at(list: &mut ObjectList, at: ScriptAt) -> &mut RunningScript {
+    let side = &mut engine(list).sides[at.side];
+    match at.group {
+        Some(group) => &mut side.groups[group].scripts[at.script],
+        None => &mut side.scripts[at.script],
+    }
+}
+
+/// `executeScript`: an inactive one, one not of the difficulty of its
+/// player or the game (normal unless the game chose otherwise, which is not
+/// ported), and one not yet due does nothing. One with a team in its
+/// conditions runs for each instance if there are any.
+fn execute_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    at: ScriptAt,
+) -> io::Result<()> {
+    let s = script_at(list, at);
+    if !s.active {
+        return Ok(());
+    }
+    let script = Rc::clone(&s.script);
+    let (frame_to_evaluate, team_name) = (s.frame_to_evaluate, s.condition_team_name.clone());
+    if !script.normal || ctx.frame < frame_to_evaluate {
+        return Ok(());
+    }
+    if script.delay_evaluation_seconds > 0 {
+        script_at(list, at).frame_to_evaluate =
+            ctx.frame + script.delay_evaluation_seconds as u32 * LOGICFRAMES_PER_SECOND;
+    }
+    let saved = engine(list).condition_team;
+    let instances = if team_name.is_empty() {
+        Vec::new()
+    } else {
+        ctx.teams
+            .find_team_prototype(&team_name, ctx.name_keys)
+            .map_or_else(Vec::new, |proto| {
+                ctx.teams.prototypes[proto].instances.clone()
+            })
+    };
+    if instances.is_empty() {
+        engine(list).condition_team = None;
+        if evaluate_conditions(list, ctx, &script, None)? {
+            execute_actions(list, ctx, &script.actions)?;
+            if script.is_one_shot {
+                script_at(list, at).active = false;
+            }
+        } else if !script.false_actions.is_empty() {
+            execute_actions(list, ctx, &script.false_actions)?;
+            if script.is_one_shot {
+                script_at(list, at).active = false;
+            }
+        }
+    } else {
+        for team in instances {
+            engine(list).condition_team = Some(team);
+            if evaluate_conditions(list, ctx, &script, Some(team))? {
+                execute_actions(list, ctx, &script.actions)?;
+                if script.is_one_shot {
+                    script_at(list, at).active = false;
+                }
+            } else if !script.false_actions.is_empty() {
+                // Unlike the instanceless case, a one-shot stays active.
+                execute_actions(list, ctx, &script.false_actions)?;
+            }
+        }
+    }
+    engine(list).condition_team = saved;
+    Ok(())
+}
+
+/// `evaluateConditions`: with the calling team and its controlling player
+/// (else the current one) latched, the or of ands, an empty and passed
+/// over, none true being false. Each stops at its first false.
+fn evaluate_conditions(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    script: &Script,
+    team: Option<usize>,
+) -> io::Result<bool> {
+    let saved = (engine(list).calling_team, engine(list).current_player);
+    let e = engine(list);
+    e.calling_team = team;
+    if let Some(team) = team {
+        let proto = ctx.teams.teams[team].prototype;
+        e.current_player = Some(ctx.teams.prototypes[proto].owner);
+    }
+    let result = evaluate_terms(list, ctx, script);
+    let e = engine(list);
+    (e.calling_team, e.current_player) = saved;
+    result
+}
+
+fn evaluate_terms(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    script: &Script,
+) -> io::Result<bool> {
+    for term in &script.or_conditions {
+        if term.is_empty() {
+            continue;
+        }
+        let mut all = true;
+        for c in term {
+            if !evaluate_condition(list, ctx, c)? {
+                all = false;
+                break;
+            }
+        }
+        if all {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `evaluateCondition`.
+fn evaluate_condition(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &iron_dunes_map::script::Condition,
+) -> io::Result<bool> {
+    match c.condition_type {
+        condition::CONDITION_FALSE => Ok(false),
+        condition::CONDITION_TRUE => Ok(true),
+        condition::COUNTER => {
+            let e = engine(list);
+            let at = e.allocate_counter(&c.parameters[0].string);
+            let (have, value) = (e.counters[at].value, c.parameters[2].int);
+            Ok(compare(c.parameters[1].int, have, value))
+        }
+        condition::FLAG => {
+            // UI interactions (hooks by name) are the client's.
+            let e = engine(list);
+            let at = e.allocate_flag(&c.parameters[0].string);
+            Ok((c.parameters[1].int != 0) == e.flags[at].1)
+        }
+        condition::TIMER_EXPIRED => {
+            let e = engine(list);
+            let at = e.allocate_counter(&c.parameters[0].string);
+            let counter = &e.counters[at];
+            Ok(counter.is_countdown_timer && counter.value < 1)
+        }
+        _ => crate::script_conditions::evaluate_condition(list, ctx, c),
+    }
+}
+
+/// `Parameter`'s comparisons.
+pub(crate) fn compare(comparison: i32, have: i32, value: i32) -> bool {
+    match comparison {
+        0 => have < value,
+        1 => have <= value,
+        2 => have == value,
+        3 => have >= value,
+        4 => have > value,
+        5 => have != value,
+        _ => false,
+    }
+}
+
+impl ScriptEngine {
+    /// A counter's value by name, if it has been used.
+    pub fn counter(&self, name: &[u8]) -> Option<i32> {
+        let at = *self.counter_at.get(name)?;
+        Some(self.counters[at].value)
+    }
+
+    /// A flag by name, if it has been used.
+    pub fn flag(&self, name: &[u8]) -> Option<bool> {
+        let at = *self.flag_at.get(name)?;
+        Some(self.flags[at].1)
+    }
+
+    /// `allocateCounter`.
+    fn allocate_counter(&mut self, name: &[u8]) -> usize {
+        if let Some(&at) = self.counter_at.get(name) {
+            return at;
+        }
+        let at = self.counters.len();
+        self.counters.push(Counter {
+            name: name.to_vec(),
+            ..Counter::default()
+        });
+        self.counter_at.insert(name.to_vec(), at);
+        at
+    }
+
+    /// `allocateFlag`.
+    fn allocate_flag(&mut self, name: &[u8]) -> usize {
+        if let Some(&at) = self.flag_at.get(name) {
+            return at;
+        }
+        let at = self.flags.len();
+        self.flags.push((name.to_vec(), false));
+        self.flag_at.insert(name.to_vec(), at);
+        at
+    }
+}
+
+/// `ConvertDurationFromMsecsToFrames`.
+fn msecs_to_frames(msecs: f32) -> f32 {
+    msecs * LOGICFRAMES_PER_MSEC
+}
+
+/// `setTimer`: real seconds become frames, rounded up; a random one draws
+/// between its two values, as integers.
+fn set_timer(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    a: &ScriptAction,
+    milliseconds: bool,
+    random: bool,
+) {
+    let value = if milliseconds {
+        let mut value = a.parameters[1].real;
+        if random {
+            let high = a.parameters[2].real;
+            value = ctx.random.inclusive_i32(value as i32, high as i32) as f32;
+        }
+        msecs_to_frames(value * 1000.0).ceil() as i32
+    } else {
+        let mut value = a.parameters[1].int;
+        if random {
+            value = ctx.random.inclusive_i32(value, a.parameters[2].int);
+        }
+        value
+    };
+    let e = engine(list);
+    let at = e.allocate_counter(&a.parameters[0].string);
+    e.counters[at].value = value;
+    e.counters[at].is_countdown_timer = true;
+}
+
+/// `findGroup`: across the sides, its side and place.
+fn find_group(list: &mut ObjectList, name: &[u8]) -> Option<(usize, usize)> {
+    engine(list).sides.iter().enumerate().find_map(|(s, side)| {
+        side.groups
+            .iter()
+            .position(|group| group.name == name)
+            .map(|g| (s, g))
+    })
+}
+
+/// `findScript`: across the sides, those outside groups first.
+fn find_script(list: &mut ObjectList, name: &[u8]) -> Option<ScriptAt> {
+    for (side, scripts) in engine(list).sides.iter().enumerate() {
+        if let Some(script) = scripts.scripts.iter().position(|s| s.script.name == name) {
+            return Some(ScriptAt {
+                side,
+                group: None,
+                script,
+            });
+        }
+        for (group, g) in scripts.groups.iter().enumerate() {
+            if let Some(script) = g.scripts.iter().position(|s| s.script.name == name) {
+                return Some(ScriptAt {
+                    side,
+                    group: Some(group),
+                    script,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// `callSubroutine`: a group by that name, run if a subroutine and active;
+/// otherwise a script, run if a subroutine.
+fn call_subroutine(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+) -> io::Result<()> {
+    if let Some((side, group)) = find_group(list, name) {
+        if engine(list).sides[side].groups[group].is_subroutine {
+            execute_group(list, ctx, side, group, true)?;
+        }
+    } else if let Some(at) = find_script(list, name) {
+        if script_at(list, at).script.is_subroutine {
+            execute_script(list, ctx, at)?;
+        }
+    }
+    Ok(())
+}
+
+/// `executeActions`.
+pub(crate) fn execute_actions(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    actions: &[ScriptAction],
+) -> io::Result<()> {
+    for a in actions {
+        match a.action_type {
+            action::NO_OP => {}
+            action::SET_COUNTER => {
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[0].string);
+                e.counters[at].value = a.parameters[1].int;
+            }
+            action::INCREMENT_COUNTER => {
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[1].string);
+                e.counters[at].value += a.parameters[0].int;
+            }
+            action::DECREMENT_COUNTER => {
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[1].string);
+                e.counters[at].value -= a.parameters[0].int;
+            }
+            action::SET_FLAG => {
+                let e = engine(list);
+                let at = e.allocate_flag(&a.parameters[0].string);
+                e.flags[at].1 = a.parameters[1].int != 0;
+            }
+            action::STOP_TIMER => {
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[0].string);
+                e.counters[at].is_countdown_timer = false;
+            }
+            action::RESTART_TIMER => {
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[0].string);
+                if e.counters[at].value > 0 {
+                    e.counters[at].is_countdown_timer = true;
+                }
+            }
+            action::SET_TIMER => set_timer(list, ctx, a, false, false),
+            action::SET_MILLISECOND_TIMER => set_timer(list, ctx, a, true, false),
+            action::SET_RANDOM_TIMER => set_timer(list, ctx, a, false, true),
+            action::SET_RANDOM_MSEC_TIMER => set_timer(list, ctx, a, true, true),
+            action::ADD_TO_MSEC_TIMER | action::SUB_FROM_MSEC_TIMER => {
+                let mut value = a.parameters[0].real;
+                if a.action_type == action::SUB_FROM_MSEC_TIMER {
+                    value = -value;
+                }
+                let e = engine(list);
+                let at = e.allocate_counter(&a.parameters[1].string);
+                e.counters[at].value += msecs_to_frames(value * 1000.0).ceil() as i32;
+            }
+            action::ENABLE_SCRIPT => {
+                let name = &a.parameters[0].string;
+                if let Some((side, group)) = find_group(list, name) {
+                    engine(list).sides[side].groups[group].active = true;
+                }
+                if let Some(at) = find_script(list, name) {
+                    script_at(list, at).active = true;
+                }
+            }
+            action::DISABLE_SCRIPT => {
+                let name = &a.parameters[0].string;
+                if let Some(at) = find_script(list, name) {
+                    script_at(list, at).active = false;
+                }
+                if let Some((side, group)) = find_group(list, name) {
+                    engine(list).sides[side].groups[group].active = false;
+                }
+            }
+            action::CALL_SUBROUTINE => call_subroutine(list, ctx, &a.parameters[0].string)?,
+            _ => crate::script_actions::execute_action(list, ctx, a)?,
+        }
+    }
+    Ok(())
+}

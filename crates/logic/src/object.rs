@@ -167,6 +167,8 @@ pub struct ObjectList {
     pub partition: PartitionManager,
     /// The pathfinder's ground cells, made by [`pathfind::new_map`].
     pub pathfinder: Pathfinder,
+    /// `TheScriptEngine`, if the game runs scripts.
+    pub scripts: Option<Box<crate::script_engine::ScriptEngine>>,
     /// `WeaponStore::m_weaponDDI`, oldest first.
     pub delayed_damage: Vec<crate::weapon::DelayedDamage>,
     /// The terrain logic's bridges, in the order they were added: the
@@ -198,6 +200,7 @@ impl Default for ObjectList {
             registered: Vec::new(),
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
+            scripts: None,
             delayed_damage: Vec::new(),
             bridges: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),

@@ -897,6 +897,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let observer = players.find_player_with_name_key(observer).unwrap();
             list.partition.reveal_map_for_player_permanently(observer);
             let mut random = Random::new(0);
+            // IRON_DUNES_SCRIPTS=1 runs the maps' scripts as well.
+            if std::env::var_os("IRON_DUNES_SCRIPTS").is_some() {
+                let sides: Vec<_> = map.sides.sides.iter().map(|s| s.scripts.as_ref()).collect();
+                list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+                    &teams,
+                    &mut map.name_keys,
+                    &mut random,
+                    &sides,
+                ));
+            }
             let mut ctx = NewObjectContext {
                 things: &data.things,
                 locomotors: &data.locomotors,

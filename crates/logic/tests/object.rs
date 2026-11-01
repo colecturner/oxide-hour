@@ -14,6 +14,7 @@ use iron_dunes_logic::physics::ALLOW_BOUNCE;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::update::{Phase, UPDATE_SLEEP_FOREVER};
+use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
@@ -6505,6 +6506,18 @@ fn run_frames_with_art(
     art: Option<&std::cell::RefCell<ArtLibrary>>,
     check: impl Fn(&ObjectList, usize, u32),
 ) -> Result<(), (u32, String)> {
+    run_frames_with_scripts(name, frames, setup, art, None, check)
+}
+
+/// [`run_frames_with_art`], with `Player_1`'s scripts running.
+fn run_frames_with_scripts(
+    name: &[u8],
+    frames: u32,
+    setup: impl FnOnce(&mut PlayerList),
+    art: Option<&std::cell::RefCell<ArtLibrary>>,
+    scripts: Option<ScriptList>,
+    check: impl Fn(&ObjectList, usize, u32),
+) -> Result<(), (u32, String)> {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::pathfind;
     let Game {
@@ -6517,6 +6530,14 @@ fn run_frames_with_art(
     let player = players.players[1].default_team;
     let mut random = Random::new(1);
     let mut keys = std::mem::take(&mut data.name_keys);
+    if let Some(scripts) = &scripts {
+        list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+            &teams,
+            &mut keys,
+            &mut random,
+            &[None, Some(scripts)],
+        ));
+    }
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -8515,5 +8536,192 @@ fn a_cargo_plane_drops_its_crates_on_parachutes_to_the_ground() {
             }
         }
     })
+    .unwrap();
+}
+
+/// A script parameter for tests: an integer, a real or a string.
+fn int_parameter(int: i32) -> Parameter {
+    Parameter {
+        parameter_type: 0,
+        initialized: true,
+        int,
+        real: 0.0,
+        string: Vec::new(),
+        coord: [0.0; 3],
+        object_status: 0,
+    }
+}
+
+fn real_parameter(real: f32) -> Parameter {
+    Parameter {
+        real,
+        ..int_parameter(0)
+    }
+}
+
+fn name_parameter(name: &[u8]) -> Parameter {
+    Parameter {
+        string: name.to_vec(),
+        ..int_parameter(0)
+    }
+}
+
+fn script(name: &[u8], conditions: Vec<Condition>, actions: Vec<ScriptAction>) -> Script {
+    Script {
+        name: name.to_vec(),
+        comment: Vec::new(),
+        condition_comment: Vec::new(),
+        action_comment: Vec::new(),
+        is_active: true,
+        is_one_shot: false,
+        easy: true,
+        normal: true,
+        hard: true,
+        is_subroutine: false,
+        delay_evaluation_seconds: 0,
+        or_conditions: vec![conditions],
+        actions,
+        false_actions: Vec::new(),
+    }
+}
+
+fn when(condition_type: i32, parameters: Vec<Parameter>) -> Condition {
+    Condition {
+        condition_type,
+        parameters,
+    }
+}
+
+fn then(action_type: i32, parameters: Vec<Parameter>) -> ScriptAction {
+    ScriptAction {
+        action_type,
+        parameters,
+    }
+}
+
+#[test]
+fn scripts_run_timers_flags_and_subroutines_in_order() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let is_true = || when(condition::CONDITION_TRUE, Vec::new());
+    let start = Script {
+        is_one_shot: true,
+        ..script(
+            b"Start",
+            vec![is_true()],
+            vec![
+                then(
+                    action::SET_TIMER,
+                    vec![name_parameter(b"T"), int_parameter(3)],
+                ),
+                then(
+                    action::SET_MILLISECOND_TIMER,
+                    vec![name_parameter(b"M"), real_parameter(0.5)],
+                ),
+                then(
+                    action::SET_COUNTER,
+                    vec![name_parameter(b"C"), int_parameter(5)],
+                ),
+            ],
+        )
+    };
+    // Fires once its timer has run out, then turns itself off.
+    let fire = script(
+        b"Fire",
+        vec![when(condition::TIMER_EXPIRED, vec![name_parameter(b"T")])],
+        vec![
+            then(
+                action::INCREMENT_COUNTER,
+                vec![int_parameter(1), name_parameter(b"C")],
+            ),
+            then(
+                action::SET_FLAG,
+                vec![name_parameter(b"F"), int_parameter(1)],
+            ),
+            then(action::DISABLE_SCRIPT, vec![name_parameter(b"Fire")]),
+        ],
+    );
+    let subroutine = Script {
+        is_subroutine: true,
+        ..script(
+            b"Sub",
+            vec![is_true()],
+            vec![then(
+                action::INCREMENT_COUNTER,
+                vec![int_parameter(10), name_parameter(b"C")],
+            )],
+        )
+    };
+    // Run on the same frame, as it comes after what set its flag.
+    let caller = Script {
+        is_one_shot: true,
+        ..script(
+            b"Caller",
+            vec![when(
+                condition::FLAG,
+                vec![name_parameter(b"F"), int_parameter(1)],
+            )],
+            vec![then(action::CALL_SUBROUTINE, vec![name_parameter(b"Sub")])],
+        )
+    };
+    // Off until the counter passes 15, when its neighbour enables it.
+    let off = Script {
+        is_active: false,
+        ..script(
+            b"Off",
+            vec![is_true()],
+            vec![then(
+                action::SET_FLAG,
+                vec![name_parameter(b"Enabled"), int_parameter(1)],
+            )],
+        )
+    };
+    let enabler = script(
+        b"Enabler",
+        vec![when(
+            condition::COUNTER,
+            vec![name_parameter(b"C"), int_parameter(4), int_parameter(15)],
+        )],
+        vec![then(action::ENABLE_SCRIPT, vec![name_parameter(b"Off")])],
+    );
+    let scripts = ScriptList {
+        scripts: vec![start, fire, subroutine, caller, off, enabler],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        6,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            let engine = list.scripts.as_ref().unwrap();
+            let c = engine.counter(b"C");
+            match frame {
+                // Set on the first update, not yet counted down.
+                1 => {
+                    assert_eq!(engine.counter(b"T"), Some(3));
+                    // Half a second is 15 frames.
+                    assert_eq!(engine.counter(b"M"), Some(15));
+                    assert_eq!(c, Some(5));
+                }
+                // The timer is at 1 after the third update.
+                3 => assert_eq!(c, Some(5)),
+                // At 0 on the fourth: the increment, the flag and the call.
+                4 => {
+                    assert_eq!(c, Some(16));
+                    assert_eq!(engine.flag(b"F"), Some(true));
+                    assert_eq!(engine.flag(b"Enabled"), None);
+                }
+                // Enabled by a later script, it runs on the next frame.
+                5 => assert_eq!(engine.flag(b"Enabled"), Some(true)),
+                // Fire and the caller did not run again.
+                6 => {
+                    assert_eq!(c, Some(16));
+                    assert_eq!(engine.counter(b"T"), Some(-1));
+                }
+                _ => {}
+            }
+        },
+    )
     .unwrap();
 }

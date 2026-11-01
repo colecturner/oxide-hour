@@ -694,6 +694,7 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 /// assistant, weapon and locomotor stores and victory conditions that
 /// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    crate::script_engine::update(list, ctx)?;
     update_sleepy_modules(list, ctx)?;
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;
