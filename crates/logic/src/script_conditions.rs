@@ -1,25 +1,1081 @@
-// Based on EA's ScriptConditions.cpp; see reference/logic.json.
+// Based on EA's ScriptConditions.cpp and Team.cpp; see reference/logic.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `ScriptConditions`: what scripts ask of the game.
+//! `ScriptConditions`: what scripts ask of the game. A condition's cached
+//! answer is kept by the engine, under the condition's address.
 
+use crate::body::{active_body_data, health};
+use crate::contain::is_equivalent_to;
+use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList};
-use iron_dunes_map::script::Condition;
-use iron_dunes_map::script_templates::CONDITION_TEMPLATES;
+use crate::partition::{self, CellShroudStatus, DistanceCalc};
+use crate::pathfind::ai_module;
+use crate::script_engine::{compare, player_named, team_named, unit_named, ConditionCache};
+use crate::upgrade::controlling_player;
+use iron_dunes_map::script::{Condition, Parameter};
+use iron_dunes_map::script_templates::{condition, CONDITION_TEMPLATES};
+use std::collections::HashSet;
 use std::io;
+use std::rc::Rc;
 
-/// `ScriptConditions::evaluateCondition`.
-pub(crate) fn evaluate_condition(
-    _list: &mut ObjectList,
-    _ctx: &mut NewObjectContext<'_>,
-    c: &Condition,
-) -> io::Result<bool> {
+const OBJECT_STATUS_DESTROYED: u128 = 1 << 1;
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
+/// `DISABLED_HELD` and `DISABLED_UNMANNED`.
+const DISABLED_HELD: u32 = 1 << 3;
+const DISABLED_UNMANNED: u32 = 1 << 8;
+/// `LOCOMOTORSURFACE_GROUND`.
+const LOCOMOTORSURFACE_GROUND: u32 = 1;
+const MY_INNER_PERIMETER: &[u8] = b"[Skirmish]MyInnerPerimeter";
+const MY_OUTER_PERIMETER: &[u8] = b"[Skirmish]MyOuterPerimeter";
+const ENEMY_INNER_PERIMETER: &[u8] = b"[Skirmish]EnemyInnerPerimeter";
+const ENEMY_OUTER_PERIMETER: &[u8] = b"[Skirmish]EnemyOuterPerimeter";
+
+fn not_ported(c: &Condition) -> io::Error {
     let name = CONDITION_TEMPLATES
         .get(c.condition_type as usize)
         .map_or("?", |template| template.0);
-    Err(io::Error::new(
+    io::Error::new(
         io::ErrorKind::Unsupported,
         format!("the script condition {name} is not ported"),
-    ))
+    )
+}
+
+/// `playerFromParam`: resolved once for the parameter, the current enemy
+/// excepted, a failure included.
+fn player_from_param(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    p: &Parameter,
+) -> Option<usize> {
+    let key = std::ptr::from_ref(p) as usize;
+    let engine = list.scripts.as_ref().expect("the script engine");
+    if let Some(&cached) = engine.player_params.get(&key) {
+        return cached;
+    }
+    let player = player_named(list, ctx, &p.string);
+    if player.is_none() || p.string != crate::script_engine::THIS_PLAYER_ENEMY {
+        let engine = list.scripts.as_mut().expect("the script engine");
+        engine.player_params.insert(key, player);
+    }
+    player
+}
+
+/// `getQualifiedTriggerAreaByName`, as an index into the map's triggers.
+fn trigger_named(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<usize> {
+    let engine = list.scripts.as_ref().expect("the script engine");
+    let qualified;
+    let name = if name == MY_INNER_PERIMETER || name == MY_OUTER_PERIMETER {
+        let player = engine.current_player?;
+        let start = ctx.players.players[player].mp_start_index + 1;
+        let area = if name == MY_INNER_PERIMETER {
+            "InnerPerimeter"
+        } else {
+            "OuterPerimeter"
+        };
+        qualified = format!("{area}{start}").into_bytes();
+        &qualified
+    } else if name == ENEMY_INNER_PERIMETER || name == ENEMY_OUTER_PERIMETER {
+        let enemy = engine
+            .current_player
+            .and_then(|player| ctx.players.players[player].current_enemy);
+        let start = enemy.map_or(-1, |enemy| ctx.players.players[enemy].mp_start_index + 1);
+        let area = if name == ENEMY_INNER_PERIMETER {
+            "InnerPerimeter"
+        } else {
+            "OuterPerimeter"
+        };
+        qualified = format!("{area}{start}").into_bytes();
+        &qualified
+    } else {
+        name
+    };
+    ctx.terrain?
+        .polygon_triggers
+        .iter()
+        .position(|trigger| trigger.trigger_name == name)
+}
+
+/// `objectTypesFromParam`: the list by that name, else the name alone.
+fn object_types(list: &ObjectList, name: &[u8]) -> Vec<Vec<u8>> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let engine = list.scripts.as_ref().expect("the script engine");
+    engine
+        .object_type_lists
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| vec![name.to_vec()])
+}
+
+/// The player's objects: every member of every team of every prototype.
+fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
+    let mut objects = Vec::new();
+    for &proto in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[proto].instances {
+            objects.extend_from_slice(&ctx.teams.teams[team].members);
+        }
+    }
+    objects
+}
+
+/// Whether any of the player's teams had a member enter or exit an area.
+fn any_team_entered_or_exited(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+) -> bool {
+    ctx.players.players[player]
+        .team_prototypes
+        .iter()
+        .any(|&proto| {
+            ctx.teams.prototypes[proto]
+                .instances
+                .iter()
+                .any(|team| list.teams_entered_or_exited.contains(team))
+        })
+}
+
+fn kind_of(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, name: &str) -> bool {
+    is_kind_of(&ctx.things.templates[list.objects[object].template], name)
+}
+
+/// `countObjectsByThingTemplate` of the types, counting the dead and the
+/// unfinished.
+fn count_objects_of_types(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    types: &[Vec<u8>],
+) -> i32 {
+    let templates: Vec<usize> = types
+        .iter()
+        .filter_map(|name| ctx.things.find_index(name))
+        .collect();
+    player_objects(ctx, player)
+        .into_iter()
+        .filter(|&object| {
+            let template = list.objects[object].template;
+            templates
+                .iter()
+                .any(|&t| is_equivalent_to(ctx, template, t))
+        })
+        .count() as i32
+}
+
+/// `Team::hasAnyObjects`: living, and neither a projectile, inert nor a mine.
+fn team_has_any_objects(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
+    ctx.teams.teams[team].members.iter().any(|&m| {
+        let o = &list.objects[m];
+        !o.effectively_dead
+            && o.status & OBJECT_STATUS_DESTROYED == 0
+            && !kind_of(list, ctx, m, "PROJECTILE")
+            && !kind_of(list, ctx, m, "INERT")
+            && !kind_of(list, ctx, m, "MINE")
+    })
+}
+
+/// `Team::hasAnyUnits`: living, and neither a structure, a projectile nor a
+/// mine.
+fn team_has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
+    ctx.teams.teams[team].members.iter().any(|&m| {
+        let o = &list.objects[m];
+        !o.effectively_dead
+            && o.status & OBJECT_STATUS_DESTROYED == 0
+            && !kind_of(list, ctx, m, "STRUCTURE")
+            && !kind_of(list, ctx, m, "PROJECTILE")
+            && !kind_of(list, ctx, m, "MINE")
+    })
+}
+
+/// `Object::didEnterOrExit`: on this frame or the last, as scripts run
+/// before the objects' updates.
+fn did_enter_or_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    if kind_of(list, ctx, object, "INERT") {
+        return false;
+    }
+    let frame = list.objects[object].entered_or_exited_frame;
+    frame == ctx.frame || frame == ctx.frame.wrapping_sub(1)
+}
+
+fn did_enter(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, trigger: usize) -> bool {
+    did_enter_or_exit(list, ctx, object)
+        && list.objects[object]
+            .trigger_info
+            .iter()
+            .any(|info| info.entered && info.trigger == trigger)
+}
+
+fn did_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, trigger: usize) -> bool {
+    did_enter_or_exit(list, ctx, object)
+        && list.objects[object]
+            .trigger_info
+            .iter()
+            .any(|info| info.exited && info.trigger == trigger)
+}
+
+fn is_inside(list: &ObjectList, object: usize, trigger: usize) -> bool {
+    list.objects[object]
+        .trigger_info
+        .iter()
+        .any(|info| info.is_inside && info.trigger == trigger)
+}
+
+/// The team's members a test of an area considers: those of the surfaces
+/// asked for (`locoSetMatches`, things without AI being on the ground),
+/// neither dead nor inert.
+fn considered_members(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    which: i32,
+) -> Vec<usize> {
+    let which = which as u32;
+    let surfaces = (which & 0x01) | ((which & 0x02) << 2);
+    ctx.teams.teams[team]
+        .members
+        .iter()
+        .copied()
+        .filter(|&m| {
+            let valid = ai_module(list, m).map_or(LOCOMOTORSURFACE_GROUND, |module| {
+                match &list.objects[m].modules[module].state {
+                    crate::module::ModuleState::Ai(ai) => ai.locomotor_set.valid_surfaces,
+                    _ => 0,
+                }
+            });
+            surfaces & valid != 0
+                && !list.objects[m].effectively_dead
+                && !kind_of(list, ctx, m, "INERT")
+        })
+        .collect()
+}
+
+/// `Team::allInside`.
+fn all_inside(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    trigger: usize,
+    which: i32,
+) -> bool {
+    let members = considered_members(list, ctx, team, which);
+    !members.is_empty() && members.iter().all(|&m| is_inside(list, m, trigger))
+}
+
+/// `Team::someInsideSomeOutside`.
+fn some_inside_some_outside(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    trigger: usize,
+    which: i32,
+) -> bool {
+    let members = considered_members(list, ctx, team, which);
+    members.iter().any(|&m| is_inside(list, m, trigger))
+        && members.iter().any(|&m| !is_inside(list, m, trigger))
+}
+
+fn team_inside_partially(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: Option<usize>,
+    trigger: Option<usize>,
+    which: i32,
+) -> bool {
+    let (Some(team), Some(trigger)) = (team, trigger) else {
+        return false;
+    };
+    some_inside_some_outside(list, ctx, team, trigger, which)
+        || all_inside(list, ctx, team, trigger, which)
+}
+
+fn team_inside_entirely(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: Option<usize>,
+    trigger: Option<usize>,
+    which: i32,
+) -> bool {
+    let (Some(team), Some(trigger)) = (team, trigger) else {
+        return false;
+    };
+    all_inside(list, ctx, team, trigger, which)
+}
+
+/// The last damage's source template: as stored, else the living source's.
+fn last_attacker_template(list: &ObjectList, object: usize) -> Option<usize> {
+    let body = active_body_data(&list.objects[object])?;
+    body.last_damage_source_template.or_else(|| {
+        let source = list.find(body.last_damage_source)?;
+        Some(list.objects[source].template)
+    })
+}
+
+/// `evaluateUnitHasEmptied`: on a frame right after one with riders that
+/// has none. The count is not kept up to date on the frame it says so.
+fn unit_has_emptied(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let id = list.objects[object].id;
+    let count = crate::contain::contain_count(list, object);
+    let frame = ctx.frame;
+    let engine = list.scripts.as_mut().expect("the script engine");
+    let Some(stats) = engine.transport_statuses.get_mut(&id) else {
+        engine.transport_statuses.insert(id, (frame, count));
+        return false;
+    };
+    if stats.0 == frame.wrapping_sub(1) && stats.1 > 0 && count == 0 {
+        return true;
+    }
+    *stats = (frame, count);
+    false
+}
+
+/// `PartitionFilterRejectByObjectStatus` on stealth: stealthed unless
+/// detected or disguised.
+fn is_stealthed(status: u128) -> bool {
+    status & OBJECT_STATUS_STEALTHED != 0
+        && status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0
+}
+
+/// `Object::getShroudedStatus` is clear or partly clear for the player:
+/// always-visible things and those out of the partition, or one of its
+/// cells is clear. The rest of its answers tell the client what to draw.
+fn is_clear_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    player: usize,
+) -> bool {
+    if kind_of(list, ctx, object, "ALWAYS_VISIBLE") {
+        return true;
+    }
+    let Some(data) = list.partition.data.get(object).and_then(Option::as_ref) else {
+        return true;
+    };
+    data.cells
+        .iter()
+        .any(|&cell| list.partition.cells[cell].shroud_status(player) == CellShroudStatus::Clear)
+}
+
+/// `evaluateNamedDiscovered` for one object.
+fn is_discovered_by(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    player: usize,
+) -> bool {
+    let o = &list.objects[object];
+    o.disabled_mask & DISABLED_HELD == 0
+        && !is_stealthed(o.status)
+        && is_clear_for(list, ctx, object, player)
+}
+
+/// What is alive, not stealthed and on the object's side of the map's edge
+/// within its vision, for sighting.
+fn sighted_by(list: &ObjectList, object: usize) -> io::Result<Vec<usize>> {
+    let off_map = list.objects[object].off_map;
+    let range = list.objects[object].vision_range;
+    partition::objects_in_range(list, object, range, DistanceCalc::Center2d, |them| {
+        let o = &list.objects[them];
+        Ok(!o.effectively_dead && !is_stealthed(o.status) && o.off_map == off_map)
+    })
+}
+
+/// The cache a condition keeps: `Some` of its answer unless something
+/// changed. `changed` tells of a change whatever the cache holds.
+fn cached_answer(
+    list: &ObjectList,
+    c: &Condition,
+    changed: impl FnOnce(u32) -> bool,
+) -> Option<bool> {
+    let engine = list.scripts.as_ref().expect("the script engine");
+    let cache = engine
+        .condition_caches
+        .get(&(std::ptr::from_ref(c) as usize))
+        .copied();
+    let cache = cache.unwrap_or_default();
+    if cache.data == 0 || changed(cache.frame) {
+        return None;
+    }
+    match cache.data {
+        1 => Some(true),
+        -1 => Some(false),
+        _ => None,
+    }
+}
+
+fn store_answer(list: &mut ObjectList, c: &Condition, answer: bool, frame: u32) {
+    store_cache(
+        list,
+        c,
+        ConditionCache {
+            data: if answer { 1 } else { -1 },
+            frame,
+        },
+    );
+}
+
+fn store_cache(list: &mut ObjectList, c: &Condition, cache: ConditionCache) {
+    let engine = list.scripts.as_mut().expect("the script engine");
+    engine
+        .condition_caches
+        .insert(std::ptr::from_ref(c) as usize, cache);
+}
+
+/// `evaluateSkirmishPlayerHasUnitsInArea`.
+fn player_has_units_in_area(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+) -> io::Result<bool> {
+    let Some(trigger) = trigger_named(list, ctx, &c.parameters[1].string) else {
+        return Ok(false);
+    };
+    let Some(player) = player_from_param(list, ctx, &c.parameters[0]) else {
+        return Ok(false);
+    };
+    let count_frame = list.frame_object_count_changed;
+    let team_changed = any_team_entered_or_exited(list, ctx, player);
+    if let Some(answer) = cached_answer(list, c, |frame| team_changed || count_frame > frame) {
+        return Ok(answer);
+    }
+    let answer = player_objects(ctx, player).into_iter().any(|m| {
+        is_inside(list, m, trigger)
+            && !(list.objects[m].effectively_dead
+                || kind_of(list, ctx, m, "INERT")
+                || kind_of(list, ctx, m, "PROJECTILE"))
+    });
+    store_answer(list, c, answer, count_frame);
+    Ok(answer)
+}
+
+/// `ScriptConditions::evaluateCondition`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn evaluate_condition(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+) -> io::Result<bool> {
+    let p = &c.parameters;
+    let count_frame = list.frame_object_count_changed;
+    Ok(match c.condition_type {
+        condition::PLAYER_ALL_DESTROYED => match player_from_param(list, ctx, &p[0]) {
+            Some(player) => !ctx.players.players[player]
+                .team_prototypes
+                .iter()
+                .any(|&proto| {
+                    ctx.teams.prototypes[proto]
+                        .instances
+                        .iter()
+                        .any(|&team| team_has_any_objects(list, ctx, team))
+                }),
+            None => true,
+        },
+        condition::PLAYER_ALL_BUILDFACILITIES_DESTROYED => {
+            match player_from_param(list, ctx, &p[0]) {
+                Some(player) => {
+                    let facilities = build_facilities(list, ctx);
+                    !player_objects(ctx, player)
+                        .into_iter()
+                        .any(|m| facilities.contains(&list.objects[m].template))
+                }
+                None => true,
+            }
+        }
+        condition::TEAM_INSIDE_AREA_PARTIALLY => {
+            let team = team_named(list, ctx, &p[0].string);
+            let trigger = trigger_named(list, ctx, &p[1].string);
+            team_inside_partially(list, ctx, team, trigger, p[2].int)
+        }
+        condition::NAMED_INSIDE_AREA | condition::NAMED_OUTSIDE_AREA => {
+            let inside = match (
+                unit_named(list, &p[0].string),
+                trigger_named(list, ctx, &p[1].string),
+                ctx.terrain,
+            ) {
+                (Some(unit), Some(trigger), Some(terrain)) => {
+                    let [x, y, _] = list.objects[unit].position;
+                    terrain.polygon_triggers[trigger].point_in_trigger([x as i32, y as i32])
+                }
+                _ => false,
+            };
+            inside == (c.condition_type == condition::NAMED_INSIDE_AREA)
+        }
+        condition::TEAM_DESTROYED => team_named(list, ctx, &p[0].string)
+            .is_some_and(|team| !team_has_any_objects(list, ctx, team)),
+        condition::NAMED_DESTROYED => match unit_named(list, &p[0].string) {
+            Some(unit) => list.objects[unit].effectively_dead,
+            None => crate::script_engine::did_unit_exist(list, &p[0].string),
+        },
+        condition::NAMED_DYING => {
+            unit_named(list, &p[0].string).is_some_and(|unit| list.objects[unit].effectively_dead)
+        }
+        condition::NAMED_TOTALLY_DEAD => {
+            unit_named(list, &p[0].string).is_none()
+                && crate::script_engine::did_unit_exist(list, &p[0].string)
+        }
+        condition::NAMED_NOT_DESTROYED => {
+            unit_named(list, &p[0].string).is_some_and(|unit| !list.objects[unit].effectively_dead)
+        }
+        condition::TEAM_HAS_UNITS => {
+            // <This Team> or the team running this script, else any team of
+            // that name.
+            let desired = &p[0].string;
+            let this = team_named(list, ctx, crate::script_engine::THIS_TEAM);
+            if desired == crate::script_engine::THIS_TEAM {
+                this.is_some_and(|team| team_has_any_units(list, ctx, team))
+            } else if let Some(team) = this.filter(|&team| {
+                ctx.teams.prototypes[ctx.teams.teams[team].prototype].name == *desired
+            }) {
+                team_has_any_units(list, ctx, team)
+            } else {
+                ctx.teams
+                    .find_team_prototype(desired, ctx.name_keys)
+                    .is_some_and(|proto| {
+                        ctx.teams.prototypes[proto]
+                            .instances
+                            .iter()
+                            .any(|&team| team_has_any_units(list, ctx, team))
+                    })
+            }
+        }
+        condition::TEAM_STATE_IS | condition::TEAM_STATE_IS_NOT => {
+            team_named(list, ctx, &p[0].string).is_some_and(|team| {
+                (ctx.teams.teams[team].state == p[1].string)
+                    == (c.condition_type == condition::TEAM_STATE_IS)
+            })
+        }
+        condition::TEAM_INSIDE_AREA_ENTIRELY => {
+            let team = team_named(list, ctx, &p[0].string);
+            let trigger = trigger_named(list, ctx, &p[1].string);
+            team_inside_entirely(list, ctx, team, trigger, p[2].int)
+        }
+        condition::TEAM_OUTSIDE_AREA_ENTIRELY => {
+            let team = team_named(list, ctx, &p[0].string);
+            let trigger = trigger_named(list, ctx, &p[1].string);
+            !(team_inside_entirely(list, ctx, team, trigger, p[2].int)
+                || team_inside_partially(list, ctx, team, trigger, p[2].int))
+        }
+        condition::NAMED_ATTACKED_BY_OBJECTTYPE => {
+            unit_named(list, &p[0].string).is_some_and(|unit| {
+                let types = object_types(list, &p[1].string);
+                attacked_by_type(list, ctx, unit, &types)
+            })
+        }
+        condition::TEAM_ATTACKED_BY_OBJECTTYPE => {
+            team_named(list, ctx, &p[0].string).is_some_and(|team| {
+                let types = object_types(list, &p[1].string);
+                ctx.teams.teams[team]
+                    .members
+                    .iter()
+                    .any(|&m| attacked_by_type(list, ctx, m, &types))
+            })
+        }
+        condition::NAMED_ATTACKED_BY_PLAYER => {
+            let unit = unit_named(list, &p[0].string);
+            match unit.and_then(|unit| active_body_data(&list.objects[unit])) {
+                None => false,
+                Some(body) => {
+                    let (from, source) = (
+                        body.last_damage_source_player,
+                        list.find(body.last_damage_source),
+                    );
+                    if from.is_none() && source.is_none() {
+                        false
+                    } else {
+                        let victim = player_from_param(list, ctx, &p[1]);
+                        from == victim
+                            || source
+                                .is_some_and(|s| Some(controlling_player(list, ctx, s)) == victim)
+                    }
+                }
+            }
+        }
+        condition::TEAM_ATTACKED_BY_PLAYER => match team_named(list, ctx, &p[0].string) {
+            None => false,
+            Some(team) => {
+                let mut attacked = false;
+                for m in ctx.teams.teams[team].members.clone() {
+                    let Some(body) = active_body_data(&list.objects[m]) else {
+                        continue;
+                    };
+                    let Some(source) = list.find(body.last_damage_source) else {
+                        continue;
+                    };
+                    let victim = player_from_param(list, ctx, &p[1]);
+                    if Some(controlling_player(list, ctx, source)) == victim {
+                        attacked = true;
+                        break;
+                    }
+                }
+                attacked
+            }
+        },
+        condition::BUILT_BY_PLAYER => {
+            if let Some(answer) = cached_answer(list, c, |frame| count_frame != frame) {
+                return Ok(answer);
+            }
+            let Some(player) = player_from_param(list, ctx, &p[1]) else {
+                return Ok(false);
+            };
+            if ctx.things.find_index(&p[0].string).is_none() {
+                return Ok(false);
+            }
+            let types = object_types(list, &p[0].string);
+            let answer = count_objects_of_types(list, ctx, player, &types) != 0;
+            store_answer(list, c, answer, count_frame);
+            answer
+        }
+        condition::NAMED_CREATED => unit_named(list, &p[0].string).is_some(),
+        condition::TEAM_CREATED => {
+            team_named(list, ctx, &p[0].string).is_some_and(|team| ctx.teams.teams[team].created)
+        }
+        condition::UNIT_HEALTH => match unit_named(list, &p[0].string) {
+            Some(unit) => match active_body_data(&list.objects[unit]) {
+                Some(body) => {
+                    let (current, initial) = (health(&list.objects[unit]), body.initial_health);
+                    let percent = ((current * 100.0 + initial / 2.0) / initial) as i32;
+                    compare(p[1].int, percent, p[2].int)
+                }
+                None => false,
+            },
+            None => false,
+        },
+        condition::PLAYER_HAS_CREDITS => {
+            // The credits come first in the comparison, as the original has it.
+            player_from_param(list, ctx, &p[2]).is_some_and(|player| {
+                compare(p[1].int, p[0].int, ctx.players.players[player].money as i32)
+            })
+        }
+        condition::NAMED_DISCOVERED => {
+            let unit = unit_named(list, &p[0].string);
+            let player = player_from_param(list, ctx, &p[1]);
+            match (unit, player) {
+                (Some(unit), Some(player)) => is_discovered_by(list, ctx, unit, player),
+                _ => false,
+            }
+        }
+        condition::TEAM_DISCOVERED => {
+            let team = team_named(list, ctx, &p[0].string);
+            let player = player_from_param(list, ctx, &p[1]);
+            match (team, player) {
+                (Some(team), Some(player)) => ctx.teams.teams[team]
+                    .members
+                    .iter()
+                    .any(|&m| is_discovered_by(list, ctx, m, player)),
+                _ => false,
+            }
+        }
+        condition::BUILDING_ENTERED_BY_PLAYER => {
+            let Some(unit) = unit_named(list, &p[1].string) else {
+                return Ok(false);
+            };
+            let mask = crate::contain::player_entered_mask(list, unit);
+            if mask == 0 {
+                return Ok(false);
+            }
+            player_from_param(list, ctx, &p[0]).is_some_and(|player| mask == 1 << player)
+        }
+        condition::ENEMY_SIGHTED => {
+            if p.len() < 3 {
+                return Ok(false);
+            }
+            let (Some(unit), Some(player)) = (
+                unit_named(list, &p[0].string),
+                player_from_param(list, ctx, &p[2]),
+            ) else {
+                return Ok(false);
+            };
+            // `Parameter`'s relations; nothing passes any other.
+            let wanted = match p[1].int {
+                0 => crate::player::Relationship::Enemies,
+                1 => crate::player::Relationship::Neutral,
+                2 => crate::player::Relationship::Allies,
+                _ => return Ok(false),
+            };
+            sighted_by(list, unit)?.into_iter().any(|them| {
+                crate::contain::relationship(list, ctx, unit, them) == wanted
+                    && controlling_player(list, ctx, them) == player
+            })
+        }
+        condition::TYPE_SIGHTED => {
+            let (Some(unit), Some(player)) = (
+                unit_named(list, &p[0].string),
+                player_from_param(list, ctx, &p[2]),
+            ) else {
+                return Ok(false);
+            };
+            let types = object_types(list, &p[1].string);
+            sighted_by(list, unit)?.into_iter().any(|them| {
+                controlling_player(list, ctx, them) == player
+                    && types
+                        .iter()
+                        .any(|t| *t == ctx.things.templates[list.objects[them].template].name)
+            })
+        }
+        condition::NAMED_BUILDING_IS_EMPTY => unit_named(list, &p[0].string).is_some_and(|unit| {
+            crate::contain::has_contain(list, ctx, unit)
+                && crate::contain::contain_count(list, unit) == 0
+        }),
+        condition::NAMED_OWNED_BY_PLAYER => {
+            let player = player_from_param(list, ctx, &p[1]);
+            let unit = unit_named(list, &p[0].string);
+            match (player, unit) {
+                (Some(player), Some(unit)) => controlling_player(list, ctx, unit) == player,
+                _ => false,
+            }
+        }
+        condition::TEAM_OWNED_BY_PLAYER => {
+            let player = player_from_param(list, ctx, &p[1]);
+            let team = team_named(list, ctx, &p[0].string);
+            match (player, team) {
+                (Some(player), Some(team)) => {
+                    ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner == player
+                }
+                _ => false,
+            }
+        }
+        condition::PLAYER_HAS_N_OR_FEWER_BUILDINGS => player_from_param(list, ctx, &p[0])
+            .is_some_and(|player| {
+                let count = player_objects(ctx, player)
+                    .into_iter()
+                    .filter(|&m| kind_of(list, ctx, m, "STRUCTURE"))
+                    .count() as i32;
+                p[1].int >= count
+            }),
+        condition::PLAYER_HAS_N_OR_FEWER_FACTION_BUILDINGS => player_from_param(list, ctx, &p[0])
+            .is_some_and(|player| {
+                let count = player_objects(ctx, player)
+                    .into_iter()
+                    .filter(|&m| {
+                        kind_of(list, ctx, m, "MP_COUNT_FOR_VICTORY")
+                            && kind_of(list, ctx, m, "STRUCTURE")
+                    })
+                    .count() as i32;
+                p[1].int >= count
+            }),
+        condition::PLAYER_HAS_POWER | condition::PLAYER_HAS_NO_POWER => {
+            let power = player_from_param(list, ctx, &p[0]).is_some_and(|player| {
+                let player = &ctx.players.players[player];
+                player.energy_production >= player.energy_consumption
+            });
+            power == (c.condition_type == condition::PLAYER_HAS_POWER)
+        }
+        condition::NAMED_REACHED_WAYPOINTS_END => unit_named(list, &p[0].string)
+            .is_some_and(|unit| completed_path(list, ctx, unit, &p[1].string)),
+        condition::TEAM_REACHED_WAYPOINTS_END => {
+            team_named(list, ctx, &p[0].string).is_some_and(|team| {
+                ctx.teams.teams[team]
+                    .members
+                    .iter()
+                    .any(|&m| completed_path(list, ctx, m, &p[1].string))
+            })
+        }
+        // Nothing is selected without the client's interface.
+        condition::NAMED_SELECTED => false,
+        condition::NAMED_ENTERED_AREA => {
+            match (
+                unit_named(list, &p[0].string),
+                trigger_named(list, ctx, &p[1].string),
+            ) {
+                (Some(unit), Some(trigger)) => did_enter(list, ctx, unit, trigger),
+                _ => false,
+            }
+        }
+        condition::NAMED_EXITED_AREA => {
+            match (
+                unit_named(list, &p[0].string),
+                trigger_named(list, ctx, &p[1].string),
+            ) {
+                (Some(unit), Some(trigger)) => did_exit(list, ctx, unit, trigger),
+                _ => false,
+            }
+        }
+        condition::TEAM_ENTERED_AREA_ENTIRELY
+        | condition::TEAM_ENTERED_AREA_PARTIALLY
+        | condition::TEAM_EXITED_AREA_ENTIRELY
+        | condition::TEAM_EXITED_AREA_PARTIALLY => {
+            let (Some(team), Some(trigger)) = (
+                team_named(list, ctx, &p[0].string),
+                trigger_named(list, ctx, &p[1].string),
+            ) else {
+                return Ok(false);
+            };
+            if !list.teams_entered_or_exited.contains(&team) {
+                return Ok(false);
+            }
+            let members = considered_members(list, ctx, team, p[2].int);
+            match c.condition_type {
+                condition::TEAM_ENTERED_AREA_ENTIRELY => {
+                    members.iter().any(|&m| did_enter(list, ctx, m, trigger))
+                        && !members.iter().any(|&m| {
+                            !did_enter(list, ctx, m, trigger) && !is_inside(list, m, trigger)
+                        })
+                }
+                condition::TEAM_ENTERED_AREA_PARTIALLY => {
+                    members.iter().any(|&m| did_enter(list, ctx, m, trigger))
+                }
+                condition::TEAM_EXITED_AREA_ENTIRELY => {
+                    members.iter().any(|&m| did_exit(list, ctx, m, trigger))
+                        && !members.iter().any(|&m| {
+                            !did_exit(list, ctx, m, trigger) && is_inside(list, m, trigger)
+                        })
+                }
+                _ => members.iter().any(|&m| did_exit(list, ctx, m, trigger)),
+            }
+        }
+        condition::PLAYER_HAS_OBJECT_COMPARISON => {
+            if let Some(answer) = cached_answer(list, c, |frame| count_frame != frame) {
+                return Ok(answer);
+            }
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let types = object_types(list, &p[3].string);
+            let count = count_objects_of_types(list, ctx, player, &types);
+            let answer = compare(p[1].int, count, p[2].int);
+            store_answer(list, c, answer, count_frame);
+            answer
+        }
+        // The original counts nothing here.
+        condition::PLAYER_DESTROYED_N_BUILDINGS_PLAYER => false,
+        condition::PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA => {
+            if p.len() < 5 {
+                return Ok(false);
+            }
+            let Some(trigger) = trigger_named(list, ctx, &p[4].string) else {
+                return Ok(false);
+            };
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let team_changed = any_team_entered_or_exited(list, ctx, player);
+            if let Some(answer) =
+                cached_answer(list, c, |frame| team_changed || count_frame > frame)
+            {
+                return Ok(answer);
+            }
+            let types = object_types(list, &p[3].string);
+            let count = player_objects(ctx, player)
+                .into_iter()
+                .filter(|&m| {
+                    let name = &ctx.things.templates[list.objects[m].template].name;
+                    types.iter().any(|t| t == name)
+                        && is_inside(list, m, trigger)
+                        && (!(list.objects[m].effectively_dead || kind_of(list, ctx, m, "INERT"))
+                            || kind_of(list, ctx, m, "CRATE"))
+                })
+                .count() as i32;
+            let answer = compare(p[1].int, count, p[2].int);
+            store_answer(list, c, answer, count_frame);
+            answer
+        }
+        condition::PLAYER_HAS_COMPARISON_UNIT_KIND_IN_TRIGGER_AREA => {
+            if p.len() < 5 {
+                return Ok(false);
+            }
+            let Some(trigger) = trigger_named(list, ctx, &p[4].string) else {
+                return Ok(false);
+            };
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let team_changed = any_team_entered_or_exited(list, ctx, player);
+            if let Some(answer) =
+                cached_answer(list, c, |frame| team_changed || count_frame > frame)
+            {
+                return Ok(answer);
+            }
+            let kind = iron_dunes_data::thing::KIND_OF_NAMES[p[3].int as usize];
+            let count = player_objects(ctx, player)
+                .into_iter()
+                .filter(|&m| {
+                    kind_of(list, ctx, m, kind)
+                        && is_inside(list, m, trigger)
+                        && !(list.objects[m].effectively_dead || kind_of(list, ctx, m, "INERT"))
+                })
+                .count() as i32;
+            // The original keeps the frame here where it means its answer,
+            // and so always counts again.
+            store_cache(
+                list,
+                c,
+                ConditionCache {
+                    data: count_frame as i32,
+                    frame: 0,
+                },
+            );
+            compare(p[1].int, count, p[2].int)
+        }
+        condition::UNIT_EMPTIED => match unit_named(list, &p[0].string) {
+            Some(unit) => unit_has_emptied(list, ctx, unit),
+            None => false,
+        },
+        condition::PLAYER_POWER_COMPARE_PERCENT => {
+            player_from_param(list, ctx, &p[0]).is_some_and(|player| {
+                let ratio = ctx.players.players[player].energy_supply_ratio();
+                let test = p[2].int as f32 / 100.0;
+                match p[1].int {
+                    0 => ratio < test,
+                    1 => ratio <= test,
+                    2 => ratio == test,
+                    3 => ratio >= test,
+                    4 => ratio > test,
+                    5 => ratio != test,
+                    _ => false,
+                }
+            })
+        }
+        condition::PLAYER_EXCESS_POWER_COMPARE_VALUE => player_from_param(list, ctx, &p[0])
+            .is_some_and(|player| {
+                let player = &ctx.players.players[player];
+                compare(
+                    p[1].int,
+                    player.energy_production - player.energy_consumption,
+                    p[2].int,
+                )
+            }),
+        condition::UNIT_HAS_OBJECT_STATUS => unit_named(list, &p[0].string)
+            .is_some_and(|unit| list.objects[unit].status & u128::from(p[1].object_status) != 0),
+        condition::TEAM_ALL_HAS_OBJECT_STATUS | condition::TEAM_SOME_HAVE_OBJECT_STATUS => {
+            let entire = c.condition_type == condition::TEAM_ALL_HAS_OBJECT_STATUS;
+            team_named(list, ctx, &p[0].string).is_some_and(|team| {
+                let has = |&m: &usize| list.objects[m].status & u128::from(p[1].object_status) != 0;
+                let members = &ctx.teams.teams[team].members;
+                if entire {
+                    members.iter().all(has)
+                } else {
+                    members.iter().any(has)
+                }
+            })
+        }
+        condition::SKIRMISH_VALUE_IN_AREA => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let Some(trigger) = trigger_named(list, ctx, &p[3].string) else {
+                return Ok(false);
+            };
+            let team_changed = any_team_entered_or_exited(list, ctx, player);
+            if let Some(answer) =
+                cached_answer(list, c, |frame| team_changed || count_frame != frame)
+            {
+                return Ok(answer);
+            }
+            let total: i32 = player_objects(ctx, player)
+                .into_iter()
+                .filter(|&m| {
+                    !kind_of(list, ctx, m, "INERT")
+                        && is_inside(list, m, trigger)
+                        && !list.objects[m].effectively_dead
+                })
+                .map(|m| i32::from(ctx.things.templates[list.objects[m].template].build_cost))
+                .sum();
+            let answer = compare(p[1].int, total, p[2].int);
+            store_answer(list, c, answer, count_frame);
+            answer
+        }
+        condition::SKIRMISH_PLAYER_FACTION => player_from_param(list, ctx, &p[0])
+            .is_some_and(|player| ctx.players.players[player].side == p[1].string),
+        condition::SKIRMISH_UNOWNED_FACTION_UNIT_EXISTS => {
+            let count = player_objects(ctx, 0)
+                .into_iter()
+                .filter(|&m| list.objects[m].disabled_mask & DISABLED_UNMANNED != 0)
+                .count() as i32;
+            compare(p[1].int, count, p[2].int)
+        }
+        condition::SKIRMISH_PLAYER_HAS_COMPARISON_GARRISONED => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let count = player_objects(ctx, player)
+                .into_iter()
+                .filter(|&m| {
+                    partition::is_garrisonable(list, ctx, m)
+                        && crate::contain::contain_count(list, m) > 0
+                })
+                .count() as i32;
+            compare(p[1].int, count, p[2].int)
+        }
+        condition::SKIRMISH_PLAYER_HAS_UNITS_IN_AREA => player_has_units_in_area(list, ctx, c)?,
+        condition::SKIRMISH_PLAYER_IS_OUTSIDE_AREA => {
+            if player_from_param(list, ctx, &p[0]).is_none()
+                || trigger_named(list, ctx, &p[1].string).is_none()
+            {
+                return Ok(false);
+            }
+            !player_has_units_in_area(list, ctx, c)?
+        }
+        condition::SKIRMISH_PLAYER_HAS_BEEN_ATTACKED_BY_PLAYER => {
+            let (player, from) = (
+                player_from_param(list, ctx, &p[0]),
+                player_from_param(list, ctx, &p[1]),
+            );
+            match (player, from) {
+                (Some(player), Some(from)) => {
+                    ctx.players.players[player].attacked_by.contains(&from)
+                }
+                _ => false,
+            }
+        }
+        _ => return Err(not_ported(c)),
+    })
+}
+
+/// `ThingTemplate::isBuildFacility`, of every template: what a prerequisite
+/// names, and command centers.
+fn build_facilities(list: &mut ObjectList, ctx: &NewObjectContext<'_>) -> Rc<HashSet<usize>> {
+    let engine = list.scripts.as_mut().expect("the script engine");
+    Rc::clone(engine.build_facilities.get_or_insert_with(|| {
+        let mut facilities = HashSet::new();
+        for (index, thing) in ctx.things.templates.iter().enumerate() {
+            if is_kind_of(thing, "COMMANDCENTER") {
+                facilities.insert(index);
+            }
+            for prerequisite in &thing.prerequisites {
+                for unit in &prerequisite.units {
+                    facilities.extend(ctx.things.find_index(unit));
+                }
+            }
+        }
+        Rc::new(facilities)
+    }))
+}
+
+/// Whether the last damage came from something of the types.
+fn attacked_by_type(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    types: &[Vec<u8>],
+) -> bool {
+    last_attacker_template(list, object).is_some_and(|template| {
+        types
+            .iter()
+            .any(|t| *t == ctx.things.templates[template].name)
+    })
+}
+
+/// `getCompletedWaypoint`'s path labels include the path.
+fn completed_path(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    path: &[u8],
+) -> bool {
+    let Some(module) = ai_module(list, object) else {
+        return false;
+    };
+    let crate::module::ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        return false;
+    };
+    let (Some(waypoint), Some(terrain)) = (ai.completed_waypoint, ctx.terrain) else {
+        return false;
+    };
+    terrain.waypoints[waypoint]
+        .path_labels
+        .iter()
+        .any(|label| label == path)
 }

@@ -1069,9 +1069,7 @@ pub(crate) fn on_structure_produced(
     };
     let info = &mut ctx.players.players[player].build_list[index];
     info.under_construction = false;
-    if !info.script.is_empty() {
-        return Err(unsupported("a built object's script is not ported"));
-    }
+    let script = info.script.clone();
     let values = [
         (
             b"objectName".as_slice(),
@@ -1098,6 +1096,8 @@ pub(crate) fn on_structure_produced(
     list.objects[building].status &=
         !(OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING);
     update_upgrade_modules(list, building, ctx)?;
+    crate::script_engine::add_object_to_cache(list, building);
+    crate::script_engine::run_object_script(list, ctx, &script, building)?;
     check_for_supply_center(list, ctx, player, index, building);
     Ok(())
 }

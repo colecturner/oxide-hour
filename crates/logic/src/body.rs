@@ -80,6 +80,11 @@ pub struct ActiveBody {
     pub last_healing_timestamp: u32,
     /// The last damage's source and type.
     pub last_damage_source: crate::object::ObjectId,
+    /// `m_lastDamageInfo`'s `m_sourceTemplate`, kept for scripts after the
+    /// attacker has gone.
+    pub last_damage_source_template: Option<usize>,
+    /// `m_lastDamageInfo`'s `m_sourcePlayerMask`, as a player.
+    pub last_damage_source_player: Option<usize>,
     pub last_damage_type: usize,
     /// `m_frontCrushed` and `m_backCrushed`.
     pub front_crushed: bool,
@@ -152,6 +157,8 @@ impl ActiveBody {
             last_damage_timestamp: 0xffff_ffff,
             last_healing_timestamp: 0xffff_ffff,
             last_damage_source: crate::object::INVALID_ID,
+            last_damage_source_template: None,
+            last_damage_source_player: None,
             last_damage_type: 0,
             front_crushed: false,
             back_crushed: false,
@@ -165,6 +172,15 @@ impl ActiveBody {
 }
 
 /// The object's body (the last body module made), if active.
+/// The active body, to read.
+pub(crate) fn active_body_data(object: &Object) -> Option<&ActiveBody> {
+    let module = object.body?;
+    match &object.modules[module].state {
+        ModuleState::ActiveBody(body) => Some(body),
+        _ => None,
+    }
+}
+
 fn active_body(object: &mut Object) -> Option<&mut ActiveBody> {
     let module = object.body?;
     match &mut object.modules[module].state {
@@ -720,11 +736,19 @@ pub(crate) fn attempt_damage(
                 }
             }
         };
+        // attemptDamage notes the damager's template, and the weapon the
+        // player it fires for.
+        let source_template = info.source.map(|s| list.objects[s].template);
+        let source_player = info
+            .source
+            .map(|s| crate::upgrade::controlling_player(list, ctx, s));
         let o = &mut list.objects[object];
         internal_change_health(o, thing, &ctx.body, -amount);
         let body = active_body(o).expect("an active body");
         if replaces {
             body.last_damage_source = source_id;
+            body.last_damage_source_template = source_template;
+            body.last_damage_source_player = source_player;
             body.last_damage_type = info.damage_type;
             body.last_damage_timestamp = frame;
         }

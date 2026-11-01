@@ -158,6 +158,15 @@ pub fn process_destroy_list(
         ctx.teams.teams[team].members.retain(|&o| o != object);
         unregister_object(list, object);
         list.remove_from_lookup(object);
+        // Not for projectiles and inert things, too frequent to be of
+        // interest to the conditions that count units.
+        {
+            let thing = &ctx.things.templates[list.objects[object].template];
+            if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
+                list.frame_object_count_changed = ctx.frame;
+            }
+        }
+        crate::script_engine::notify_of_object_destruction(list, object);
         let o = &mut list.objects[object];
         o.id = INVALID_ID;
         o.modules.clear();

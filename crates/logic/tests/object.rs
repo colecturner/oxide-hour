@@ -8725,3 +8725,89 @@ fn scripts_run_timers_flags_and_subroutines_in_order() {
     )
     .unwrap();
 }
+
+#[test]
+fn script_conditions_ask_of_named_objects_and_players() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let set = |flag: &[u8]| {
+        vec![then(
+            action::SET_FLAG,
+            vec![name_parameter(flag), int_parameter(1)],
+        )]
+    };
+    // Player_1 has one dozer, none of the others, and no money.
+    let has = script(
+        b"Has",
+        vec![when(
+            condition::PLAYER_HAS_OBJECT_COMPARISON,
+            vec![
+                name_parameter(b"Player_1"),
+                int_parameter(2),
+                int_parameter(1),
+                name_parameter(b"Dozer"),
+            ],
+        )],
+        set(b"Has"),
+    );
+    let has_not = script(
+        b"HasNot",
+        vec![when(
+            condition::PLAYER_HAS_OBJECT_COMPARISON,
+            vec![
+                name_parameter(b"Player_1"),
+                int_parameter(2),
+                int_parameter(1),
+                name_parameter(b"Rock"),
+            ],
+        )],
+        set(b"HasNot"),
+    );
+    // The current player's side, by <This Player>.
+    let faction = script(
+        b"Faction",
+        vec![when(
+            condition::SKIRMISH_PLAYER_FACTION,
+            vec![name_parameter(b"<This Player>"), name_parameter(b"America")],
+        )],
+        set(b"Faction"),
+    );
+    // Nothing was ever named this.
+    let destroyed = script(
+        b"Destroyed",
+        vec![when(
+            condition::NAMED_DESTROYED,
+            vec![name_parameter(b"Nobody")],
+        )],
+        set(b"Destroyed"),
+    );
+    let not_all_destroyed = script(
+        b"AllDestroyed",
+        vec![when(
+            condition::PLAYER_ALL_DESTROYED,
+            vec![name_parameter(b"Player_1")],
+        )],
+        set(b"AllDestroyed"),
+    );
+    let scripts = ScriptList {
+        scripts: vec![has, has_not, faction, destroyed, not_all_destroyed],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        2,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            if frame == 2 {
+                let engine = list.scripts.as_ref().unwrap();
+                assert_eq!(engine.flag(b"Has"), Some(true));
+                assert_eq!(engine.flag(b"HasNot"), None);
+                assert_eq!(engine.flag(b"Faction"), Some(true));
+                assert_eq!(engine.flag(b"Destroyed"), None);
+                assert_eq!(engine.flag(b"AllDestroyed"), None);
+            }
+        },
+    )
+    .unwrap();
+}

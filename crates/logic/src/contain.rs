@@ -1001,6 +1001,45 @@ pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[u
         })
 }
 
+/// `getContainCount`: garrisons, heal containers and tunnels cannot be
+/// entered yet.
+pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                Some(contain.contained.len())
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// `getPlayerWhoEntered`.
+pub(crate) fn player_entered_mask(list: &ObjectList, object: usize) -> u32 {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                Some(contain.player_entered_mask)
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// `Object::getContain` is not null.
+pub(crate) fn has_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    o.modules.iter().any(|m| match m.kind {
+        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        _ => false,
+    })
+}
+
 /// `TransportContain::isExitBusy`: exits are spaced out, and some wait to
 /// be down. Riders leave nothing else this way yet.
 pub(crate) fn is_exit_busy(

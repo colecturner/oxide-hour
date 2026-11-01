@@ -160,6 +160,19 @@ pub struct Team {
     pub active: bool,
     /// Set when the template has an enemy sighted or all clear script.
     pub check_enemy_sighted: bool,
+    /// `m_created`: true when first activated, until the next update of
+    /// the teams' states.
+    pub created: bool,
+    /// `m_state`, set by scripts.
+    pub state: Vec<u8>,
+    /// `m_seeEnemy` and `m_prevSeeEnemy`.
+    pub see_enemy: bool,
+    pub prev_see_enemy: bool,
+    /// `m_wasIdle`.
+    pub was_idle: bool,
+    /// `m_curUnits` and `m_destroyThreshold`.
+    pub cur_units: i32,
+    pub destroy_threshold: i32,
     /// The team member list: indexes into the object list's objects, the
     /// newest first.
     pub members: Vec<usize>,
@@ -181,6 +194,16 @@ pub struct TeamFactory {
     /// actions of the script with that name, if any, as each team is
     /// created. Scripts do not run yet, so they are recorded here.
     pub actions_on_create: Vec<Vec<u8>>,
+}
+
+impl Team {
+    /// `setActive`: a team first activated counts as just created.
+    pub fn set_active(&mut self) {
+        if !self.active {
+            self.created = true;
+            self.active = true;
+        }
+    }
 }
 
 impl TeamFactory {
@@ -303,6 +326,13 @@ impl TeamFactory {
             active: false,
             check_enemy_sighted: !template.script_on_all_clear.is_empty()
                 || !template.script_on_enemy_sighted.is_empty(),
+            created: false,
+            state: Vec::new(),
+            see_enemy: false,
+            prev_see_enemy: false,
+            was_idle: false,
+            cur_units: 0,
+            destroy_threshold: 0,
             members: Vec::new(),
         });
         prototype.instances.insert(0, index);

@@ -498,7 +498,7 @@ pub fn place_map_objects(
         // The original activates the team it asked for, which is null
         // (and crashes) where validateTeam finds none.
         if let Some(team) = team {
-            ctx.teams.teams[team].active = true;
+            ctx.teams.teams[team].set_active();
         }
         pathfind::add_object_to_pathfind_map(list, ctx, created);
         placements.push(Placement::Object {

@@ -131,6 +131,11 @@ pub struct Object {
     /// `m_iPos`: the integer position (x and y) the trigger areas and
     /// the pathfinder last saw.
     pub i_pos: [i32; 2],
+    /// `m_triggerInfo`, the areas it is in or has just entered or exited,
+    /// at most `MAX_TRIGGER_AREA_INFOS`.
+    pub trigger_info: Vec<TriggerAreaInfo>,
+    /// `m_enteredOrExitedFrame`.
+    pub entered_or_exited_frame: u32,
     pub orientation: f32,
     /// The transform's rotation (its rows' first three columns) once it
     /// is set whole; `None` while it is `setOrientation`'s, built from
@@ -149,6 +154,19 @@ pub struct Object {
     /// threat in the partition manager's cells.
     pub sightings: Sightings,
 }
+
+/// `Object::TriggerAreaInfo`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TriggerAreaInfo {
+    pub entered: bool,
+    pub exited: bool,
+    pub is_inside: bool,
+    /// An index into the map's polygon triggers.
+    pub trigger: usize,
+}
+
+/// `MAX_TRIGGER_AREA_INFOS`.
+const MAX_TRIGGER_AREA_INFOS: usize = 5;
 
 /// `GameLogic`'s object list: objects in creation order (the original
 /// prepends each to its list, so it walks them newest first), found by
@@ -169,6 +187,10 @@ pub struct ObjectList {
     pub pathfinder: Pathfinder,
     /// `TheScriptEngine`, if the game runs scripts.
     pub scripts: Option<Box<crate::script_engine::ScriptEngine>>,
+    /// `ScriptEngine::m_frameObjectCountChanged`.
+    pub frame_object_count_changed: u32,
+    /// The teams with `m_enteredOrExited` set, by index.
+    pub teams_entered_or_exited: std::collections::BTreeSet<usize>,
     /// `WeaponStore::m_weaponDDI`, oldest first.
     pub delayed_damage: Vec<crate::weapon::DelayedDamage>,
     /// The terrain logic's bridges, in the order they were added: the
@@ -201,6 +223,8 @@ impl Default for ObjectList {
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
             scripts: None,
+            frame_object_count_changed: 0,
+            teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),
             bridges: Vec::new(),
             sleepy_updates: SleepyUpdates::default(),
@@ -447,6 +471,11 @@ pub fn new_object(
         set_max_height_above_position(&mut geometry, z);
     }
 
+    // Notify script conditions to update conditions that consider unit
+    // counts; projectiles and inert things are of no general interest.
+    if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
+        list.frame_object_count_changed = ctx.frame;
+    }
     list.objects.push(Object {
         id,
         template,
@@ -487,6 +516,8 @@ pub fn new_object(
         position: [0.0; 3],
         off_map: false,
         i_pos: [0, 0],
+        trigger_info: Vec::new(),
+        entered_or_exited_frame: 0,
         rotation: None,
         orientation: match changes.orientation {
             Some(angle) => normalize_angle(angle)?,
@@ -998,10 +1029,30 @@ pub(crate) fn set_off_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>, ind
     o.off_map = !(0.0 < x && x < hi[0] && 0.0 < y && y < hi[1]);
 }
 
+/// `Object::updateTriggerAreaFlags`: the flags are cleared and the areas
+/// left are dropped. The original tests the place it writes to, not the
+/// one it reads, so this does.
+fn update_trigger_area_flags(o: &mut Object) {
+    let mut j = 0;
+    for i in 0..o.trigger_info.len() {
+        if !o.trigger_info[j].is_inside {
+            continue;
+        }
+        o.trigger_info[j] = TriggerAreaInfo {
+            entered: false,
+            exited: false,
+            is_inside: o.trigger_info[i].is_inside,
+            trigger: o.trigger_info[i].trigger,
+        };
+        j += 1;
+    }
+    o.trigger_info.truncate(j);
+}
+
 /// `Object::setTriggerAreaFlagsForChangeInPosition`: not for projectiles
 /// or inert objects. Once the integer position changes, an AI object's
-/// cells in the pathfinder follow it. The polygon trigger areas entered
-/// and exited, which only scripts read, are not kept.
+/// cells in the pathfinder follow it, and the areas are checked: those it
+/// was in are tested with the old position, so an exit is seen a move late.
 pub(crate) fn set_trigger_area_flags_for_change_in_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1021,6 +1072,41 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
         let pos = list.objects[index].position;
         crate::pathfind::update_pos(list, ctx, index, pos)?;
     }
-    list.objects[index].i_pos = i_pos;
+    let triggers = ctx
+        .terrain
+        .map_or(&[][..], |terrain| terrain.polygon_triggers);
+    let team = list.objects[index].team;
+    let o = &mut list.objects[index];
+    if o.entered_or_exited_frame != 0 && o.entered_or_exited_frame != ctx.frame {
+        update_trigger_area_flags(o);
+    }
+    let mut changed = false;
+    let old = o.i_pos;
+    for info in &mut o.trigger_info {
+        if !triggers[info.trigger].point_in_trigger(old) {
+            info.is_inside = false;
+            info.exited = true;
+            changed = true;
+        }
+    }
+    o.i_pos = i_pos;
+    for (trigger, area) in triggers.iter().enumerate() {
+        if o.trigger_info.iter().any(|info| info.trigger == trigger) {
+            continue;
+        }
+        if area.point_in_trigger(i_pos) && o.trigger_info.len() < MAX_TRIGGER_AREA_INFOS {
+            o.trigger_info.push(TriggerAreaInfo {
+                entered: true,
+                exited: false,
+                is_inside: true,
+                trigger,
+            });
+            changed = true;
+        }
+    }
+    if changed {
+        o.entered_or_exited_frame = ctx.frame;
+        list.teams_entered_or_exited.insert(team);
+    }
     Ok(())
 }

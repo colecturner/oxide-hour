@@ -9,7 +9,10 @@
 //! [`crate::script_actions`]. Script debugging and the screen's fades are
 //! not part of the game's logic.
 
+use crate::contain::relationship;
 use crate::object::{NewObjectContext, ObjectList};
+use crate::partition;
+use crate::player::Relationship;
 use crate::team::TeamFactory;
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
@@ -30,6 +33,26 @@ pub struct Counter {
     pub name: Vec<u8>,
     pub value: i32,
     pub is_countdown_timer: bool,
+}
+
+/// `NONE_STRING`.
+const NONE_STRING: &[u8] = b"<none>";
+/// `THIS_TEAM`.
+pub(crate) const THIS_TEAM: &[u8] = b"<This Team>";
+/// `THIS_OBJECT`.
+const THIS_OBJECT: &[u8] = b"<This Object>";
+/// `THIS_PLAYER`.
+const THIS_PLAYER: &[u8] = b"<This Player>";
+/// `LOCAL_PLAYER`.
+const LOCAL_PLAYER: &[u8] = b"<Local Player>";
+/// `THIS_PLAYER_ENEMY`.
+pub(crate) const THIS_PLAYER_ENEMY: &[u8] = b"<This Player's Enemy>";
+
+/// A condition's `m_customData` and `m_customFrame`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ConditionCache {
+    pub data: i32,
+    pub frame: u32,
 }
 
 /// One script's own state beside what the map says of it.
@@ -85,6 +108,20 @@ pub struct ScriptEngine {
     /// `m_conditionTeam` and `m_callingTeam`, indexes into the teams.
     pub condition_team: Option<usize>,
     pub calling_team: Option<usize>,
+    /// `m_callingObject`.
+    pub calling_object: Option<usize>,
+    /// `m_namedObjects`: the object by each name, none once it has gone.
+    named: HashMap<Vec<u8>, Option<usize>>,
+    /// `m_allObjectTypeLists`, by name.
+    pub object_type_lists: HashMap<Vec<u8>, Vec<Vec<u8>>>,
+    /// Each player parameter's resolved player, by its address.
+    pub(crate) player_params: HashMap<usize, Option<usize>>,
+    /// Each condition's cache, by its address.
+    pub(crate) condition_caches: HashMap<usize, ConditionCache>,
+    /// The templates that are build facilities, once asked for.
+    pub(crate) build_facilities: Option<Rc<std::collections::HashSet<usize>>>,
+    /// `s_transportStatuses`: frame and rider count by object id.
+    pub(crate) transport_statuses: HashMap<crate::object::ObjectId, (u32, usize)>,
 }
 
 fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
@@ -186,12 +223,141 @@ fn check_conditions_for_team_names(
     }
 }
 
+/// `createNamedCache`: the objects newest first, so the newest of a name
+/// is the one found by it.
+fn create_named_cache(list: &mut ObjectList) {
+    let named: Vec<usize> = list
+        .registered
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&o| !list.objects[o].name.is_empty())
+        .collect();
+    for object in named {
+        let name = list.objects[object].name.clone();
+        engine(list).named.entry(name).or_insert(Some(object));
+    }
+}
+
+/// `notifyOfObjectDestruction`: its name is remembered, without it.
+pub(crate) fn notify_of_object_destruction(list: &mut ObjectList, object: usize) {
+    let name = list.objects[object].name.clone();
+    let Some(e) = &mut list.scripts else {
+        return;
+    };
+    if !name.is_empty() {
+        if let Some(entry) = e.named.get_mut(&name) {
+            if *entry == Some(object) {
+                *entry = None;
+            }
+        }
+    }
+    if e.calling_object == Some(object) {
+        e.calling_object = None;
+    }
+}
+
+/// `addObjectToCache`: a name once dead goes to its new object. A name in
+/// use is kept by its object.
+pub(crate) fn add_object_to_cache(list: &mut ObjectList, object: usize) {
+    let name = list.objects[object].name.clone();
+    let Some(e) = &mut list.scripts else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    let entry = e.named.entry(name).or_insert(None);
+    if entry.is_none() {
+        *entry = Some(object);
+    }
+}
+
+/// `getUnitNamed`.
+pub(crate) fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
+    let e = list.scripts.as_ref().expect("the script engine");
+    if name == THIS_OBJECT {
+        return e.calling_object;
+    }
+    e.named.get(name).copied().flatten()
+}
+
+/// `didUnitExist`: known by that name, and gone.
+pub(crate) fn did_unit_exist(list: &ObjectList, name: &[u8]) -> bool {
+    let e = list.scripts.as_ref().expect("the script engine");
+    e.named.get(name).is_some_and(Option::is_none)
+}
+
+/// `getTeamNamed`: this team, or by name the one running the script,
+/// then a prototype's newest instance, a singleton's only when active.
+/// There is no campaign, so `teamThePlayer` is an ordinary name.
+pub(crate) fn team_named(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+) -> Option<usize> {
+    let e = list.scripts.as_ref().expect("the script engine");
+    if name == THIS_TEAM {
+        return e.calling_team.or(e.condition_team);
+    }
+    for team in [e.calling_team, e.condition_team].into_iter().flatten() {
+        let proto = ctx.teams.teams[team].prototype;
+        if ctx.teams.prototypes[proto].name == name {
+            return Some(team);
+        }
+    }
+    let proto = ctx.teams.find_team_prototype(name, ctx.name_keys)?;
+    let proto = &ctx.teams.prototypes[proto];
+    let first = proto.instances.first().copied()?;
+    if proto.is_singleton && !ctx.teams.teams[first].active {
+        return None;
+    }
+    Some(first)
+}
+
+/// `getPlayerFromAsciiString`. There is no campaign, so `ThePlayer` is an
+/// ordinary name.
+pub(crate) fn player_named(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+) -> Option<usize> {
+    let e = list.scripts.as_ref().expect("the script engine");
+    if name == LOCAL_PLAYER {
+        return Some(ctx.players.local);
+    }
+    if name == THIS_PLAYER {
+        return e.current_player;
+    }
+    if name == THIS_PLAYER_ENEMY {
+        return skirmish_enemy_player(list, ctx);
+    }
+    let key = ctx.name_keys.name_to_key(name);
+    ctx.players.find_player_with_name_key(key)
+}
+
+/// `getSkirmishEnemyPlayer`: the current player's enemy, else the first
+/// human.
+fn skirmish_enemy_player(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Option<usize> {
+    let e = list.scripts.as_ref().expect("the script engine");
+    let player = e.current_player?;
+    ctx.players.players[player].current_enemy.or_else(|| {
+        ctx.players
+            .players
+            .iter()
+            .position(|p| p.player_type == crate::player::PlayerType::Human)
+    })
+}
+
 /// `ScriptEngine::update`. A game ending only counts down. Timers count
 /// down to -1 and stop, then each side's scripts and groups run in turn;
 /// subroutines only when called. Sequential scripts and team states follow.
 pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     if list.scripts.is_none() {
         return Ok(());
+    }
+    if engine(list).first_update {
+        create_named_cache(list);
     }
     let e = engine(list);
     e.first_update = false;
@@ -223,7 +389,168 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
         }
         engine(list).current_player = None;
     }
+    update_team_states(list, ctx)
+}
+
+/// `ThePlayerList->updateTeamStates`: each team's state, then each
+/// prototype's empty teams go, but for singletons, default teams and those
+/// not yet active.
+fn update_team_states(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    for player in 0..ctx.players.players.len() {
+        for proto in ctx.players.players[player].team_prototypes.clone() {
+            for team in ctx.teams.prototypes[proto].instances.clone() {
+                update_team_state(list, ctx, team)?;
+            }
+            let default_team = ctx.players.players[player].default_team;
+            let singleton = ctx.teams.prototypes[proto].is_singleton;
+            let teams = &ctx.teams.teams;
+            let keep = |&team: &usize| {
+                !teams[team].members.is_empty()
+                    || singleton
+                    || default_team == Some(team)
+                    || !teams[team].active
+            };
+            ctx.teams.prototypes[proto].instances.retain(keep);
+        }
+    }
     Ok(())
+}
+
+/// `Team::updateState`.
+fn update_team_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+) -> io::Result<()> {
+    list.teams_entered_or_exited.remove(&team);
+    if !ctx.teams.teams[team].active {
+        return Ok(());
+    }
+    let info = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
+        .template
+        .clone();
+    if ctx.teams.teams[team].created {
+        ctx.teams.teams[team].created = false;
+        run_script(list, ctx, &info.script_on_create, team)?;
+        if !info.script_on_destroyed.is_empty() {
+            let t = &mut ctx.teams.teams[team];
+            t.cur_units += t.members.len() as i32;
+            let threshold = t.cur_units - (t.cur_units as f32 * info.destroyed_threshold) as i32;
+            t.destroy_threshold = threshold.min(t.cur_units - 1).max(0);
+        }
+    }
+    if ctx.teams.teams[team].check_enemy_sighted {
+        let t = &mut ctx.teams.teams[team];
+        t.prev_see_enemy = t.see_enemy;
+        t.see_enemy = false;
+        let mut any_alive = false;
+        for member in t.members.clone() {
+            if list.objects[member].effectively_dead {
+                continue;
+            }
+            any_alive = true;
+            let off_map = list.objects[member].off_map;
+            let range = list.objects[member].vision_range;
+            let enemy = partition::closest_object_by_center(list, member, range, |them| {
+                let o = &list.objects[them];
+                Ok(
+                    relationship(list, ctx, member, them) == Relationship::Enemies
+                        && !o.effectively_dead
+                        && o.off_map == off_map,
+                )
+            })?;
+            if enemy.is_some() {
+                ctx.teams.teams[team].see_enemy = true;
+                break;
+            }
+        }
+        let t = &ctx.teams.teams[team];
+        if any_alive && t.prev_see_enemy != t.see_enemy {
+            let script = if t.see_enemy {
+                &info.script_on_enemy_sighted
+            } else {
+                &info.script_on_all_clear
+            };
+            run_script(list, ctx, script, team)?;
+        }
+    }
+    if !info.script_on_destroyed.is_empty() {
+        let t = &mut ctx.teams.teams[team];
+        let previous = t.cur_units;
+        t.cur_units = t
+            .members
+            .iter()
+            .filter(|&&m| !list.objects[m].effectively_dead)
+            .count() as i32;
+        if t.cur_units != previous && t.cur_units <= t.destroy_threshold {
+            t.destroy_threshold = -1;
+            run_script(list, ctx, &info.script_on_destroyed, team)?;
+        }
+    }
+    if !info.script_on_idle.is_empty() {
+        let (mut idle, mut any_alive) = (true, false);
+        for &member in &ctx.teams.teams[team].members {
+            if list.objects[member].effectively_dead {
+                continue;
+            }
+            let Some(module) = crate::pathfind::ai_module(list, member) else {
+                continue;
+            };
+            let crate::module::ModuleState::Ai(ai) = &list.objects[member].modules[module].state
+            else {
+                continue;
+            };
+            any_alive = true;
+            idle &= ai.is_idle();
+        }
+        let was_idle = ctx.teams.teams[team].was_idle;
+        if any_alive && idle && was_idle {
+            run_script(list, ctx, &info.script_on_idle, team)?;
+        }
+        ctx.teams.teams[team].was_idle = idle;
+    }
+    Ok(())
+}
+
+/// `runScript`: for a team, as its controlling player. A script run this
+/// way must be a subroutine.
+pub(crate) fn run_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    team: usize,
+) -> io::Result<()> {
+    if name.is_empty() || name == NONE_STRING {
+        return Ok(());
+    }
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    let e = engine(list);
+    let saved = (e.current_player, e.calling_team);
+    e.calling_team = Some(team);
+    e.condition_team = None;
+    e.current_player = Some(owner);
+    let result = call_subroutine(list, ctx, name);
+    let e = engine(list);
+    (e.current_player, e.calling_team) = saved;
+    result
+}
+
+/// `runObjectScript`: for an object. A script run this way must be a
+/// subroutine.
+pub(crate) fn run_object_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    object: usize,
+) -> io::Result<()> {
+    if list.scripts.is_none() || name.is_empty() || name == NONE_STRING {
+        return Ok(());
+    }
+    let saved = engine(list).calling_object;
+    engine(list).calling_object = Some(object);
+    let result = call_subroutine(list, ctx, name);
+    engine(list).calling_object = saved;
+    result
 }
 
 /// `executeScripts` of a group, inactive ones not run; subroutine groups

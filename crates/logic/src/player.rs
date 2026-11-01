@@ -107,6 +107,8 @@ pub struct Player {
     pub is_player_dead: bool,
     pub is_preorder: bool,
     pub mp_start_index: i32,
+    /// `Player::getCurrentEnemy`, the AI's enemy; none until it picks one.
+    pub current_enemy: Option<usize>,
     /// `m_playerRelations`, by player index.
     pub relations: BTreeMap<usize, Relationship>,
     /// `m_attackedBy`, the players who have attacked this one.
@@ -188,6 +190,7 @@ impl Player {
             is_player_dead: false,
             is_preorder: false,
             mp_start_index: 0,
+            current_enemy: None,
             relations: BTreeMap::new(),
             attacked_by: std::collections::BTreeSet::new(),
             attacked_frame: 0,
@@ -683,7 +686,7 @@ impl PlayerList {
         name.extend_from_slice(&self.players[p].name);
         if let Some(team) = teams.find_team(&name, name_keys) {
             self.players[p].default_team = Some(team);
-            teams.teams[team].active = true;
+            teams.teams[team].set_active();
         }
     }
 }
