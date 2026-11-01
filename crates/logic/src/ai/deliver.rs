@@ -1,0 +1,662 @@
+// Based on EA's DeliverPayloadAIUpdate.cpp, AIUpdate.cpp and AIStates.cpp;
+// see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `DeliverPayloadAIUpdate`: an aircraft flying to its target from an
+//! object creation list, dropping what it holds, trying again a few times,
+//! and leaving the map. Also `AIExitState`, how a rider asks to leave. The
+//! delivery decal, doors, sounds and sub-objects are the client's.
+//! Scripted reinforcements (`deliverPayloadViaModuleData`) need the script
+//! engine, which is not ported.
+
+use super::locomotion::{max_speed, max_turn_rate};
+use super::moving::{ai_move_to_position, enter_idle, exit_state_to_clear, machine, wake_up_now};
+use super::{ai, ai_mut, unsupported};
+use crate::body;
+use crate::contain::{
+    contain_module_data, contained_items, exit_object_via_door, is_exit_busy,
+    is_specific_rider_free_to_exit,
+};
+use crate::locomotor::{ALLOW_INVALID_POSITION, PRECISE_Z_POS, ULTRA_ACCURATE};
+use crate::module::{AiStateId, CommandSource, ModuleState};
+use crate::object::{set_orientation, set_position, NewObjectContext, ObjectId, ObjectList};
+use crate::partition::{register_object, unregister_object};
+use crate::pathfind::ai_module;
+use crate::physics::{apply_force, physics_module, unit_direction_2d};
+use crate::terrain::ground_height;
+use crate::update::UPDATE_SLEEP_NONE;
+use crate::upgrade::module_data;
+use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::ocl::DeliverPayloadData;
+use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use std::io;
+
+/// A `StateReturnType`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Status {
+    Continue,
+    Success,
+    Failure,
+}
+
+/// The states of a `DeliverPayloadStateMachine`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeliverState {
+    Approach,
+    Delivering,
+    ConsiderNewApproach,
+    RecoverFromOffMap,
+    HeadOffMap,
+    CleanUp,
+}
+
+/// `DiveState`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DiveState {
+    Pre,
+    Diving,
+    Post,
+}
+
+/// `DeliverPayloadAIUpdate`'s state, from when a delivery starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deliver {
+    pub move_to: [f32; 3],
+    pub target: [f32; 3],
+    pub data: DeliverPayloadData,
+    pub visible_items_delivered: i32,
+    pub previous_distance_sqr: f32,
+    pub free_to_exit: bool,
+    pub accepting_commands: bool,
+    pub dive_state: DiveState,
+    pub state: DeliverState,
+    /// `DeliveringState`'s members.
+    pub drop_delay_left: u32,
+    pub did_open: bool,
+    /// `ConsiderNewApproachState`'s `m_numberEntriesToState`.
+    pub number_entries_to_state: i32,
+    /// `RecoverFromOffMapState`'s `m_reEntryFrame`.
+    pub re_entry_frame: u32,
+    /// `HeadOffMapState`'s `facingDirectionUponDelivery`.
+    pub facing: [f32; 3],
+}
+
+fn deliver(list: &mut ObjectList, object: usize, module: usize) -> &mut Deliver {
+    ai_mut(list, object, module)
+        .deliver
+        .as_mut()
+        .expect("a delivery")
+}
+
+/// `getAiFreeToExit`, for one not effectively dead.
+pub(crate) fn free_to_exit(list: &ObjectList, object: usize, module: usize) -> bool {
+    ai(list, object, module)
+        .deliver
+        .as_ref()
+        .is_some_and(|d| d.free_to_exit)
+}
+
+/// `isAllowedToRespondToAiCommands`'s own part: once heading off the map,
+/// it listens to nothing.
+pub(super) fn is_accepting_commands(list: &ObjectList, object: usize, module: usize) -> bool {
+    ai(list, object, module)
+        .deliver
+        .as_ref()
+        .is_none_or(|d| d.accepting_commands)
+}
+
+/// `getUnitDirectionVector3D`'s value from the object's transform.
+fn unit_direction_3d(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<[f32; 3]> {
+    let transform = crate::art::object_transform(list, ctx, object)?;
+    let x = [transform.0[0][0], transform.0[1][0], transform.0[2][0]];
+    let length = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+    Ok(x.map(|v| v / length))
+}
+
+/// `FROM_CENTER_2D`'s squared distance.
+fn distance_sqr_2d(list: &ObjectList, object: usize, to: [f32; 3]) -> f32 {
+    let [x, y, _] = list.objects[object].position;
+    (x - to[0]) * (x - to[0]) + (y - to[1]) * (y - to[1])
+}
+
+fn set_flags(list: &mut ObjectList, object: usize, module: usize, set: u32, clear: u32) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        let flags = &mut state.locomotor_set.locomotors[current].flags;
+        *flags = (*flags | set) & !clear;
+    }
+}
+
+/// `getAIStateType() == AI_MOVE_TO`, a temporary state coming first.
+fn is_moving_to(list: &ObjectList, object: usize, module: usize) -> bool {
+    let machine = ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine");
+    match &machine.temporary {
+        Some(temporary) => temporary.is_move_to,
+        None => matches!(machine.state, AiStateId::MoveTo(_)),
+    }
+}
+
+fn is_idle_state(list: &ObjectList, object: usize, module: usize) -> bool {
+    let machine = ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine");
+    machine.temporary.is_none() && machine.state == AiStateId::Idle
+}
+
+/// `calcMinTurnRadius` (the retail division) and the time to travel it.
+fn calc_min_turn_radius(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> (f32, f32) {
+    let state = ai(list, object, module);
+    let Some(current) = state.current_locomotor else {
+        unreachable!("a delivering aircraft's locomotor");
+    };
+    let locomotor = &state.locomotor_set.locomotors[current];
+    let damage = body::damage_state(list, object);
+    let speed = max_speed(ctx, locomotor, damage);
+    let turn = max_turn_rate(ctx, locomotor, damage);
+    let radius = if turn > 0.0 { speed / turn } else { 999_999.0 };
+    let time = if speed == 0.0 { 0.0 } else { radius / speed };
+    (radius, time)
+}
+
+/// `isCloseEnoughToTarget`: its distance, and inbound, its pre-open
+/// distance, so that the doors can open.
+fn is_close_enough_to_target(list: &mut ObjectList, object: usize, module: usize) -> bool {
+    let target = deliver(list, object, module).target;
+    let current = distance_sqr_2d(list, object, target);
+    let d = deliver(list, object, module);
+    let inbound = d.previous_distance_sqr > current;
+    d.previous_distance_sqr = current;
+    let allowed = if inbound {
+        d.data.dist_to_target + d.data.pre_open_distance
+    } else {
+        d.data.dist_to_target
+    };
+    allowed * allowed > current
+}
+
+/// `isOffMap`: outside the extent with its border.
+fn is_off_map(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let [x, y, _] = list.objects[object].position;
+    let (lo, hi) = extent_including_border(ctx);
+    !(lo[0] < x && x < hi[0] && lo[1] < y && y < hi[1])
+}
+
+/// `W3DTerrainLogic::getExtentIncludingBorder`.
+fn extent_including_border(ctx: &NewObjectContext<'_>) -> ([f32; 2], [f32; 2]) {
+    let Some(map) = ctx.terrain.map(|t| &t.height_map) else {
+        return ([0.0; 2], [0.0; 2]);
+    };
+    let border = map.border_size as f32 * MAP_XY_FACTOR;
+    let extent_x = map.width as f32 * MAP_XY_FACTOR;
+    let extent_y = map.height as f32 * MAP_XY_FACTOR;
+    ([-border, -border], [extent_x - border, extent_y - border])
+}
+
+/// `getExtent`'s high corner: the first boundary, none without terrain.
+fn extent_hi(ctx: &NewObjectContext<'_>) -> [f32; 2] {
+    ctx.terrain
+        .and_then(|t| t.height_map.boundaries.first())
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        })
+}
+
+/// `PhysicsBehavior::resetDynamicPhysics`.
+fn reset_dynamic_physics(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    if let Some(p) = physics_module(list, ctx, object) {
+        if let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state {
+            physics.accel = [0.0; 3];
+            physics.prev_accel = [0.0; 3];
+            physics.vel = [0.0; 3];
+            physics.vel_mag = 0.0;
+            physics.turning = 0;
+            physics.yaw_rate = 0.0;
+            physics.roll_rate = 0.0;
+            physics.pitch_rate = 0.0;
+            physics.flags &= !crate::physics::HAS_PITCHROLLYAW;
+        }
+    }
+}
+
+/// `deliverPayload`: from an object creation list. Its machine starts at
+/// once, in its first state.
+pub(crate) fn deliver_payload(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    move_to: [f32; 3],
+    target: [f32; 3],
+    data: &DeliverPayloadData,
+) -> io::Result<()> {
+    if data.visible_num_bones > 0 {
+        return Err(unsupported(
+            "a delivered payload carried in view is not ported",
+        ));
+    }
+    if data.fire_weapon {
+        return Err(unsupported("a delivery firing its weapon is not ported"));
+    }
+    if data.strafing_weapon_slot != -1 {
+        return Err(unsupported("a delivery's strafing is not ported"));
+    }
+    let dive_state = if data.dive_start_distance <= 0.0 {
+        DiveState::Post
+    } else {
+        DiveState::Pre
+    };
+    ai_mut(list, object, module).deliver = Some(Box::new(Deliver {
+        move_to,
+        target,
+        data: data.clone(),
+        visible_items_delivered: 0,
+        previous_distance_sqr: 0.0,
+        free_to_exit: false,
+        accepting_commands: true,
+        dive_state,
+        state: DeliverState::Approach,
+        drop_delay_left: 0,
+        did_open: false,
+        number_entries_to_state: 0,
+        re_entry_frame: 0,
+        facing: [0.0; 3],
+    }));
+    let status = on_enter(list, ctx, object, module, DeliverState::Approach)?;
+    check_for_transitions(list, ctx, object, module, status, 0)
+}
+
+/// `DeliverPayloadAIUpdate::update`: the machine, unless the AI is dead;
+/// then the dive, whose state moves with the distance to the target; then
+/// the AI update. It never sleeps.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    if ai(list, object, module).deliver.is_some() && !ai(list, object, module).is_ai_dead {
+        let state = deliver(list, object, module).state;
+        let status = state_update(list, ctx, object, module, state)?;
+        check_for_transitions(list, ctx, object, module, status, 0)?;
+    }
+    match ai(list, object, module).deliver.as_deref() {
+        // m_targetPos is zero and the start distance too, until delivering.
+        None => {
+            if distance_sqr_2d(list, object, [0.0; 3]) <= 0.0 {
+                return Err(unsupported("a delivering aircraft's dive is not ported"));
+            }
+        }
+        Some(d) if d.dive_state == DiveState::Pre => {
+            let (target, start) = (d.target, d.data.dive_start_distance);
+            if distance_sqr_2d(list, object, target) <= start * start {
+                deliver(list, object, module).dive_state = DiveState::Diving;
+                set_flags(list, object, module, PRECISE_Z_POS, 0);
+            }
+        }
+        Some(d) if d.dive_state == DiveState::Diving => {
+            let (target, end) = (d.target, d.data.dive_end_distance);
+            let z = list.objects[object].position[2] - target[2];
+            if distance_sqr_2d(list, object, target) + z * z <= end * end {
+                deliver(list, object, module).dive_state = DiveState::Post;
+                set_flags(list, object, module, 0, PRECISE_Z_POS);
+            }
+        }
+        Some(_) => {}
+    }
+    super::update(list, ctx, object, module)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `State::friend_checkForTransitions`: 20 deep gives up. Success and
+/// failure lead on; only the new approach has a condition, being off map.
+fn check_for_transitions(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    status: Status,
+    depth: u32,
+) -> io::Result<()> {
+    if depth >= 20 {
+        return Ok(());
+    }
+    let state = deliver(list, object, module).state;
+    use DeliverState as D;
+    let next = match (state, status) {
+        (D::Approach, Status::Success) => D::Delivering,
+        (D::Approach, Status::Failure) => D::ConsiderNewApproach,
+        (D::Delivering, Status::Success) => D::HeadOffMap,
+        (D::Delivering, Status::Failure) => D::ConsiderNewApproach,
+        (D::ConsiderNewApproach, Status::Success) => D::Approach,
+        (D::ConsiderNewApproach, Status::Failure) => D::HeadOffMap,
+        (D::ConsiderNewApproach, Status::Continue) if is_off_map(list, ctx, object) => {
+            D::RecoverFromOffMap
+        }
+        (D::RecoverFromOffMap, Status::Success | Status::Failure) => D::Approach,
+        (D::HeadOffMap, Status::Success | Status::Failure) => D::CleanUp,
+        // No state to go to is the machine's first.
+        (D::CleanUp, Status::Success | Status::Failure) => D::Approach,
+        (_, _) => return Ok(()),
+    };
+    on_exit(list, object, module, state);
+    deliver(list, object, module).state = next;
+    let status = on_enter(list, ctx, object, module, next)?;
+    check_for_transitions(list, ctx, object, module, status, depth + 1)
+}
+
+fn on_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    state: DeliverState,
+) -> io::Result<Status> {
+    match state {
+        DeliverState::Approach => {
+            if ai(list, object, module).is_ai_dead {
+                return Ok(Status::Failure);
+            }
+            let move_to = deliver(list, object, module).move_to;
+            ai_move_to_position(list, ctx, object, module, move_to, CommandSource::Ai)?;
+        }
+        DeliverState::Delivering => {
+            let door_delay = match module_data(list, ctx, object, module) {
+                Some(ModuleData::DeliverPayloadAiUpdate(d)) => d.door_delay,
+                _ => 0,
+            };
+            let d = deliver(list, object, module);
+            d.drop_delay_left = door_delay;
+            d.did_open = false;
+        }
+        DeliverState::ConsiderNewApproach => {
+            let d = deliver(list, object, module);
+            d.number_entries_to_state += 1;
+            if d.number_entries_to_state > d.data.max_attempts {
+                return Ok(Status::Failure);
+            }
+            // The pathfinder is dumb about big turning radii: fly on far
+            // enough to turn, then head back.
+            let (radius, _) = calc_min_turn_radius(list, ctx, object, module);
+            let distance = radius * 2.2;
+            let dir = unit_direction_2d(&list.objects[object]);
+            let [x, y, _] = list.objects[object].position;
+            let point = [x + dir[0] * distance, y + dir[1] * distance, 0.0];
+            ai_move_to_position(list, ctx, object, module, point, CommandSource::Ai)?;
+            set_flags(list, object, module, ALLOW_INVALID_POSITION, 0);
+        }
+        DeliverState::RecoverFromOffMap => {
+            let here = list.objects[object].position;
+            ai_move_to_position(list, ctx, object, module, here, CommandSource::Ai)?;
+            let (_, time) = calc_min_turn_radius(list, ctx, object, module);
+            deliver(list, object, module).re_entry_frame = ctx.frame + time.ceil() as u32;
+            reset_dynamic_physics(list, ctx, object);
+            unregister_object(list, object);
+        }
+        DeliverState::HeadOffMap => {
+            if deliver(list, object, module).data.self_destruct_object {
+                crate::destroy::destroy_object(list, ctx, object)?;
+                return Ok(Status::Continue);
+            }
+            let hi = extent_hi(ctx);
+            let huge = 1.2 * (hi[0] * hi[0] + hi[1] * hi[1]).sqrt();
+            let dir = unit_direction_2d(&list.objects[object]);
+            let [x, y, z] = list.objects[object].position;
+            let exit = [x + dir[0] * huge, y + dir[1] * huge, z];
+            set_flags(
+                list,
+                object,
+                module,
+                ALLOW_INVALID_POSITION | ULTRA_ACCURATE,
+                0,
+            );
+            ai_move_to_position(list, ctx, object, module, exit, CommandSource::Ai)?;
+            let facing = unit_direction_3d(list, ctx, object)?;
+            let d = deliver(list, object, module);
+            d.accepting_commands = false;
+            d.facing = facing;
+        }
+        DeliverState::CleanUp => crate::destroy::destroy_object(list, ctx, object)?,
+    }
+    Ok(Status::Continue)
+}
+
+fn on_exit(list: &mut ObjectList, object: usize, module: usize, state: DeliverState) {
+    match state {
+        DeliverState::Delivering => deliver(list, object, module).free_to_exit = false,
+        // "Go back to normal", which sets it again.
+        DeliverState::ConsiderNewApproach => {
+            set_flags(list, object, module, ALLOW_INVALID_POSITION, 0);
+        }
+        _ => {}
+    }
+}
+
+fn state_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    state: DeliverState,
+) -> io::Result<Status> {
+    match state {
+        DeliverState::Approach => {
+            if ai(list, object, module).is_ai_dead {
+                return Ok(Status::Failure);
+            }
+            if is_close_enough_to_target(list, object, module) {
+                return Ok(Status::Success);
+            }
+            if !is_moving_to(list, object, module) {
+                // Told to idle from outside: ignore it, and try again.
+                if is_idle_state(list, object, module) {
+                    return Ok(Status::Failure);
+                }
+                let move_to = deliver(list, object, module).move_to;
+                ai_move_to_position(list, ctx, object, module, move_to, CommandSource::Ai)?;
+            }
+            Ok(Status::Continue)
+        }
+        DeliverState::Delivering => update_delivering(list, ctx, object, module),
+        DeliverState::ConsiderNewApproach => Ok(if is_moving_to(list, object, module) {
+            Status::Continue
+        } else {
+            Status::Success
+        }),
+        DeliverState::RecoverFromOffMap => {
+            if ctx.frame < deliver(list, object, module).re_entry_frame {
+                return Ok(Status::Continue);
+            }
+            register_object(list, object);
+            let here = list.objects[object].position;
+            let mut enter = crate::ocl::find_closest_edge_point(ctx, here);
+            if here[2] - ground_height(ctx.terrain, here[0], here[1]) > 0.0 {
+                enter[2] = here[2];
+            }
+            set_position(list, ctx, object, enter)?;
+            let move_to = deliver(list, object, module).move_to;
+            let angle = (move_to[1] - enter[1]).atan2(move_to[0] - enter[0]);
+            set_orientation(list, ctx, object, angle)?;
+            reset_dynamic_physics(list, ctx, object);
+            Ok(Status::Success)
+        }
+        DeliverState::HeadOffMap => {
+            if is_off_map(list, ctx, object) {
+                return Ok(Status::Success);
+            }
+            // Turned away from the edge first headed for, by a minaret or a
+            // derrick, it blows up, rather than spin there eternally.
+            let turning = physics_module(list, ctx, object).is_some_and(|p| {
+                matches!(
+                    &list.objects[object].modules[p].state,
+                    ModuleState::Physics(physics) if physics.turning != 0
+                )
+            });
+            if turning {
+                let now = unit_direction_3d(list, ctx, object)?;
+                let facing = deliver(list, object, module).facing;
+                let dot = facing[0] * now[0] + facing[1] * now[1] + facing[2] * now[2];
+                if dot < 0.3 {
+                    crate::death::kill(list, ctx, object)?;
+                }
+            }
+            Ok(Status::Continue)
+        }
+        DeliverState::CleanUp => Ok(Status::Continue),
+    }
+}
+
+/// `DeliveringState::update`: after the doors' delay, kick one out every
+/// so often until out of range or empty.
+fn update_delivering(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Status> {
+    let d = deliver(list, object, module);
+    if d.drop_delay_left > 0 {
+        d.drop_delay_left -= 1;
+        return Ok(Status::Continue);
+    }
+    d.free_to_exit = true;
+    d.did_open = true;
+    d.drop_delay_left = d.data.drop_delay;
+    if !is_close_enough_to_target(list, object, module) {
+        return Ok(Status::Failure);
+    }
+    let Some(&item) = contained_items(list, object).and_then(|items| items.first()) else {
+        // Nothing is ever carried in view yet.
+        return Ok(Status::Success);
+    };
+    let item_ai = ai_module(list, item);
+    if let Some(item_ai) = item_ai {
+        ai_exit(list, ctx, item, item_ai)?;
+    }
+    let d = deliver(list, object, module);
+    let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
+    let (directly, move_to, target) = (d.data.is_parachute_directly, d.move_to, d.target);
+    let inherit = d.data.inherit_transport_velocity;
+    let mut pos = list.objects[item].position;
+    for (at, v) in pos.iter_mut().zip([variance.x, variance.y, variance.z]) {
+        if v > 0.0 {
+            *at += ctx.random.real_f32(-v, v);
+        }
+    }
+    pos[0] += offset.x;
+    pos[1] += offset.y;
+    pos[2] += offset.z;
+    set_position(list, ctx, item, pos)?;
+    if directly && contain_module_data(list, ctx, item).is_some() {
+        if let Some((chute, _)) = crate::parachute::parachute_module(list, ctx, item) {
+            crate::parachute::set_override_destination(list, item, chute, target);
+        }
+    } else if let Some(item_ai) = item_ai {
+        // Most likely ignored, as it is still inside, and so held.
+        ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
+    }
+    for at in 0..list.objects[item].modules.len() {
+        match module_data(list, ctx, item, at) {
+            Some(ModuleData::GenerateMinefieldBehavior(_)) => {
+                return Err(unsupported("a delivered minefield's target is not ported"));
+            }
+            Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
+                return Err(unsupported("a delivered smart bomb is not ported"));
+            }
+            _ => {}
+        }
+    }
+    if inherit {
+        let velocity = physics_module(list, ctx, object).and_then(|p| {
+            match &list.objects[object].modules[p].state {
+                ModuleState::Physics(physics) => Some(physics.vel),
+                _ => None,
+            }
+        });
+        if let (Some(velocity), Some(p)) = (velocity, physics_module(list, ctx, item)) {
+            apply_force(list, ctx, item, p, velocity);
+        }
+    }
+    Ok(Status::Continue)
+}
+
+/// `aiExit`, by the AI, with `privateExit`: the rider's own container
+/// unless subdued; what it was doing stops, and it waits in `AI_EXIT`.
+/// Listening to it has no conditions yet: nothing but a delivery asks.
+pub(crate) fn ai_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    let Some(goal) = list.objects[object].contained_by else {
+        return Ok(());
+    };
+    if list.objects[goal].disabled_mask & super::mood::DISABLED_SUBDUED != 0 {
+        return Ok(());
+    }
+    exit_state_to_clear(list, ctx, object, module)?;
+    let id: ObjectId = list.objects[goal].id;
+    let state = ai_mut(list, object, module);
+    state.last_command_source = CommandSource::Ai;
+    machine(list, object, module).state = AiStateId::Exit { goal: id };
+    machine(list, object, module).sleep_till = 0;
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIExitState::update`, then its way back to idle: the goal gone or not
+/// letting it out, it fails; a busy exit waits; otherwise it leaves.
+/// Wanting to leave only matters to a Chinook, which holds nobody yet.
+pub(super) fn update_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let AiStateId::Exit { goal } = ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine")
+        .state
+    else {
+        unreachable!("the exit state");
+    };
+    let Some(goal) = list.find(goal) else {
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    };
+    if is_exit_busy(list, ctx, goal)? {
+        return Ok(());
+    }
+    if is_specific_rider_free_to_exit(list, ctx, goal, object)? {
+        exit_object_via_door(list, ctx, goal, object)?;
+    }
+    if matches!(
+        ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state,
+        AiStateId::Exit { .. }
+    ) {
+        enter_idle(list, ctx, object, module);
+    }
+    Ok(())
+}

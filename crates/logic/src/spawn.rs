@@ -1259,7 +1259,7 @@ fn length([x, y, z]: [f32; 3]) -> f32 {
 }
 
 /// `AIUpdateInterface::chooseLocomotorSet`.
-fn choose_locomotor_set(
+pub(crate) fn choose_locomotor_set(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

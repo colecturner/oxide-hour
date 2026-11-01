@@ -465,6 +465,9 @@ pub(crate) fn intercept_command(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    if !super::deliver::is_accepting_commands(list, object, module) {
+        return Ok(true);
+    }
     if ai(list, object, module).jet.is_none() {
         return Ok(false);
     }

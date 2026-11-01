@@ -10,6 +10,7 @@
 //! move only as far as waiting for its path ([`moving`]).
 pub mod attack;
 pub mod chase;
+pub mod deliver;
 pub mod docking;
 pub mod dozer;
 pub mod jet;
@@ -905,6 +906,10 @@ fn update_state_machine(
         }
         AiStateId::Dock(_) => {
             docking::update_dock(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::Exit { .. } => {
+            deliver::update_exit(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Dead => {
@@ -1819,27 +1824,6 @@ pub(crate) fn update_deploy_style(
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
-    update(list, ctx, object, module)?;
-    Ok(UPDATE_SLEEP_NONE)
-}
-
-/// `DeliverPayloadAIUpdate::update`: the delivery decal is the client's,
-/// and no delivery has started, so there is no delivery state machine.
-/// Before diving, the aircraft dives once within the dive start distance
-/// of its target, across the ground; until a delivery sets them, both are
-/// 0 (the target the origin), so diving, which needs the locomotor's
-/// precise height, is an error only at the origin. Then the AI update,
-/// every frame.
-pub(crate) fn update_deliver_payload(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-) -> io::Result<u32> {
-    let [x, y, _] = list.objects[object].position;
-    if x * x + y * y <= 0.0 {
-        return Err(unsupported("a delivering aircraft's dive is not ported"));
-    }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
 }

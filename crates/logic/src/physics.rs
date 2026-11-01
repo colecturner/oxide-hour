@@ -1114,7 +1114,8 @@ const OBJECT_STATUS_BRAKING: u128 = 1 << 15;
 /// `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
 const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 /// `DISABLED_FREEFALL`.
-const DISABLED_FREEFALL: u32 = 1 << 7;
+const DISABLED_FREEFALL: u32 = 1 << DISABLED_FREEFALL_INDEX;
+const DISABLED_FREEFALL_INDEX: usize = 7;
 
 /// `Matrix3D::Rotate_X`, `_Y` and `_Z` of a rotation: about its own axes.
 fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
@@ -1230,6 +1231,7 @@ pub(crate) fn update(
     };
     let mass = get_mass(list, ctx, object);
     let dir = unit_direction_2d(&list.objects[object]);
+    let mut entered_freefall = false;
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
@@ -1362,7 +1364,7 @@ pub(crate) fn update(
             new_pos[2] = ground_z;
             p.flags &= !ALLOW_TO_FALL;
         } else if p.flags & IS_IN_FREEFALL != 0 {
-            return Err(unsupported("freefall is not ported"));
+            entered_freefall = true;
         } else if p.flags & STICK_TO_GROUND != 0 && p.flags & ALLOW_TO_FALL == 0 {
             new_pos[2] = ground_z;
         }
@@ -1413,8 +1415,7 @@ pub(crate) fn update(
     }
     if landed {
         // Object::onCollide with the ground: of the collide modules, only a
-        // parachute acts on it, which is not ported. The bounce sound is
-        // the client's.
+        // parachute acts on it. The bounce sound is the client's.
         let o = &list.objects[object];
         let thing = &ctx.things.templates[o.template];
         let parachute = o.modules.iter().any(|m| match m.kind {
@@ -1425,10 +1426,10 @@ pub(crate) fn update(
             && o.contained_by.is_none()
             && o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0
         {
-            return Err(unsupported("a parachute landing is not ported"));
+            crate::parachute::on_collide_ground(list, ctx, object)?;
         }
         // A projectile handles the ground itself.
-        if o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0 {
+        if list.objects[object].status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0 {
             if let Some(pui) = crate::projectile::pui(list, ctx, object) {
                 crate::projectile::handle_collision(list, ctx, object, pui, None)?;
             }
@@ -1450,10 +1451,19 @@ pub(crate) fn update(
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
     }
-    let o = &list.objects[object];
-    if !airborne_at_end && o.disabled_mask & DISABLED_FREEFALL != 0 {
-        return Err(unsupported("ending freefall is not ported"));
+    if entered_freefall {
+        crate::properties::set_disabled(list, object, DISABLED_FREEFALL_INDEX, ctx);
     }
+    if !airborne_at_end {
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        p.flags &= !IS_IN_FREEFALL;
+        if list.objects[object].disabled_mask & DISABLED_FREEFALL != 0 {
+            crate::properties::clear_disabled(list, object, DISABLED_FREEFALL_INDEX, ctx);
+        }
+    }
+    let o = &list.objects[object];
     // Resting on the ground, it dies, unless a living drone still crewed.
     if splat {
         let drone = is_kind_of(&ctx.things.templates[o.template], "DRONE");

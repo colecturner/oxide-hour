@@ -104,7 +104,8 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 7] = [
+const MOVING_AI_MODULES: [&[u8]; 8] = [
+    b"DeliverPayloadAIUpdate",
     b"JetAIUpdate",
     b"MissileAIUpdate",
     b"AIUpdateInterface",
@@ -1302,6 +1303,10 @@ pub(crate) fn exit_state_to_clear(
     }
     match machine.state {
         AiStateId::Idle => Ok(()),
+        AiStateId::Exit { .. } => {
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
         AiStateId::FollowPath(_) => {
             exit_follow_path(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;

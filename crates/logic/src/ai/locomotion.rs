@@ -58,7 +58,7 @@ fn is_condition_better(ctx: &NewObjectContext<'_>, damage: u8) -> bool {
 }
 
 /// `Locomotor::getMaxSpeedForCondition`.
-pub(super) fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+pub(crate) fn max_speed(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
     let t = template(ctx, locomotor);
     let speed = if is_condition_better(ctx, damage) {
         t.max_speed
@@ -85,7 +85,7 @@ pub(super) fn std_angle_diff(a1: f32, a2: f32) -> io::Result<f32> {
 }
 
 /// `Locomotor::getMaxTurnRate`: twice as fast ultra-accurate.
-fn max_turn_rate(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
+pub(super) fn max_turn_rate(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage: u8) -> f32 {
     let t = template(ctx, locomotor);
     let mut turn = if is_condition_better(ctx, damage) {
         t.max_turn_rate

@@ -324,7 +324,7 @@ pub(crate) fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool 
 }
 
 /// `HUGE_DAMAGE_AMOUNT`, to make sure it dies.
-const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
+pub(crate) const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
 
 /// `SquishCollide::onCollide`: a crusher with physics that does not take
 /// the object as an ally, touching its center (a radius of 1), squishes

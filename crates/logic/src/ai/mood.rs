@@ -56,7 +56,7 @@ const OBJECT_STATUS_CAN_ATTACK: u128 = 1 << 2;
 /// `DISABLED_HACKED`, `DISABLED_EMP` and `DISABLED_SUBDUED`.
 const DISABLED_HACKED: u32 = 1 << 1;
 const DISABLED_EMP: u32 = 1 << 2;
-const DISABLED_SUBDUED: u32 = 1 << 10;
+pub(super) const DISABLED_SUBDUED: u32 = 1 << 10;
 /// `UNDERSIZE`, of a weapon's range.
 const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 

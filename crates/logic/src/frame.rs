@@ -228,7 +228,7 @@ fn update_module(
             ai::update_assault_transport(list, ctx, at.object, at.module)
         }
         Some(ModuleData::DeliverPayloadAiUpdate(_)) => {
-            ai::update_deliver_payload(list, ctx, at.object, at.module)
+            ai::deliver::update(list, ctx, at.object, at.module)
         }
         Some(ModuleData::DeployStyleAiUpdate(_)) => {
             ai::update_deploy_style(list, ctx, at.object, at.module)
@@ -482,6 +482,9 @@ fn update_module(
         }
         Some(ModuleData::AutoDepositUpdate(d)) => {
             Ok(deposit::update(list, ctx, at.object, at.module, d))
+        }
+        Some(ModuleData::ParachuteContain(d)) => {
+            crate::parachute::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::TransportContain(d)) => {
             contain::update_transport(list, ctx, at.object, at.module, d, contain::Kind::Transport)

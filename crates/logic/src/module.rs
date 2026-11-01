@@ -161,12 +161,7 @@ pub enum ModuleState {
         /// `m_slaver`, set as it is enslaved.
         slaver: crate::object::ObjectId,
     },
-    /// `ParachuteContain`'s own state; its `OpenContain` part is not
-    /// ported.
-    ParachuteContain {
-        pitch_rate: f32,
-        roll_rate: f32,
-    },
+    ParachuteContain(Box<crate::parachute::Parachute>),
     /// `DeletionUpdate` and `LifetimeUpdate`: the frame the object goes.
     Deletion {
         die_frame: u32,
@@ -483,6 +478,8 @@ pub struct AiState {
     /// A dozer's primary machine, in its idle state (its tasks are not
     /// ported; it has none as a game starts).
     pub dozer: Option<DozerIdle>,
+    /// `DeliverPayloadAIUpdate`'s own state, once delivering.
+    pub deliver: Option<Box<crate::ai::deliver::Deliver>>,
     /// A jet's own state.
     pub jet: Option<Jet>,
     /// A missile's own state.
@@ -712,6 +709,10 @@ pub struct TemporaryState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiStateId {
     Idle,
+    /// `AI_EXIT`, `AIExitState`: waiting to leave the goal.
+    Exit {
+        goal: crate::object::ObjectId,
+    },
     MoveTo(MoveToState),
     /// `RETURNING_FOR_LANDING`, `JetOrHeliReturnForLandingState`.
     ReturningForLanding(MoveToState),
@@ -1097,6 +1098,7 @@ impl AiState {
             ignore_collisions_until: 0,
             can_path_through_units: false,
             dozer: None,
+            deliver: None,
             jet: None,
             missile: None,
             railed: None,
@@ -1651,10 +1653,9 @@ impl Module {
                 let pitch_rate = random.real_f32(-d.pitch_rate_max, d.pitch_rate_max);
                 let roll_rate = random.real_f32(-d.roll_rate_max, d.roll_rate_max);
                 changes.status |= OBJECT_STATUS_PARACHUTING;
-                ModuleState::ParachuteContain {
-                    pitch_rate,
-                    roll_rate,
-                }
+                ModuleState::ParachuteContain(Box::new(crate::parachute::Parachute::new(
+                    pitch_rate, roll_rate,
+                )))
             }
             // EMPUpdate.cpp: frames from now through a float, a random
             // target scale, then a random orientation for the object.

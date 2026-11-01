@@ -274,9 +274,8 @@ pub(crate) fn create_payload(
 /// (and those like them); it is not being scuttled, which only a rider
 /// leaving starts. The rider must be of an allowed kind and none
 /// forbidden, of a relationship the container lets in, of the same
-/// controlling player, transportable, and fit in the free slots. (A
-/// special zero-slot container stands for its first rider, and has none
-/// as it is made.)
+/// controlling player, transportable, and fit in the free slots. A chute,
+/// a special zero-slot container, stands for its rider.
 fn is_valid_container_for(
     list: &ObjectList,
     container: usize,
@@ -286,30 +285,22 @@ fn is_valid_container_for(
     kind: Kind<'_>,
     ctx: &NewObjectContext<'_>,
 ) -> bool {
-    let open = &data.open;
-    let thing = &ctx.things.templates[list.objects[rider].template];
-    if thing.kind_of & open.allow_inside_kind_of == 0
-        || thing.kind_of & open.forbid_inside_kind_of != 0
-    {
-        return false;
-    }
-    let allowed = match relationship(list, ctx, rider, container) {
-        Relationship::Allies => open.allow_allies_inside,
-        Relationship::Enemies => open.allow_enemies_inside,
-        Relationship::Neutral => open.allow_neutral_inside,
-    };
-    if !allowed {
+    // A "fake" container is judged by what is inside it: a paratrooper, not
+    // his chute.
+    let rider = crate::parachute::rider_of(list, rider).unwrap_or(rider);
+    let rider_template = list.objects[rider].template;
+    if !crate::parachute::open_is_valid(list, ctx, container, rider, &data.open) {
         return false;
     }
     if controlling_player(list, ctx, rider) != controlling_player(list, ctx, container) {
         return false;
     }
-    let slots = i32::from(thing.transport_slot_count);
+    let slots = get_transport_slot_count(list, ctx, rider);
     if slots == 0 {
         return false;
     }
     if let Kind::RiderChange(d) = kind {
-        return rider_info(ctx, d, list.objects[rider].template).is_some();
+        return rider_info(ctx, d, rider_template).is_some();
     }
     let (ModuleState::Overlord(contain) | ModuleState::Transport(contain)) =
         &list.objects[container].modules[module].state
@@ -394,7 +385,8 @@ fn remove_obj_from_world(
             "enclosing a structure, wall walker or fence is not ported",
         ));
     }
-    if list.objects.iter().any(|o| o.contained_by == Some(rider)) {
+    let chute_rider = crate::parachute::rider_of(list, rider);
+    if chute_rider.is_none() && list.objects.iter().any(|o| o.contained_by == Some(rider)) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "enclosing a container's riders is not ported",
@@ -408,7 +400,24 @@ fn remove_obj_from_world(
     {
         remove_unit_from_pathfind_map(list, ctx, rider)?;
     }
+    // A chute inside a plane takes its rider along.
+    if let Some(chute_rider) = chute_rider {
+        remove_obj_from_world(list, ctx, chute_rider)?;
+    }
     Ok(())
+}
+
+/// `Object::getTransportSlotCount`: a chute counts as what it holds.
+fn get_transport_slot_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> i32 {
+    let o = &list.objects[object];
+    if o.modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::ParachuteContain(_)))
+    {
+        return crate::parachute::rider_of(list, object)
+            .map_or(0, |rider| get_transport_slot_count(list, ctx, rider));
+    }
+    i32::from(ctx.things.templates[o.template].transport_slot_count)
 }
 
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
@@ -418,7 +427,7 @@ fn remove_obj_from_world(
 /// and the armed riders' weapon set and the combat bike's weapon timer,
 /// which need weapons. The drawable's `LOADED` follows the list; the
 /// load sounds are off.
-fn add_to_contain(
+pub(crate) fn add_to_contain(
     list: &mut ObjectList,
     container: usize,
     module: usize,
@@ -450,8 +459,8 @@ fn add_to_contain(
     // TransportContain::onContaining: riders are held, take their extra
     // slots, and may arm the container.
     set_disabled(list, rider, DISABLED_HELD, ctx);
-    overlord(list, container, module).extra_slots_in_use +=
-        i32::from(thing.transport_slot_count) - 1;
+    let slots = get_transport_slot_count(list, ctx, rider);
+    overlord(list, container, module).extra_slots_in_use += slots - 1;
     if data.armed_riders_upgrade_weapon_set {
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }
@@ -915,12 +924,12 @@ fn process_damage_to_contained(
     Ok(())
 }
 
-/// `TransportContain::isSpecificRiderFreeToExit`, asked only as the
-/// container dies: `getAiFreeToExit` stops anyone leaving a dead delivery
-/// craft or a Chinook in flight (the only status it has yet). Anyone may
+/// `TransportContain::isSpecificRiderFreeToExit`: `getAiFreeToExit` stops
+/// anyone leaving a dead delivery craft, or one not over its target, or a
+/// Chinook in flight (the only status it has yet). Anyone may
 /// leave what flies; otherwise a rider needs an AI and a locomotor that
 /// can stand where the container is (an amphibious transport).
-fn is_specific_rider_free_to_exit(
+pub(crate) fn is_specific_rider_free_to_exit(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     container: usize,
@@ -931,7 +940,10 @@ fn is_specific_rider_free_to_exit(
         let ModuleKind::Behavior(i) = list.objects[container].modules[ai].kind else {
             unreachable!("an AI behavior");
         };
-        if thing.behavior_modules[i].name == b"DeliverPayloadAIUpdate" {
+        if thing.behavior_modules[i].name == b"DeliverPayloadAIUpdate"
+            && (list.objects[container].effectively_dead
+                || !crate::ai::deliver::free_to_exit(list, container, ai))
+        {
             return Ok(false);
         }
         if let ModuleState::Ai(state) = &list.objects[container].modules[ai].state {
@@ -964,6 +976,94 @@ fn is_specific_rider_free_to_exit(
     ))
 }
 
+/// The transport module of what holds riders.
+fn transport_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    container: usize,
+) -> Option<(usize, &'a TransportContainModuleData)> {
+    (0..list.objects[container].modules.len()).find_map(|module| {
+        match module_data(list, ctx, container, module) {
+            Some(ModuleData::TransportContain(d)) => Some((module, d)),
+            _ => None,
+        }
+    })
+}
+
+/// `getContainedItemsList`: those of a transport, none otherwise.
+pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[usize]> {
+    list.objects[container]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) => Some(contain.contained.as_slice()),
+            _ => None,
+        })
+}
+
+/// `TransportContain::isExitBusy`: exits are spaced out, and some wait to
+/// be down. Riders leave nothing else this way yet.
+pub(crate) fn is_exit_busy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<bool> {
+    let Some((module, d)) = transport_module(list, ctx, container) else {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "leaving a container other than a transport is not ported",
+        ));
+    };
+    let [x, y, z] = list.objects[container].position;
+    if d.is_delay_exit_in_air && z - ground_height(ctx.terrain, x, y) > 0.0 {
+        return Ok(true);
+    }
+    let ModuleState::Transport(contain) = &list.objects[container].modules[module].state else {
+        unreachable!("a transport's state");
+    };
+    Ok(ctx.frame < contain.frame_exit_not_busy)
+}
+
+/// `OpenContain::exitObjectViaDoor`, without a door to open or a path out
+/// of the model, which are not ported: gone.
+pub(crate) fn exit_object_via_door(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let Some((module, d)) = transport_module(list, ctx, container) else {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "leaving a container other than a transport is not ported",
+        ));
+    };
+    if d.open.number_of_exit_paths > 0 || d.open.door_open_time > 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "leaving a transport by its door and exit paths is not ported",
+        ));
+    }
+    remove_from_contain_via_iterator(list, ctx, container, module, rider, d)
+}
+
+/// `addToContain` of a transport, the capacity asked: a delivery's way in.
+pub(crate) fn add_to_transport(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let Some((module, d)) = transport_module(list, ctx, container) else {
+        return Ok(());
+    };
+    let kind = Kind::Transport;
+    if is_valid_container_for(list, container, module, rider, d, kind, ctx) {
+        add_to_contain(list, container, module, rider, d, kind, ctx)?;
+    }
+    Ok(())
+}
+
 /// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says
 /// goodbye to its container.
 pub(crate) fn remove_from_contain(
@@ -972,6 +1072,12 @@ pub(crate) fn remove_from_contain(
     container: usize,
     rider: usize,
 ) -> io::Result<()> {
+    if let Some((module, d)) = crate::parachute::parachute_module(list, ctx, container) {
+        if crate::parachute::rider_of(list, container) == Some(rider) {
+            crate::parachute::remove_from_contain(list, ctx, container, module, d, rider)?;
+        }
+        return Ok(());
+    }
     let found = (0..list.objects[container].modules.len()).find_map(|module| {
         match module_data(list, ctx, container, module) {
             Some(ModuleData::TransportContain(d)) => Some((module, d)),
@@ -1012,6 +1118,10 @@ fn remove_from_contain_via_iterator(
     // addOrRemoveObjFromWorld, adding.
     register_object(list, rider);
     add_object_to_pathfind_map(list, ctx, rider);
+    if let Some(chute_rider) = crate::parachute::rider_of(list, rider) {
+        register_object(list, chute_rider);
+        add_object_to_pathfind_map(list, ctx, chute_rider);
+    }
     let (position, layer) = (
         list.objects[container].position,
         list.objects[container].layer,
@@ -1036,8 +1146,8 @@ fn remove_from_contain_via_iterator(
     if d.keep_container_velocity_on_exit {
         take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
     }
-    overlord(list, container, module).extra_slots_in_use -=
-        i32::from(thing.transport_slot_count) - 1;
+    let slots = get_transport_slot_count(list, ctx, rider);
+    overlord(list, container, module).extra_slots_in_use -= slots - 1;
     let [x, y, z] = list.objects[container].position;
     if z - ground_height(ctx.terrain, x, y) > 0.0 {
         if let Some(p) = physics_module(list, ctx, rider) {

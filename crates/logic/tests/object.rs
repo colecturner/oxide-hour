@@ -229,6 +229,119 @@ Object Fuse
     OCL = OCL_Fuse
   End
 End
+ObjectCreationList OCL_CrateDrop
+  DeliverPayload
+    Transport = CargoPlane
+    StartAtPreferredHeight = Yes
+    StartAtMaxSpeed = Yes
+    MaxAttempts = 2
+    DropOffset = X:0 Y:0 Z:-5
+    DropDelay = 100
+    PutInContainer = CrateChute
+    Payload = DropCrate 2
+    ParachuteDirectly = Yes
+    DeliveryDistance = 60
+  End
+End
+Locomotor CargoWing
+  Surfaces = AIR
+  Appearance = WINGS
+  ZAxisBehavior = ABSOLUTE_HEIGHT
+  PreferredHeight = 100
+  Lift = 3600
+  Speed = 30
+  MinSpeed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 90
+End
+Locomotor ChuteOpen
+  Surfaces = AIR
+  Speed = 60
+  TurnRate = 120
+  Acceleration = 60
+  Lift = 3600
+  Braking = 100
+  PreferredHeight = -1
+  SpeedLimitZ = 15
+  AllowAirborneMotiveForce = Yes
+  ZAxisBehavior = SURFACE_RELATIVE_HEIGHT
+  Appearance = HOVER
+  PitchStiffness = 0.02
+  RollStiffness = 0.02
+  PitchDamping = 0.01
+  RollDamping = 0.01
+  CloseEnoughDist = 50
+  CloseEnoughDist3D = Yes
+End
+Locomotor ChuteFalling
+  Surfaces = AIR
+  PreferredHeight = -1
+  SpeedLimitZ = 999999
+  AllowAirborneMotiveForce = Yes
+  ZAxisBehavior = SURFACE_RELATIVE_HEIGHT
+  Appearance = HOVER
+End
+Object CargoPlane
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = DeliverPayloadAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL CargoWing
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 2
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 10
+    AllowInsideKindOf = PARACHUTABLE
+    NumberOfExitPaths = 0
+    DoorOpenTime = 0
+    OrientLikeContainerOnExit = Yes
+    KeepContainerVelocityOnExit = Yes
+  End
+End
+Object CrateChute
+  KindOf = PARACHUTE UNATTACKABLE
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL ChuteOpen
+  Locomotor = SET_FREEFALL ChuteFalling
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Behavior = ParachuteContain ModuleTag_Contain
+    ParachuteOpenDist = 12.5
+    AllowInsideKindOf = PARACHUTABLE
+  End
+  Behavior = DestroyDie ModuleTag_Destroy
+  End
+End
+Object DropCrate
+  KindOf = PARACHUTABLE CRATE
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+End
+Object DropSite
+  Behavior = OCLUpdate ModuleTag_OCL
+    OCL = OCL_CrateDrop
+    MinDelay = 10000
+    MaxDelay = 10000
+    CreateAtEdge = Yes
+  End
+End
 Object Spawner
   Behavior = OCLUpdate ModuleTag_OCL
     MinDelay = 1000
@@ -2491,10 +2604,9 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
     );
     assert_eq!(
         object.modules[first + 1].state,
-        ModuleState::ParachuteContain {
-            pitch_rate: pitch,
-            roll_rate: roll
-        }
+        ModuleState::ParachuteContain(Box::new(iron_dunes_logic::parachute::Parachute::new(
+            pitch, roll
+        )))
     );
     // 30 frames of life and 15 to the fade, from frame 4.
     assert_eq!(
@@ -8239,6 +8351,48 @@ fn an_empty_bike_updates_as_a_transport() {
             frame.max(1),
             "frame {frame}"
         );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_cargo_plane_drops_its_crates_on_parachutes_to_the_ground() {
+    const DESTROYED: u128 = 1 << 1;
+    const HELD: u32 = 1 << 3;
+    run_frames(b"DropSite", 590, |list, _, frame| {
+        let (plane, crates, chutes) = (1, [2, 4], [3, 5]);
+        if frame == 310 {
+            // Half again its delivery distance back from the target, at
+            // its height, holding each chute with its crate.
+            let at = list.objects[plane].position;
+            assert!(at[0] < -60.0 && at[2] > 90.0);
+            for (c, chute) in crates.into_iter().zip(chutes) {
+                assert_eq!(list.objects[chute].contained_by, Some(plane));
+                assert_eq!(list.objects[c].contained_by, Some(chute));
+                assert_ne!(list.objects[c].disabled_mask & HELD, 0);
+            }
+        }
+        if frame == 400 {
+            // All dropped, the plane has left; off the map at once without
+            // terrain. The chutes have opened, and have flown to the target.
+            assert_ne!(list.objects[plane].status & DESTROYED, 0);
+            for (c, chute) in crates.into_iter().zip(chutes) {
+                let o = &list.objects[chute];
+                assert_eq!(o.contained_by, None);
+                assert!(o.position[0].abs() < 10.0 && o.position[2] > 10.0);
+                assert_eq!(list.objects[c].contained_by, Some(chute));
+            }
+        }
+        if frame == 590 {
+            // Landed, each crate let go, its chute dead.
+            for (c, chute) in crates.into_iter().zip(chutes) {
+                assert_ne!(list.objects[chute].status & DESTROYED, 0);
+                let o = &list.objects[c];
+                assert_eq!(o.contained_by, None);
+                assert_eq!(o.disabled_mask & HELD, 0);
+                assert!(o.position[0].abs() < 10.0 && o.position[2].abs() < 1.0);
+            }
+        }
     })
     .unwrap();
 }

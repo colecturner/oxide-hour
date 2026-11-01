@@ -14,17 +14,19 @@ use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
     NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::pathfind::{CellType, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::{ai_module, CellType, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
     apply_force, physics_module, set_pitch_yaw_roll_rates, Physics, ALLOW_BOUNCE, ALLOW_TO_FALL,
 };
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
-use crate::upgrade::controlling_player;
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::OclUpdateModuleData;
-use iron_dunes_data::ocl::{ApplyRandomForceNugget, GenericNugget, OclNugget};
+use iron_dunes_data::module::{ModuleData, OclUpdateModuleData};
+use iron_dunes_data::ocl::{
+    ApplyRandomForceNugget, DeliverPayloadNugget, GenericNugget, OclNugget,
+};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::f32::consts::{PI, TAU};
 use std::io;
@@ -162,7 +164,10 @@ pub(crate) fn update(
 /// `TerrainLogic::findClosestEdgePoint`: on the extent's nearest side, the
 /// first of equals in the order top, right, bottom and left, at the
 /// ground's height.
-fn find_closest_edge_point(ctx: &NewObjectContext<'_>, closest_to: [f32; 3]) -> [f32; 3] {
+pub(crate) fn find_closest_edge_point(
+    ctx: &NewObjectContext<'_>,
+    closest_to: [f32; 3],
+) -> [f32; 3] {
     let hi = ctx
         .terrain
         .and_then(|t| t.height_map.boundaries.first())
@@ -241,7 +246,7 @@ pub(crate) fn create_at(
 }
 
 /// `createInternal`: each nugget in turn. An `Attack` by an object with AI
-/// or a radius decal to draw, and `DeliverPayload`, are not ported.
+/// or a radius decal to draw is not ported.
 fn create_internal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -284,10 +289,12 @@ fn create_internal(
                 }
                 None
             }
-            OclNugget::DeliverPayload(_) => {
-                return Err(unsupported(
-                    "an object creation list's delivered payload is not ported",
-                ));
+            OclNugget::DeliverPayload(nugget) => {
+                let primary_at = match place {
+                    Primary::Object => list.objects[primary].position,
+                    Primary::Place { pos, .. } => pos,
+                };
+                create_deliver_payload(list, ctx, nugget, primary, primary_at, secondary)?
             }
         };
         if first.is_none() {
@@ -295,6 +302,194 @@ fn create_internal(
         }
     }
     Ok(first)
+}
+
+/// `DeliverPayloadNugget::create`: with no secondary position, it makes
+/// nothing. Each aircraft of the formation, in its place (the first dead
+/// on, the others off by the error radius), starts back along its line by
+/// half again its delivery distance, on the primary's player's default
+/// team, targetable by script, holding its payload, each in a container if
+/// it has one.
+fn create_deliver_payload(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &DeliverPayloadNugget,
+    primary: usize,
+    primary_at: [f32; 3],
+    secondary: Option<[f32; 3]>,
+) -> io::Result<Option<usize>> {
+    let Some(secondary) = secondary else {
+        return Ok(None);
+    };
+    let player = controlling_player(list, ctx, primary);
+    let team = ctx.players.players[player].default_team;
+    let (mut ccw, mut cw) = ([0.0_f32; 2], [0.0_f32; 2]);
+    if nugget.formation_size > 1 {
+        let mut dx = primary_at[0] - secondary[0];
+        let mut dy = primary_at[1] - secondary[1];
+        let length = (dx * dx + dy * dy).sqrt();
+        dx /= length;
+        dy /= length;
+        let radians = 90.0_f32 * std::f32::consts::PI / 180.0;
+        let (s, c) = (radians.sin(), radians.cos());
+        ccw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
+        let (s, c) = ((-radians).sin(), (-radians).cos());
+        cw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
+    }
+    let mut first_transport = None;
+    for index in 0..nugget.formation_size {
+        // An Int, truncated.
+        let multiplier = (index.div_ceil(2) as f32 * nugget.formation_spacing) as i32 as f32;
+        let side = if index % 2 == 1 { ccw } else { cw };
+        let offset = [side[0] * multiplier, side[1] * multiplier];
+        let mut start = primary_at;
+        start[0] += offset[0];
+        start[1] += offset[1];
+        let mut move_to = secondary;
+        move_to[0] += offset[0];
+        move_to[1] += offset[1];
+        let mut target = secondary;
+        target[0] += offset[0] * (1.0 - nugget.convergence_factor);
+        target[1] += offset[1] * (1.0 - nugget.convergence_factor);
+        if nugget.error_radius > 1.0 && index > 0 {
+            let radius = ctx.random.real_f32(0.0, nugget.error_radius);
+            let angle = ctx.random.real_f32(0.0, TAU);
+            target[0] += radius * angle.cos();
+            target[1] += radius * angle.sin();
+        }
+        let orient = (move_to[1] - start[1]).atan2(move_to[0] - start[0]);
+        if nugget.data.dist_to_target > 0.0 {
+            start[0] -= orient.cos() * nugget.data.dist_to_target * 1.5;
+            start[1] -= orient.sin() * nugget.data.dist_to_target * 1.5;
+        }
+        let Some(template) = ctx.things.find_index(&nugget.transport_name) else {
+            return Ok(None);
+        };
+        let transport = new_object(list, ctx, template, team, 0)?;
+        first_transport.get_or_insert(transport);
+        set_position(list, ctx, transport, start)?;
+        set_orientation(list, ctx, transport, orient)?;
+        list.objects[transport].producer = list.objects[primary].id;
+        crate::properties::set_script_status(
+            list,
+            transport,
+            crate::properties::OBJECT_STATUS_SCRIPT_TARGETABLE,
+            true,
+            ctx,
+        );
+        if nugget.delay_delivery_frames_max > 0 {
+            return Err(unsupported("a delivery's delayed start is not ported"));
+        }
+        if has_special_power_completion_die(list, ctx, transport) {
+            return Err(unsupported(
+                "a delivery's special power tracking is not ported",
+            ));
+        }
+        let Some(ai) = ai_module(list, transport) else {
+            continue;
+        };
+        if !matches!(
+            module_data(list, ctx, transport, ai),
+            Some(ModuleData::DeliverPayloadAiUpdate(_))
+        ) {
+            continue;
+        }
+        if nugget.start_at_max_speed {
+            if let Some(physics) = physics_module(list, ctx, transport) {
+                let dir = crate::physics::unit_direction_2d(&list.objects[transport]);
+                let state = crate::ai::ai(list, transport, ai);
+                let speed = state.current_locomotor.map_or(0.0, |c| {
+                    crate::ai::locomotion::max_speed(
+                        ctx,
+                        &state.locomotor_set.locomotors[c],
+                        crate::body::damage_state(list, transport),
+                    )
+                });
+                let ModuleState::Physics(p) = &list.objects[transport].modules[physics].state
+                else {
+                    unreachable!("a physics module");
+                };
+                let factor = speed * p.mass;
+                crate::ai::apply_motive_force(
+                    list,
+                    ctx,
+                    transport,
+                    physics,
+                    [dir[0] * factor, dir[1] * factor, 0.0],
+                );
+            }
+        }
+        crate::ai::deliver::deliver_payload(
+            list,
+            ctx,
+            transport,
+            ai,
+            move_to,
+            target,
+            &nugget.data,
+        )?;
+        if nugget.start_at_preferred_height {
+            let state = crate::ai::ai(list, transport, ai);
+            let preferred = state
+                .current_locomotor
+                .map_or(0.0, |c| state.locomotor_set.locomotors[c].preferred_height);
+            start[2] = ground_height(ctx.terrain, start[0], start[1]) + preferred;
+            set_position(list, ctx, transport, start)?;
+        }
+        let container = (!nugget.put_in_container_name.is_empty())
+            .then(|| ctx.things.find_index(&nugget.put_in_container_name))
+            .flatten();
+        for payload in &nugget.payload {
+            let Some(template) = ctx.things.find_index(&payload.name) else {
+                return Ok(None);
+            };
+            for _ in 0..payload.count {
+                let mut made = new_object(list, ctx, template, team, 0)?;
+                set_position(list, ctx, made, start)?;
+                list.objects[made].producer = list.objects[transport].id;
+                if has_special_power_completion_die(list, ctx, made) {
+                    return Err(unsupported(
+                        "a delivery's special power tracking is not ported",
+                    ));
+                }
+                if let Some(container) = container {
+                    let chute = new_object(list, ctx, container, team, 0)?;
+                    set_position(list, ctx, chute, start)?;
+                    list.objects[chute].producer = list.objects[transport].id;
+                    if let Some((module, data)) =
+                        crate::parachute::parachute_module(list, ctx, chute)
+                    {
+                        if crate::parachute::is_valid_container_for(
+                            list, ctx, chute, module, made, data,
+                        ) {
+                            crate::parachute::add_to_contain(list, ctx, chute, module, made)?;
+                            made = chute;
+                        }
+                    } else {
+                        return Err(unsupported(
+                            "a delivery's container other than a parachute is not ported",
+                        ));
+                    }
+                }
+                crate::contain::add_to_transport(list, ctx, transport, made)?;
+            }
+        }
+    }
+    Ok(first_transport)
+}
+
+/// Whether `findSpecialPowerCompletionDie` finds one.
+fn has_special_power_completion_die(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::SpecialPowerCompletionDie(_))
+        )
+    })
 }
 
 /// `calcRandomForce`.
