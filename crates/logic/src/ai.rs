@@ -13,6 +13,7 @@ pub mod chase;
 pub mod deliver;
 pub mod docking;
 pub mod dozer;
+pub mod group;
 pub mod jet;
 pub mod locomotion;
 pub mod missile;

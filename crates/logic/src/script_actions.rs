@@ -952,6 +952,20 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::MOVE_TEAM_TO => {
+            let team = team_named(list, ctx, &p[0].string);
+            if let (Some(team), Some(destination)) = (team, waypoint_location(ctx, &p[1].string)) {
+                let group = crate::ai::group::team_group(list, ctx, team);
+                crate::ai::group::group_move_to_position(
+                    list,
+                    ctx,
+                    &group,
+                    destination,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
         action::NAMED_SET_ATTITUDE => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 set_attitude(list, unit, p[1].int);

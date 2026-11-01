@@ -2914,6 +2914,8 @@ Attack priority sets are made and applied by scripts and teach a unit's mood sea
 
 Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, or until no member is contained, looping as asked. A team's group holds members as `AIGroup::add` does.
 
+A script's group move sends each member to its own offset from the destination, the nearest first (`adjustDestination` with the group's destination, with `tightenPath` and `checkPathCost`). Columns along a shared ground path are not ported and stop the map by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -492,7 +492,7 @@ pub(crate) fn client_safe_quick_does_path_exist_for_ui(
 /// (from where it is, or from the destination when it cannot reach
 /// that) becomes the destination.
 #[allow(clippy::too_many_arguments)]
-fn check_for_adjust(
+pub(super) fn check_for_adjust(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -601,6 +601,121 @@ pub fn adjust_destination(
                     radius,
                     center,
                     dest,
+                )? {
+                    return Ok(true);
+                }
+            }
+            if grows {
+                delta += 1;
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `checkForAdjust` with a group's destination: a cell that would do comes
+/// as near the group's destination as a line reaches, and is refused if the
+/// way there is much longer than the way it looks.
+#[allow(clippy::too_many_arguments)]
+fn check_for_group_adjust(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    is_human: bool,
+    cell: [i32; 2],
+    layer: u8,
+    radius: i32,
+    center: bool,
+    dest: &mut [f32; 3],
+    group_dest: [f32; 3],
+) -> io::Result<bool> {
+    let mut adjusted = *dest;
+    if !check_for_adjust(
+        list,
+        ctx,
+        object,
+        is_human,
+        cell,
+        layer,
+        radius,
+        center,
+        &mut adjusted,
+    )? {
+        return Ok(false);
+    }
+    super::search::tighten_path(list, ctx, object, &mut adjusted, group_dest)?;
+    let cost = super::search::check_path_cost(list, ctx, object, group_dest, adjusted)?;
+    let dx = (group_dest[0] - adjusted[0]) as i32;
+    let dy = (group_dest[1] - adjusted[1]) as i32;
+    if 1.4 * ((dx.abs() + dy.abs()) as f32) < cost as f32 {
+        return Ok(false);
+    }
+    *dest = adjusted;
+    Ok(true)
+}
+
+/// `Pathfinder::adjustDestination` with a group's destination, whose layer
+/// it stays on.
+pub(crate) fn adjust_destination_for_group(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    dest: &mut [f32; 3],
+    group_dest: [f32; 3],
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "PROJECTILE") {
+        return Ok(true);
+    }
+    known_zones(list)?;
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    let (radius, center) = radius_and_center(&o.geometry);
+    let mut adjust = *dest;
+    if !center {
+        adjust[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let ([mut i, mut j], _) = world_to_cell(list, adjust);
+    let layer = layer_for_destination(list, ctx, group_dest)?;
+    if check_for_group_adjust(
+        list,
+        ctx,
+        object,
+        is_human,
+        [i, j],
+        layer,
+        radius,
+        center,
+        dest,
+        group_dest,
+    )? {
+        return Ok(true);
+    }
+    let mut limit = MAX_CELLS_TO_TRY;
+    let mut delta = 1;
+    while limit > 0 {
+        for (step, grows) in [
+            ([1, 0], false),
+            ([0, 1], true),
+            ([-1, 0], false),
+            ([0, -1], true),
+        ] {
+            for _ in 0..delta {
+                i += step[0];
+                j += step[1];
+                limit -= 1;
+                if check_for_group_adjust(
+                    list,
+                    ctx,
+                    object,
+                    is_human,
+                    [i, j],
+                    layer,
+                    radius,
+                    center,
+                    dest,
+                    group_dest,
                 )? {
                     return Ok(true);
                 }
