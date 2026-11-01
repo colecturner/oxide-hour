@@ -109,6 +109,9 @@ pub struct Player {
     pub mp_start_index: i32,
     /// `m_skillPointsModifier`.
     pub skill_points_modifier: f32,
+    /// `m_sciencesDisabled` and `m_sciencesHidden`.
+    pub sciences_disabled: Vec<ScienceType>,
+    pub sciences_hidden: Vec<ScienceType>,
     /// `m_teamRelations`: overrides toward teams, by index.
     pub team_relations: BTreeMap<usize, Relationship>,
     /// `Player::getCurrentEnemy`, the AI's enemy; none until it picks one.
@@ -195,6 +198,8 @@ impl Player {
             is_preorder: false,
             mp_start_index: 0,
             skill_points_modifier: 1.0,
+            sciences_disabled: Vec::new(),
+            sciences_hidden: Vec::new(),
             team_relations: BTreeMap::new(),
             current_enemy: None,
             relations: BTreeMap::new(),
@@ -240,6 +245,20 @@ impl Player {
                 percent,
                 ref_count: 1,
             }),
+        }
+    }
+
+    /// `removeKindOfProductionCostChange`.
+    pub fn remove_kind_of_production_cost_change(&mut self, kind_of: u128, percent: f32) {
+        let changes = &mut self.kind_of_production_cost_changes;
+        if let Some(at) = changes
+            .iter()
+            .position(|c| c.percent == percent && c.kind_of == kind_of)
+        {
+            changes[at].ref_count -= 1;
+            if changes[at].ref_count == 0 {
+                changes.remove(at);
+            }
         }
     }
 
@@ -300,13 +319,16 @@ impl Player {
 
     /// `isCapableOfPurchasingScience`: a science it lacks, whose
     /// prerequisites it has, that costs something and no more than its
-    /// points. Only scripts disable or hide sciences.
+    /// points.
     pub(crate) fn is_capable_of_purchasing_science(
         &self,
         store: &iron_dunes_data::science::ScienceStore,
         science: ScienceType,
     ) -> bool {
         if science == iron_dunes_data::science::SCIENCE_INVALID || self.has_science(science) {
+            return false;
+        }
+        if self.sciences_disabled.contains(&science) || self.sciences_hidden.contains(&science) {
             return false;
         }
         let Some(info) = store.find(science) else {

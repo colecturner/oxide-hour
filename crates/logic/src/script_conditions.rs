@@ -839,6 +839,34 @@ pub(crate) fn evaluate_condition(
             store_answer(list, c, answer, count_frame);
             answer
         }
+        // No music plays in the logic, so no track ever completes.
+        condition::MUSIC_TRACK_HAS_COMPLETED => false,
+        condition::PLAYER_LOST_OBJECT_TYPE => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let types = object_types(list, &p[1].string);
+            let templates = types
+                .iter()
+                .filter(|name| ctx.things.find_index(name).is_some());
+            if templates.count() == 0 {
+                return Ok(false);
+            }
+            let count = count_objects_of_types(list, ctx, player, &types);
+            // getObjectCount: an inactive player pretends to have none.
+            let active = !ctx.players.players[player].is_player_dead;
+            let key = (player, p[1].string.clone());
+            let e = crate::script_engine::engine(list);
+            let current = if active {
+                e.object_counts.get(&key).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            if count != current {
+                e.object_counts.insert(key, count);
+            }
+            count < current
+        }
         // The original counts nothing here.
         condition::PLAYER_DESTROYED_N_BUILDINGS_PLAYER => false,
         condition::PLAYER_HAS_COMPARISON_UNIT_TYPE_IN_TRIGGER_AREA => {

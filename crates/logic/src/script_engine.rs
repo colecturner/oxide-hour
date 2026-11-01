@@ -121,6 +121,8 @@ pub struct ScriptEngine {
     pub calling_object: Option<usize>,
     /// `m_namedObjects`: the object by each name, none once it has gone.
     named: HashMap<Vec<u8>, Option<usize>>,
+    /// `m_objectCounts`, by player and the type's name.
+    pub object_counts: HashMap<(usize, Vec<u8>), i32>,
     /// `m_namedReveals`.
     pub named_reveals: Vec<NamedReveal>,
     /// `m_toppleDirections`, by object name.

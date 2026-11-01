@@ -608,7 +608,7 @@ fn on_damage(
 const YELLOW_DAMAGE_PERCENT: f32 = 0.25;
 
 /// `isFactionStructure`: any of the `KINDOFMASK_FS` kinds.
-fn is_faction_structure(thing: &ThingTemplate) -> bool {
+pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
     use iron_dunes_data::thing::KIND_OF_NAMES;
     KIND_OF_NAMES
         .iter()

@@ -190,6 +190,8 @@ pub struct ObjectList {
     pub hulk_max_lifetime_override: i32,
     /// `GameLogic::m_rankLevelLimit`.
     pub rank_level_limit: i32,
+    /// `GameLogic::m_controlBarOverrides`, by command set and slot.
+    pub control_bar_overrides: std::collections::HashMap<(Vec<u8>, usize), Option<usize>>,
     /// `ScriptEngine::m_frameObjectCountChanged`.
     pub frame_object_count_changed: u32,
     /// The teams with `m_enteredOrExited` set, by index.
@@ -228,6 +230,7 @@ impl Default for ObjectList {
             scripts: None,
             hulk_max_lifetime_override: -1,
             rank_level_limit: 1000,
+            control_bar_overrides: std::collections::HashMap::new(),
             frame_object_count_changed: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),

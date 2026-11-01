@@ -175,6 +175,30 @@ fn remove_all_influence(
     Ok(())
 }
 
+/// `PropagandaTowerBehavior::onCapture`: none for the neutral player.
+pub(crate) fn on_capture(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &PropagandaTowerBehaviorModuleData,
+    new_owner: usize,
+) -> io::Result<()> {
+    if new_owner == 0 {
+        remove_all_influence(list, ctx, object, module, data)?;
+        crate::body::wake_module(
+            list,
+            ctx,
+            object,
+            module,
+            crate::update::UPDATE_SLEEP_FOREVER,
+        );
+    } else {
+        crate::body::wake_module(list, ctx, object, module, crate::update::UPDATE_SLEEP_NONE);
+    }
+    Ok(())
+}
+
 /// `PropagandaTowerBehavior::onDie` and `onDelete`.
 pub(crate) fn on_die_or_delete(
     list: &mut ObjectList,

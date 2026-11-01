@@ -9,6 +9,7 @@
 use crate::body::{attempt_damage, DamageInfo};
 use crate::death::kill;
 use crate::destroy::destroy_object;
+use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
 use crate::partition::SightingInfo;
 use crate::player::{PlayerType, Relationship};
@@ -177,6 +178,91 @@ fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize)
     Ok(())
 }
 
+/// `getClosestWaypointOnPath`: the first of the nearest in the list.
+fn closest_waypoint_on_path(
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+    label: &[u8],
+) -> Option<usize> {
+    if label.is_empty() {
+        return None;
+    }
+    let mut closest: Option<(usize, f32)> = None;
+    for (i, way) in ctx.terrain?.waypoints.iter().enumerate() {
+        if !way
+            .path_labels
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(label))
+        {
+            continue;
+        }
+        let [dx, dy] = [way.location[0] - pos[0], way.location[1] - pos[1]];
+        let dist = dx * dx + dy * dy;
+        if closest.is_none_or(|(_, best)| dist < best) {
+            closest = Some((i, dist));
+        }
+    }
+    closest.map(|(i, _)| i)
+}
+
+/// The object's AI module, if it has one.
+fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
+    list.objects[object]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+fn set_attitude(list: &mut ObjectList, object: usize, attitude: i32) {
+    if let Some(module) = ai_module_of(list, object) {
+        if let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state {
+            ai.attitude = attitude;
+        }
+    }
+}
+
+/// `doMergeTeamIntoTeam`: the members move, front first, the upgrades
+/// their new player allows follow, and the emptied team is deleted.
+fn merge_team(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    dest: usize,
+) -> io::Result<()> {
+    for member in ctx.teams.teams[source].members.clone() {
+        crate::capture::set_team(list, ctx, member, dest)?;
+        crate::upgrade::update_upgrade_modules(list, member, ctx)?;
+    }
+    delete_team(list, ctx, source, false)?;
+    ctx.teams.teams[dest].set_active();
+    Ok(())
+}
+
+/// `aiFollowWaypointPath` with the normal locomotor set a script asks for
+/// (`leaveGroup` has no effect as groups are not kept).
+fn follow_waypoints(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    way: usize,
+    choose_normal: bool,
+) -> io::Result<()> {
+    if let Some(module) = ai_module_of(list, object) {
+        if choose_normal {
+            crate::spawn::choose_locomotor_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
+        }
+        crate::ai::moving::ai_follow_waypoint_path(
+            list,
+            ctx,
+            object,
+            module,
+            way,
+            CommandSource::Script,
+        )?;
+    }
+    Ok(())
+}
+
 fn not_ported(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
 }
@@ -272,6 +358,196 @@ pub(crate) fn execute_action(
         }
         action::MAP_SWITCH_BORDER => {
             crate::partition::set_active_boundary(list, ctx, p[0].int);
+            Ok(())
+        }
+        action::PLAYER_SCIENCE_AVAILABILITY => {
+            // setScienceAvailability; the names ignore case.
+            let player = player_named(list, ctx, &p[0].string);
+            let kind = [&b"Available"[..], b"Disabled", b"Hidden"]
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(&p[2].string));
+            if let (Some(player), Some(kind), false) = (player, kind, p[1].string.is_empty()) {
+                let science = ctx.name_keys.name_to_key(&p[1].string);
+                let player = &mut ctx.players.players[player];
+                if let Some(at) = player.sciences_disabled.iter().position(|&s| s == science) {
+                    player.sciences_disabled.remove(at);
+                } else if let Some(at) = player.sciences_hidden.iter().position(|&s| s == science) {
+                    player.sciences_hidden.remove(at);
+                }
+                match kind {
+                    1 => player.sciences_disabled.push(science),
+                    2 => player.sciences_hidden.push(science),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        action::COMMANDBAR_REMOVE_BUTTON_OBJECTTYPE => {
+            // doRemoveCommandBarButton: the button's slot in the type's set.
+            let Some(template) = ctx.things.find_index(&p[1].string) else {
+                return Ok(());
+            };
+            let name = ctx.things.templates[template].command_set.clone();
+            let Some(set) = ctx.commands.find_set(&name) else {
+                return Ok(());
+            };
+            let slot = ctx.commands.sets[set].buttons.iter().position(|b| {
+                b.is_some_and(|b| ctx.commands.buttons[b].name == p[0].string)
+            });
+            if let Some(slot) = slot {
+                list.control_bar_overrides.insert((name, slot), None);
+            }
+            Ok(())
+        }
+        action::COMMANDBAR_ADD_BUTTON_OBJECTTYPE_SLOT => {
+            // doAddCommandBarButton: the slot counts from one.
+            let Some(template) = ctx.things.find_index(&p[1].string) else {
+                return Ok(());
+            };
+            let slot = p[2].int - 1;
+            if !(0..12).contains(&slot) {
+                return Ok(());
+            }
+            let button = ctx.commands.buttons.iter().position(|b| b.name == p[0].string);
+            if button.is_some() {
+                let name = ctx.things.templates[template].command_set.clone();
+                list.control_bar_overrides.insert((name, slot as usize), button);
+            }
+            Ok(())
+        }
+        action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN | action::NAMED_START_SPECIAL_POWER_COUNTDOWN => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let stop = a.action_type == action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN;
+                crate::special_power::pause_countdown_for_script(
+                    list,
+                    ctx,
+                    unit,
+                    &p[1].string,
+                    stop,
+                )?;
+            }
+            Ok(())
+        }
+        action::NAMED_SET_SPECIAL_POWER_COUNTDOWN | action::NAMED_ADD_SPECIAL_POWER_COUNTDOWN => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let add = a.action_type == action::NAMED_ADD_SPECIAL_POWER_COUNTDOWN;
+                let frames = LOGICFRAMES_PER_SECOND as i32 * p[2].int;
+                crate::special_power::change_ready_frame_for_script(
+                    list,
+                    ctx,
+                    unit,
+                    &p[1].string,
+                    frames,
+                    add,
+                );
+            }
+            Ok(())
+        }
+        action::NAMED_SET_ATTITUDE => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                set_attitude(list, unit, p[1].int);
+            }
+            Ok(())
+        }
+        action::TEAM_SET_ATTITUDE => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    set_attitude(list, member, p[1].int);
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_SET_REPULSOR => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    let o = &mut list.objects[member];
+                    if p[1].int != 0 {
+                        o.status |= crate::ai::OBJECT_STATUS_REPULSOR;
+                    } else {
+                        o.status &= !crate::ai::OBJECT_STATUS_REPULSOR;
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::SET_BASE_CONSTRUCTION_SPEED => {
+            if let Some(player) = player_named(list, ctx, &p[0].string) {
+                if let Some(ai) = ctx.players.players[player].ai.as_mut() {
+                    ai.team_seconds = Some(p[1].int);
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_STOP | action::TEAM_STOP_AND_DISBAND => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
+            }
+            if a.action_type == action::TEAM_STOP_AND_DISBAND {
+                for member in ctx.teams.teams[team].members.clone() {
+                    if let Some(module) = ai_module_of(list, member) {
+                        if let ModuleState::Ai(ai) = &mut list.objects[member].modules[module].state {
+                            ai.is_recruitable = true;
+                        }
+                    }
+                }
+                let proto = ctx.teams.teams[team].prototype;
+                let owner = ctx.teams.prototypes[proto].owner;
+                if let Some(default) = ctx.players.players[owner].default_team {
+                    merge_team(list, ctx, team, default)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_MERGE_INTO_TEAM => {
+            let source = team_named(list, ctx, &p[0].string);
+            let dest = match team_named(list, ctx, &p[1].string) {
+                Some(dest) => Some(dest),
+                None => ctx.teams.find_team(&p[1].string, ctx.name_keys),
+            };
+            if let (Some(source), Some(dest)) = (source, dest) {
+                merge_team(list, ctx, source, dest)?;
+            }
+            Ok(())
+        }
+        action::NAMED_FOLLOW_WAYPOINTS => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let pos = list.objects[unit].position;
+                if let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) {
+                    follow_waypoints(list, ctx, unit, way, true)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_FOLLOW_WAYPOINTS => {
+            // doTeamFollowWaypoints: from the waypoint nearest the team's
+            // center, as a team only when the script says, which keeps its
+            // formation and is not ported.
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let members = ctx.teams.teams[team].members.clone();
+            if members.is_empty() {
+                return Ok(());
+            }
+            let mut sum = [0.0f32; 3];
+            for &member in &members {
+                for (s, v) in sum.iter_mut().zip(list.objects[member].position) {
+                    *s += v;
+                }
+            }
+            let pos = sum.map(|v| v / members.len() as f32);
+            let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) else {
+                return Ok(());
+            };
+            if p[2].int != 0 {
+                return Err(not_ported("following a path as a team"));
+            }
+            for member in members {
+                follow_waypoints(list, ctx, member, way, false)?;
+            }
             Ok(())
         }
         action::OBJECT_ALLOW_BONUSES => {

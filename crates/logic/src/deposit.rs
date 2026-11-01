@@ -30,6 +30,31 @@ impl AutoDeposit {
     }
 }
 
+/// `awardInitialCaptureBonus`: the deposit frame starts over, and the bonus
+/// is paid once, if there is one and the first deposit frame has passed.
+pub(crate) fn award_initial_capture_bonus(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    player: usize,
+    data: &AutoDepositUpdateModuleData,
+) {
+    let now = ctx.frame;
+    let ModuleState::AutoDeposit(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AutoDepositUpdate module");
+    };
+    state.deposit_on_frame = now.wrapping_add(data.deposit_frame);
+    if !state.award_initial_capture_bonus || data.initial_capture_bonus <= 0 {
+        return;
+    }
+    state.award_initial_capture_bonus = false;
+    let bonus = data.initial_capture_bonus;
+    let p = &mut ctx.players.players[player];
+    p.money = p.money.wrapping_add(bonus as u32);
+    p.money_earned = p.money_earned.wrapping_add(bonus);
+}
+
 /// `AutoDepositUpdate::update`, every frame: once the deposit frame has
 /// come, the next is set (the first time also allowing the capture
 /// bonus), and a complete object of a player other than the neutral one

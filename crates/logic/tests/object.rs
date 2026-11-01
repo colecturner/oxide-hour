@@ -8886,3 +8886,40 @@ fn script_actions_set_money_relations_and_lists() {
     )
     .unwrap();
 }
+
+#[test]
+fn script_actions_set_a_teams_attitude_and_repulsor() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let team = || name_parameter(b"teamPlayer_1");
+    let scripts = ScriptList {
+        scripts: vec![script(
+            b"Once",
+            vec![when(condition::CONDITION_TRUE, Vec::new())],
+            vec![
+                then(action::TEAM_SET_ATTITUDE, vec![team(), int_parameter(2)]),
+                then(action::TEAM_SET_REPULSOR, vec![team(), int_parameter(1)]),
+                then(action::TEAM_STOP, vec![team()]),
+            ],
+        )],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        1,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, made, frame| {
+            let o = &list.objects[made];
+            if frame == 1 {
+                assert_eq!(last_ai(o).attitude, 2);
+                assert_ne!(o.status & 1 << 9, 0);
+                assert_eq!(
+                    last_ai(o).last_command_source,
+                    iron_dunes_logic::module::CommandSource::Script
+                );
+            }
+        },
+    )
+    .unwrap();
+}

@@ -70,6 +70,8 @@ pub struct AiPlayer {
     pub kind: AiKind,
     pub build_delay: i32,
     pub team_delay: i32,
+    /// `m_teamSeconds`, once a script sets it; until then, `AIData`'s.
+    pub team_seconds: Option<i32>,
     pub team_timer: i32,
     pub structure_timer: i32,
     pub ready_to_build_team: bool,
@@ -111,6 +113,7 @@ impl AiPlayer {
             kind,
             build_delay: 0,
             team_delay: 0,
+            team_seconds: None,
             team_timer: 2,
             structure_timer: 2,
             ready_to_build_team: false,
@@ -869,6 +872,16 @@ pub(crate) fn ai_idle(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
+    ai_idle_from(list, ctx, object, CommandSource::Ai)
+}
+
+/// `aiIdle`, from whoever commands it.
+pub(crate) fn ai_idle_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    source: CommandSource,
+) -> io::Result<()> {
     let computer = {
         let player = controlling_player(list, ctx, object);
         ctx.players.players[player].ai.is_some()
@@ -889,7 +902,6 @@ pub(crate) fn ai_idle(
         return Ok(());
     }
     let command = crate::module::AiCommand::Idle;
-    let source = CommandSource::Ai;
     if crate::ai::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
@@ -898,7 +910,7 @@ pub(crate) fn ai_idle(
         unreachable!("an AI module");
     };
     state.reset_next_mood_check_time(ctx.frame, ctx.force_idle_frames);
-    state.last_command_source = CommandSource::Ai;
+    state.last_command_source = source;
     if let Some(machine) = state.machine.as_mut() {
         machine.sleep_till = 0;
         machine.goal_path.clear();
@@ -1325,11 +1337,17 @@ fn is_possible_to_make_unit(
     let Some(set) = ctx.commands.find_set(name) else {
         return false;
     };
+    // CommandSet::getCommandButton: an override by a script, or the set's.
+    let overrides = &list.control_bar_overrides;
     let found = ctx.commands.sets[set]
         .buttons
         .iter()
-        .flatten()
-        .filter_map(|&b| {
+        .enumerate()
+        .filter_map(|(slot, &b)| match overrides.get(&(name.clone(), slot)) {
+            Some(&over) => over,
+            None => b,
+        })
+        .filter_map(|b| {
             let button = &ctx.commands.buttons[b];
             matches!(
                 GUI_COMMAND_NAMES[button.command],

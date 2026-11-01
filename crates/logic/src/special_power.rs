@@ -326,6 +326,76 @@ pub(crate) fn set_rank_level(
     Ok(())
 }
 
+/// `SpecialPowerModule::pauseCountdown`, by a script, on the object's first
+/// module for the power.
+pub(crate) fn pause_countdown_for_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pause: bool,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let Some(template) = ctx.special_powers.find(power) else {
+        return Ok(());
+    };
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    let timer = list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::SpecialPower(timer) if timer.power == power => Some(timer),
+            _ => None,
+        });
+    if let Some(timer) = timer {
+        if pause {
+            timer.pause_countdown(template, Some(&mut ctx.players.players[player]), now)?;
+        } else if timer.paused_count > 0 {
+            timer.paused_count -= 1;
+            if timer.paused_count == 0 {
+                timer.available_on_frame = timer
+                    .available_on_frame
+                    .wrapping_add(now.wrapping_sub(timer.paused_on_frame));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `SpecialPowerModule::setReadyFrame`, by a script: to so many frames from
+/// now, or (adding) from when the power is now ready.
+pub(crate) fn change_ready_frame_for_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    frames: i32,
+    add: bool,
+) {
+    let now = ctx.frame;
+    let Some(template) = ctx.special_powers.find(power) else {
+        return;
+    };
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    let disabled = list.objects[object].disabled_mask != 0;
+    let timer = list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::SpecialPower(timer) if timer.power == power => Some(timer),
+            _ => None,
+        });
+    if let Some(timer) = timer {
+        let from = if add {
+            timer.ready_frame(template, &mut ctx.players.players[player], disabled, now)
+        } else {
+            now
+        };
+        timer.available_on_frame = from.wrapping_add_signed(frames);
+        timer.paused_on_frame = now;
+    }
+}
+
 /// `Player::addScience`: the science is the player's, and wakes every
 /// power of its teams' members that needs it. The script engine's notice
 /// is not ported, as scripts are not.
