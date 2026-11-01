@@ -412,6 +412,8 @@ pub struct AiState {
     pub upgraded_locomotors: bool,
     /// `m_curLocomotor`, an index into the set's locomotors.
     pub current_locomotor: Option<usize>,
+    /// `m_attackInfo`, an index into the script engine's sets.
+    pub attack_info: Option<usize>,
     /// Whether `current_locomotor` is known: not when the pathfinder's
     /// cell that picked it was unknown.
     pub current_locomotor_known: bool,
@@ -1068,6 +1070,7 @@ impl AiState {
             is_recruitable: true,
             upgraded_locomotors: false,
             current_locomotor: None,
+            attack_info: None,
             current_locomotor_known: true,
             pathfind_goal_cell: [-1, -1],
             pathfind_cur_cell: [-1, -1],

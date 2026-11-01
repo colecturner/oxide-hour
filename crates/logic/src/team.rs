@@ -147,6 +147,8 @@ pub struct TeamPrototype {
     pub owner: usize,
     pub is_singleton: bool,
     pub template: TeamTemplateInfo,
+    /// `m_attackPriorityName`, which a script sets.
+    pub attack_priority_name: Vec<u8>,
     /// Indexes into [`TeamFactory::teams`], the newest first.
     pub instances: Vec<usize>,
 }
@@ -275,6 +277,7 @@ impl TeamFactory {
             name,
             owner,
             is_singleton,
+            attack_priority_name: Vec::new(),
             template,
             instances: Vec::new(),
         });

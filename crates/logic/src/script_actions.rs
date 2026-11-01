@@ -213,6 +213,22 @@ fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
 }
 
+/// `setCloseEnoughDist` on the current locomotor, if the distance is usable;
+/// false without an AI or a locomotor.
+fn set_stopping_distance(list: &mut ObjectList, object: usize, distance: f32) -> bool {
+    let Some(module) = ai_module_of(list, object) else {
+        return false;
+    };
+    let ai = crate::ai::ai_mut(list, object, module);
+    let Some(current) = ai.current_locomotor else {
+        return false;
+    };
+    if distance >= 0.5 {
+        ai.locomotor_set.locomotors[current].close_enough_dist = distance;
+    }
+    true
+}
+
 fn set_attitude(list: &mut ObjectList, object: usize, attitude: i32) {
     if let Some(module) = ai_module_of(list, object) {
         if let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state {
@@ -440,6 +456,149 @@ pub(crate) fn execute_action(
                     frames,
                     add,
                 );
+            }
+            Ok(())
+        }
+        action::SET_ATTACK_PRIORITY_THING => {
+            // setPriorityThing: a list stops at its first unknown type, and
+            // only a known type makes the set.
+            let priority = p[2].int;
+            let types = engine(list)
+                .object_type_lists
+                .get(&p[1].string)
+                .cloned()
+                .unwrap_or_else(|| vec![p[1].string.clone()]);
+            for name in types {
+                let Some(template) = ctx.things.find_index(&name) else {
+                    return Ok(());
+                };
+                let Some(info) = engine(list).find_or_add_attack_info(&p[0].string) else {
+                    return Ok(());
+                };
+                info.priorities.insert(template, priority);
+            }
+            Ok(())
+        }
+        action::SET_ATTACK_PRIORITY_KIND_OF => {
+            let Some(info) = engine(list).find_or_add_attack_info(&p[0].string) else {
+                return Ok(());
+            };
+            for (template, thing) in ctx.things.templates.iter().enumerate() {
+                if u32::try_from(p[1].int).is_ok_and(|kind| thing.kind_of & (1u128 << kind) != 0) {
+                    info.priorities.insert(template, p[2].int);
+                }
+            }
+            Ok(())
+        }
+        action::SET_DEFAULT_ATTACK_PRIORITY => {
+            if let Some(info) = engine(list).find_or_add_attack_info(&p[0].string) {
+                info.default_priority = p[1].int;
+            }
+            Ok(())
+        }
+        action::NAMED_APPLY_ATTACK_PRIORITY_SET => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let info = engine(list).attack_info_named(&p[1].string);
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::ai::ai_mut(list, unit, module).attack_info = Some(info);
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_APPLY_ATTACK_PRIORITY_SET => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let info = engine(list).attack_info_named(&p[1].string);
+            if info != 0 {
+                let proto = ctx.teams.teams[team].prototype;
+                ctx.teams.prototypes[proto].attack_priority_name = p[1].string.clone();
+            }
+            for member in ctx.teams.teams[team].members.clone() {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::ai_mut(list, member, module).attack_info = Some(info);
+                }
+            }
+            Ok(())
+        }
+        action::CHOOSE_VICTIM_ALWAYS_USES_NORMAL => {
+            engine(list).choose_victim_always_uses_normal = p[0].int != 0;
+            Ok(())
+        }
+        action::TECHTREE_MODIFY_BUILDABILITY_OBJECT => {
+            if let Some(template) = ctx.things.find_index(&p[0].string) {
+                list.buildable_overrides.insert(template, p[1].int as u8);
+            }
+            Ok(())
+        }
+        action::NAMED_SET_REPULSOR => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let o = &mut list.objects[unit];
+                if p[1].int != 0 {
+                    o.status |= crate::ai::OBJECT_STATUS_REPULSOR;
+                } else {
+                    o.status &= !crate::ai::OBJECT_STATUS_REPULSOR;
+                }
+            }
+            Ok(())
+        }
+        action::SET_STOPPING_DISTANCE => {
+            // doSetStoppingDistance: the first member without a locomotor
+            // stops it, even for a distance too short to use.
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    if !set_stopping_distance(list, member, p[1].real) {
+                        return Ok(());
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_SET_STOPPING_DISTANCE => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                set_stopping_distance(list, unit, p[1].real);
+            }
+            Ok(())
+        }
+        action::SET_TRAIN_HELD => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                for m in &mut list.objects[unit].modules {
+                    if let ModuleState::Railroad(train) = &mut m.state {
+                        train.held = p[1].int != 0;
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::IDLE_ALL_UNITS => {
+            // doIdleAllPlayerUnits with no name: every human's units but its
+            // structures are told to move where they are, which stops them.
+            for player in 0..ctx.players.player_count {
+                if ctx.players.players[player].player_type != PlayerType::Human {
+                    continue;
+                }
+                for proto in ctx.players.players[player].team_prototypes.clone() {
+                    for team in ctx.teams.prototypes[proto].instances.clone() {
+                        for member in ctx.teams.teams[team].members.clone() {
+                            let thing = &ctx.things.templates[list.objects[member].template];
+                            if crate::game_logic::is_kind_of(thing, "STRUCTURE") {
+                                continue;
+                            }
+                            if let Some(module) = ai_module_of(list, member) {
+                                let here = list.objects[member].position;
+                                crate::ai::moving::ai_move_to_position(
+                                    list,
+                                    ctx,
+                                    member,
+                                    module,
+                                    here,
+                                    CommandSource::Script,
+                                )?;
+                            }
+                        }
+                    }
+                }
             }
             Ok(())
         }

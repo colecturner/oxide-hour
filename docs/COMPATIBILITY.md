@@ -2910,6 +2910,8 @@ Scripts ask about named objects, teams, players, polygon trigger areas and sight
 
 Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; capturing tunnels, overcharges, spy visions and carriers with riders stops the map by name. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported).
 
+Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. Nothing notes a special power as triggered yet, as powers are not fired.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

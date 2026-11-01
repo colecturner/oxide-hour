@@ -362,6 +362,42 @@ pub(crate) fn pause_countdown_for_script(
     Ok(())
 }
 
+/// `getSpecialPowerModule` with `canUseSpecialPower`, `isReady` and
+/// `getReadyFrame`: nothing if the object cannot use the power, then `None`
+/// if it is ready, or the frame it will be.
+pub(crate) fn ready_for_script(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &SpecialPowerTemplate,
+    player: usize,
+) -> io::Result<Option<Option<u32>>> {
+    let now = ctx.frame;
+    let o = &list.objects[object];
+    let timer = o.modules.iter().find_map(|m| match &m.state {
+        ModuleState::SpecialPower(timer) if timer.power == power.name => Some(timer),
+        _ => None,
+    });
+    let Some(timer) = timer else {
+        return Ok(None);
+    };
+    let p = &mut ctx.players.players[player];
+    if power.required_science != iron_dunes_data::science::SCIENCE_INVALID
+        && !p.has_science(power.required_science)
+    {
+        return Ok(None);
+    }
+    if timer.is_ready(power, Some(&mut *p), now)? {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(timer.ready_frame(
+        power,
+        p,
+        o.disabled_mask != 0,
+        now,
+    ))))
+}
+
 /// `SpecialPowerModule::setReadyFrame`, by a script: to so many frames from
 /// now, or (adding) from when the power is now ready.
 pub(crate) fn change_ready_frame_for_script(

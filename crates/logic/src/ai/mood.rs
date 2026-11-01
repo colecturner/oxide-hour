@@ -12,7 +12,8 @@ use super::moving::FACTION_STRUCTURES;
 use super::{ai, ai_mut, unsupported, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
 use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_STEALTHED};
 use crate::contain::{
-    is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire, relationship,
+    contained_items, is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire,
+    relationship,
 };
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -23,8 +24,8 @@ use crate::object::{
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{
-    boundary_distance_2d, closest_object, is_garrisonable, relationship_to_default_team,
-    CellShroudStatus,
+    boundary_distance_2d, closest_object, is_garrisonable, objects_in_range,
+    relationship_to_default_team, CellShroudStatus, DistanceCalc,
 };
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -137,7 +138,16 @@ pub(crate) fn next_mood_target(
         }
     }
     let attack_buildings = acquire & AAS_IDLE_ATTACK_BUILDINGS != 0;
-    find_closest_enemy(list, ctx, object, range, attack_buildings, is_human)
+    let attack_info = ai(list, object, module).attack_info;
+    find_closest_enemy(
+        list,
+        ctx,
+        object,
+        range,
+        attack_buildings,
+        is_human,
+        attack_info,
+    )
 }
 
 /// `AI::getAdjustedVisionRangeForObject` with `AI_VISIONFACTOR_OWNERTYPE`
@@ -207,8 +217,10 @@ fn largest_weapon_range(
 
 /// `AI::findClosestEnemy` with `CAN_ATTACK` and the attack filters the
 /// call asks for, in their order. `within_range_and_clear` is a human's:
-/// only targets in weapon range and clear of fog. No line of sight is
-/// ported, and neither is a target's attack priority.
+/// only targets in weapon range and clear of fog. With an attack priority
+/// set other than the default, the best of them by the set's priority, less
+/// a little for distance, rather than the closest.
+#[allow(clippy::too_many_arguments)]
 fn find_closest_enemy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -216,6 +228,7 @@ fn find_closest_enemy(
     range: f32,
     attack_buildings: bool,
     within_range_and_clear: bool,
+    attack_info: Option<usize>,
 ) -> io::Result<Option<usize>> {
     if !is_able_to_attack(list, ctx, object)? {
         return Ok(None);
@@ -223,7 +236,7 @@ fn find_closest_enemy(
     let thing = &ctx.things.templates[list.objects[object].template];
     let can_see =
         ctx.ai_data.attack_uses_line_of_sight && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT");
-    closest_object(list, object, range, |other| {
+    let allow = |other: usize| {
         if !live_map_enemy(list, ctx, object, other)
             || (!attack_buildings && !allow_building(list, ctx, object, other)?)
         {
@@ -256,7 +269,56 @@ fn find_closest_enemy(
             return Ok(false);
         }
         allow_stealthed_and_undetected(list, ctx, object, other)
-    })
+    };
+    let info = attack_info
+        .filter(|&info| info != 0)
+        .and_then(|info| list.scripts.as_ref()?.attack_infos.get(info));
+    let Some(info) = info else {
+        return closest_object(list, object, range, allow);
+    };
+    // ITER_SORTED_NEAR_TO_FAR.
+    let distance = |other: usize| boundary_distance_2d(list, object, other, f32::MAX).1;
+    let mut enemies: Vec<_> =
+        objects_in_range(list, object, range, DistanceCalc::BoundingSphere2d, allow)?
+            .into_iter()
+            .map(|enemy| (distance(enemy), enemy))
+            .collect();
+    enemies.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut scored = Vec::new();
+    for (dist_sqr, enemy) in enemies {
+        let mut priority = info.priority(list.objects[enemy].template);
+        if priority == 0 {
+            continue; // Zero priority targets are not attacked.
+        }
+        // A rider of higher priority makes its container that.
+        for &rider in contained_items(list, enemy).unwrap_or_default() {
+            priority = priority.max(info.priority(list.objects[rider].template));
+        }
+        scored.push((enemy, priority, dist_sqr));
+    }
+    Ok(best_by_priority(
+        &scored,
+        ctx.ai_data.attack_priority_distance_modifier,
+    ))
+}
+
+/// The end of `findClosestEnemy`: of targets near to far, the best priority
+/// after a point off for each `modifier` of distance, never below one. Equals
+/// go to the higher priority, then to the nearer.
+fn best_by_priority(scored: &[(usize, i32, f32)], modifier: f32) -> Option<usize> {
+    let mut best = None;
+    let (mut effective_priority, mut actual_priority) = (0, 0);
+    for &(enemy, priority, dist_sqr) in scored {
+        let modified = (priority - (dist_sqr.sqrt() / modifier) as i32).max(1);
+        if modified > effective_priority
+            || (modified == effective_priority && priority > actual_priority)
+        {
+            effective_priority = modified;
+            actual_priority = priority;
+            best = Some(enemy);
+        }
+    }
+    best
 }
 
 /// The top of an object's geometry, where its eyes are
@@ -764,4 +826,26 @@ pub(crate) fn is_able_to_attack(
         ));
     }
     Ok(thing.enter_guard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::best_by_priority;
+
+    #[test]
+    fn priority_outweighs_distance_until_the_distance_counts() {
+        // A hundred units cost a point: the far target's 5 is worth 4.
+        let scored = [(1, 3, 100.0), (2, 5, 10_000.0)];
+        assert_eq!(best_by_priority(&scored, 100.0), Some(2));
+        // At 300 units it is worth 2, less than the near one's 3.
+        let scored = [(1, 3, 100.0), (2, 5, 90_000.0)];
+        assert_eq!(best_by_priority(&scored, 100.0), Some(1));
+        // Equal after distance: the higher priority, though farther.
+        let scored = [(1, 2, 100.0), (2, 3, 10_000.0)];
+        assert_eq!(best_by_priority(&scored, 100.0), Some(2));
+        // Equal in everything: the nearer, which comes first.
+        let scored = [(1, 2, 100.0), (2, 2, 400.0)];
+        assert_eq!(best_by_priority(&scored, 100.0), Some(1));
+        assert_eq!(best_by_priority(&[], 100.0), None);
+    }
 }

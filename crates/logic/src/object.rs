@@ -190,6 +190,8 @@ pub struct ObjectList {
     pub hulk_max_lifetime_override: i32,
     /// `GameLogic::m_rankLevelLimit`.
     pub rank_level_limit: i32,
+    /// `GameLogic::m_thingTemplateBuildableOverrides`, by template.
+    pub buildable_overrides: std::collections::HashMap<usize, u8>,
     /// `GameLogic::m_controlBarOverrides`, by command set and slot.
     pub control_bar_overrides: std::collections::HashMap<(Vec<u8>, usize), Option<usize>>,
     /// `ScriptEngine::m_frameObjectCountChanged`.
@@ -230,6 +232,7 @@ impl Default for ObjectList {
             scripts: None,
             hulk_max_lifetime_override: -1,
             rank_level_limit: 1000,
+            buildable_overrides: std::collections::HashMap::new(),
             control_bar_overrides: std::collections::HashMap::new(),
             frame_object_count_changed: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
@@ -545,9 +548,9 @@ pub fn new_object(
         command_set_override: Vec::new(),
         sightings: Sightings::default(),
     });
-    // The constructor gives the AI module its team's initial attitude.
-    // The team's attack priority, which the script engine names, is not
-    // ported.
+    // The constructor gives the AI module its team's initial attitude and
+    // attack priority.
+    let attack_info = crate::script_engine::team_attack_info(list, ctx, team);
     let attitude = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
         .template
         .initial_team_attitude;
@@ -559,6 +562,9 @@ pub fn new_object(
         .find(|s| matches!(s, ModuleState::Ai(_)))
     {
         ai.attitude = attitude;
+        if attack_info.is_some() {
+            ai.attack_info = attack_info;
+        }
     }
 
     // The experience tracker starts at the level the player produces the

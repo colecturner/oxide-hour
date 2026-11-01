@@ -1370,7 +1370,12 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
     if (structure && !p.can_build_base) || (!structure && !p.can_build_units) {
         return false;
     }
-    match BUILDABLE_STATUS_NAMES[usize::from(thing.buildable)] {
+    let buildable = list
+        .buildable_overrides
+        .get(&plan)
+        .copied()
+        .unwrap_or(thing.buildable);
+    match BUILDABLE_STATUS_NAMES[usize::from(buildable)] {
         "No" => return false,
         "Ignore_Prerequisites" => return true,
         "Only_By_AI" if p.ai.is_none() => return false,

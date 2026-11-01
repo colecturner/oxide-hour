@@ -40,8 +40,8 @@ pub(crate) fn set_team(
     let new_owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
     ctx.teams.teams[team].members.insert(0, object);
     becoming_team_member(list, ctx, object, new_owner, true);
-    // The attitude of its new team; the team's attack priority set is not
-    // yet in use.
+    // The attitude and attack priority of its new team.
+    let attack_info = crate::script_engine::team_attack_info(list, ctx, team);
     let attitude = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
         .template
         .initial_team_attitude;
@@ -56,6 +56,9 @@ pub(crate) fn set_team(
             })
     {
         ai.attitude = attitude;
+        if attack_info.is_some() {
+            ai.attack_info = attack_info;
+        }
     }
     on_capture(list, ctx, object, old_owner, new_owner)
 }

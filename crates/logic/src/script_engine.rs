@@ -99,6 +99,37 @@ struct ScriptAt {
     script: usize,
 }
 
+/// `ATTACK_PRIORITY_DEFAULT`.
+const ATTACK_PRIORITY_DEFAULT: i32 = 1;
+/// `MAX_ATTACK_PRIORITIES`.
+const MAX_ATTACK_PRIORITIES: usize = 256;
+
+/// `AttackPriorityInfo`: a set's name, and what it thinks of each template.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttackPriorityInfo {
+    pub name: Vec<u8>,
+    pub default_priority: i32,
+    pub priorities: HashMap<usize, i32>,
+}
+
+impl AttackPriorityInfo {
+    fn new(name: &[u8]) -> Self {
+        Self {
+            name: name.to_vec(),
+            default_priority: ATTACK_PRIORITY_DEFAULT,
+            priorities: HashMap::new(),
+        }
+    }
+
+    /// `getPriority`.
+    pub(crate) fn priority(&self, template: usize) -> i32 {
+        self.priorities
+            .get(&template)
+            .copied()
+            .unwrap_or(self.default_priority)
+    }
+}
+
 /// The engine's state, `None` on the object list when no scripts are run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScriptEngine {
@@ -123,6 +154,18 @@ pub struct ScriptEngine {
     named: HashMap<Vec<u8>, Option<usize>>,
     /// `m_objectCounts`, by player and the type's name.
     pub object_counts: HashMap<(usize, Vec<u8>), i32>,
+    /// `m_attackPriorityInfo`: the first is the default, with no name.
+    pub attack_infos: Vec<AttackPriorityInfo>,
+    /// `m_chooseVictimAlwaysUsesNormal`.
+    pub choose_victim_always_uses_normal: bool,
+    /// `m_triggeredSpecialPowers`, `m_midwaySpecialPowers` and
+    /// `m_finishedSpecialPowers`: player, power and source, oldest first.
+    pub triggered_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
+    pub midway_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
+    pub finished_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
+    /// What a `SKIRMISH_SPECIAL_POWER_READY` condition's power parameter
+    /// keeps in its integer, by the parameter's address.
+    pub(crate) power_ready_frames: HashMap<usize, i32>,
     /// `m_namedReveals`.
     pub named_reveals: Vec<NamedReveal>,
     /// `m_toppleDirections`, by object name.
@@ -143,6 +186,56 @@ pub struct ScriptEngine {
 
 pub(crate) fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
     list.scripts.as_mut().expect("the script engine")
+}
+
+impl ScriptEngine {
+    /// `findAttackInfo` with `addIfNotFound`: none once the sets run out.
+    pub(crate) fn find_or_add_attack_info(
+        &mut self,
+        name: &[u8],
+    ) -> Option<&mut AttackPriorityInfo> {
+        let at = match self
+            .attack_infos
+            .iter()
+            .skip(1)
+            .position(|i| i.name == name)
+        {
+            Some(at) => at + 1,
+            None if self.attack_infos.len() < MAX_ATTACK_PRIORITIES => {
+                self.attack_infos.push(AttackPriorityInfo::new(name));
+                self.attack_infos.len() - 1
+            }
+            None => return None,
+        };
+        Some(&mut self.attack_infos[at])
+    }
+
+    /// `getAttackInfo`: the set by that name, else the default.
+    pub(crate) fn attack_info_named(&self, name: &[u8]) -> usize {
+        self.attack_infos
+            .iter()
+            .skip(1)
+            .position(|i| i.name == name)
+            .map_or(0, |at| at + 1)
+    }
+}
+
+/// `Object`'s use of its team's attack priority name: a set by that name, if
+/// there is one, for the AI module.
+pub(crate) fn team_attack_info(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+) -> Option<usize> {
+    let name = &ctx.teams.prototypes[ctx.teams.teams[team].prototype].attack_priority_name;
+    if name.is_empty() {
+        return None;
+    }
+    let engine = list.scripts.as_ref()?;
+    match engine.attack_info_named(name) {
+        0 => None,
+        info => Some(info),
+    }
 }
 
 fn running(script: &Script) -> RunningScript {
@@ -168,6 +261,7 @@ pub fn new_map(
         end_game_timer: -1,
         first_update: true,
         objects_should_receive_difficulty_bonus: true,
+        attack_infos: vec![AttackPriorityInfo::new(b"")],
         ..ScriptEngine::default()
     };
     for side in sides {

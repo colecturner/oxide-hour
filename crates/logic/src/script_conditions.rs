@@ -8,7 +8,7 @@
 use crate::body::{active_body_data, health};
 use crate::contain::is_equivalent_to;
 use crate::game_logic::is_kind_of;
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::{self, CellShroudStatus, DistanceCalc};
 use crate::pathfind::ai_module;
 use crate::script_engine::{compare, player_named, team_named, unit_named, ConditionCache};
@@ -96,6 +96,93 @@ fn trigger_named(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> 
         .polygon_triggers
         .iter()
         .position(|trigger| trigger.trigger_name == name)
+}
+
+/// `isSpecialPowerTriggered`, `Midway` and `Completed`, each removing what it
+/// finds: of that power, from the named source when there is one. A named
+/// source that has gone can never answer.
+fn special_power_noted(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+) -> bool {
+    let p = &c.parameters;
+    let source = match c.condition_type {
+        condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED => {
+            match unit_named(list, &p[2].string) {
+                Some(unit) => Some(list.objects[unit].id),
+                None => return false,
+            }
+        }
+        _ => None,
+    };
+    let Some(player) = player_from_param(list, ctx, &p[0]) else {
+        return false;
+    };
+    let e = crate::script_engine::engine(list);
+    let notes = match c.condition_type {
+        condition::PLAYER_TRIGGERED_SPECIAL_POWER
+        | condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED => &mut e.triggered_special_powers,
+        condition::PLAYER_MIDWAY_SPECIAL_POWER
+        | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED => &mut e.midway_special_powers,
+        _ => &mut e.finished_special_powers,
+    };
+    let found = notes.iter().position(|(who, power, from)| {
+        *who == player && *power == p[1].string && source.is_none_or(|s| s == *from)
+    });
+    if let Some(at) = found {
+        notes.remove(at);
+    }
+    found.is_some()
+}
+
+/// `evaluateSkirmishSpecialPowerIsReady`: the parameter keeps the frame to
+/// ask again, or -1 for a power that does not exist.
+fn skirmish_special_power_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+) -> io::Result<bool> {
+    let parm = &c.parameters[1];
+    let key = std::ptr::from_ref(parm) as usize;
+    let kept = crate::script_engine::engine(list)
+        .power_ready_frames
+        .get(&key)
+        .copied()
+        .unwrap_or(parm.int);
+    if kept == -1 || (kept > 0 && kept as u32 > ctx.frame) {
+        return Ok(false);
+    }
+    let mut next = ctx.frame.wrapping_add(10 * 30) as i32;
+    let Some(power) = ctx.special_powers.find(&parm.string) else {
+        crate::script_engine::engine(list)
+            .power_ready_frames
+            .insert(key, -1);
+        return Ok(false);
+    };
+    let Some(player) = player_from_param(list, ctx, &c.parameters[0]) else {
+        return Ok(false);
+    };
+    for object in player_objects(ctx, player) {
+        let o = &list.objects[object];
+        if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 || o.disabled_mask != 0 {
+            continue;
+        }
+        if let Some(ready_frame) =
+            crate::special_power::ready_for_script(list, ctx, object, power, player)?
+        {
+            match ready_frame {
+                None => return Ok(true),
+                Some(frame) => next = next.min(frame as i32),
+            }
+        }
+    }
+    crate::script_engine::engine(list)
+        .power_ready_frames
+        .insert(key, next);
+    Ok(false)
 }
 
 /// `objectTypesFromParam`: the list by that name, else the name alone.
@@ -839,6 +926,17 @@ pub(crate) fn evaluate_condition(
             store_answer(list, c, answer, count_frame);
             answer
         }
+        // The client's: with no camera or audio to wait for, these end at once.
+        condition::CAMERA_MOVEMENT_FINISHED
+        | condition::HAS_FINISHED_SPEECH
+        | condition::HAS_FINISHED_AUDIO => true,
+        condition::PLAYER_TRIGGERED_SPECIAL_POWER
+        | condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_MIDWAY_SPECIAL_POWER
+        | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_COMPLETED_SPECIAL_POWER
+        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED => special_power_noted(list, ctx, c),
+        condition::SKIRMISH_SPECIAL_POWER_READY => skirmish_special_power_ready(list, ctx, c)?,
         // No music plays in the logic, so no track ever completes.
         condition::MUSIC_TRACK_HAS_COMPLETED => false,
         condition::PLAYER_LOST_OBJECT_TYPE => {

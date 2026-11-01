@@ -8923,3 +8923,88 @@ fn script_actions_set_a_teams_attitude_and_repulsor() {
     )
     .unwrap();
 }
+
+#[test]
+fn script_attack_priority_sets_reach_the_team_and_new_buildability() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let team = || name_parameter(b"teamPlayer_1");
+    let set = || name_parameter(b"Set");
+    let scripts = ScriptList {
+        scripts: vec![
+            script(
+                b"Once",
+                vec![when(condition::CONDITION_TRUE, Vec::new())],
+                vec![
+                    then(
+                        action::SET_ATTACK_PRIORITY_THING,
+                        vec![set(), name_parameter(b"Dozer"), int_parameter(7)],
+                    ),
+                    then(
+                        action::SET_DEFAULT_ATTACK_PRIORITY,
+                        vec![set(), int_parameter(3)],
+                    ),
+                    then(action::TEAM_APPLY_ATTACK_PRIORITY_SET, vec![team(), set()]),
+                    then(
+                        action::TECHTREE_MODIFY_BUILDABILITY_OBJECT,
+                        vec![name_parameter(b"Dozer"), int_parameter(2)],
+                    ),
+                    then(
+                        action::CHOOSE_VICTIM_ALWAYS_USES_NORMAL,
+                        vec![int_parameter(1)],
+                    ),
+                ],
+            ),
+            // A power nothing has is never ready, and nothing noted it.
+            script(
+                b"Power",
+                vec![when(
+                    condition::SKIRMISH_SPECIAL_POWER_READY,
+                    vec![name_parameter(b"Player_1"), name_parameter(b"NoSuchPower")],
+                )],
+                vec![then(
+                    action::SET_FLAG,
+                    vec![name_parameter(b"Power"), int_parameter(1)],
+                )],
+            ),
+            script(
+                b"Triggered",
+                vec![when(
+                    condition::PLAYER_TRIGGERED_SPECIAL_POWER,
+                    vec![name_parameter(b"Player_1"), name_parameter(b"NoSuchPower")],
+                )],
+                vec![then(
+                    action::SET_FLAG,
+                    vec![name_parameter(b"Triggered"), int_parameter(1)],
+                )],
+            ),
+        ],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        2,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, made, frame| {
+            if frame < 1 {
+                return;
+            }
+            let engine = list.scripts.as_ref().unwrap();
+            assert_eq!(engine.attack_infos.len(), 2);
+            let info = &engine.attack_infos[1];
+            assert_eq!(info.name, b"Set");
+            assert_eq!(info.default_priority, 3);
+            assert_eq!(info.priorities.get(&list.objects[made].template), Some(&7));
+            assert_eq!(last_ai(&list.objects[made]).attack_info, Some(1));
+            assert_eq!(
+                list.buildable_overrides.get(&list.objects[made].template),
+                Some(&2)
+            );
+            assert!(engine.choose_victim_always_uses_normal);
+            assert_ne!(engine.flag(b"Power"), Some(true));
+            assert_ne!(engine.flag(b"Triggered"), Some(true));
+        },
+    )
+    .unwrap();
+}
