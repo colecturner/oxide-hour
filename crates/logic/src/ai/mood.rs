@@ -60,18 +60,18 @@ const DISABLED_SUBDUED: u32 = 1 << 10;
 /// `UNDERSIZE`, of a weapon's range.
 const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
-/// `getNextMoodTarget(TRUE, calledDuringIdle)`: nothing for the dead,
+/// `getNextMoodTarget(calledByAI, calledDuringIdle)`: nothing for the dead,
 /// those using an ability, or modules that do not acquire enemies while
 /// idle; a stealthed idle unit only if it may. No team targets anything
-/// as a game starts and no unit is attacking yet. Before the next mood
-/// check, nothing; at it, the check after is set, with a random offset
-/// the first time, and the closest enemy in the mood's range is looked
-/// for. A passive computer unit looks only at whoever last damaged it.
+/// as a game starts. Called by the AI, before the next mood check,
+/// nothing; at it, the check after is set, with a random offset the first
+/// time. Then the closest enemy in the mood's range is looked for. A passive computer unit looks only at whoever last damaged it.
 pub(crate) fn next_mood_target(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    called_by_ai: bool,
     called_during_idle: bool,
 ) -> io::Result<Option<usize>> {
     let o = &list.objects[object];
@@ -98,18 +98,20 @@ pub(crate) fn next_mood_target(
             return Ok(None);
         }
     }
-    let now = ctx.frame;
-    let state = ai_mut(list, object, module);
-    if now < state.next_mood_check_time {
-        return Ok(None);
+    if called_by_ai {
+        let now = ctx.frame;
+        let state = ai_mut(list, object, module);
+        if now < state.next_mood_check_time {
+            return Ok(None);
+        }
+        let mut next = now.wrapping_add_signed(check_rate);
+        if state.randomly_offset_mood_check {
+            let half_rate = check_rate >> 1;
+            next = next.wrapping_add_signed(ctx.random.inclusive_i32(-half_rate, half_rate));
+            state.randomly_offset_mood_check = false;
+        }
+        state.next_mood_check_time = next;
     }
-    let mut next = now.wrapping_add_signed(check_rate);
-    if state.randomly_offset_mood_check {
-        let half_rate = check_rate >> 1;
-        next = next.wrapping_add_signed(ctx.random.inclusive_i32(-half_rate, half_rate));
-        state.randomly_offset_mood_check = false;
-    }
-    state.next_mood_check_time = next;
 
     let mut range = mood_vision_range(list, ctx, object, module)?;
     if range <= 0.0 {

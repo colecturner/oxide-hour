@@ -891,7 +891,7 @@ pub(crate) fn update_move_to(
 /// `AI_ATTACK_MOVE_TO`. The current weapon's shots are left unlimited,
 /// as they are until an attack limits them. The other AI modules' attack
 /// moves are not ported.
-pub(super) fn ai_attack_move_to_position(
+pub fn ai_attack_move_to_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -949,6 +949,7 @@ pub(super) fn ai_attack_move_to_position(
         command_source: source,
         retry_count: ATTACK_RETRY_COUNT,
         frame_to_sleep_until: 0,
+        attack: None,
     });
     wake_up_now(list, ctx, object, module);
     Ok(())
@@ -1182,9 +1183,11 @@ fn exit_enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usi
 /// `AIAttackMoveToState::update`: a jet out of ammunition ends it, to go
 /// back to reload. With its attack machine idle, a crate
 /// it made would be picked up, but `checkForCrateToPickup` forgets the
-/// crate before finding it, so none ever is; its mood target comes next
-/// (attacking one is not ported). A move sleeping after ending short
-/// waits, and would then find a new path, which is not ported. The move
+/// crate before finding it, so none ever is; its mood target comes next,
+/// which it attacks, in its own attack machine, unmoving, until that ends
+/// (it then looks again at once, and finds its path anew, with the source
+/// of the command it first had). A move sleeping after ending short waits,
+/// and then finds a new path. The move
 /// updates; arriving within eight cells of the goal its path was found
 /// for, or out of retries, it succeeds and goes idle, and otherwise it
 /// retries after sleeping three seconds, in which it could still attack.
@@ -1202,8 +1205,28 @@ pub(crate) fn update_attack_move_to(
         exit_move_to_idle(list, ctx, object, module);
         return Ok(UPDATE_SLEEP_NONE);
     }
-    if super::mood::next_mood_target(list, ctx, object, module, false)?.is_some() {
-        return Err(unsupported("an attack move's mood target is not ported"));
+    let mut force_retarget = false;
+    let mut should_repath = false;
+    let AiStateId::AttackMoveTo(state) = &machine(list, object, module).state else {
+        unreachable!("an attack move");
+    };
+    let (attacking, command_source) = (state.attack.is_some(), state.command_source);
+    if attacking {
+        ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+        if !super::attack::update_attack_of_attack_move(list, ctx, object, module)? {
+            return Ok(UPDATE_SLEEP_NONE);
+        }
+        force_retarget = true;
+        should_repath = true;
+        ai_mut(list, object, module).last_command_source = command_source;
+    }
+    if let Some(target) =
+        super::mood::next_mood_target(list, ctx, object, module, !force_retarget, false)?
+    {
+        ending_move(ai_mut(list, object, module));
+        super::attack::enter_attack_of_attack_move(list, ctx, object, module, target)?;
+        ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+        return Ok(UPDATE_SLEEP_NONE);
     }
     let AiStateId::AttackMoveTo(state) = &machine(list, object, module).state else {
         unreachable!("an attack move");
@@ -1212,9 +1235,17 @@ pub(crate) fn update_attack_move_to(
         return Ok(UPDATE_SLEEP_NONE);
     }
     if state.frame_to_sleep_until == now {
-        return Err(unsupported(
-            "an attack move finding a new path after sleeping is not ported",
-        ));
+        should_repath = true;
+    }
+    if should_repath {
+        // AIMoveToState::onEnter, and forceRepath.
+        let mut move_to = move_to_on_enter(list, ctx, object, module)?;
+        move_to.path_goal_position = [-100.0; 3];
+        move_to.path_timestamp = 0u32.wrapping_sub(MIN_REPATH_TIME);
+        let AiStateId::AttackMoveTo(state) = &mut machine(list, object, module).state else {
+            unreachable!("an attack move");
+        };
+        state.move_to = move_to;
     }
     if !update_internal_move_to(list, ctx, object, module)? {
         return Ok(UPDATE_SLEEP_NONE);
@@ -1283,6 +1314,15 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::MoveTo(_) => {
+            ending_move(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
+        AiStateId::AttackMoveTo(ref attack_move) => {
+            if attack_move.attack.is_some() {
+                super::attack::exit_attack_of_attack_move(list, ctx, object, module)?;
+            }
+            let state = ai_mut(list, object, module);
             ending_move(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -1650,7 +1690,13 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::Taxi(state) => &mut state.move_to,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
-        AiStateId::AttackMoveTo(state) => &mut state.move_to,
+        AiStateId::AttackMoveTo(state) => match &mut state.attack {
+            Some(attack) => match attack.stage {
+                AttackStage::Pursue => &mut attack.pursue_move,
+                _ => &mut attack.approach_move,
+            },
+            None => &mut state.move_to,
+        },
         AiStateId::Enter(state) => &mut state.move_to,
         AiStateId::Dock(state) => &mut state.move_to,
         AiStateId::Attack(state) => match state.stage {
@@ -1701,7 +1747,11 @@ pub(super) fn internal_move_status(
     let temporary = machine(list, object, module).temporary.as_ref();
     let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to) || taxiing;
     let temporary = temporary.is_some();
-    let attacking = matches!(machine(list, object, module).state, AiStateId::Attack(_));
+    let attacking = match &machine(list, object, module).state {
+        AiStateId::Attack(_) => true,
+        AiStateId::AttackMoveTo(state) => state.attack.is_some(),
+        _ => false,
+    };
     let state = internal(list, object, module);
     if state.waiting_for_path {
         state.path_timestamp = now;

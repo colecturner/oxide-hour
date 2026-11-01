@@ -835,6 +835,8 @@ pub struct AttackMoveToState {
     pub command_source: CommandSource,
     pub retry_count: i32,
     pub frame_to_sleep_until: u32,
+    /// `m_attackMoveMachine`, unless idle, in its `AI_ATTACK_OBJECT` state.
+    pub attack: Option<Box<AttackState>>,
 }
 
 /// `AIFollowWaypointPathState`, an `AIInternalMoveToState`, for

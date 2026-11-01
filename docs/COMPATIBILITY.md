@@ -2890,6 +2890,8 @@ A dying object's `EjectPilotDie` runs its air or ground list. A toppled object o
 
 An airfield now keeps real parking places: its spaces and runways come from the art's bones, jets reserve them, the dead are purged, it heals those parked, and it kills those on the ground as it dies. A jet (`JetAIUpdate`) runs its whole machine: returning for landing, awaiting a runway, landing down the runway, taxiing to its space, turning to it, reloading, and, when told to do anything parked, taking off first with the command kept for after. Helicopters land straight down and take off once healed. Jets out of ammo return to reload, circle a dead airfield taking damage, and attack on their attack locomotors. A flight deck's reservations, and jets leaving a factory by its parking place, are not ported.
 
+A unit moving to attack (`AIAttackMoveToState`) stops for what its mood finds, in its own attack machine, then finds its path anew and goes on, and one short of its goal sleeps and paths again.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

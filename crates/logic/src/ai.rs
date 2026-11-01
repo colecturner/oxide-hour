@@ -822,7 +822,7 @@ fn check_for_idle_mood_target(
     if mood_action_adjustment_ignores_all(list, ctx, object, module) {
         return Ok(());
     }
-    if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true)? {
+    if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true, true)? {
         attack::update_weapon_set(list, ctx, object);
         set_turret_target(list, ctx, object, module, slot, Some(enemy));
         attack::choose_best_weapon(list, ctx, object, enemy, CommandSource::Ai)?;
@@ -953,7 +953,7 @@ fn idle_update(
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
         && !mood_action_adjustment_ignores_all(list, ctx, object, module)
     {
-        if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true)? {
+        if let Some(enemy) = mood::next_mood_target(list, ctx, object, module, true, true)? {
             attack::ai_attack_object(list, ctx, object, module, enemy)?;
             return Ok(0);
         }

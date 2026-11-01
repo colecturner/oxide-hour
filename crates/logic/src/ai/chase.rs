@@ -364,7 +364,7 @@ fn look_for_temporary_target(
     module: usize,
 ) -> io::Result<()> {
     if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
-        if let Some(target) = mood::next_mood_target(list, ctx, object, module, false)? {
+        if let Some(target) = mood::next_mood_target(list, ctx, object, module, true, false)? {
             set_turret_target(list, ctx, object, module, slot, Some(target));
         }
     }

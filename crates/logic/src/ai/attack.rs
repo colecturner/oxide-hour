@@ -18,7 +18,8 @@ use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{
-    AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType,
+    AiCommand, AiStateId, AttackMoveToState, AttackStage, AttackState, CommandSource,
+    LocomotorGoalType,
 };
 use crate::object::{find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::destination::can_crush_or_squish;
@@ -54,6 +55,7 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
         .state
     {
         AiStateId::Attack(state) => state,
+        AiStateId::AttackMoveTo(state) => state.attack.as_mut().expect("an attack"),
         _ => unreachable!("an attack"),
     }
 }
@@ -62,6 +64,10 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
 pub(crate) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
     match ai(list, object, module).machine.as_ref().map(|m| &m.state) {
         Some(AiStateId::Attack(state)) => state.goal,
+        Some(AiStateId::AttackMoveTo(AttackMoveToState {
+            attack: Some(state),
+            ..
+        })) => state.goal,
         Some(_) => ai(list, object, module)
             .machine
             .as_ref()
@@ -326,11 +332,7 @@ fn on_enter(
         .map_or([0.0; 3], |v| list.objects[v].position);
     let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
     let approach_move = pursue_move.clone();
-    ai_mut(list, object, module)
-        .machine
-        .as_mut()
-        .expect("a machine")
-        .state = AiStateId::Attack(Box::new(AttackState {
+    let new_state = Box::new(AttackState {
         stage: AttackStage::Aim,
         goal,
         victim_team: team,
@@ -345,7 +347,15 @@ fn on_enter(
         approach_timestamp: 0,
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
-    }));
+    });
+    let machine = ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine");
+    match &mut machine.state {
+        AiStateId::AttackMoveTo(state) => state.attack = Some(new_state),
+        state => *state = AiStateId::Attack(new_state),
+    }
     if !mood_allows_attack(list, ctx, object, module) {
         return Ok(Step::Success);
     }
@@ -906,6 +916,55 @@ fn cannot_possibly_attack(
 }
 
 /// `AIAttackState::update`, every frame; its ending idles the unit.
+/// `m_attackMoveMachine`'s `setState(AI_ATTACK_OBJECT)`: an attack that
+/// ends on entering leaves the machine idle.
+pub(super) fn enter_attack_of_attack_move(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+) -> io::Result<()> {
+    let id = list.objects[victim].id;
+    if on_enter(list, ctx, object, module, id)? != Step::Continue {
+        exit_attack_of_attack_move(list, ctx, object, module)?;
+    }
+    Ok(())
+}
+
+/// `m_attackMoveMachine`'s `setState(AI_IDLE)`.
+pub(super) fn exit_attack_of_attack_move(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    exit_attack(list, ctx, object, module)?;
+    if let AiStateId::AttackMoveTo(state) = &mut ai_mut(list, object, module)
+        .machine
+        .as_mut()
+        .expect("a machine")
+        .state
+    {
+        state.attack = None;
+    }
+    Ok(())
+}
+
+/// `m_attackMoveMachine->updateStateMachine()`: whether the attack ended.
+pub(super) fn update_attack_of_attack_move(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    if attack_step(list, ctx, object, module)? == Step::Continue {
+        return Ok(false);
+    }
+    exit_attack_of_attack_move(list, ctx, object, module)?;
+    Ok(true)
+}
+
 pub(super) fn update_attack(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
