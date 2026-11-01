@@ -4544,6 +4544,114 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
 }
 
 #[test]
+fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
+    use iron_dunes_logic::ai::hunt::ai_hunt;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let spotter = data.things.find_index(b"Spotter").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    // The hunt finds its victim far beyond sight, and attacks it within a
+    // second.
+    set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    ai_hunt(&mut list, &mut ctx, shooter, module, CommandSource::Script).unwrap();
+    let mut attacked = false;
+    for _ in 0..40 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let state = last_ai(&list.objects[shooter]);
+        let AiStateId::Hunt(hunt) = &state.machine.as_ref().unwrap().state else {
+            panic!("no longer hunting");
+        };
+        if let Some(attack) = &hunt.attack {
+            assert_eq!(attack.goal, list.objects[enemy].id);
+            attacked = true;
+        }
+    }
+    assert!(attacked);
+    // With the victim gone, it finds nothing at its next scan and goes idle.
+    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
+    for _ in 0..60 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let state = last_ai(&list.objects[shooter]);
+    assert!(matches!(
+        state.machine.as_ref().unwrap().state,
+        AiStateId::Idle
+    ));
+}
+
+#[test]
 fn a_unit_moves_out_of_the_way_of_an_allys_path() {
     use iron_dunes_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
     use iron_dunes_logic::frame::update_objects;

@@ -556,6 +556,10 @@ fn do_recent_command(
         AiCommand::AttackMove(pos) => {
             ai_attack_move_to_position(list, ctx, object, module, pos, source)
         }
+        AiCommand::Hunt => super::hunt::ai_hunt(list, ctx, object, module, source),
+        AiCommand::AttackArea(area) => {
+            super::hunt::ai_attack_area(list, ctx, object, module, area, source)
+        }
         AiCommand::AttackObject { victim, max_shots } => match list.find(victim) {
             Some(victim) => match max_shots {
                 Some(shots) => attack::ai_attack_object_with_max_shots(

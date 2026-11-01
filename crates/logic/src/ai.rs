@@ -14,6 +14,7 @@ pub mod deliver;
 pub mod docking;
 pub mod dozer;
 pub mod group;
+pub mod hunt;
 pub mod jet;
 pub mod locomotion;
 pub mod missile;
@@ -899,6 +900,10 @@ fn update_state_machine(
         }
         AiStateId::AttackMoveTo(_) => {
             moving::update_attack_move_to(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::Hunt(_) => {
+            hunt::update(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Enter(_) => {

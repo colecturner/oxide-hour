@@ -697,6 +697,106 @@ pub(crate) fn execute_action(
             engine(list).freeze_by_script = false;
             Ok(())
         }
+        action::NAMED_HUNT => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    crate::ai::hunt::ai_hunt(list, ctx, unit, module, CommandSource::Script)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_HUNT => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::hunt::ai_hunt(list, ctx, member, module, CommandSource::Script)?;
+                }
+            }
+            Ok(())
+        }
+        action::PLAYER_HUNT => {
+            // Player::setUnitsShouldHunt: all but harvesters, dozers and the
+            // like. Its most valuable location is found and not used.
+            let Some(player) = player_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            ctx.players.players[player].units_should_hunt = true;
+            for proto in ctx.players.players[player].team_prototypes.clone() {
+                for team in ctx.teams.prototypes[proto].instances.clone() {
+                    for member in ctx.teams.teams[team].members.clone() {
+                        let thing = &ctx.things.templates[list.objects[member].template];
+                        if ["DOZER", "HARVESTER", "IGNORES_SELECT_ALL"]
+                            .iter()
+                            .any(|kind| crate::game_logic::is_kind_of(thing, kind))
+                        {
+                            continue;
+                        }
+                        if let Some(module) = ai_module_of(list, member) {
+                            crate::ai::hunt::ai_hunt(
+                                list,
+                                ctx,
+                                member,
+                                module,
+                                CommandSource::Script,
+                            )?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_ATTACK_AREA => {
+            let unit = unit_named(list, &p[0].string);
+            let area = crate::script_conditions::trigger_named(list, ctx, &p[1].string);
+            if let (Some(unit), Some(area)) = (unit, area) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    crate::ai::hunt::ai_attack_area(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        area,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_ATTACK_AREA => {
+            let team = team_named(list, ctx, &p[0].string);
+            let area = crate::script_conditions::trigger_named(list, ctx, &p[1].string);
+            if let (Some(team), Some(area)) = (team, area) {
+                for member in crate::ai::group::team_group(list, ctx, team) {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::ai::hunt::ai_attack_area(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            area,
+                            CommandSource::Script,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        }
         action::NAMED_STOP => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 crate::ai_player::ai_idle_from(list, ctx, unit, CommandSource::Script)?;

@@ -44,6 +44,8 @@ use iron_dunes_data::weapon::{
 use std::f32::consts::PI;
 use std::io;
 
+/// `AI_NORMAL`, the attitude a team's common target needs.
+const AI_NORMAL: i32 = 0;
 /// `AAS_Idle_Stealthed` and `AAS_Idle_Attack_Buildings`.
 const AAS_IDLE_STEALTHED: u32 = 0x02;
 const AAS_IDLE_ATTACK_BUILDINGS: u32 = 0x10;
@@ -63,8 +65,8 @@ const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
 /// `getNextMoodTarget(calledByAI, calledDuringIdle)`: nothing for the dead,
 /// those using an ability, or modules that do not acquire enemies while
-/// idle; a stealthed idle unit only if it may. No team targets anything
-/// as a game starts. Called by the AI, before the next mood check,
+/// idle; a stealthed idle unit only if it may. Called by the AI, a team's
+/// common target comes first; before the next mood check,
 /// nothing; at it, the check after is set, with a random offset the first
 /// time. Then the closest enemy in the mood's range is looked for. A passive computer unit looks only at whoever last damaged it.
 pub(crate) fn next_mood_target(
@@ -97,6 +99,21 @@ pub(crate) fn next_mood_target(
         }
         if !is_passenger_allowed_to_fire(list, ctx, o.contained_by.expect("contained"), None)? {
             return Ok(None);
+        }
+    }
+    // A team attacking in common: its target, if this unit could attack it.
+    let team = list.objects[object].team;
+    if called_by_ai
+        && ctx.teams.prototypes[ctx.teams.teams[team].prototype]
+            .template
+            .attack_common_target
+    {
+        if let Some(target) = super::hunt::team_target_object(list, ctx, team) {
+            if is_able_to_attack_specific_object(list, ctx, object, target, CommandSource::Ai)?
+                && ai(list, object, module).attitude >= AI_NORMAL
+            {
+                return Ok(Some(target));
+            }
         }
     }
     if called_by_ai {
@@ -139,14 +156,21 @@ pub(crate) fn next_mood_target(
     }
     let attack_buildings = acquire & AAS_IDLE_ATTACK_BUILDINGS != 0;
     let attack_info = ai(list, object, module).attack_info;
+    let thing = &ctx.things.templates[list.objects[object].template];
     find_closest_enemy(
         list,
         ctx,
         object,
-        range,
-        attack_buildings,
-        is_human,
-        attack_info,
+        EnemySearch {
+            range,
+            attack_buildings,
+            within_range_and_clear: is_human,
+            can_see: ctx.ai_data.attack_uses_line_of_sight
+                && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT"),
+            ignore_insignificant: ctx.ai_data.attack_ignore_insignificant_buildings,
+            attack_info,
+            area: None,
+        },
     )
 }
 
@@ -215,27 +239,69 @@ fn largest_weapon_range(
     Ok(largest)
 }
 
-/// `AI::findClosestEnemy` with `CAN_ATTACK` and the attack filters the
-/// call asks for, in their order. `within_range_and_clear` is a human's:
-/// only targets in weapon range and clear of fog. With an attack priority
-/// set other than the default, the best of them by the set's priority, less
-/// a little for distance, rather than the closest.
-#[allow(clippy::too_many_arguments)]
-fn find_closest_enemy(
+/// The qualifiers of `AI::findClosestEnemy`. `within_range_and_clear` is a
+/// human's: only targets in weapon range and clear of fog. `area` is the
+/// optional `PartitionFilterPolygonTrigger`.
+struct EnemySearch {
+    range: f32,
+    attack_buildings: bool,
+    within_range_and_clear: bool,
+    can_see: bool,
+    ignore_insignificant: bool,
+    attack_info: Option<usize>,
+    area: Option<usize>,
+}
+
+/// `findClosestEnemy` with `CAN_ATTACK` alone, which is what a hunt or an
+/// area's attack asks: anything it could attack, seen or not, in the area if
+/// there is one, buildings only if they can attack.
+pub(super) fn find_enemy_anywhere(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     range: f32,
-    attack_buildings: bool,
-    within_range_and_clear: bool,
     attack_info: Option<usize>,
+    area: Option<usize>,
+) -> io::Result<Option<usize>> {
+    find_closest_enemy(
+        list,
+        ctx,
+        object,
+        EnemySearch {
+            range,
+            attack_buildings: false,
+            within_range_and_clear: false,
+            can_see: false,
+            ignore_insignificant: false,
+            attack_info,
+            area,
+        },
+    )
+}
+
+/// `AI::findClosestEnemy` with `CAN_ATTACK` and the attack filters the
+/// call asks for, in their order. With an attack priority set other than
+/// the default, the best of them by the set's priority, less a little for
+/// distance, rather than the closest.
+fn find_closest_enemy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    search: EnemySearch,
 ) -> io::Result<Option<usize>> {
     if !is_able_to_attack(list, ctx, object)? {
         return Ok(None);
     }
-    let thing = &ctx.things.templates[list.objects[object].template];
-    let can_see =
-        ctx.ai_data.attack_uses_line_of_sight && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT");
+    let EnemySearch {
+        range,
+        attack_buildings,
+        within_range_and_clear,
+        can_see,
+        ignore_insignificant,
+        attack_info,
+        area,
+    } = search;
+    let trigger = area.and_then(|area| ctx.terrain?.polygon_triggers.get(area));
     let allow = |other: usize| {
         if !live_map_enemy(list, ctx, object, other)
             || (!attack_buildings && !allow_building(list, ctx, object, other)?)
@@ -263,12 +329,16 @@ fn find_closest_enemy(
         if within_range_and_clear && !is_clear_of_fog(list, ctx, object, other) {
             return Ok(false);
         }
-        if ctx.ai_data.attack_ignore_insignificant_buildings
-            && is_insignificant_building(list, ctx, other)
-        {
+        if ignore_insignificant && is_insignificant_building(list, ctx, other) {
             return Ok(false);
         }
-        allow_stealthed_and_undetected(list, ctx, object, other)
+        if !allow_stealthed_and_undetected(list, ctx, object, other)? {
+            return Ok(false);
+        }
+        Ok(trigger.is_none_or(|trigger| {
+            let [x, y, _] = list.objects[other].position;
+            trigger.point_in_trigger([x as i32, y as i32])
+        }))
     };
     let info = attack_info
         .filter(|&info| info != 0)

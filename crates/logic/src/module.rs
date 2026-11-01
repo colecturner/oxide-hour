@@ -414,6 +414,8 @@ pub struct AiState {
     pub current_locomotor: Option<usize>,
     /// `m_attackInfo`, an index into the script engine's sets.
     pub attack_info: Option<usize>,
+    /// `m_areaToGuard`, an index into the map's polygon triggers.
+    pub area_to_guard: Option<usize>,
     /// Whether `current_locomotor` is known: not when the pathfinder's
     /// cell that picked it was unknown.
     pub current_locomotor_known: bool,
@@ -624,6 +626,8 @@ pub enum AiCommand {
     },
     FollowWaypointPath(usize),
     AttackMove([f32; 3]),
+    Hunt,
+    AttackArea(usize),
     AttackObject {
         victim: crate::object::ObjectId,
         max_shots: Option<i32>,
@@ -750,6 +754,8 @@ pub enum AiStateId {
     AttackMoveTo(AttackMoveToState),
     /// `AI_ATTACK_OBJECT`.
     Attack(Box<AttackState>),
+    /// `AI_HUNT` and `AI_ATTACK_AREA`.
+    Hunt(Box<HuntState>),
     /// `AI_ENTER`.
     Enter(EnterState),
     /// `AI_DOCK`.
@@ -781,6 +787,17 @@ pub struct AttackState {
     pub stop_if_in_range: bool,
     /// `m_lockedWeaponOnEnter`: the slot of the weapon locked on entering.
     pub locked_weapon_on_enter: Option<usize>,
+}
+
+/// `AIHuntState` or `AIAttackAreaState`: `m_nextEnemyScanTime`, and the
+/// goal of its `AIAttackThenIdleStateMachine`, which unless idle is in its
+/// `AI_ATTACK_OBJECT` state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HuntState {
+    pub is_area: bool,
+    pub next_enemy_scan_time: u32,
+    pub goal: crate::object::ObjectId,
+    pub attack: Option<Box<AttackState>>,
 }
 
 /// The states of `AttackStateMachine`.
@@ -1071,6 +1088,7 @@ impl AiState {
             upgraded_locomotors: false,
             current_locomotor: None,
             attack_info: None,
+            area_to_guard: None,
             current_locomotor_known: true,
             pathfind_goal_cell: [-1, -1],
             pathfind_cur_cell: [-1, -1],

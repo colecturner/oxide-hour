@@ -56,6 +56,7 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
     {
         AiStateId::Attack(state) => state,
         AiStateId::AttackMoveTo(state) => state.attack.as_mut().expect("an attack"),
+        AiStateId::Hunt(state) => state.attack.as_mut().expect("an attack"),
         _ => unreachable!("an attack"),
     }
 }
@@ -100,7 +101,11 @@ pub(crate) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_
 }
 
 /// `Object::isOutOfAmmo`: every weapon it has, if any, out.
-fn is_out_of_ammo(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+pub(super) fn is_out_of_ammo(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
     update_weapon_set(list, ctx, object);
     let now = ctx.frame;
     list.objects[object]
@@ -299,6 +304,7 @@ fn attack_object_from_after_command(
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;
+    super::moving::wake_up_now(list, ctx, object, module);
     ai_mut(list, object, module).last_command_source = source;
     let id = list.objects[victim].id;
     match on_enter(list, ctx, object, module, id)? {
@@ -319,7 +325,7 @@ fn attack_object_from_after_command(
 }
 
 /// `AIAttackState::onEnter`, its sub-machine starting in the aim state.
-fn on_enter(
+pub(super) fn on_enter(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -354,6 +360,7 @@ fn on_enter(
         .expect("a machine");
     match &mut machine.state {
         AiStateId::AttackMoveTo(state) => state.attack = Some(new_state),
+        AiStateId::Hunt(state) => state.attack = Some(new_state),
         state => *state = AiStateId::Attack(new_state),
     }
     if !mood_allows_attack(list, ctx, object, module) {
@@ -491,7 +498,7 @@ fn want_to_squish_target(
         && !is_kind_of(thing, "DONT_AUTO_CRUSH_INFANTRY")
 }
 
-fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+pub(super) fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     is_kind_of(
         &ctx.things.templates[list.objects[object].template],
         "IMMOBILE",
@@ -702,17 +709,32 @@ fn update_aim(
 
 fn enter_fire(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Step> {
     attack(list, object, module).stage = AttackStage::Fire;
+    if !mood_allows_attack(list, ctx, object, module) {
+        return Ok(Step::Failure);
+    }
+    // The team's common target, when it has none.
+    let team = list.objects[object].team;
+    let goal = attack(list, object, module).goal;
+    if let Some(victim) = list.find(goal) {
+        if ctx.teams.prototypes[ctx.teams.teams[team].prototype]
+            .template
+            .attack_common_target
+            && super::hunt::team_target_object(list, ctx, team).is_none()
+        {
+            super::hunt::set_team_target_object(list, ctx, team, Some(victim));
+        }
+    }
     enter_fire_weapon(list, ctx, object, module)
 }
 
 /// `AIAttackFireWeaponState::onEnter`: passive units come this far and no
 /// further; `preFireCurrentWeapon` starts a weapon's pre-attack delay if
-/// it may fire next frame. A team's common target is not ported.
+/// it may fire next frame.
 pub(super) fn enter_fire_weapon(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -980,7 +1002,7 @@ pub(super) fn update_attack(
     Ok(())
 }
 
-fn attack_step(
+pub(super) fn attack_step(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -1001,6 +1023,10 @@ fn attack_step(
     if attack(list, object, module).victim_team != Some(team)
         && relationship(list, ctx, object, victim) != Relationship::Enemies
     {
+        let own_team = list.objects[object].team;
+        if super::hunt::team_target_object(list, ctx, own_team) == Some(victim) {
+            super::hunt::set_team_target_object(list, ctx, own_team, None);
+        }
         super::jet::notify_victim_is_dead(list, ctx, object, module);
         return Ok(Step::Failure);
     }

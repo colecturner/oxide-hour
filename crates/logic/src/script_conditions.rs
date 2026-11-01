@@ -64,7 +64,11 @@ fn player_from_param(
 }
 
 /// `getQualifiedTriggerAreaByName`, as an index into the map's triggers.
-fn trigger_named(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<usize> {
+pub(crate) fn trigger_named(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    name: &[u8],
+) -> Option<usize> {
     let engine = list.scripts.as_ref().expect("the script engine");
     let qualified;
     let name = if name == MY_INNER_PERIMETER || name == MY_OUTER_PERIMETER {

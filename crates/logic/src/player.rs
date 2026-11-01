@@ -126,6 +126,8 @@ pub struct Player {
     pub team_prototypes: Vec<usize>,
     /// An index into [`TeamFactory::teams`].
     pub default_team: Option<usize>,
+    /// `m_unitsShouldHunt`.
+    pub units_should_hunt: bool,
     pub build_list: Vec<BuildListInfo>,
     pub can_build_base: bool,
     pub can_build_units: bool,
@@ -207,6 +209,7 @@ impl Player {
             attacked_frame: 0,
             team_prototypes: Vec::new(),
             default_team: None,
+            units_should_hunt: false,
             build_list: Vec::new(),
             can_build_base: true,
             can_build_units: true,

@@ -1,0 +1,331 @@
+// Based on EA's AIStates.cpp, AIUpdate.cpp, Team.cpp and Player.cpp;
+// see reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `AIHuntState` and `AIAttackAreaState`: every second the unit looks for
+//! the closest enemy anywhere (within an area, when attacking one), and its
+//! own `AIAttackThenIdleStateMachine` attacks it. Its idle state looks for
+//! nothing and does nothing, the outer machine not being idle.
+
+use super::attack::{
+    attack, attack_step, exit_attack, is_immobile, is_out_of_ammo, on_enter, Step,
+};
+use super::jet::intercept_command;
+use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
+use super::{ai, ai_mut};
+use crate::death::status_bit;
+use crate::game_logic::is_kind_of;
+use crate::module::{AiCommand, AiStateId, CommandSource, HuntState, IDLE_COUNTDOWN_DELAY};
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::player::PlayerType;
+use crate::upgrade::controlling_player;
+use crate::weapon::WeaponLock;
+use std::io;
+
+/// `ENEMY_SCAN_RATE`, a second.
+const ENEMY_SCAN_RATE: i32 = 30;
+/// The reach of these states' search, which wants everything.
+const HUNT_RANGE: f32 = 9999.9;
+
+fn hunt(list: &mut ObjectList, object: usize, module: usize) -> &mut HuntState {
+    match &mut machine(list, object, module).state {
+        AiStateId::Hunt(state) => state,
+        _ => unreachable!("a hunt"),
+    }
+}
+
+/// `Team::getTeamTargetObject`: one stealthed and unseen, dead, inside
+/// something or in the air is forgotten.
+pub(crate) fn team_target_object(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+) -> Option<usize> {
+    let id = ctx.teams.teams[team].common_attack_target;
+    if id == INVALID_ID {
+        return None;
+    }
+    let target = list.find(id).filter(|&target| {
+        let o = &list.objects[target];
+        let hidden = o.status & status_bit("STEALTHED") != 0
+            && o.status & status_bit("DETECTED") == 0
+            && o.status & status_bit("DISGUISED") == 0;
+        !hidden
+            && !o.effectively_dead
+            && o.contained_by.is_none()
+            && !is_kind_of(&ctx.things.templates[o.template], "AIRCRAFT")
+    });
+    if target.is_none() {
+        ctx.teams.teams[team].common_attack_target = INVALID_ID;
+    }
+    target
+}
+
+/// `Team::setTeamTargetObject`: only computer players attack in common. The
+/// easy difficulty, where they do not, is never chosen (the game's difficulty
+/// is not ported).
+pub(crate) fn set_team_target_object(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+    target: Option<usize>,
+) {
+    let Some(target) = target else {
+        ctx.teams.teams[team].common_attack_target = INVALID_ID;
+        return;
+    };
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    if ctx.players.players[owner].player_type == PlayerType::Computer {
+        ctx.teams.teams[team].common_attack_target = list.objects[target].id;
+    }
+}
+
+/// `aiHunt`, through `aiDoCommand`, then `privateHunt`: an immobile unit and
+/// a projectile ignore it.
+pub fn ai_hunt(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead
+        || intercept_command(list, ctx, object, module, AiCommand::Hunt, source)?
+    {
+        return Ok(());
+    }
+    if is_immobile(list, ctx, object) || is_projectile(list, ctx, object) {
+        return Ok(());
+    }
+    enter(list, ctx, object, module, source, false)
+}
+
+/// `aiAttackArea`, through `aiDoCommand`, then `privateAttackArea`: as
+/// [`ai_hunt`], remembering the trigger area to guard.
+pub(crate) fn ai_attack_area(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    area: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead
+        || intercept_command(
+            list,
+            ctx,
+            object,
+            module,
+            AiCommand::AttackArea(area),
+            source,
+        )?
+    {
+        return Ok(());
+    }
+    if is_immobile(list, ctx, object) || is_projectile(list, ctx, object) {
+        return Ok(());
+    }
+    ai_mut(list, object, module).area_to_guard = Some(area);
+    enter(list, ctx, object, module, source, true)
+}
+
+fn is_projectile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PROJECTILE",
+    )
+}
+
+/// The machine cleared and the state's `onEnter`: the first scan comes at a
+/// random time within the rate, and the sub-machine's default state is its
+/// attack, which has no goal and so ends at once.
+fn enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+    is_area: bool,
+) -> io::Result<()> {
+    exit_state_to_clear(list, ctx, object, module)?;
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
+    wake_up_now(list, ctx, object, module);
+    ai_mut(list, object, module).last_command_source = source;
+    let next_enemy_scan_time = ctx.frame + ctx.random.inclusive_i32(0, ENEMY_SCAN_RATE) as u32;
+    let m = machine(list, object, module);
+    m.sleep_till = 0;
+    m.state = AiStateId::Hunt(Box::new(HuntState {
+        is_area,
+        next_enemy_scan_time,
+        goal: INVALID_ID,
+        attack: None,
+    }));
+    enter_attack(list, ctx, object, module)?;
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `setState(AI_ATTACK_OBJECT)` of the sub-machine, at its goal.
+fn enter_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let goal = hunt(list, object, module).goal;
+    if on_enter(list, ctx, object, module, goal)? != Step::Continue {
+        end_attack(list, ctx, object, module)?;
+    }
+    Ok(())
+}
+
+/// The sub-machine's attack ending, for its idle state: `AIIdleState::onEnter`.
+fn end_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    exit_attack(list, ctx, object, module)?;
+    hunt(list, object, module).attack = None;
+    let now = ctx.frame;
+    let force_idle_frames = ctx.force_idle_frames;
+    ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+    ai_mut(list, object, module).reset_next_mood_check_time(now, force_idle_frames);
+    Ok(())
+}
+
+/// `AIHuntState::onExit` or `AIAttackAreaState::onExit`: the sub-machine goes,
+/// and leaving a hunt releases a temporary weapon lock.
+pub(super) fn on_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if hunt(list, object, module).attack.is_some() {
+        exit_attack(list, ctx, object, module)?;
+        hunt(list, object, module).attack = None;
+    }
+    if !hunt(list, object, module).is_area {
+        let set = &mut list.objects[object].weapon_set;
+        if set.lock == WeaponLock::Temporarily {
+            set.lock = WeaponLock::NotLocked;
+        }
+    }
+    Ok(())
+}
+
+/// The victim of a hunt's scan: a team attacking in common wants its target
+/// unless something of higher priority turns up, and a player's all-out hunt
+/// looks again without its priorities. Nothing found ends a hunt only if it
+/// is not all-out; the caller does that.
+fn hunt_victim(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Option<usize>> {
+    let team = list.objects[object].team;
+    let common = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
+        .template
+        .attack_common_target;
+    let team_victim = if common {
+        team_target_object(list, ctx, team)
+    } else {
+        None
+    };
+    let info = ai(list, object, module).attack_info;
+    if team_victim.is_some() && info.is_none() {
+        return Ok(team_victim);
+    }
+    let mut victim = super::mood::find_enemy_anywhere(list, ctx, object, HUNT_RANGE, info, None)?;
+    let player = controlling_player(list, ctx, object);
+    if victim.is_none() && ctx.players.players[player].units_should_hunt {
+        victim = super::mood::find_enemy_anywhere(list, ctx, object, HUNT_RANGE, None, None)?;
+    }
+    if common {
+        if let (Some(team_target), Some(info)) = (team_victim, info) {
+            let sets = &list
+                .scripts
+                .as_ref()
+                .expect("the script engine")
+                .attack_infos;
+            let priority = |at: usize| sets[info].priority(list.objects[at].template);
+            if victim.is_none() || priority(team_target) >= victim.map_or(0, priority) {
+                victim = Some(team_target);
+            }
+        }
+        set_team_target_object(list, ctx, team, victim);
+    }
+    Ok(victim)
+}
+
+/// `AIHuntState::update` and `AIAttackAreaState::update`.
+pub(super) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    if now >= hunt(list, object, module).next_enemy_scan_time {
+        if is_out_of_ammo(list, ctx, object) && !is_projectile(list, ctx, object) {
+            return leave(list, ctx, object, module);
+        }
+        // checkForCrateToPickup forgets the crate before finding it.
+        hunt(list, object, module).next_enemy_scan_time = now + ENEMY_SCAN_RATE as u32;
+        let is_area = hunt(list, object, module).is_area;
+        let area = ai(list, object, module).area_to_guard;
+        if is_area && area.is_none() {
+            return leave(list, ctx, object, module);
+        }
+        let victim = if is_area {
+            let info = ai(list, object, module).attack_info;
+            super::mood::find_enemy_anywhere(list, ctx, object, HUNT_RANGE, info, area)?
+        } else {
+            hunt_victim(list, ctx, object, module)?
+        };
+        let id = victim.map_or(INVALID_ID, |victim| list.objects[victim].id);
+        let state = hunt(list, object, module);
+        state.goal = id;
+        let idle = state.attack.is_none();
+        if !idle {
+            attack(list, object, module).goal = id;
+        } else if victim.is_some() {
+            enter_attack(list, ctx, object, module)?;
+        }
+        let ends = if is_area {
+            victim.is_none()
+        } else {
+            let player = controlling_player(list, ctx, object);
+            !ctx.players.players[player].units_should_hunt
+                && hunt(list, object, module).attack.is_none()
+                && victim.is_none()
+        };
+        if ends {
+            return leave(list, ctx, object, module);
+        }
+    }
+    if hunt(list, object, module).attack.is_some()
+        && attack_step(list, ctx, object, module)? != Step::Continue
+    {
+        end_attack(list, ctx, object, module)?;
+    }
+    Ok(())
+}
+
+/// The state's success or failure: on to the outer machine's idle.
+fn leave(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    on_exit(list, ctx, object, module)?;
+    enter_idle(list, ctx, object, module);
+    Ok(())
+}

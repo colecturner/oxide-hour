@@ -2916,6 +2916,14 @@ Sequential scripts run a team's or an object's script an action at a time, waiti
 
 A script's group move sends each member to its own offset from the destination, the nearest first (`adjustDestination` with the group's destination, with `tightenPath` and `checkPathCost`). Columns along a shared ground path are not ported and stop the map by name.
 
+Hunting (`TEAM_HUNT`, `NAMED_HUNT`, `PLAYER_HUNT`) and attacking an area
+(`TEAM_ATTACK_AREA`, `NAMED_ATTACK_AREA`) are `AIHuntState` and
+`AIAttackAreaState`: each second the closest attackable enemy anywhere (in the
+trigger area) becomes the goal of a nested attack machine, teams with
+`teamAttackCommonTarget` share a target, and the state ends when nothing is
+left, except for a player told to hunt. The easy difficulty's exception to
+common targets cannot arise while the game's difficulty is not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -184,6 +184,8 @@ pub struct Team {
     /// The team member list: indexes into the object list's objects, the
     /// newest first.
     pub members: Vec<usize>,
+    /// `m_commonAttackTarget`.
+    pub common_attack_target: crate::object::ObjectId,
 }
 
 /// `TeamFactory`. Prototypes are kept in creation order; the original
@@ -357,6 +359,7 @@ impl TeamFactory {
             cur_units: 0,
             destroy_threshold: 0,
             members: Vec::new(),
+            common_attack_target: crate::object::INVALID_ID,
         });
         prototype.instances.insert(0, index);
         index
