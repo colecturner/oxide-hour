@@ -27,7 +27,6 @@ use iron_dunes_data::module::{ModuleData, OclUpdateModuleData};
 use iron_dunes_data::ocl::{
     ApplyRandomForceNugget, DeliverPayloadNugget, GenericNugget, OclNugget,
 };
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::f32::consts::{PI, TAU};
 use std::io;
 
@@ -139,7 +138,7 @@ pub(crate) fn update(
     let o = &list.objects[object];
     let (pos, angle) = (o.position, o.orientation);
     let creation = if data.is_create_at_edge {
-        find_closest_edge_point(ctx, pos)
+        find_closest_edge_point(list, ctx, pos)
     } else {
         pos
     };
@@ -165,15 +164,11 @@ pub(crate) fn update(
 /// first of equals in the order top, right, bottom and left, at the
 /// ground's height.
 pub(crate) fn find_closest_edge_point(
+    list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     closest_to: [f32; 3],
 ) -> [f32; 3] {
-    let hi = ctx
-        .terrain
-        .and_then(|t| t.height_map.boundaries.first())
-        .map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        });
+    let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
     let distances = [
         closest_to[1].abs(),
         (closest_to[0] - hi[0]).abs(),

@@ -202,13 +202,9 @@ fn extent_including_border(ctx: &NewObjectContext<'_>) -> ([f32; 2], [f32; 2]) {
     ([-border, -border], [extent_x - border, extent_y - border])
 }
 
-/// `getExtent`'s high corner: the first boundary, none without terrain.
-fn extent_hi(ctx: &NewObjectContext<'_>) -> [f32; 2] {
-    ctx.terrain
-        .and_then(|t| t.height_map.boundaries.first())
-        .map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        })
+/// `getExtent`'s high corner.
+fn extent_hi(list: &ObjectList, ctx: &NewObjectContext<'_>) -> [f32; 2] {
+    crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain)
 }
 
 /// `PhysicsBehavior::resetDynamicPhysics`.
@@ -407,7 +403,7 @@ fn on_enter(
                 crate::destroy::destroy_object(list, ctx, object)?;
                 return Ok(Status::Continue);
             }
-            let hi = extent_hi(ctx);
+            let hi = extent_hi(list, ctx);
             let huge = 1.2 * (hi[0] * hi[0] + hi[1] * hi[1]).sqrt();
             let dir = unit_direction_2d(&list.objects[object]);
             let [x, y, z] = list.objects[object].position;
@@ -478,7 +474,7 @@ fn state_update(
             }
             register_object(list, object);
             let here = list.objects[object].position;
-            let mut enter = crate::ocl::find_closest_edge_point(ctx, here);
+            let mut enter = crate::ocl::find_closest_edge_point(list, ctx, here);
             if here[2] - ground_height(ctx.terrain, here[0], here[1]) > 0.0 {
                 enter[2] = here[2];
             }

@@ -31,7 +31,6 @@ use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemp
 use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_data::weapon::WeaponStore;
 use iron_dunes_map::map_object::normalize_angle;
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -1030,14 +1029,9 @@ fn react_to_transform_change(
 
 /// The end of `reactToTransformChange` for a move: the `OFF_MAP` status
 /// is set unless the object is strictly inside the map's extent
-/// (`getExtent`: the first boundary, none without terrain).
+/// (`getExtent`: the active boundary, none without terrain).
 pub(crate) fn set_off_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>, index: usize) {
-    let hi = ctx
-        .terrain
-        .and_then(|t| t.height_map.boundaries.first())
-        .map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        });
+    let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
     let o = &mut list.objects[index];
     let [x, y, _] = o.position;
     o.off_map = !(0.0 < x && x < hi[0] && 0.0 < y && y < hi[1]);

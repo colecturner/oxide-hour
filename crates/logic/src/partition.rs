@@ -206,6 +206,8 @@ pub struct PartitionData {
 pub struct PartitionManager {
     pub cell_size: f32,
     pub cell_size_inv: f32,
+    /// `TerrainLogic::m_activeBoundary`.
+    pub active_boundary: usize,
     /// The world's extent in x and y; its low corner is the origin.
     pub extent_hi: [f32; 2],
     pub cell_count: [i32; 2],
@@ -236,6 +238,7 @@ impl Default for PartitionManager {
     /// The manager before `init`: no cells.
     fn default() -> Self {
         Self {
+            active_boundary: 0,
             cell_size: 0.0,
             cell_size_inv: 0.0,
             extent_hi: [0.0; 2],
@@ -275,18 +278,29 @@ fn calc_heights(terrain: Option<&Terrain<'_>>, cell_size: f32, x: i32, y: i32) -
     (lo, hi)
 }
 
+/// `getExtent`'s high corner: the active boundary, none without terrain.
+pub(crate) fn active_extent_hi(active: usize, terrain: Option<&Terrain<'_>>) -> [f32; 2] {
+    terrain
+        .and_then(|t| t.height_map.boundaries.get(active))
+        .map_or([0.0; 2], |&(x, y)| {
+            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
+        })
+}
+
 impl PartitionManager {
     /// `init`, as `startNewGame` calls it once the terrain is loaded: the
-    /// cells cover the map's first boundary (`getExtent`), at least one
+    /// cells cover the map's active boundary (`getExtent`), at least one
     /// unit each way. Without terrain the world is that unit square.
     pub fn init(&mut self, global: &GlobalData, terrain: Option<&Terrain<'_>>) {
         self.cell_size = global.partition_cell_size.max(1.0);
         self.cell_size_inv = (1.0 / f64::from(self.cell_size)) as f32;
         self.unlook_persist_duration = global.unlook_persist_duration;
-        let boundary = terrain.and_then(|t| t.height_map.boundaries.first());
-        self.extent_hi = boundary.map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        });
+        self.init_cells(terrain);
+    }
+
+    /// The cells and what follows from them; the cell size stays.
+    fn init_cells(&mut self, terrain: Option<&Terrain<'_>>) {
+        self.extent_hi = active_extent_hi(self.active_boundary, terrain);
         for hi in &mut self.extent_hi {
             if *hi < 1.0 {
                 *hi = 1.0;
@@ -764,6 +778,91 @@ pub(crate) fn unregister_object(list: &mut ObjectList, object: usize) {
     pm.dirty.retain(|&o| o != object);
     pm.modules.retain(|&o| o != object);
     pm.data[object] = None;
+}
+
+/// `TerrainLogic::setActiveBoundary`: the manager is made anew for the
+/// boundary. What each player had seen of the cells both have is kept: the
+/// fog, and the cells still clear with no object looking, which are those
+/// permanently revealed. The radar, the ghost objects and the camera are the
+/// client's, and the pathfinder keeps the largest boundary from its start.
+pub(crate) fn set_active_boundary(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    new_boundary: i32,
+) {
+    let boundaries = ctx.terrain.map_or(&[][..], |t| &t.height_map.boundaries);
+    let Some(&(x, y)) = usize::try_from(new_boundary)
+        .ok()
+        .and_then(|i| boundaries.get(i))
+    else {
+        return;
+    };
+    if new_boundary as usize == list.partition.active_boundary || x == 0 || y == 0 {
+        return;
+    }
+    let count = ctx.players.player_count;
+    list.partition
+        .process_entire_pending_undo_shroud_reveals(count);
+    let old_width = list.partition.cell_count[0] as usize;
+    let snapshot = |pm: &PartitionManager, status: CellShroudStatus| -> Vec<Vec<bool>> {
+        (0..count)
+            .map(|p| {
+                pm.cells
+                    .iter()
+                    .map(|cell| cell.shroud_status(p) == status)
+                    .collect()
+            })
+            .collect()
+    };
+    let fogged = snapshot(&list.partition, CellShroudStatus::Fogged);
+    list.partition.active_boundary = new_boundary as usize;
+    // Newest first, as the original walks them.
+    let objects: Vec<usize> = (0..list.objects.len())
+        .rev()
+        .filter(|&o| list.objects[o].id != crate::object::INVALID_ID)
+        .collect();
+    for &object in &objects {
+        unregister_object(list, object);
+        list.objects[object].sightings = Sightings::default();
+    }
+    let revealed = snapshot(&list.partition, CellShroudStatus::Clear);
+    let pm = &mut list.partition;
+    pm.updated_since_last_reset = false;
+    pm.pending_undo_shroud_reveals.clear();
+    pm.init_cells(ctx.terrain);
+    let (new_width, new_height) = (pm.cell_count[0] as usize, pm.cell_count[1] as usize);
+    // restoreFoggedCells. The original's stop at the last row of a shorter
+    // map leaves the whole restore, so only the first player keeps anything.
+    let old_height = fogged.first().map_or(0, Vec::len) / old_width.max(1);
+    let restore = |pm: &mut PartitionManager, to_fog: bool| {
+        for p in 0..count {
+            for y in 0..old_height {
+                if y >= new_height {
+                    return;
+                }
+                for x in 0..old_width.min(new_width) {
+                    let i = y * old_width + x;
+                    let (fog, clear) = (fogged[p][i], revealed[p][i]);
+                    // Revealed overwrites fog in the store's one byte.
+                    if (to_fog && fog && !clear) || (!to_fog && clear) {
+                        let cell = &mut pm.cells[y * new_width + x];
+                        cell.add_looker(p);
+                        if to_fog {
+                            cell.remove_looker(p);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    restore(&mut list.partition, false);
+    for &object in &objects {
+        register_object(list, object);
+        crate::pathfind::add_object_to_pathfind_map(list, ctx, object);
+        handle_partition_cell_maintenance(list, ctx, object);
+        crate::object::set_off_map(list, ctx, object);
+    }
+    restore(&mut list.partition, true);
 }
 
 /// `PartitionManager::update`: each dirty object, from the front of the

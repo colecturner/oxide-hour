@@ -263,12 +263,7 @@ fn terrain_allows(
         return Ok(false);
     }
     let geometry = ctx.things.templates[plan].geometry;
-    let hi = ctx
-        .terrain
-        .and_then(|t| t.height_map.boundaries.first())
-        .map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        });
+    let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
     let edge = ctx.minefield.min_dist_from_edge_of_map_for_build;
     let allowed = ctx.minefield.allowed_height_variation_for_building;
     let mut restricted = false;

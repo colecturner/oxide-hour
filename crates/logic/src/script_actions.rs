@@ -270,6 +270,10 @@ pub(crate) fn execute_action(
             engine(list).named_reveals.retain(|reveal| reveal.name != *name);
             Ok(())
         }
+        action::MAP_SWITCH_BORDER => {
+            crate::partition::set_active_boundary(list, ctx, p[0].int);
+            Ok(())
+        }
         action::OBJECT_ALLOW_BONUSES => {
             // Each object's bonuses are only applied in a single player game.
             let enable = p[0].int != 0;
