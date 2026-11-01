@@ -216,12 +216,15 @@ pub(crate) fn is_doing_ground_movement(
             .map_or(0, |t| t.surfaces)
     };
     let held = o.disabled_mask & DISABLED_HELD != 0;
-    // Physics' ALLOW_TO_FALL is never set as a game starts.
+    // Airborne and allowed to fall, it is probably in midair by accident.
+    let [x, y, z] = o.position;
+    let falling = z - ground_height(ctx.terrain, x, y) > 0.0
+        && physics(list, ctx, object).is_some_and(|p| p.flags & ALLOW_TO_FALL != 0);
     if ai.current_locomotor_known {
         let current = ai
             .current_locomotor
             .map(|i| &ai.locomotor_set.locomotors[i]);
-        return Ok(current.is_some_and(|l| legal(l) & air == 0) && !held);
+        return Ok(current.is_some_and(|l| legal(l) & air == 0) && !held && !falling);
     }
     let surfaces: Vec<u32> = ai.locomotor_set.locomotors.iter().map(legal).collect();
     if surfaces.is_empty() || surfaces.iter().all(|&s| s & air != 0) {
@@ -233,7 +236,7 @@ pub(crate) fn is_doing_ground_movement(
             "the current locomotor, which the pathfinder's cells pick, is not known",
         ));
     }
-    Ok(!held)
+    Ok(!held && !falling)
 }
 
 /// `Thing::getUnitDirectionVector2D`.
@@ -829,7 +832,12 @@ pub(crate) fn set_pitch_yaw_roll_rates(
     p.pitch_rate = pitch;
     p.yaw_rate = yaw;
     p.roll_rate = roll;
-    if pitch != 0.0 || yaw != 0.0 || roll != 0.0 {
+    set_has_pitch_roll_yaw(p);
+}
+
+/// What each of `setPitchRate`, `setYawRate` and `setRollRate` ends with.
+pub(crate) fn set_has_pitch_roll_yaw(p: &mut Physics) {
+    if p.pitch_rate != 0.0 || p.yaw_rate != 0.0 || p.roll_rate != 0.0 {
         p.flags |= HAS_PITCHROLLYAW;
     } else {
         p.flags &= !HAS_PITCHROLLYAW;

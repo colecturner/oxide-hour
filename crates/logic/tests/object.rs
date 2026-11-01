@@ -33,6 +33,14 @@ Weapon Rifle
   AttackRange = 100.0
   PrimaryDamage = 10.0
 End
+Weapon Sweep
+  AttackRange = 100.0
+  PrimaryDamage = 1.0
+  DamageType = DISARM
+  AntiMine = Yes
+  AntiGround = Yes
+  ClipSize = 5
+End
 Weapon NetworkedRifle
   AttackRange = 100.0
   PrimaryDamage = 1.0
@@ -1069,6 +1077,95 @@ Object Guard
   Behavior = AIUpdateInterface ModuleTag_AI
   End
   Behavior = SlavedUpdate ModuleTag_Slaved
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object FleetingSite
+  Behavior = DefaultProductionExitUpdate ModuleTag_Exit
+    UnitCreatePoint = X:0 Y:0 Z:0
+    NaturalRallyPoint = X:10 Y:0 Z:0
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 3
+    SpawnReplaceDelay = 1000
+    SpawnTemplateName = Mayfly
+  End
+End
+Object Mayfly
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 100
+    MaxLifetime = 100
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10.0
+    InitialHealth = 10.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object DoomedSite
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = SITE
+    End
+  End
+  Behavior = SpawnPointProductionExitUpdate ModuleTag_Exit
+    SpawnPointBoneName = SpawnPoint
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnTemplateName = Bound
+    SpawnedRequireSpawner = Yes
+  End
+  Behavior = LifetimeUpdate ModuleTag_Life
+    MinLifetime = 200
+    MaxLifetime = 200
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10.0
+    InitialHealth = 10.0
+  End
+End
+Object Bound
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = SlavedUpdate ModuleTag_Slaved
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10.0
+    InitialHealth = 10.0
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object ClearableMine
+  KindOf = IMMOBILE MINE
+  Behavior = MinefieldBehavior ModuleTag_Mine
+    NumVirtualMines = 8
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 80.0
+    InitialHealth = 80.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+  GeometryHeight = 1.0
+End
+Object Sweeper
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY Sweep
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
   End
   Locomotor = SET_NORMAL Legs
   Geometry = CYLINDER
@@ -7034,6 +7131,179 @@ fn a_spawner_puts_its_slaves_on_its_spawn_points() {
                     })
                     .unwrap();
                 assert_eq!(slaved, o.id);
+            }
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let sweeper = data.things.find_index(b"Sweeper").unwrap();
+    let field_mine = data.things.find_index(b"ClearableMine").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, sweeper, mine, 0).unwrap();
+    let target = new_object(&mut list, &mut ctx, field_mine, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, target, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        shooter,
+        module,
+        target,
+        1,
+        CommandSource::Dozer,
+    )
+    .unwrap();
+    let gone = |list: &ObjectList| {
+        list.objects[target].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED != 0
+    };
+    for _ in 0..100 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        if gone(&list) {
+            break;
+        }
+    }
+    assert!(gone(&list));
+    let weapon = list.objects[shooter].weapon_set.weapons[0]
+        .as_ref()
+        .unwrap();
+    assert_eq!(weapon.ammo_in_clip, 4);
+    assert_eq!(weapon.last_fire_frame, 0);
+}
+
+#[test]
+fn a_dead_slave_is_replaced_later() {
+    run_frames(b"FleetingSite", 10, |list, made, frame| {
+        let o = &list.objects[made];
+        let spawn = o
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Spawn(spawn) => Some(spawn),
+                _ => None,
+            })
+            .unwrap();
+        // Made on frame 1 to live a few frames; then its replacement's
+        // time joins the two still to come.
+        if frame == 10 {
+            assert!(spawn.spawn_ids.is_empty());
+            assert_eq!(spawn.spawn_count, 0);
+            assert_eq!(spawn.replacement_times.len(), 3);
+            assert!(*spawn.replacement_times.last().unwrap() > 30);
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_dying_spawner_kills_the_slaves_that_need_it_and_frees_them() {
+    let art = art_of("site", site_w3d());
+    art.borrow_mut().standard_public_bones = vec![b"SpawnPoint".to_vec()];
+    let slave = std::cell::Cell::new(None);
+    run_frames_with_art(
+        b"DoomedSite",
+        12,
+        |_| {},
+        Some(&art),
+        |list, made, frame| {
+            let o = &list.objects[made];
+            if frame == 2 {
+                let spawn = o
+                    .modules
+                    .iter()
+                    .find_map(|m| match &m.state {
+                        ModuleState::Spawn(spawn) => Some(spawn),
+                        _ => None,
+                    })
+                    .unwrap();
+                slave.set(list.find(spawn.spawn_ids[0]));
+            }
+            if frame == 12 {
+                assert!(o.effectively_dead);
+                let s = &list.objects[slave.get().unwrap()];
+                assert!(s.effectively_dead);
+                assert_eq!(s.producer, 0);
+                let slaver = s
+                    .modules
+                    .iter()
+                    .find_map(|m| match m.state {
+                        ModuleState::Slaved { slaver, .. } => Some(slaver),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(slaver, 0);
+                assert_eq!(s.status & 1 << 4, 0);
             }
         },
     )

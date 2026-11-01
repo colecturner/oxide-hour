@@ -238,7 +238,7 @@ pub(crate) fn ai_attack_object(
 
 /// `aiAttackObject` with a limit on its shots, set after the state is
 /// entered (which clears it) on whatever weapon is then current.
-pub(crate) fn ai_attack_object_with_max_shots(
+pub fn ai_attack_object_with_max_shots(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -911,8 +911,9 @@ fn cannot_possibly_attack(
     let Some(victim) = victim_of(list, object, module) else {
         return Ok(false);
     };
+    let source = ai(list, object, module).last_command_source;
     Ok(!is_able_to_attack(list, ctx, object)?
-        || !is_able_to_attack_specific_object(list, ctx, object, victim)?)
+        || !is_able_to_attack_specific_object(list, ctx, object, victim, source)?)
 }
 
 /// `AIAttackState::update`, every frame; its ending idles the unit.

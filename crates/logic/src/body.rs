@@ -459,13 +459,12 @@ pub(crate) struct DamageInfo {
 
 /// Damage modules whose damage callback does something, which is not
 /// ported.
-const ON_DAMAGE_MODULES: [&[u8]; 11] = [
+const ON_DAMAGE_MODULES: [&[u8]; 10] = [
     b"AutoHealBehavior",
     b"BridgeBehavior",
     b"MinefieldBehavior",
     b"FireWeaponWhenDamagedBehavior",
     b"SupplyWarehouseCripplingBehavior",
-    b"OverchargeBehavior",
     b"PoisonedBehavior",
     b"SpawnBehavior",
     b"BridgeTowerBehavior",
@@ -546,6 +545,9 @@ fn on_damage(
             }
             Some(ModuleData::PoisonedBehavior(d)) => {
                 crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
+            }
+            Some(ModuleData::SpawnBehavior(_)) => {
+                crate::spawn::on_damage(list, ctx, object, module)?;
             }
             Some(ModuleData::FlammableUpdate(d)) => {
                 crate::flammable::on_damage(list, ctx, object, module, d, info.damage_type, dealt);

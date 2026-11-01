@@ -17,7 +17,7 @@ use crate::contain::{
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{ModuleKind, ModuleState};
+use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -244,7 +244,7 @@ fn find_closest_enemy(
         if can_see && !has_line_of_sight(list, ctx, object, other)? {
             return Ok(false);
         }
-        if !is_able_to_attack_specific_object(list, ctx, object, other)? {
+        if !is_able_to_attack_specific_object(list, ctx, object, other, CommandSource::Ai)? {
             return Ok(false);
         }
         if within_range_and_clear && !is_clear_of_fog(list, ctx, object, other) {
@@ -339,6 +339,7 @@ pub(crate) fn is_able_to_attack_specific_object(
     ctx: &NewObjectContext<'_>,
     source: usize,
     victim: usize,
+    command_source: CommandSource,
 ) -> io::Result<bool> {
     let (s, v) = (&list.objects[source], &list.objects[victim]);
     if s.effectively_dead
@@ -346,7 +347,8 @@ pub(crate) fn is_able_to_attack_specific_object(
         || s.status & OBJECT_STATUS_DESTROYED != 0
         || v.status & OBJECT_STATUS_DESTROYED != 0
         || source == victim
-        || v.status & (status_bit("MASKED") | status_bit("NO_ATTACK_FROM_AI")) != 0
+        || v.status & status_bit("MASKED") != 0
+        || (v.status & status_bit("NO_ATTACK_FROM_AI") != 0 && command_source == CommandSource::Ai)
     {
         return Ok(false);
     }

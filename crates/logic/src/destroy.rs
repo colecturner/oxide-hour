@@ -15,16 +15,16 @@ use crate::object::{
 use crate::partition::{handle_partition_cell_maintenance, unregister_object};
 use crate::pathfind::remove_object_from_pathfind_map;
 use crate::update::UpdateRef;
+use crate::upgrade::module_data;
+use iron_dunes_data::module::ModuleData;
 use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 19] = [
+const ON_DELETE_MODULES: [&[u8]; 17] = [
     b"BridgeBehavior",
     b"PropagandaTowerBehavior",
-    b"SpawnBehavior",
     b"HelixContain",
-    b"OverchargeBehavior",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
     b"BattlePlanUpdate",
@@ -85,6 +85,13 @@ pub fn destroy_object(
         }
     }
     list.objects_to_destroy.push(object);
+    // OverchargeBehavior::onDelete has only an active overcharge to end,
+    // and nothing turns one on yet.
+    for module in 0..list.objects[object].modules.len() {
+        if let Some(ModuleData::SpawnBehavior(d)) = module_data(list, ctx, object, module) {
+            crate::spawn::on_delete(list, ctx, object, module, d)?;
+        }
+    }
     if let Some(container) = list.objects[object].contained_by {
         crate::contain::remove_from_contain(list, ctx, container, object)?;
     }

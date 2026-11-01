@@ -18,12 +18,12 @@ use crate::module::{
 };
 use crate::object::{
     new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
-    ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, goal_position, PATHFIND_CELL_SIZE_F};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::Relationship;
-use crate::properties::{set_disabled, DISABLED_HELD};
+use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
@@ -786,6 +786,134 @@ fn exit_via_door(
 /// slaver, a guard point a random whole number of radians around it, and
 /// makes the slave unselectable (a stealthed slaver's grant of stealth
 /// is not ported); `MobMemberSlavedUpdate` takes the slaver.
+/// The slaves still in the list, as `findObjectByID` finds them.
+fn living_spawns(list: &ObjectList, object: usize, module: usize) -> Vec<usize> {
+    let ModuleState::Spawn(spawn) = &list.objects[object].modules[module].state else {
+        unreachable!("a SpawnBehavior module");
+    };
+    let ids = spawn.spawn_ids.clone();
+    ids.into_iter().filter_map(|id| list.find(id)).collect()
+}
+
+/// `stopSlavedEffects` of a slave's first `SlavedUpdateInterface`, if it
+/// has one, as `onSlaverDie` calls it.
+fn on_slaver_die(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, slave: usize) {
+    for module in 0..list.objects[slave].modules.len() {
+        match &mut list.objects[slave].modules[module].state {
+            ModuleState::Slaved {
+                slaver,
+                guard_point_offset,
+                ..
+            } => {
+                *slaver = INVALID_ID;
+                *guard_point_offset = [0.0; 3];
+            }
+            ModuleState::MobMemberSlaved { slaver, .. } => *slaver = INVALID_ID,
+            _ => continue,
+        }
+        list.objects[slave].status &= !OBJECT_STATUS_UNSELECTABLE;
+        clear_disabled(list, slave, DISABLED_HELD, ctx);
+        return;
+    }
+}
+
+/// `SpawnBehavior::onDie`: the slaves hear, and forget their producer;
+/// those that need their spawner die.
+pub(crate) fn on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpawnBehaviorModuleData,
+) -> io::Result<()> {
+    let slaves = living_spawns(list, object, module);
+    for &slave in &slaves {
+        on_slaver_die(list, ctx, slave);
+        list.objects[slave].producer = INVALID_ID;
+    }
+    if data.spawned_require_spawner {
+        for slave in slaves {
+            if !list.objects[slave].effectively_dead {
+                crate::death::kill(list, ctx, slave)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `SpawnBehavior::onDelete`: destroyed itself, it destroys the living
+/// slaves that need it.
+pub(crate) fn on_delete(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpawnBehaviorModuleData,
+) -> io::Result<()> {
+    if data.spawned_require_spawner {
+        for slave in living_spawns(list, object, module) {
+            if !list.objects[slave].effectively_dead {
+                crate::destroy::destroy_object(list, ctx, slave)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `SpawnBehavior::onDamage` and `onSlaverDamage`: only a slave with a
+/// `ProneUpdate` cares, as `aiGoProne` does nothing else, and none is
+/// ported.
+pub(crate) fn on_damage(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    for slave in living_spawns(list, object, module) {
+        let o = &list.objects[slave];
+        let thing = &ctx.things.templates[o.template];
+        let prone = thing
+            .behavior_modules
+            .iter()
+            .any(|m| m.name == b"ProneUpdate");
+        if prone {
+            return Err(unsupported("a slave going prone is not ported"));
+        }
+    }
+    Ok(())
+}
+
+/// `SpawnBehavior::onSpawnDeath`: its replacement is due after the delay,
+/// and one that lives by its slaves' health is gone with the last of them,
+/// destroyed rather than killed, the kill scored.
+pub(crate) fn on_spawn_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpawnBehaviorModuleData,
+    dead: ObjectId,
+    source: Option<usize>,
+) -> io::Result<()> {
+    let frame = ctx.frame;
+    let state = spawn(list, object, module);
+    let Some(at) = state.spawn_ids.iter().position(|&id| id == dead) else {
+        return Ok(());
+    };
+    state
+        .replacement_times
+        .push(data.spawn_replace_delay as i32 + frame as i32);
+    state.spawn_ids.remove(at);
+    state.spawn_count = state.spawn_count.wrapping_sub(1);
+    if state.spawn_count == 0 && data.aggregate_health {
+        if let Some(killer) = source {
+            crate::death::score_the_kill(list, ctx, killer, object)?;
+        }
+        crate::destroy::destroy_object(list, ctx, object)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn enslave(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

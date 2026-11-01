@@ -269,6 +269,27 @@ fn detonate_once(
     Ok(())
 }
 
+/// `MinefieldBehavior::disarm`: one that does not regenerate is destroyed;
+/// the other keeps [`MIN_HEALTH`] and no mines, and is masked.
+pub(crate) fn disarm(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if !minefield(list, object, module).regenerates {
+        return crate::destroy::destroy_object(list, ctx, object);
+    }
+    let amount = crate::body::health(&list.objects[object]) - MIN_HEALTH;
+    minefield(list, object, module).ignore_damage = true;
+    damage_itself(list, ctx, object, amount)?;
+    let m = minefield(list, object, module);
+    m.ignore_damage = false;
+    m.virtual_mines_remaining = 0;
+    set_masked(list, object, true);
+    Ok(())
+}
+
 /// The mine's own unresistable damage, which does not kill it. (The
 /// original's death type is `DEATH_NONE`.)
 fn damage_itself(

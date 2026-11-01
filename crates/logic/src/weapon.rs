@@ -365,13 +365,18 @@ pub(crate) fn on_damage_fire_when_damaged(
 /// `Weapon::privateFireWeapon`'s checks before the shot, which a weapon
 /// doing something other than damage would act on.
 fn check_fire(template: &WeaponTemplate) -> io::Result<()> {
-    if template.leech_range_weapon {
-        return Err(unsupported("a leech range weapon is not ported"));
-    }
     if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
         return Err(unsupported(
-            "firing a deploying or disarming weapon is not ported",
+            "firing a deploying or disarming weapon but from the weapon set is not ported",
         ));
+    }
+    check_fire_from_set(template)
+}
+
+/// [`check_fire`], but for what the weapon set's own shots act on.
+fn check_fire_from_set(template: &WeaponTemplate) -> io::Result<()> {
+    if template.leech_range_weapon {
+        return Err(unsupported("a leech range weapon is not ported"));
     }
     if !template.scatter_targets.is_empty() {
         return Err(unsupported("a weapon's scatter targets are not ported"));
@@ -447,8 +452,8 @@ fn force_fire_weapon(
 /// (`privateFireWeapon`): the shot, one less in the clip, and a wait for
 /// the next, or for its reload (`reloadWithBonus`); a clip that does not
 /// reload is out of ammo. A weapon sharing its reload with the set shares
-/// its wait, first asking for assistance. Deploying and disarming are not
-/// ported.
+/// its wait, first asking for assistance. A disarming shot is no shot
+/// ([`disarm`]); deploying is not ported.
 pub(crate) fn fire_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -465,9 +470,11 @@ pub(crate) fn fire_weapon_at_object(
     if template.request_assist_range != 0.0 {
         process_request_assistance(list, ctx, object, victim, template)?;
     }
-    check_fire(template)?;
-    if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
-        return Err(unsupported("a deploying or disarming shot is not ported"));
+    check_fire_from_set(template)?;
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),
+        "DISARM" => return disarm(list, ctx, object, slot, victim, template),
+        _ => {}
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
     let barrels = crate::art::barrel_count(list, ctx, object, slot)?;
@@ -534,6 +541,69 @@ pub(crate) fn fire_weapon_at_object(
         for weapon in set.weapons.iter_mut().flatten() {
             weapon.status = status;
             weapon.when_we_can_fire_again = frame;
+        }
+    }
+    Ok(())
+}
+
+/// `privateFireWeapon`'s `DAMAGE_DISARM`: a mine disarmed, or a mine
+/// without the interface, booby trap or demo trap destroyed, then the shot
+/// used, a clip emptied reloading (`reloadAmmo`) so that its delay can be
+/// had. Its effect is the client's and the mines cleared are the academy's.
+fn disarm(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    slot: usize,
+    victim: usize,
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    let mine = list.objects[victim]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Minefield(_)));
+    if let Some(mine) = mine {
+        crate::minefield::disarm(list, ctx, victim, mine)?;
+    }
+    let thing = &ctx.things.templates[list.objects[victim].template];
+    if (mine.is_none() && is_kind_of(thing, "MINE"))
+        || is_kind_of(thing, "BOOBY_TRAP")
+        || is_kind_of(thing, "DEMOTRAP")
+    {
+        crate::destroy::destroy_object(list, ctx, victim)?;
+    }
+    let bonus = compute_bonus(list, ctx, object, template)?;
+    let weapon = list.objects[object].weapon_set.weapons[slot]
+        .as_mut()
+        .expect("a weapon to fire");
+    weapon.max_shot_count -= 1;
+    weapon.ammo_in_clip -= 1;
+    let empty = weapon.ammo_in_clip <= 0;
+    if empty && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+        let now = ctx.frame;
+        let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+        let share = {
+            let o = &list.objects[object];
+            let thing = &ctx.things.templates[o.template];
+            o.weapon_set
+                .set
+                .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+        };
+        let set = &mut list.objects[object].weapon_set;
+        let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
+        weapon.ammo_in_clip = if template.clip_size > 0 {
+            template.clip_size
+        } else {
+            i32::MAX
+        };
+        weapon.when_last_reload_started = now;
+        weapon.status = WeaponStatus::ReloadingClip;
+        weapon.when_we_can_fire_again = now.wrapping_add(reload);
+        if share {
+            for weapon in set.weapons.iter_mut().flatten() {
+                weapon.status = WeaponStatus::ReloadingClip;
+                weapon.when_we_can_fire_again = now.wrapping_add(reload);
+            }
         }
     }
     Ok(())

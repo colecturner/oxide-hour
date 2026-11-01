@@ -7,20 +7,24 @@
 //! each carriage after it.
 
 use crate::art::{condition_bit, object_transform, Matrix3D};
+use crate::body::DamageInfo;
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_position, set_transform_matrix, NewObjectContext, ObjectId, ObjectList,
-    INVALID_ID,
+    INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{closest_object_to_position, handle_partition_cell_maintenance};
 use crate::pathfind::wall_from_footprint;
-use crate::physics::{physics, unit_direction_2d, Physics};
+use crate::physics::{
+    physics, set_has_pitch_roll_yaw, unit_direction_2d, Physics, INVALID_VEL_MAG,
+};
 use crate::player::Relationship;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{ModuleData, RailroadBehaviorModuleData};
 use iron_dunes_map::map_object::normalize_angle;
 use std::io;
@@ -199,6 +203,13 @@ fn length(v: [f32; 3]) -> f32 {
 /// `AsciiString::endsWith`.
 fn ends_with(name: &[u8], suffix: &[u8]) -> bool {
     name.ends_with(suffix)
+}
+
+fn their_physics_of(list: &mut ObjectList, other: usize, module: usize) -> &mut Physics {
+    match &mut list.objects[other].modules[module].state {
+        ModuleState::Physics(p) => p,
+        _ => unreachable!("a physics module"),
+    }
 }
 
 /// `RailroadBehavior::update`, every frame. A locomotive first loads its
@@ -815,12 +826,13 @@ fn is_railroad(r: &Railroad) -> bool {
 /// is as a game starts). The car's whistle is a sound. Anything else but
 /// infantry is shoved out of it, a quarter of the overlap of their
 /// major radii (plus 1) along the line between their positions; a
-/// waiting or slowly coasting locomotive, or a carriage, lets it be
-/// then. Running it over (its damage or death, the heft and spin) is
-/// not ported.
+/// waiting or slowly coasting car lets it be then. Otherwise it dies at
+/// the kill speed, or is hurt by the speed below it, and is lifted,
+/// flung and spun. The impact's sound is the client's. Nothing has an
+/// enter target yet, so none is spared for boarding a waiting train.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     other: usize,
@@ -838,10 +850,12 @@ pub(crate) fn on_collide(
         _ => false,
     });
     if them_railroad {
-        if is_locomotive || is_lead {
-            return Err(unsupported(
-                "a train running into another train is not ported",
-            ));
+        // Rear ended a stranded train, or coasted into another carriage.
+        if is_locomotive {
+            crate::death::kill(list, ctx, other)?;
+        } else if is_lead {
+            crate::death::kill(list, ctx, other)?;
+            crate::death::kill(list, ctx, object)?;
         }
         return Ok(());
     }
@@ -860,22 +874,33 @@ pub(crate) fn on_collide(
             .modules
             .iter()
             .any(|m| matches!(m.state, ModuleState::DemoTrap(_)));
-        if faction || demo_trap {
-            return Err(unsupported(
-                "a train running into a structure is not ported",
-            ));
+        if faction {
+            return crate::death::kill(list, ctx, other);
+        }
+        if demo_trap {
+            // It can only detonate on the train if it is ready.
+            if list.objects[other].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+                crate::death::kill(list, ctx, object)?;
+            }
+            return crate::death::kill(list, ctx, other);
         }
     }
     if physics(list, ctx, other).is_none() {
         return Ok(());
     }
-    let d = data(list, ctx, object, module);
-    if state == ConductorState::WaitAtStation && speed < d.running_garrison_speed_max {
-        return Err(unsupported("a train waiting at a station is not ported"));
-    }
     if list.objects[other].contained_by == Some(object) {
         return Ok(());
     }
+    let Some(their_physics) = crate::physics::physics_module(list, ctx, other) else {
+        return Ok(());
+    };
+    their_physics_of(list, other, their_physics).flags |= crate::physics::ALLOW_TO_FALL
+        | crate::physics::ALLOW_BOUNCE
+        | crate::physics::APPLY_FRICTION2D_WHEN_AIRBORNE;
+    let (kill_speed_min, running_garrison_speed_max) = {
+        let d = data(list, ctx, object, module);
+        (d.kill_speed_min, d.running_garrison_speed_max)
+    };
     let infantry = is_kind_of(them, "INFANTRY");
     let (o, t) = (&list.objects[object], &list.objects[other]);
     let (my_loc, their_loc) = (o.position, t.position);
@@ -891,9 +916,81 @@ pub(crate) fn on_collide(
         let new_pos = [0, 1, 2].map(|k| their_loc[k] + dlt[k] * overlap);
         set_position(list, ctx, other, new_pos)?;
     }
-    let coasting = state == ConductorState::Coast && speed < d.running_garrison_speed_max;
-    if state == ConductorState::WaitAtStation || coasting || !is_locomotive {
+    let coasting = state == ConductorState::Coast && speed < running_garrison_speed_max;
+    if state == ConductorState::WaitAtStation || coasting {
         return Ok(());
     }
-    Err(unsupported("a train running over an object is not ported"))
+    // `theirLoc` points at the position just shoved.
+    let their_loc = list.objects[other].position;
+    let my_dir = unit_direction_2d(&list.objects[object]);
+    let delta = [0, 1, 2].map(|k| their_loc[k] - my_loc[k]);
+    let len = length(delta);
+    let mut delta = if len != 0.0 {
+        delta.map(|v| v / len)
+    } else {
+        delta
+    };
+    let dot = delta[0] * my_dir[0] + delta[1] * my_dir[1];
+    let scale = if list.objects[other].effectively_dead {
+        // Debris is run over, not shoved around.
+        0.3f32.min(speed * 0.66)
+    } else {
+        let scale = 1.4f32.min(speed * 0.66);
+        if speed >= kill_speed_min {
+            // Absolute death to be hit by a train, no survival.
+            crate::death::kill(list, ctx, other)?;
+            let pitch = ctx.random.real_f32(-0.03, 0.03);
+            let roll = ctx.random.real_f32(-0.03, 0.03);
+            let p = their_physics_of(list, other, their_physics);
+            p.pitch_rate = pitch;
+            p.roll_rate = roll;
+            set_has_pitch_roll_yaw(p);
+        } else {
+            let info = DamageInfo {
+                damage_type: DAMAGE_TYPE_NAMES
+                    .iter()
+                    .position(|&n| n == "CRUSH")
+                    .expect("the crush damage type"),
+                death_type: DEATH_NAMES
+                    .iter()
+                    .position(|&n| n == "CRUSHED")
+                    .expect("the crushed death type"),
+                source: Some(object),
+                amount: speed * 10.0,
+                kill: false,
+            };
+            crate::body::attempt_damage(list, ctx, other, &info)?;
+        }
+        scale
+    };
+    delta = delta.map(|v| v * scale);
+    let mut heft = list.objects[other].position;
+    heft[2] = heft[2].max(ground_height(ctx.terrain, heft[0], heft[1]) + 2.0);
+    set_position(list, ctx, other, heft)?;
+    delta[2] = ctx.random.real_f32(0.05, speed / 10.0);
+    let delta = delta.map(|v| v * dot);
+    let p = their_physics_of(list, other, their_physics);
+    // getVelocityMagnitude keeps what it works out, and addVelocityTo
+    // leaves it standing.
+    if p.vel_mag == INVALID_VEL_MAG {
+        let [x, y, z] = p.vel;
+        p.vel_mag = (x * x + y * y + z * z).sqrt();
+    }
+    // It won't hurl infantry clear across the map.
+    if !(infantry && p.vel_mag > 5.0) {
+        p.vel = [0, 1, 2].map(|k| p.vel[k] + delta[k]);
+    }
+    let cross = [my_dir[1], -my_dir[0]];
+    let len = length(delta);
+    let unit = if len != 0.0 {
+        delta.map(|v| v / len)
+    } else {
+        delta
+    };
+    let deviation_cog = cross[0] * unit[0] + cross[1] * unit[1];
+    if dot > 0.0 {
+        p.yaw_rate = deviation_cog * -0.06 * speed;
+        set_has_pitch_roll_yaw(p);
+    }
+    Ok(())
 }

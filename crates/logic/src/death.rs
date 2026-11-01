@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 29] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 26] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -35,8 +35,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 29] = [
     b"DamDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
-    b"GarrisonContain",
-    b"GenerateMinefieldBehavior",
     b"HealContain",
     b"HelicopterSlowDeathBehavior",
     b"HelixContain",
@@ -54,7 +52,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 29] = [
     b"RebuildHoleBehavior",
     b"RebuildHoleExposeDie",
     b"RiderChangeContain",
-    b"SpawnBehavior",
     b"SpecialPowerCompletionDie",
     b"StructureCollapseUpdate",
 ];
@@ -236,8 +233,8 @@ fn fire_weapon_when_dead(
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
 /// worker list are the client's, and `KeepObjectDie` does nothing; the
 /// slow deaths are `SlowDeathBehavior`'s. A
-/// booby trap going off, a team's script on the unit's death, a spawner's
-/// response and a hole rebuilding what it had been are not ported.
+/// booby trap going off, a team's script on the unit's death and a hole
+/// rebuilding what it had been are not ported.
 pub(crate) fn on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -282,6 +279,22 @@ pub(crate) fn on_die(
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
             }
         }
+        if let Some(ModuleData::SpawnBehavior(d)) = module_data(list, ctx, object, module) {
+            if is_die_applicable(list, object, &d.die_mux, info) {
+                crate::spawn::on_die(list, ctx, object, module, d)?;
+            }
+        }
+        // GenerateMinefieldBehavior::onDie.
+        if let Some(ModuleData::GenerateMinefieldBehavior(d)) =
+            module_data(list, ctx, object, module)
+        {
+            if d.on_death {
+                crate::minefield::place_mines(list, object, module, d, ctx)?;
+            }
+        }
+        // OpenContain::onDie of a GarrisonContain is a matter of its riders:
+        // nothing enters a garrison yet, and so nothing is inside to harm
+        // or to put out.
         if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
             // EjectPilotDie::onDie: the voices are the client's.
             if is_die_applicable(list, object, &d.die.die_mux, info) {
@@ -321,11 +334,12 @@ pub(crate) fn on_die(
         let spawns = list.objects[spawner]
             .modules
             .iter()
-            .any(|m| matches!(m.state, ModuleState::Spawn(_)));
-        if spawns {
-            return Err(unsupported(
-                "a spawner hearing of a death is not ported".to_owned(),
-            ));
+            .position(|m| matches!(m.state, ModuleState::Spawn(_)));
+        if let Some(module) = spawns {
+            if let Some(ModuleData::SpawnBehavior(d)) = module_data(list, ctx, spawner, module) {
+                let id = list.objects[object].id;
+                crate::spawn::on_spawn_death(list, ctx, spawner, module, d, id, info.source)?;
+            }
         }
     }
     handle_partition_cell_maintenance(list, ctx, object);

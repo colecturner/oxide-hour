@@ -236,7 +236,13 @@ fn find_mine(
     closest_object_by_center(list, dozer, range, |other| {
         Ok(
             relationship(list, ctx, dozer, other) != Relationship::Allies
-                && is_able_to_attack_specific_object(list, ctx, dozer, other)?
+                && is_able_to_attack_specific_object(
+                    list,
+                    ctx,
+                    dozer,
+                    other,
+                    CommandSource::Dozer,
+                )?
                 && list.objects[other].off_map == list.objects[dozer].off_map,
         )
     })
