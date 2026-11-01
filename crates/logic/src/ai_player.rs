@@ -1411,17 +1411,12 @@ fn do_team_building(ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result
 
 /// `AIPlayer::onUnitProduced`, from a factory (none at the start of the
 /// game does nothing): no work order is kept, so none is found, and the
-/// team delay restarts. For a dozer, `supplyTruck`, which the original
-/// reads uninitialized when no order is found, is taken as false, so the
-/// player's base building restarts too.
-pub(crate) fn on_unit_produced(ctx: &mut NewObjectContext<'_>, player: usize, unit: usize) {
-    let dozer = is_kind_of(&ctx.things.templates[unit], "DOZER");
+/// team delay restarts. `supplyTruck`, uninitialized in the original when
+/// no order is found, is true in the retail build, so a dozer does not
+/// restart the player's base building.
+pub(crate) fn on_unit_produced(ctx: &mut NewObjectContext<'_>, player: usize, _unit: usize) {
     let Some(ai) = ctx.players.players[player].ai.as_mut() else {
         return;
     };
-    if dozer {
-        ai.build_delay = 0;
-        ai.structure_timer = 1;
-    }
     ai.team_delay = 0;
 }

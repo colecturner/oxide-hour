@@ -45,6 +45,10 @@ Object Barracks
   End
   Behavior = ProductionUpdate ModuleTag_Production
   End
+  Behavior = DefaultProductionExitUpdate ModuleTag_Exit
+    UnitCreatePoint = X:10 Y:20 Z:0
+    NaturalRallyPoint = X:30 Y:0 Z:0
+  End
 End
 Object Dozer
   KindOf = DOZER
@@ -250,27 +254,26 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
     assert_eq!(production.queue[0].production_id, 1);
     assert_eq!(production.queue[0].quantity_total, 1);
     assert_eq!(production.count_unit_type_in_queue(dozer), 1);
-    // A dozer's three frames count down, and finishing it is not ported.
+    // A dozer's three frames count down, then it leaves by the exit, the
+    // factory its producer, and the queue is empty.
     ctx.players.players[computer].energy_production = 1;
     ctx.players.players[computer]
         .ai
         .as_mut()
         .unwrap()
         .build_delay = 0;
-    let mut finished = Ok(());
-    for _ in 0..4 {
-        finished = update_objects(&mut list, &mut ctx);
-        if finished.is_err() {
-            break;
-        }
+    let made = list.objects.len();
+    for _ in 0..2 {
+        update_objects(&mut list, &mut ctx).unwrap();
     }
-    let finished = finished.expect_err("a finished dozer");
-    assert_eq!(finished.kind(), std::io::ErrorKind::Unsupported);
-    assert_eq!(
-        finished.to_string(),
-        "a factory finishing a unit is not ported"
-    );
-    assert_eq!(queue(&list).queue[0].frames_under_construction, 3);
+    assert_eq!(queue(&list).queue[0].frames_under_construction, 2);
+    assert_eq!(list.objects.len(), made);
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert!(queue(&list).queue.is_empty());
+    let built = &list.objects[made];
+    assert_eq!(built.template, dozer);
+    assert_eq!(built.producer, factory_id);
+    assert_eq!(built.position, [10.0, 20.0, 0.0]);
     let p = &ctx.players.players[computer];
     assert_eq!(p.money, 700);
     assert_eq!(p.ai.as_ref().unwrap().team_build_queue.len(), 1);

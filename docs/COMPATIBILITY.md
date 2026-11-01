@@ -2884,6 +2884,8 @@ A train's caboose at the end of a line that does not loop is destroyed.
 
 A bored dozer looks for a damaged structure of its player's within its bored range, then for a mine to attack with a single shot (`CMD_FROM_DOZER`). Repairing what it finds is not ported.
 
+A factory finishing a unit reserves a door and opens it, makes the unit on its player's default team, and puts it out by a default, queue or supply center exit along the exit production path, with the construction complete condition for its time. A computer player's `onUnitProduced` no longer restarts its base building for a dozer: the original's uninitialized `supplyTruck` is true in the retail build.
+
 On the stock maps, 169 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 others stop at the first thing not ported: a jet's landing at an airfield (1). Collisions only

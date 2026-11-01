@@ -237,12 +237,7 @@ fn create_spawn(
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<bool> {
     let exit = object_exit(list, ctx, object)?;
-    let free = match exit {
-        Exit::SpawnPoint(exit) => reserve_door(list, ctx, object, exit)?,
-        Exit::Queue(exit) => is_free_to_exit(list, object, exit),
-        Exit::SupplyCenter(_) | Exit::Tunnel(_) => true,
-    };
-    if !free {
+    if !reserve_via(list, ctx, object, exit)? {
         return Ok(false);
     }
     if data.can_reclaim_orphans && !data.is_one_shot {
@@ -288,6 +283,41 @@ fn create_spawn(
     Ok(true)
 }
 
+/// The exit's `reserveDoorForExit`.
+fn reserve_via(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    exit: Exit,
+) -> io::Result<bool> {
+    match exit {
+        Exit::SpawnPoint(exit) => reserve_door(list, ctx, object, exit),
+        Exit::Queue(exit) => Ok(is_free_to_exit(list, object, exit)),
+        Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Tunnel(_) => Ok(true),
+    }
+}
+
+/// `reserveDoorForExit` on the object's exit, for its production.
+pub(crate) fn reserve_door_for_exit(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<bool> {
+    let exit = object_exit(list, ctx, object)?;
+    reserve_via(list, ctx, object, exit)
+}
+
+/// `exitObjectViaDoor` on the object's exit, for its production.
+pub(crate) fn exit_object_via_door(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    made: usize,
+) -> io::Result<()> {
+    let exit = object_exit(list, ctx, object)?;
+    exit_via(list, ctx, object, exit, made)
+}
+
 /// The exit's `exitObjectViaDoor`.
 fn exit_via(
     list: &mut ObjectList,
@@ -300,7 +330,8 @@ fn exit_via(
         Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made),
         Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made),
         Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made),
-        Exit::Queue(_) => Err(unsupported("a queue production exit's door is not ported")),
+        Exit::Queue(exit) => exit_queue(list, ctx, object, exit, made),
+        Exit::Default(exit) => exit_default(list, ctx, object, exit, made),
     }
 }
 
@@ -430,14 +461,15 @@ fn exit_queue_by_budding(
 enum Exit {
     SpawnPoint(usize),
     SupplyCenter(usize),
+    Default(usize),
     /// A `TunnelContain`'s, which always has a door free.
     Tunnel(usize),
     Queue(usize),
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
-/// exit, else the contain's. Only the spawn-point and supply center
-/// exits, the queue exit and a tunnel's are ported.
+/// exit, else the contain's. A flight deck's and parking place's exits and
+/// other contains' are not ported.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     for module in 0..list.objects[object].modules.len() {
         match module_data(list, ctx, object, module) {
@@ -447,11 +479,12 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
             Some(ModuleData::SupplyCenterProductionExitUpdate(_)) => {
                 return Ok(Exit::SupplyCenter(module))
             }
-            Some(
-                ModuleData::DefaultProductionExitUpdate(_)
-                | ModuleData::FlightDeckBehavior(_)
-                | ModuleData::ParkingPlaceBehavior(_),
-            ) => return Err(unsupported("a spawner's production exit is not ported")),
+            Some(ModuleData::DefaultProductionExitUpdate(_)) => return Ok(Exit::Default(module)),
+            Some(ModuleData::FlightDeckBehavior(_) | ModuleData::ParkingPlaceBehavior(_)) => {
+                return Err(unsupported(
+                    "leaving by a flight deck or parking place is not ported",
+                ))
+            }
             Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Exit::Queue(module)),
             _ => {}
         }
@@ -464,6 +497,131 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
     Err(unsupported(
         "a spawner leaving through its contain is not ported",
     ))
+}
+
+/// `getNaturalRallyPoint`, with its offset: two pathfinding cells further
+/// out along the point, through the object's transform.
+fn natural_rally_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    point: iron_dunes_data::fields::Coord3D,
+) -> io::Result<[f32; 3]> {
+    let p = [point.x, point.y, point.z];
+    let len2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+    let mut offset = p;
+    if len2 != 0.0 {
+        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        offset = offset.map(|c| c * oolen);
+    }
+    let mut rally = p;
+    for (r, o) in rally.iter_mut().zip(offset) {
+        *r += o * (2.0 * PATHFIND_CELL_SIZE_F);
+    }
+    Ok(object_transform(list, ctx, object)?.transform_vector(rally))
+}
+
+/// `DefaultProductionExitUpdate::exitObjectViaDoor`: the new object stands
+/// at the create point on the layer's ground, the factory's way and on its
+/// layer, and is added to the pathfinder's map. Its AI follows the exit
+/// production path to the natural rally point, ignoring the factory. No
+/// rally point is set yet.
+fn exit_default(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    let Some(ModuleData::DefaultProductionExitUpdate(d)) = module_data(list, ctx, object, module)
+    else {
+        unreachable!("a DefaultProductionExitUpdate module");
+    };
+    let create = [
+        d.unit_create_point.x,
+        d.unit_create_point.y,
+        d.unit_create_point.z,
+    ];
+    let (angle, layer) = (list.objects[object].orientation, list.objects[object].layer);
+    let [x, y, _] = object_transform(list, ctx, object)?.transform_vector(create);
+    let pos = [x, y, crate::ai::layer_height(list, ctx, x, y, layer)?];
+    set_position(list, ctx, made, pos)?;
+    set_orientation(list, ctx, made, angle)?;
+    crate::object::set_layer(list, ctx, made, layer)?;
+    add_object_to_pathfind_map(list, ctx, made);
+    let rally = natural_rally_point(list, ctx, object, d.natural_rally_point)?;
+    if let Some(ai) = ai_module(list, made) {
+        let id = list.objects[object].id;
+        ai_follow_path(
+            list,
+            ctx,
+            made,
+            ai,
+            vec![rally],
+            id,
+            CommandSource::Ai,
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+/// `QueueProductionExitUpdate::exitObjectViaDoor`: the new object stands
+/// at the create point, on the ground unless the exit allows being made
+/// in the air, and the factory's way. Made in the air, it takes the speed
+/// of a producer with physics. It is added to the pathfinder's map, and its
+/// AI follows the exit production path to the natural rally point, snapped
+/// to its cell and doubled to keep units from stacking. The exit's delay
+/// starts, and one fewer unit is left to burst. No rally point is set yet.
+fn exit_queue(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    /// `STARTING_PITCH_COEFF`.
+    const STARTING_PITCH_COEFF: f32 = 0.04;
+    let Some(ModuleData::QueueProductionExitUpdate(d)) = module_data(list, ctx, object, module)
+    else {
+        unreachable!("a QueueProductionExitUpdate module");
+    };
+    let create = [
+        d.unit_create_point.x,
+        d.unit_create_point.y,
+        d.unit_create_point.z,
+    ];
+    let angle = list.objects[object].orientation;
+    let [x, y, mut z] = object_transform(list, ctx, object)?.transform_vector(create);
+    let ground = ground_height(ctx.terrain, x, y);
+    let in_air = z != ground;
+    if in_air && !d.allow_airborne_creation {
+        z = ground;
+    }
+    set_position(list, ctx, made, [x, y, z])?;
+    set_orientation(list, ctx, made, angle)?;
+    if in_air {
+        crate::contain::take_velocity_of(list, ctx, object, made, STARTING_PITCH_COEFF);
+    }
+    add_object_to_pathfind_map(list, ctx, made);
+    let rally = natural_rally_point(list, ctx, object, d.natural_rally_point)?;
+    let rally = crate::pathfind::destination::snap_position(list, ctx, made, rally)?;
+    if let Some(ai) = ai_module(list, made) {
+        let id = list.objects[object].id;
+        let path = vec![rally, rally];
+        ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
+    }
+    let exit_delay = d.exit_delay;
+    let ModuleState::QueueExit {
+        current_delay,
+        current_burst_count,
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a QueueProductionExitUpdate");
+    };
+    *current_delay = exit_delay;
+    *current_burst_count = current_burst_count.saturating_sub(1);
+    Ok(())
 }
 
 /// `SupplyCenterProductionExitUpdate::exitObjectViaDoor` (its one door

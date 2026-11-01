@@ -1034,7 +1034,7 @@ fn remove_from_contain_via_iterator(
         set_orientation(list, ctx, rider, angle)?;
     }
     if d.keep_container_velocity_on_exit {
-        keep_container_velocity(list, ctx, container, rider, d);
+        take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
     }
     overlord(list, container, module).extra_slots_in_use -=
         i32::from(thing.transport_slot_count) - 1;
@@ -1091,14 +1091,16 @@ fn remove_from_contain_via_iterator(
     Ok(())
 }
 
-/// `TransportContain::onRemoving`, keeping the container's velocity: the
-/// rider's motive force takes it on, with a pitch for its center of mass.
-fn keep_container_velocity(
+/// An object leaving another in motion, where both have physics
+/// (`TransportContain::onRemoving` and `QueueProductionExitUpdate`): its
+/// motive force takes on the other's speed, with a pitch for its center of
+/// mass.
+pub(crate) fn take_velocity_of(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     container: usize,
     rider: usize,
-    d: &TransportContainModuleData,
+    pitch_rate: f32,
 ) {
     let (Some(parent), Some(child)) = (
         physics_module(list, ctx, container),
@@ -1119,7 +1121,7 @@ fn keep_container_velocity(
     let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, rider, child) else {
         unreachable!("a physics module");
     };
-    let pitch = data.center_of_mass_offset * d.exit_pitch_rate;
+    let pitch = data.center_of_mass_offset * pitch_rate;
     set_pitch_yaw_roll_rates(list, rider, child, [pitch, yaw, roll]);
 }
 
