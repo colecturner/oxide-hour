@@ -21,9 +21,8 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 17] = [
+const ON_DELETE_MODULES: [&[u8]; 13] = [
     b"BridgeBehavior",
-    b"PropagandaTowerBehavior",
     b"HelixContain",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
@@ -34,11 +33,8 @@ const ON_DELETE_MODULES: [&[u8]; 17] = [
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
     b"JetAIUpdate",
-    b"WorkerAIUpdate",
-    b"DozerAIUpdate",
     b"CostModifierUpgrade",
     b"SpyVisionUpdate",
-    b"RadarUpgrade",
 ];
 
 fn unsupported(message: String) -> io::Error {
@@ -88,8 +84,31 @@ pub fn destroy_object(
     // OverchargeBehavior::onDelete has only an active overcharge to end,
     // and nothing turns one on yet.
     for module in 0..list.objects[object].modules.len() {
-        if let Some(ModuleData::SpawnBehavior(d)) = module_data(list, ctx, object, module) {
-            crate::spawn::on_delete(list, ctx, object, module, d)?;
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::SpawnBehavior(d)) => {
+                crate::spawn::on_delete(list, ctx, object, module, d)?;
+            }
+            Some(ModuleData::PropagandaTowerBehavior(d)) => {
+                crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
+            }
+            // Unless disabled, which has already done it, an upgraded one
+            // gives the radar back.
+            Some(ModuleData::RadarUpgrade(d)) => {
+                let m = &mut list.objects[object].modules[module];
+                let upgraded = m.upgrade.as_ref().is_some_and(|u| u.executed);
+                if upgraded && list.objects[object].disabled_mask == 0 {
+                    let player = crate::upgrade::controlling_player(list, ctx, object);
+                    ctx.players.players[player].remove_radar(d.is_disable_proof);
+                    let m = &mut list.objects[object].modules[module];
+                    m.upgrade.as_mut().expect("an upgrade").executed = false;
+                }
+            }
+            // Their onDelete cancels what they have queued; the condition
+            // on a target that loses its builder is the client's.
+            Some(ModuleData::DozerAiUpdate(_) | ModuleData::WorkerAiUpdate(_)) => {
+                crate::ai::dozer::cancel_build_task(list, ctx, object)?;
+            }
+            _ => {}
         }
     }
     if let Some(container) = list.objects[object].contained_by {

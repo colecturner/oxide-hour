@@ -2900,6 +2900,8 @@ An OCLUpdate may create at the map's nearest edge point. A module's weapon empty
 
 An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. Visible payload, a firing or strafing delivery, delayed starts, special power tracking, delivered minefields and smart bombs, and a computer's hunt or a rally point on landing stop with an error.
 
+An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

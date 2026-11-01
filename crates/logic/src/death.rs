@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 25] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 24] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -47,7 +47,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 25] = [
     b"NeutronMissileUpdate",
     b"OpenContain",
     b"OverlordContain",
-    b"PropagandaTowerBehavior",
     b"RebuildHoleBehavior",
     b"RebuildHoleExposeDie",
     b"RiderChangeContain",
@@ -277,6 +276,10 @@ pub(crate) fn on_die(
             if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, object, module) {
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
             }
+        }
+        if let Some(ModuleData::PropagandaTowerBehavior(d)) = module_data(list, ctx, object, module)
+        {
+            crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
         }
         if let Some(ModuleData::ParachuteContain(d)) = module_data(list, ctx, object, module) {
             crate::parachute::on_die(list, ctx, object, module, d, info)?;

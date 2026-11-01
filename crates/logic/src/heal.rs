@@ -127,34 +127,6 @@ fn can_get_healed_at(
         && health != max_health
 }
 
-/// `CountermeasuresBehavior::update`: the dead, and those whose upgrade
-/// is not active, sleep forever. Otherwise, with no flares out, no shot
-/// to react to and no volley due, a loaded one waits every frame;
-/// reloading an empty one is not ported (its reload frame is never set
-/// by the constructor).
-pub(crate) fn update_countermeasures(
-    list: &mut ObjectList,
-    object: usize,
-    module: usize,
-    reload_frames: u32,
-) -> io::Result<u32> {
-    let o = &list.objects[object];
-    let m = &o.modules[module];
-    if o.effectively_dead || !m.upgrade.as_ref().is_some_and(|u| u.executed) {
-        return Ok(UPDATE_SLEEP_FOREVER);
-    }
-    let ModuleState::Countermeasures { available } = m.state else {
-        unreachable!("a CountermeasuresBehavior");
-    };
-    if available == 0 && reload_frames != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "reloading countermeasures is not ported",
-        ));
-    }
-    Ok(UPDATE_SLEEP_NONE)
-}
-
 /// An object's body health and maximum: an inactive body (or none) has
 /// neither.
 fn health(list: &ObjectList, object: usize) -> (f32, f32) {

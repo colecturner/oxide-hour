@@ -207,11 +207,7 @@ pub enum ModuleState {
     },
     DemoTrap(crate::demo_trap::DemoTrap),
     ShroudRange(Box<crate::shroud_range::ShroudRange>),
-    /// `CountermeasuresBehavior`'s `m_availableCountermeasures`; it has
-    /// no reaction, volley or reload frame, nor flares out.
-    Countermeasures {
-        available: u32,
-    },
+    Countermeasures(Box<crate::countermeasures::Countermeasures>),
     /// `AutoFindHealingUpdate`'s `m_nextScanFrames`.
     AutoFindHealing {
         next_scan_frames: i32,
@@ -996,6 +992,7 @@ pub(crate) const LOCOMOTORSET_NORMAL: usize = 0;
 const LOCOMOTORSET_NORMAL_UPGRADED: usize = 1;
 pub(crate) const LOCOMOTORSET_WANDER: usize = 3;
 pub(crate) const LOCOMOTORSET_PANIC: usize = 4;
+pub(crate) const LOCOMOTORSET_SUPERSONIC: usize = 6;
 pub(crate) const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
@@ -1923,9 +1920,9 @@ impl Module {
             // frame.
             ModuleData::CountermeasuresBehavior(d) => {
                 wake(UPDATE_SLEEP_NONE);
-                ModuleState::Countermeasures {
-                    available: d.number_of_volleys.wrapping_mul(d.volley_size),
-                }
+                ModuleState::Countermeasures(Box::new(
+                    crate::countermeasures::Countermeasures::new(d),
+                ))
             }
             // AutoFindHealingUpdate.cpp: scans on its first update.
             ModuleData::AutoFindHealingUpdate(_) => ModuleState::AutoFindHealing {

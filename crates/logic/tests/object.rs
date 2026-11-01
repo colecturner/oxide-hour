@@ -754,6 +754,100 @@ Object PlaceMissile
   Geometry = Sphere
   GeometryMajorRadius = 1.0
 End
+Weapon FlaredMissileGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+  ProjectileObject = SmallMissile
+  AntiAirborneVehicle = Yes
+End
+Object SmallMissile
+  KindOf = PROJECTILE SMALL_MISSILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = MissileAIUpdate ModuleTag_AI
+    TryToFollowTarget = Yes
+    FuelLifetime = 10000
+    IgnitionDelay = 0
+    InitialVelocity = 30
+    DistanceToTravelBeforeTurning = 5
+    DistanceToTargetForLock = 10
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Locomotor = SET_NORMAL Rocket
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object Flare
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1.0
+    InitialHealth = 1.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 0.1
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object FlaredMissileTank
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 200.0
+  WeaponSet
+    Weapon = PRIMARY FlaredMissileGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 20
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
+Locomotor FlaredLegs
+  Surfaces = GROUND
+  Speed = 0
+  AirborneTargetingHeight = -1
+End
+Object FlaredTarget
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL FlaredLegs
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Behavior = CountermeasuresBehavior ModuleTag_Flares
+    TriggeredBy = Upgrade_Boost
+    FlareTemplateName = Flare
+    VolleySize = 1
+    NumberOfVolleys = 3
+    DelayBetweenVolleys = 1000
+    EvasionRate = 100%
+    ReactionLaunchLatency = 100
+    MissileDecoyDelay = 300
+  End
+End
 Object MissileTank
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -5015,6 +5109,11 @@ fn run_a_scored_mood_search(
     pathfind::new_map(&mut list, &ctx);
     let template = data.things.find_index(unit).unwrap();
     let picket = new_object(&mut list, &mut ctx, template, mine, 0).unwrap();
+    if other == b"FlaredTarget" {
+        let boost = ctx.upgrades.find(b"Upgrade_Boost", ctx.name_keys).unwrap();
+        ctx.players.players[0].upgrades_completed |=
+            iron_dunes_logic::upgrade::template_mask(boost);
+    }
     let template = data.things.find_index(other).unwrap();
     let enemy = new_object(&mut list, &mut ctx, template, theirs, 0).unwrap();
     let at = [100.0 + distance, 100.0, 0.0];
@@ -5377,6 +5476,23 @@ fn a_missile_flies_to_its_victim_and_hurts_it_on_arrival() {
         assert_eq!(health, 70.0);
         assert!(!dead);
     }
+}
+
+#[test]
+fn a_missile_diverts_to_a_flare_when_its_victim_has_countermeasures() {
+    use iron_dunes_logic::player::PlayerType;
+    let (.., result, (health, dead)) = run_a_mood_search_for(
+        60,
+        None,
+        b"FlaredMissileTank",
+        PlayerType::Human,
+        b"FlaredTarget",
+        40.0,
+        false,
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(health, 100.0);
+    assert!(!dead);
 }
 
 #[test]
@@ -7001,13 +7117,18 @@ fn countermeasures_sleep_until_their_upgrade_is_active() {
         let module = o
             .modules
             .iter()
-            .position(|m| matches!(m.state, ModuleState::Countermeasures { .. }))
+            .position(|m| matches!(m.state, ModuleState::Countermeasures(_)))
             .unwrap();
         // Loaded with its volleys; due on frame 1, then asleep for good
         // without the upgrade.
         assert_eq!(
             o.modules[module].state,
-            ModuleState::Countermeasures { available: 6 }
+            ModuleState::Countermeasures(Box::new(
+                iron_dunes_logic::countermeasures::Countermeasures {
+                    available: 6,
+                    ..Default::default()
+                }
+            ))
         );
         let next = schedule(o, module).unwrap().0;
         let expected = if frame > 1 { UPDATE_SLEEP_FOREVER } else { 1 };

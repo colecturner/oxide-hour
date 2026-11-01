@@ -5,8 +5,8 @@
 //! `MissileAIUpdate`: a missile released from its launcher, whose engine
 //! ignites and which moves to its victim (or a place) until it collides
 //! with something or locks on and cheats its way there. Its exhaust and
-//! ignition effects are the client's; jamming and diverting to
-//! countermeasures are not ported, as nothing yet asks for them.
+//! ignition effects are the client's; jamming is not ported, as nothing
+//! yet asks for it.
 use super::moving::{ai_move_to_object, ai_move_to_position, machine};
 use super::{ai, ai_mut, apply_motive_force, highest_layer_for_destination, layer_height};
 use crate::art::Matrix3D;
@@ -73,6 +73,9 @@ pub struct Missile {
     pub max_accel: f32,
     pub is_tracking_target: bool,
     pub original_target_pos: [f32; 3],
+    /// `m_framesTillDecoyed`, a frame, 0 for none.
+    pub frames_till_decoyed: u32,
+    pub no_damage: bool,
 }
 
 impl Missile {
@@ -91,6 +94,8 @@ impl Missile {
             prev_pos: [0.0; 3],
             max_accel: BIGNUM,
             is_tracking_target: false,
+            frames_till_decoyed: 0,
+            no_damage: false,
             original_target_pos: [0.0; 3],
         }
     }
@@ -329,14 +334,14 @@ fn detonate(
     module: usize,
 ) -> io::Result<()> {
     let m = missile(list, object, module);
-    let (weapon, extra) = (m.detonation_weapon, m.extra_bonus_flags);
+    let (weapon, extra, no_damage) = (m.detonation_weapon, m.extra_bonus_flags, m.no_damage);
     if let Some(weapon) = weapon.and_then(|k| ctx.weapons.get(k)) {
         let pos = list.objects[object].position;
         handle_projectile_detonation(list, ctx, weapon, object, pos, extra)?;
         if weapon.die_on_detonate {
             detonated_damage(list, ctx, object)?;
         }
-    } else {
+    } else if !no_damage {
         detonated_damage(list, ctx, object)?;
     }
     // Delayed for the contrail to catch up.
@@ -542,6 +547,25 @@ pub(crate) fn update(
         let d = [0, 1, 2].map(|i| new_pos[i] - m.prev_pos[i]);
         m.no_turn_dist_left -= (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         m.prev_pos = new_pos;
+    }
+    // Marked to divert to countermeasures, it goes when the time comes.
+    let decoyed = m.frames_till_decoyed;
+    if decoyed != 0 && decoyed <= ctx.frame {
+        m.frames_till_decoyed = 0;
+        m.no_damage = true;
+        let victim = m.victim;
+        if let Some(victim) = list.find(victim) {
+            let flare = crate::countermeasures::countermeasure_to_divert_to(list, ctx, victim);
+            if let Some(flare) = list.find(flare) {
+                let (position, id) = (list.objects[flare].position, list.objects[flare].id);
+                machine(list, object, module).goal_position = position;
+                ai_move_to_object(list, ctx, object, module, flare, CommandSource::Ai)?;
+                let m = missile_mut(list, object, module);
+                m.original_target_pos = position;
+                m.is_tracking_target = true;
+                m.victim = id;
+            }
+        }
     }
     if new_pos[2] < 0.0 {
         destroy_object(list, ctx, object)?;

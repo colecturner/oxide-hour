@@ -413,7 +413,7 @@ fn update_module(
         }
         Some(ModuleData::BoneFXUpdate(d)) => bonefx::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::CountermeasuresBehavior(d)) => {
-            heal::update_countermeasures(list, at.object, at.module, d.reload_frames)
+            crate::countermeasures::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::MinefieldBehavior(d)) => {
             crate::minefield::update(list, ctx, at.object, at.module, d)

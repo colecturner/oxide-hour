@@ -1335,6 +1335,10 @@ fn enter_taxi(
     jet.takeoff_in_progress = mode != TaxiMode::ToParking;
     jet.landing_in_progress = mode == TaxiMode::ToParking;
     jet.taxi_in_progress = true;
+    if mode == TaxiMode::ToParking {
+        crate::countermeasures::reload(list, ctx, object);
+    }
+    let jet = jet_state_mut(list, object, module);
     jet.allow_air_loco = false;
     choose_set(list, ctx, object, module, LOCOMOTORSET_TAXIING);
     let producer = list.objects[object].producer;

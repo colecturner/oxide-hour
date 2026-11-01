@@ -175,6 +175,17 @@ fn remove_all_influence(
     Ok(())
 }
 
+/// `PropagandaTowerBehavior::onDie` and `onDelete`.
+pub(crate) fn on_die_or_delete(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &PropagandaTowerBehaviorModuleData,
+) -> io::Result<()> {
+    remove_all_influence(list, ctx, object, module, data)
+}
+
 /// `PropagandaTowerBehavior::effectLogic`: giving, an object with a
 /// damage weapon becomes enthusiastic (and subliminal once the tower's
 /// player has its upgrade), and one with a body is healed its share of

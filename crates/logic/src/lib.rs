@@ -13,6 +13,7 @@ pub mod build_assistant;
 pub mod checkpoint;
 pub mod collide;
 pub mod contain;
+pub mod countermeasures;
 pub mod death;
 pub mod demo_trap;
 pub mod deposit;

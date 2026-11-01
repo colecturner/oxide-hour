@@ -107,7 +107,7 @@ pub(super) fn is_accepting_commands(list: &ObjectList, object: usize, module: us
 }
 
 /// `getUnitDirectionVector3D`'s value from the object's transform.
-fn unit_direction_3d(
+pub(crate) fn unit_direction_3d(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

@@ -1111,10 +1111,7 @@ fn launch_projectile(
     let thing = &ctx.things.templates[list.objects[projectile].template];
     if is_kind_of(thing, "SMALL_MISSILE") {
         if let Some(v) = original {
-            let nuggets = &ctx.things.templates[list.objects[v].template].behavior_modules;
-            if nuggets.iter().any(|b| b.name == b"CountermeasuresBehavior") {
-                return Err(unsupported("a missile's countermeasures are not ported"));
-            }
+            crate::countermeasures::report_missile(list, ctx, v, projectile);
         }
     }
     Ok(())

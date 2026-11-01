@@ -986,9 +986,23 @@ fn collide_force(
     }
     let factor = if other_immobile && !destroyed {
         if parachuting {
-            return Err(unsupported(
-                "jamming a parachute out of something immobile is not ported",
-            ));
+            // Don't let it intersect buildings. Applying a force won't work,
+            // as it is usually braking. Jam it, as its outermost container.
+            let mut bounce = object;
+            while let Some(container) = list.objects[bounce].contained_by {
+                bounce = container;
+            }
+            let distance = us_radius * 0.1;
+            let mut at = list.objects[bounce].position;
+            at[0] -= distance * delta[0] / dist;
+            at[1] -= distance * delta[1] / dist;
+            crate::object::set_position(list, ctx, bounce, at)?;
+            if let Some(physics) = physics_module(list, ctx, bounce) {
+                if let ModuleState::Physics(p) = &mut list.objects[bounce].modules[physics].state {
+                    crate::ai::locomotion::scrub_velocity_2d(p, 0.0);
+                }
+            }
+            return Ok(());
         }
         let stiffness = ctx.minefield.structure_stiffness.clamp(0.01, 0.99);
         if p.vel_mag == INVALID_VEL_MAG {
@@ -1038,6 +1052,55 @@ fn collide_force(
     let force = delta.map(|d| factor * d / dist);
     apply_force(list, ctx, object, module, force);
     Ok(())
+}
+
+/// `getVelocityMagnitude`.
+pub(crate) fn velocity_magnitude(list: &mut ObjectList, object: usize, module: usize) -> f32 {
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    if p.vel_mag == INVALID_VEL_MAG {
+        p.vel_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
+    }
+    p.vel_mag
+}
+
+/// `transferVelocityTo`: the other takes on this one's velocity too.
+pub(crate) fn transfer_velocity_to(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) {
+    let (Some(a), Some(b)) = (
+        physics_module(list, ctx, from),
+        physics_module(list, ctx, to),
+    ) else {
+        return;
+    };
+    let ModuleState::Physics(p) = &list.objects[from].modules[a].state else {
+        unreachable!("a physics module");
+    };
+    let vel = p.vel;
+    let ModuleState::Physics(p) = &mut list.objects[to].modules[b].state else {
+        unreachable!("a physics module");
+    };
+    for (v, add) in p.vel.iter_mut().zip(vel) {
+        *v += add;
+    }
+    p.vel_mag = INVALID_VEL_MAG;
+}
+
+/// `applyMotiveForce` of the object's physics, if it has any.
+pub(crate) fn apply_motive_force_of(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    force: [f32; 3],
+) {
+    if let Some(module) = physics_module(list, ctx, object) {
+        crate::ai::apply_motive_force(list, ctx, object, module, force);
+    }
 }
 
 /// `PhysicsBehavior::applyForce`, from outside the physics update: as an
