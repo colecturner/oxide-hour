@@ -214,6 +214,11 @@ fn update_module(
         Some(ModuleData::SupplyTruckAiUpdate(_)) => {
             ai::update_supply_truck(list, ctx, at.object, at.module)
         }
+        // DeletionUpdate.cpp: destroyed, not killed, as its time is up.
+        Some(ModuleData::DeletionUpdate(_)) => {
+            crate::destroy::destroy_object(list, ctx, at.object)?;
+            Ok(UPDATE_SLEEP_FOREVER)
+        }
         // LifetimeUpdate.cpp: killed, not destroyed, as its time is up.
         Some(ModuleData::LifetimeUpdate(_)) => {
             crate::death::kill(list, ctx, at.object)?;

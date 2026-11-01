@@ -2892,6 +2892,8 @@ An airfield now keeps real parking places: its spaces and runways come from the 
 
 A unit moving to attack (`AIAttackMoveToState`) stops for what its mood finds, in its own attack machine, then finds its path anew and goes on, and one short of its goal sleeps and paths again.
 
+An object whose deletion update's time is up is destroyed, not killed.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

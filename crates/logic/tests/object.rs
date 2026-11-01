@@ -1247,6 +1247,12 @@ Locomotor JetTaxi
   Braking = 300
   TurnRate = 180
 End
+Object Fading
+  Behavior = DeletionUpdate ModuleTag_Deletion
+    MinLifetime = 100
+    MaxLifetime = 100
+  End
+End
 Object Raptor
   Behavior = JetAIUpdate ModuleTag_AI
     ReturnToBaseIdleTime = 1000
@@ -6314,6 +6320,17 @@ fn a_jet_on_a_flight_deck_taxis_and_heals_there() {
     })
     .unwrap();
     assert!(last.get() >= 56.0 && last.get() < 80.0, "{}", last.get());
+}
+
+#[test]
+fn a_deletion_update_destroys_its_object_when_its_time_is_up() {
+    run_frames(b"Fading", 10, |list, made, frame| {
+        // MinLifetime is 100 milliseconds, or 3 frames.
+        let status = list.objects[made].status;
+        let gone = status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED != 0;
+        assert_eq!(gone, frame > 3, "frame {frame}");
+    })
+    .unwrap();
 }
 
 #[test]
