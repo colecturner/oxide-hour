@@ -99,6 +99,8 @@ struct ScriptAt {
     script: usize,
 }
 
+/// `FRAMES_TO_SHOW_WIN_LOSE_MESSAGE`.
+pub(crate) const FRAMES_TO_SHOW_WIN_LOSE_MESSAGE: i32 = 120;
 /// `ATTACK_PRIORITY_DEFAULT`.
 const ATTACK_PRIORITY_DEFAULT: i32 = 1;
 /// `MAX_ATTACK_PRIORITIES`.
@@ -154,6 +156,10 @@ pub struct ScriptEngine {
     named: HashMap<Vec<u8>, Option<usize>>,
     /// `m_objectCounts`, by player and the type's name.
     pub object_counts: HashMap<(usize, Vec<u8>), i32>,
+    /// `m_freezeByScript`: the rest of the frame does not run.
+    pub freeze_by_script: bool,
+    /// `TheCampaignManager->SetVictorious`, once a script ends the game.
+    pub victorious: Option<bool>,
     /// `m_attackPriorityInfo`: the first is the default, with no name.
     pub attack_infos: Vec<AttackPriorityInfo>,
     /// `m_chooseVictimAlwaysUsesNormal`.

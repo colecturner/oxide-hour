@@ -695,6 +695,10 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
 /// run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     crate::script_engine::update(list, ctx)?;
+    // Time frozen by a script: nothing else runs, and the frame stays.
+    if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script) {
+        return Ok(());
+    }
     update_sleepy_modules(list, ctx)?;
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;

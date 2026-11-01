@@ -18,8 +18,11 @@ use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
 use std::io;
 
-/// `DISABLED_HELD`.
+/// `NO_MAX_SHOTS_LIMIT`.
+const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
+/// `DISABLED_HELD` and `DISABLED_UNMANNED`.
 const DISABLED_HELD: usize = 3;
+const DISABLED_UNMANNED: usize = 5;
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
 
 /// `AttackPriorityInfo`'s default and the relation a script gives as a number.
@@ -160,7 +163,7 @@ fn delete_team(
 
 /// `Team::killTeam`: containers empty, then the members die but for those
 /// dead already, and beacons (which die by being destroyed). Tech
-/// buildings go neutral, which changing a team does not yet do.
+/// buildings go neutral.
 fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize) -> io::Result<()> {
     let members = ctx.teams.teams[team].members.clone();
     crate::contain::evacuate_all(list, ctx, &members)?;
@@ -171,7 +174,10 @@ fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize)
         }
         let thing = &ctx.things.templates[o.template];
         if crate::game_logic::is_kind_of(thing, "TECH_BUILDING") {
-            return Err(not_ported("a tech building leaving a killed team"));
+            if let Some(neutral) = ctx.players.players[0].default_team {
+                crate::capture::set_team(list, ctx, member, neutral)?;
+            }
+            continue;
         }
         kill(list, ctx, member)?;
     }
@@ -211,6 +217,76 @@ fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
         .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+/// `changeObjectPanelFlagForSingleObject`; the names are exact.
+fn change_object_panel_flag(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    flag: &[u8],
+    value: bool,
+) {
+    use crate::properties::*;
+    match flag {
+        b"Enabled" => set_script_status(list, object, OBJECT_STATUS_SCRIPT_DISABLED, !value, ctx),
+        b"Powered" => set_script_status(list, object, OBJECT_STATUS_SCRIPT_UNPOWERED, !value, ctx),
+        b"Indestructible" => crate::body::set_indestructible(list, ctx, object, value),
+        b"Unsellable" => {
+            set_script_status(list, object, OBJECT_STATUS_SCRIPT_UNSELLABLE, value, ctx)
+        }
+        b"Selectable" => {
+            let o = &mut list.objects[object];
+            let thing = &ctx.things.templates[o.template];
+            let selectable = crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE")
+                || (o.is_selectable && o.status & (1 << 4) == 0 && !o.effectively_dead);
+            if selectable != value {
+                o.is_selectable = value;
+            }
+        }
+        b"AI Recruitable" => {
+            if let Some(module) = ai_module_of(list, object) {
+                crate::ai::ai_mut(list, object, module).is_recruitable = value;
+            }
+        }
+        b"Player Targetable" => {
+            set_script_status(list, object, OBJECT_STATUS_SCRIPT_TARGETABLE, value, ctx);
+        }
+        _ => {}
+    }
+}
+
+/// `Player::transferAssetsFromThat`: every object but its beacons joins the
+/// default team, and the money follows.
+fn transfer_assets(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    dest: usize,
+) -> io::Result<()> {
+    let Some(team) = ctx.players.players[dest].default_team else {
+        return Ok(());
+    };
+    let beacon = ctx.players.players[source].template.and_then(|t| {
+        ctx.things
+            .find_index(&ctx.player_templates.templates[t].beacon_template)
+    });
+    let mut objects = Vec::new();
+    for &proto in &ctx.players.players[source].team_prototypes {
+        for &t in &ctx.teams.prototypes[proto].instances {
+            objects.extend_from_slice(&ctx.teams.teams[t].members);
+        }
+    }
+    for object in objects {
+        let template = list.objects[object].template;
+        if beacon.is_none_or(|b| !crate::contain::is_equivalent_to(ctx, template, b)) {
+            crate::capture::set_team(list, ctx, object, team)?;
+        }
+    }
+    let money = std::mem::take(&mut ctx.players.players[source].money);
+    let p = &mut ctx.players.players[dest];
+    p.money = p.money.wrapping_add(money);
+    Ok(())
 }
 
 /// `setCloseEnoughDist` on the current locomotor, if the distance is usable;
@@ -598,6 +674,187 @@ pub(crate) fn execute_action(
                             }
                         }
                     }
+                }
+            }
+            Ok(())
+        }
+        action::VICTORY | action::DEFEAT => {
+            // doVictory and doDefeat: the windows are the client's.
+            let e = engine(list);
+            e.victorious = Some(a.action_type == action::VICTORY);
+            e.end_game_timer = crate::script_engine::FRAMES_TO_SHOW_WIN_LOSE_MESSAGE;
+            Ok(())
+        }
+        action::FREEZE_TIME => {
+            engine(list).freeze_by_script = true;
+            Ok(())
+        }
+        action::UNFREEZE_TIME => {
+            engine(list).freeze_by_script = false;
+            Ok(())
+        }
+        action::NAMED_STOP => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                crate::ai_player::ai_idle_from(list, ctx, unit, CommandSource::Script)?;
+            }
+            Ok(())
+        }
+        action::MOVE_NAMED_UNIT_TO => {
+            // doNamedMoveToWaypoint; no waypoint queue is kept to clear.
+            if let (Some(unit), Some(destination)) = (
+                unit_named(list, &p[0].string),
+                waypoint_location(ctx, &p[1].string),
+            ) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    crate::ai::moving::ai_move_to_position(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        destination,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_ATTACK_NAMED => {
+            // doNamedAttack: aiForceAttackObject. The force only reaches a
+            // turret's own choice of target, which is not ported.
+            let attacker = unit_named(list, &p[0].string);
+            let victim = unit_named(list, &p[1].string);
+            if let (Some(attacker), Some(victim)) = (attacker, victim) {
+                if let Some(module) = ai_module_of(list, attacker) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        attacker,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    crate::ai::attack::ai_attack_object_with_max_shots(
+                        list,
+                        ctx,
+                        attacker,
+                        module,
+                        victim,
+                        NO_MAX_SHOTS_LIMIT,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::UNIT_AFFECT_OBJECT_PANEL_FLAGS => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                change_object_panel_flag(list, ctx, unit, &p[1].string, p[2].int != 0);
+            }
+            Ok(())
+        }
+        action::TEAM_AFFECT_OBJECT_PANEL_FLAGS => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    change_object_panel_flag(list, ctx, member, &p[1].string, p[2].int != 0);
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_AVAILABLE_FOR_RECRUITMENT => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                ctx.teams.teams[team].recruitable = Some(p[1].int != 0);
+            }
+            Ok(())
+        }
+        action::NAMED_TRANSFER_OWNERSHIP_PLAYER => {
+            let unit = unit_named(list, &p[0].string);
+            let player = player_named(list, ctx, &p[1].string);
+            if let (Some(unit), Some(player)) = (unit, player) {
+                if let Some(team) = ctx.players.players[player].default_team {
+                    crate::capture::set_team(list, ctx, unit, team)?;
+                    crate::upgrade::update_upgrade_modules(list, unit, ctx)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_TRANSFER_TO_PLAYER => {
+            // Team::setControllingPlayer: the team is not captured, it only
+            // answers differently; its members look again as their player's.
+            let team = team_named(list, ctx, &p[0].string);
+            let player = player_named(list, ctx, &p[1].string);
+            if let (Some(team), Some(player)) = (team, player) {
+                let proto = ctx.teams.teams[team].prototype;
+                let owner = ctx.teams.prototypes[proto].owner;
+                ctx.players.players[owner]
+                    .team_prototypes
+                    .retain(|&t| t != proto);
+                ctx.teams.prototypes[proto].owner = player;
+                ctx.players.players[player].team_prototypes.push(proto);
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::partition::handle_partition_cell_maintenance(list, ctx, member);
+                }
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::upgrade::update_upgrade_modules(list, member, ctx)?;
+                }
+            }
+            Ok(())
+        }
+        action::PLAYER_TRANSFER_OWNERSHIP_PLAYER => {
+            let source = player_named(list, ctx, &p[0].string);
+            let dest = player_named(list, ctx, &p[1].string);
+            if let (Some(source), Some(dest)) = (source, dest) {
+                transfer_assets(list, ctx, source, dest)?;
+            }
+            Ok(())
+        }
+        action::PLAYER_KILL => {
+            // Player::killPlayer: containers empty first, the player is dead
+            // so OCLs make nothing useful, and its teams die. A computer in
+            // a single player game stays alive for later.
+            let Some(player) = player_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for proto in ctx.players.players[player].team_prototypes.clone() {
+                for team in ctx.teams.prototypes[proto].instances.clone() {
+                    let members = ctx.teams.teams[team].members.clone();
+                    crate::contain::evacuate_all(list, ctx, &members)?;
+                }
+            }
+            ctx.players.players[player].is_player_dead = true;
+            for proto in ctx.players.players[player].team_prototypes.clone() {
+                for team in ctx.teams.prototypes[proto].instances.clone() {
+                    kill_team(list, ctx, team)?;
+                }
+            }
+            if ctx.players.players[player].player_type == PlayerType::Computer {
+                ctx.players.players[player].is_player_dead = false;
+            }
+            Ok(())
+        }
+        action::TEAM_SET_UNMANNED_STATUS => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                let neutral = ctx.players.players[0].default_team;
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::properties::set_disabled(list, member, DISABLED_UNMANNED, ctx);
+                    if let Some(neutral) = neutral {
+                        crate::capture::set_team(list, ctx, member, neutral)?;
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::DELETE_ALL_UNMANNED => {
+            for object in 0..list.objects.len() {
+                if list.is_live(object)
+                    && list.objects[object].disabled_mask & (1 << DISABLED_UNMANNED) != 0
+                {
+                    destroy_object(list, ctx, object)?;
                 }
             }
             Ok(())

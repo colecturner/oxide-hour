@@ -9008,3 +9008,115 @@ fn script_attack_priority_sets_reach_the_team_and_new_buildability() {
     )
     .unwrap();
 }
+
+#[test]
+fn script_actions_freeze_time_and_end_the_game() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let is_true = || vec![when(condition::CONDITION_TRUE, Vec::new())];
+    let flag = |name: &[u8]| vec![name_parameter(name), int_parameter(1)];
+    // Frozen on the first update, thawed on the next, so a frame takes two.
+    let scripts = ScriptList {
+        scripts: vec![
+            script(
+                b"Thaw",
+                vec![when(condition::FLAG, flag(b"Frozen"))],
+                vec![then(action::UNFREEZE_TIME, Vec::new())],
+            ),
+            Script {
+                is_one_shot: true,
+                ..script(
+                    b"Freeze",
+                    is_true(),
+                    vec![
+                        then(action::FREEZE_TIME, Vec::new()),
+                        then(action::SET_FLAG, flag(b"Frozen")),
+                    ],
+                )
+            },
+        ],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        1,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            let engine = list.scripts.as_ref().unwrap();
+            if frame == 1 {
+                assert!(!engine.freeze_by_script);
+                assert_eq!(engine.flag(b"Frozen"), Some(true));
+            }
+        },
+    )
+    .unwrap();
+    // The game ends: the win is noted, and scripts stop as the timer runs.
+    let scripts = ScriptList {
+        scripts: vec![script(
+            b"Win",
+            is_true(),
+            vec![then(action::VICTORY, Vec::new())],
+        )],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        3,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            let engine = list.scripts.as_ref().unwrap();
+            if frame >= 1 {
+                assert_eq!(engine.victorious, Some(true));
+                assert_eq!(engine.end_game_timer, 120 - (frame as i32 - 1));
+            }
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn script_actions_give_a_unit_orders_by_name_and_change_its_flags() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let team = || name_parameter(b"teamPlayer_1");
+    let scripts = ScriptList {
+        scripts: vec![script(
+            b"Once",
+            vec![when(condition::CONDITION_TRUE, Vec::new())],
+            vec![
+                then(
+                    action::TEAM_AFFECT_OBJECT_PANEL_FLAGS,
+                    vec![team(), name_parameter(b"AI Recruitable"), int_parameter(0)],
+                ),
+                then(
+                    action::TEAM_AFFECT_OBJECT_PANEL_FLAGS,
+                    vec![team(), name_parameter(b"Unsellable"), int_parameter(1)],
+                ),
+                then(
+                    action::TEAM_AVAILABLE_FOR_RECRUITMENT,
+                    vec![team(), int_parameter(0)],
+                ),
+                then(action::TEAM_SET_UNMANNED_STATUS, vec![team()]),
+            ],
+        )],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        1,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, made, frame| {
+            let o = &list.objects[made];
+            if frame == 1 {
+                assert!(!last_ai(o).is_recruitable);
+                assert_ne!(o.disabled_mask & 1 << 5, 0);
+                assert_eq!(o.team, 0, "the neutral default team");
+            }
+        },
+    )
+    .unwrap();
+}

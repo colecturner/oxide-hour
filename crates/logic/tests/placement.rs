@@ -897,6 +897,40 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let observer = players.find_player_with_name_key(observer).unwrap();
             list.partition.reveal_map_for_player_permanently(observer);
             let mut random = Random::new(0);
+            // IRON_DUNES_SCRIPT_CENSUS=1 names what each map's scripts use.
+            if std::env::var_os("IRON_DUNES_SCRIPT_CENSUS").is_some() {
+                use iron_dunes_map::script::{Script, ScriptList};
+                use iron_dunes_map::script_templates::{ACTION_TEMPLATES, CONDITION_TEMPLATES};
+                let mut used = std::collections::BTreeSet::new();
+                let mut note = |script: &Script| {
+                    let conditions = script.or_conditions.iter().flatten();
+                    for c in conditions {
+                        used.insert((
+                            "condition",
+                            CONDITION_TEMPLATES[c.condition_type as usize].0,
+                        ));
+                    }
+                    for a in script.actions.iter().chain(&script.false_actions) {
+                        used.insert(("action", ACTION_TEMPLATES[a.action_type as usize].0));
+                    }
+                };
+                let lists: Vec<&ScriptList> = map
+                    .sides
+                    .sides
+                    .iter()
+                    .filter_map(|s| s.scripts.as_ref())
+                    .collect();
+                for list in lists {
+                    list.scripts.iter().for_each(&mut note);
+                    list.groups
+                        .iter()
+                        .flat_map(|g| &g.scripts)
+                        .for_each(&mut note);
+                }
+                for (kind, name) in used {
+                    eprintln!("census {kind} {name}");
+                }
+            }
             // IRON_DUNES_SCRIPTS=1 runs the maps' scripts as well.
             if std::env::var_os("IRON_DUNES_SCRIPTS").is_some() {
                 let sides: Vec<_> = map.sides.sides.iter().map(|s| s.scripts.as_ref()).collect();

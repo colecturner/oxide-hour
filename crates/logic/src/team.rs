@@ -171,6 +171,8 @@ pub struct Team {
     pub player_relations: BTreeMap<usize, crate::player::Relationship>,
     /// `m_state`, set by scripts.
     pub state: Vec<u8>,
+    /// `m_isRecruitablitySet` and `m_isRecruitable`.
+    pub recruitable: Option<bool>,
     /// `m_seeEnemy` and `m_prevSeeEnemy`.
     pub see_enemy: bool,
     pub prev_see_enemy: bool,
@@ -348,6 +350,7 @@ impl TeamFactory {
             team_relations: BTreeMap::new(),
             player_relations: BTreeMap::new(),
             state: Vec::new(),
+            recruitable: None,
             see_enemy: false,
             prev_see_enemy: false,
             was_idle: false,

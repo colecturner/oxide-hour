@@ -1414,8 +1414,8 @@ fn move_becomes_attack_move(
 /// is, then `privateFollowWaypointPath`: an immobile or disabled object
 /// stays; an idle unit's machine is cleared, the waypoint (an index into
 /// the terrain's) is its goal waypoint, the command's source kept, and it
-/// enters `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`. A busy unit, whose
-/// state would exit first, is not ported.
+/// enters `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`. A busy unit's state exits
+/// first.
 pub fn ai_follow_waypoint_path(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1450,11 +1450,7 @@ pub fn ai_follow_waypoint_path(
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
-    if !ai(list, object, module).is_idle() {
-        return Err(unsupported(
-            "a busy unit following a waypoint path is not ported",
-        ));
-    }
+    exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
