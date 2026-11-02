@@ -28,6 +28,12 @@ PlayerTemplate FactionAmerica
 End
 Science SCIENCE_Lacking
 End
+Science SCIENCE_Bought
+  SciencePurchasePointCost = 1
+End
+Science SCIENCE_Dear
+  SciencePurchasePointCost = 2
+End
 Weapon Gun
 End
 Weapon Rifle
@@ -13621,4 +13627,64 @@ fn a_passenger_of_an_open_transport_shoots_from_inside_it() {
     }
     assert_eq!(list.objects[rider].contained_by, Some(bus));
     assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
+}
+
+#[test]
+fn a_script_buys_a_science_its_player_can_afford() {
+    use iron_dunes_map::script_templates::{action, condition};
+    let buy = |science: &[u8]| {
+        then(
+            action::PLAYER_PURCHASE_SCIENCE,
+            vec![name_parameter(b"Player_1"), name_parameter(science)],
+        )
+    };
+    let has = |science: &[u8], flag: &[u8]| {
+        script(
+            flag,
+            vec![when(
+                condition::PLAYER_ACQUIRED_SCIENCE,
+                vec![name_parameter(b"Player_1"), name_parameter(science)],
+            )],
+            vec![then(
+                action::SET_FLAG,
+                vec![name_parameter(flag), int_parameter(1)],
+            )],
+        )
+    };
+    let start = Script {
+        is_one_shot: true,
+        ..script(
+            b"Start",
+            vec![when(condition::CONDITION_TRUE, Vec::new())],
+            vec![
+                buy(b"SCIENCE_Dear"),
+                buy(b"SCIENCE_Bought"),
+                buy(b"SCIENCE_Nothing"),
+            ],
+        )
+    };
+    let scripts = ScriptList {
+        scripts: vec![
+            start,
+            has(b"SCIENCE_Bought", b"Bought"),
+            has(b"SCIENCE_Dear", b"Dear"),
+        ],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        3,
+        |players| players.players[1].science_purchase_points = 1,
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            let engine = list.scripts.as_ref().unwrap();
+            if frame >= 2 {
+                // One point buys the cheap one; the dear one is out of reach.
+                assert_eq!(engine.flag(b"Bought"), Some(true));
+                assert_ne!(engine.flag(b"Dear"), Some(true));
+            }
+        },
+    )
+    .unwrap();
 }

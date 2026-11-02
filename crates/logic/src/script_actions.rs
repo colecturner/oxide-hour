@@ -2065,6 +2065,16 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::PLAYER_PURCHASE_SCIENCE => {
+            let player = player_named(list, ctx, &p[0].string);
+            let science = ctx.name_keys.name_to_key(&p[1].string);
+            if let Some(player) = player {
+                if ctx.sciences.find(science).is_some() {
+                    crate::special_power::attempt_to_purchase_science(list, ctx, player, science)?;
+                }
+            }
+            Ok(())
+        }
         action::PLAYER_SET_RANKLEVELLIMIT => {
             list.rank_level_limit = p[0].int;
             Ok(())

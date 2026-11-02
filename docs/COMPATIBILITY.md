@@ -3119,6 +3119,9 @@ range from inside. Every kind of container now answers whether its passengers
 may fire, by `OpenContain`'s flag unless it has its own rule; the
 `PassengersFireUpgrade` that sets the flag is not ported.
 
+A script can have a player buy a science, as the player could: with the
+points, the rank and the prerequisites it needs.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
