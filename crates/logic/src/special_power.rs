@@ -362,6 +362,39 @@ pub(crate) fn pause_countdown_for_script(
     Ok(())
 }
 
+/// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
+/// of what it finds. Only `CleanupAreaPower`, which has nothing of the base
+/// class's, is ported.
+pub fn do_special_power_at_location(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pos: [f32; 3],
+) -> io::Result<()> {
+    if ctx.special_powers.find(power).is_none() {
+        return Ok(());
+    }
+    let data = (0..list.objects[object].modules.len())
+        .filter_map(|m| module_data(list, ctx, object, m))
+        .find(|d| {
+            d.special_power_module()
+                .is_some_and(|p| p.special_power.as_deref() == Some(power))
+        });
+    match data {
+        None => Ok(()),
+        Some(ModuleData::CleanupAreaPower(d)) => {
+            if list.objects[object].disabled_mask != 0 {
+                return Ok(());
+            }
+            crate::heal::set_cleanup_area_parameters(list, ctx, object, pos, d.cleanup_move_range)
+        }
+        Some(_) => Err(unsupported(
+            "doing this special power at a location is not ported",
+        )),
+    }
+}
+
 /// `getSpecialPowerModule` with `canUseSpecialPower`, `isReady` and
 /// `getReadyFrame`: nothing if the object cannot use the power, then `None`
 /// if it is ready, or the frame it will be.

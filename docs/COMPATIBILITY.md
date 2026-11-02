@@ -3089,6 +3089,11 @@ cost when `BuildAssistant::canMakeUnit` allows it. The jet appears at its runway
 point and taxis from the hangar to its space. A flight deck reads its runways' bones and reserves
 spaces. Its runways themselves, launches, landing on it, and moving a jet up stop by name.
 
+`CleanupHazardUpdate` is whole: a unit near a hazard attacks it, and a `CleanupAreaPower` at a
+location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the area, busy while it
+waits, and gives up for anyone else's order. `AI_BUSY` is now a state. Other special powers fired
+at a location stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -648,6 +648,20 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if let Some(pos) = waypoint_location(ctx, &p[2].string) {
+                    crate::special_power::do_special_power_at_location(
+                        list,
+                        ctx,
+                        unit,
+                        &p[1].string,
+                        pos,
+                    )?;
+                }
+            }
+            Ok(())
+        }
         action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN | action::NAMED_START_SPECIAL_POWER_COUNTDOWN => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 let stop = a.action_type == action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN;

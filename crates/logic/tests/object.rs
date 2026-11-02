@@ -821,6 +821,47 @@ Object ReplacingCarrier
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+SpecialPower CleanupSpot
+  Enum = SPECIAL_INVALID
+End
+Object Spill
+  KindOf = CLEANUP_HAZARD
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Cleaner
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Stride
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = CleanupHazardUpdate ModuleTag_Cleanup
+    WeaponSlot = PRIMARY
+    ScanRate = 100
+    ScanRange = 150
+  End
+  Behavior = CleanupAreaPower ModuleTag_Power
+    SpecialPowerTemplate = CleanupSpot
+    MaxMoveDistanceFromLocation = 300
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -6879,6 +6920,136 @@ fn a_hijacker_may_enter_only_what_it_could_hijack() {
 }
 
 #[test]
+fn a_cleaner_told_to_an_area_goes_cleans_it_and_gives_up_for_other_orders() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::special_power::do_special_power_at_location;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let cleaner = data.things.find_index(b"Cleaner").unwrap();
+    let spill = data.things.find_index(b"Spill").unwrap();
+    let unit = new_object(&mut list, &mut ctx, cleaner, mine, 0).unwrap();
+    let neutral = ctx.players.players[0].default_team;
+    let spill = new_object(&mut list, &mut ctx, spill, neutral, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [50.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, spill, [300.0, 200.0, 0.0]).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    let ai_at = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let range = |list: &ObjectList| {
+        list.objects[unit]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::CleanupHazard { move_range, .. } => Some(move_range),
+                _ => None,
+            })
+            .unwrap()
+    };
+    step(&mut list, &mut ctx);
+    // Too far for its own scan, it ignores the spill until told.
+    assert_eq!(iron_dunes_logic::body::health(&list.objects[spill]), 10.0);
+    do_special_power_at_location(
+        &mut list,
+        &mut ctx,
+        unit,
+        b"CleanupSpot",
+        [300.0, 200.0, 0.0],
+    )
+    .unwrap();
+    assert_eq!(range(&list), 300.0);
+    for _ in 0..1500 {
+        step(&mut list, &mut ctx);
+        if range(&list) == 0.0 {
+            break;
+        }
+    }
+    assert!(list.objects[spill].effectively_dead, "the spill is cleaned");
+    assert_eq!(range(&list), 0.0, "the area is done");
+    let [x, _, _] = list.objects[unit].position;
+    assert!((x - 300.0).abs() < 25.0, "back at the area, at {x}");
+
+    // Told again, a script's order calls it off.
+    do_special_power_at_location(
+        &mut list,
+        &mut ctx,
+        unit,
+        b"CleanupSpot",
+        [300.0, 200.0, 0.0],
+    )
+    .unwrap();
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        unit,
+        ai_at,
+        [100.0, 100.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    step(&mut list, &mut ctx);
+    assert_eq!(range(&list), 0.0);
+}
+
+#[test]
 fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::terrain::Terrain;
@@ -12034,8 +12205,12 @@ fn a_hazard_cleaner_is_a_veteran_and_scans_every_so_often() {
         assert_eq!(
             state,
             ModuleState::CleanupHazard {
+                best_target: iron_dunes_logic::object::INVALID_ID,
                 next_scan_frames: scan,
                 next_shot_available_in_frames: 0,
+                in_range: false,
+                move_range: 0.0,
+                pos: [0.0; 3],
             },
             "frame {frame}"
         );

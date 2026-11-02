@@ -969,6 +969,7 @@ fn update_state_machine(
             dead_update(list, ctx, object, module);
             return Ok(None);
         }
+        AiStateId::Busy => return Ok(None),
         AiStateId::Idle => {}
     }
     let frames = idle_update(list, ctx, object, module)?;

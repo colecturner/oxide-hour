@@ -244,10 +244,14 @@ pub enum ModuleState {
         next_scan_frames: i32,
         next_shot_available_in_frames: i32,
     },
-    /// `CleanupHazardUpdate`, with no hazard tracked nor area to clean.
+    /// `CleanupHazardUpdate`.
     CleanupHazard {
+        best_target: crate::object::ObjectId,
         next_scan_frames: i32,
         next_shot_available_in_frames: i32,
+        in_range: bool,
+        move_range: f32,
+        pos: [f32; 3],
     },
     /// `RadarUpdate`.
     Radar {
@@ -844,6 +848,8 @@ pub enum DeployStage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiStateId {
     Idle,
+    /// `AI_BUSY`, `AIBusyState`: nothing, until told otherwise.
+    Busy,
     /// `ChinookTakeoffOrLandingState`.
     ChinookFlight {
         dest: [f32; 3],
@@ -1393,6 +1399,13 @@ impl AiState {
 
     /// `AIUpdateInterface::isIdle`: in the idle state (a machine not made
     /// yet counts too).
+    pub fn is_busy(&self) -> bool {
+        self.machine
+            .as_ref()
+            .is_some_and(|m| m.state == AiStateId::Busy)
+    }
+
+    /// `AIUpdateInterface::isIdle` itself, whatever overrides it.
     pub fn is_idle_base(&self) -> bool {
         self.machine
             .as_ref()
@@ -2064,8 +2077,12 @@ impl Module {
             // CleanupHazardUpdate.cpp: its weapon is looked up in
             // onObjectCreated.
             ModuleData::CleanupHazardUpdate(_) => ModuleState::CleanupHazard {
+                best_target: crate::object::INVALID_ID,
                 next_scan_frames: 0,
                 next_shot_available_in_frames: 0,
+                in_range: false,
+                move_range: 0.0,
+                pos: [0.0; 3],
             },
             // RadarUpdate.cpp.
             ModuleData::RadarUpdate(_) => ModuleState::Radar {

@@ -1445,7 +1445,7 @@ pub(crate) fn exit_state_to_clear(
         ));
     }
     match machine.state {
-        AiStateId::Idle => Ok(()),
+        AiStateId::Idle | AiStateId::Busy => Ok(()),
         AiStateId::Exit { .. } => {
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -3000,8 +3000,9 @@ fn move_allies_away_from_destination(
         if ai(list, other, m).is_moving() {
             continue;
         }
-        // isBusy: no busy state is ported.
-        if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+        if ai(list, other, m).is_busy()
+            || list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0
+        {
             continue;
         }
         ai_move_away_from_unit(list, ctx, other, m, object)?;
@@ -3224,6 +3225,21 @@ fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
     }
     exit_out_of_the_way(list, object, module);
     machine(list, object, module).temporary = None;
+}
+
+/// `AIUpdateInterface::aiBusy`: it does nothing until told otherwise.
+pub(crate) fn ai_busy(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    exit_state_to_clear(list, ctx, object, module)?;
+    let state = ai_mut(list, object, module);
+    state.last_command_source = source;
+    state.machine.as_mut().expect("a machine").state = AiStateId::Busy;
+    Ok(())
 }
 
 /// `setTemporaryState(AI_BUSY, UPDATE_SLEEP_NONE)`: any other ends for it, and it

@@ -8,7 +8,7 @@ use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
 use crate::body::attempt_healing;
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
-use crate::module::ModuleState;
+use crate::module::{CommandSource, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
@@ -449,53 +449,236 @@ pub(crate) fn update_point_defense_laser(
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// `CleanupHazardUpdate::update`, with no area to clean (only a command
-/// gives one): while its scan count runs down it would attack its
-/// tracked hazard (it tracks none, so its shot timer only runs down);
-/// then it scans again for the closest hazard in its scan range. Its
-/// map status filter and the attack are not ported: any hazard whose
-/// centre is about in range is an error. It updates every frame.
+/// `CleanupHazardUpdate`'s state, as a copy to read.
+#[derive(Clone, Copy)]
+struct Hazard {
+    best_target: crate::object::ObjectId,
+    next_scan_frames: i32,
+    next_shot_available_in_frames: i32,
+    in_range: bool,
+    move_range: f32,
+    pos: [f32; 3],
+}
+
+fn hazard(list: &ObjectList, object: usize, module: usize) -> Hazard {
+    match list.objects[object].modules[module].state {
+        ModuleState::CleanupHazard {
+            best_target,
+            next_scan_frames,
+            next_shot_available_in_frames,
+            in_range,
+            move_range,
+            pos,
+        } => Hazard {
+            best_target,
+            next_scan_frames,
+            next_shot_available_in_frames,
+            in_range,
+            move_range,
+            pos,
+        },
+        _ => unreachable!("a CleanupHazardUpdate"),
+    }
+}
+
+fn set_hazard(list: &mut ObjectList, object: usize, module: usize, h: Hazard) {
+    list.objects[object].modules[module].state = ModuleState::CleanupHazard {
+        best_target: h.best_target,
+        next_scan_frames: h.next_scan_frames,
+        next_shot_available_in_frames: h.next_shot_available_in_frames,
+        in_range: h.in_range,
+        move_range: h.move_range,
+        pos: h.pos,
+    };
+}
+
+/// `CleanupHazardUpdate::update`: cleaning an area it keeps busy while idle,
+/// and a new order from anyone else gives the area up. Between scans it fires
+/// at what it tracks; then it scans. Finding nothing in an area, it goes back
+/// to the area's middle, and within 25 of it the area is done.
 pub(crate) fn update_cleanup_hazard(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &CleanupHazardUpdateModuleData,
+) -> io::Result<u32> {
+    let mut h = hazard(list, object, module);
+    if h.move_range > 0.0 {
+        if let Some(ai) = crate::pathfind::ai_module(list, object) {
+            if crate::ai::ai(list, object, ai).is_idle() {
+                crate::ai::moving::ai_busy(list, ctx, object, ai, CommandSource::Ai)?;
+            } else if crate::ai::ai(list, object, ai).last_command_source != CommandSource::Ai {
+                h.move_range = 0.0;
+                set_hazard(list, object, module, h);
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+        }
+    }
+    if h.next_scan_frames > 0 {
+        h.next_scan_frames -= 1;
+        set_hazard(list, object, module, h);
+        fire_at_hazard_when_ready(list, ctx, object, module, data)?;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    h.next_scan_frames = data.scan_frames as i32;
+    set_hazard(list, object, module, h);
+    if scan_closest_hazard(list, ctx, object, module, data)?.is_some() {
+        fire_at_hazard_when_ready(list, ctx, object, module, data)?;
+    } else if h.move_range != 0.0 {
+        let Some(ai) = crate::pathfind::ai_module(list, object) else {
+            return Ok(UPDATE_SLEEP_NONE);
+        };
+        let state = crate::ai::ai(list, object, ai);
+        if state.is_idle() || state.is_busy() {
+            let [x, y, _] = list.objects[object].position;
+            if (x - h.pos[0]).hypot(y - h.pos[1]) < 25.0 {
+                let mut h = hazard(list, object, module);
+                h.move_range = 0.0;
+                set_hazard(list, object, module, h);
+            } else {
+                crate::ai::moving::ai_move_to_position(
+                    list,
+                    ctx,
+                    object,
+                    ai,
+                    h.pos,
+                    CommandSource::Ai,
+                )?;
+            }
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `CleanupHazardUpdate::scanClosestTarget`: the closest hazard, of the same
+/// map status, around the area when cleaning one and around it otherwise.
+fn scan_closest_hazard(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &CleanupHazardUpdateModuleData,
-) -> io::Result<u32> {
-    let ModuleState::CleanupHazard {
-        next_scan_frames,
-        next_shot_available_in_frames,
-    } = &mut list.objects[object].modules[module].state
-    else {
-        unreachable!("a CleanupHazardUpdate");
+) -> io::Result<Option<usize>> {
+    let mut h = hazard(list, object, module);
+    h.best_target = INVALID_ID;
+    let off_map = list.objects[object].off_map;
+    let (pos, range) = if h.move_range > 0.0 {
+        (h.pos, data.scan_range + h.move_range)
+    } else {
+        (list.objects[object].position, data.scan_range)
     };
-    if *next_scan_frames > 0 {
-        *next_scan_frames -= 1;
-        if *next_shot_available_in_frames > 0 {
-            *next_shot_available_in_frames -= 1;
-        }
-        return Ok(UPDATE_SLEEP_NONE);
+    let list_ref = &*list;
+    let best = crate::partition::closest_object_to_position(list_ref, pos, range, |other| {
+        let them = &list_ref.objects[other];
+        Ok(them.off_map == off_map
+            && is_kind_of(&ctx.things.templates[them.template], "CLEANUP_HAZARD"))
+    })?;
+    if let Some(best) = best {
+        h.best_target = list.objects[best].id;
     }
-    *next_scan_frames = data.scan_frames as i32;
-    let [x, y, _] = list.objects[object].position;
-    // A little more than the range, for the cells' rounding.
-    let range = data.scan_range + 1.0;
-    for other in 0..list.objects.len() {
-        if !list.partition.data.get(other).is_some_and(Option::is_some) {
-            continue;
-        }
-        let them = &list.objects[other];
-        let [ox, oy, _] = them.position;
-        if (ox - x) * (ox - x) + (oy - y) * (oy - y) <= range * range
-            && is_kind_of(&ctx.things.templates[them.template], "CLEANUP_HAZARD")
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "cleaning up a hazard is not ported",
-            ));
+    set_hazard(list, object, module, h);
+    Ok(best)
+}
+
+/// `CleanupHazardUpdate::fireWhenReady`: outside an area, a target gone out
+/// of range after being in it forces a new scan, soon or (one time in four)
+/// at once, which it does not fire at. Past the shot timer, an idle or busy
+/// unit locks its weapon and attacks the target.
+fn fire_at_hazard_when_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &CleanupHazardUpdateModuleData,
+) -> io::Result<()> {
+    let mut h = hazard(list, object, module);
+    let mut target = list.find(h.best_target);
+    if let Some(them) = target.filter(|_| h.move_range == 0.0) {
+        let fire_range = hazard_weapon_range(list, ctx, object, data);
+        let [x, y, _] = list.objects[object].position;
+        let [ox, oy, _] = list.objects[them].position;
+        if (x - ox).hypot(y - oy) < fire_range {
+            h.in_range = true;
+        } else if h.in_range {
+            h.next_scan_frames = ctx.random.inclusive_i32(0, 3);
+            h.best_target = INVALID_ID;
+            if h.next_scan_frames == 0 {
+                set_hazard(list, object, module, h);
+                scan_closest_hazard(list, ctx, object, module, data)?;
+                h = hazard(list, object, module);
+                h.next_scan_frames = data.scan_frames as i32;
+                target = None;
+            }
+        } else {
+            h.in_range = false;
         }
     }
-    Ok(UPDATE_SLEEP_NONE)
+    if h.next_shot_available_in_frames > 0 {
+        h.next_shot_available_in_frames -= 1;
+        set_hazard(list, object, module, h);
+        return Ok(());
+    }
+    set_hazard(list, object, module, h);
+    if let (Some(target), Some(ai)) = (target, crate::pathfind::ai_module(list, object)) {
+        let state = crate::ai::ai(list, object, ai);
+        if state.is_idle() || state.is_busy() {
+            crate::weapon::set_weapon_lock(
+                &mut list.objects[object].weapon_set,
+                data.weapon_slot,
+                crate::weapon::WeaponLock::Temporarily,
+            );
+            crate::ai::attack::ai_attack_object(list, ctx, object, ai, target)?;
+        }
+    }
+    Ok(())
+}
+
+/// `m_weaponTemplate->getAttackRange` with no bonus. A unit without the
+/// weapon (an assertion in the original) has no range.
+fn hazard_weapon_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    data: &CleanupHazardUpdateModuleData,
+) -> f32 {
+    let Some(key) = list.objects[object].weapon_set.weapons[data.weapon_slot]
+        .as_ref()
+        .map(|w| w.template)
+    else {
+        return 0.0;
+    };
+    let Some(template) = ctx.weapons.get(key) else {
+        return 0.0;
+    };
+    (template.attack_range - crate::pathfind::PATHFIND_CELL_SIZE_F * 0.25).max(0.0)
+}
+
+/// `CleanupHazardUpdate::setCleanupAreaParameters`: the range lets it move
+/// from where it was told, where it goes, told by its AI so that any other
+/// order calls the cleanup off.
+pub(crate) fn set_cleanup_area_parameters(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+    range: f32,
+) -> io::Result<()> {
+    let module = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::CleanupHazard { .. }));
+    let Some(module) = module else {
+        return Ok(());
+    };
+    let mut h = hazard(list, object, module);
+    h.move_range = range;
+    h.pos = pos;
+    set_hazard(list, object, module, h);
+    if let Some(ai) = crate::pathfind::ai_module(list, object) {
+        crate::ai::moving::ai_move_to_position(list, ctx, object, ai, pos, CommandSource::Ai)?;
+    }
+    Ok(())
 }
 
 /// `AutoHealBehavior::stopHealing`, of the object's first one.
