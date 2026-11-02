@@ -3228,6 +3228,12 @@ SPECIAL_DAMAGED, and after its delay runs its blow-up list, leaves its
 rubble with its transform and is destroyed. The sound and smoke are the
 client's.
 
+An assault transport follows waypoint paths. Its machine is the plain
+AIStateMachine; as its aiDoCommand does, any such order from outside the
+AI first resets it, forgetting its members (who keep their leave to
+chase) until its next update takes its riders on again. Its other
+orders (attack-moves, attacking an object, idling) are not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

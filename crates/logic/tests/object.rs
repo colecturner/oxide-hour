@@ -1173,6 +1173,21 @@ Object Wanderer
   End
   Locomotor = SET_NORMAL Feet
 End
+Object AssaultRoller
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = AssaultTransportAIUpdate ModuleTag_AI
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 4
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = Rifleman 2
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -9617,6 +9632,113 @@ fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
     update_objects(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, unit).unwrap();
     ai_follow_waypoint_path(&mut list, &mut ctx, unit, module, 0, CommandSource::Ai).unwrap();
+    let mut furthest: f32 = 0.0;
+    for _ in 0..3000 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        furthest = furthest.max(list.objects[unit].position[0]);
+        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+            unreachable!();
+        };
+        if state.is_idle() {
+            break;
+        }
+    }
+    let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+        unreachable!();
+    };
+    assert!(state.is_idle());
+    // It went through the first waypoint to the last.
+    assert!(furthest > 250.0, "{furthest}");
+    assert!((list.objects[unit].position[0] - 300.0).abs() < 20.0);
+}
+
+#[test]
+fn a_scripted_assault_transport_forgets_its_members_and_walks_its_path() {
+    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 200.0, vec![1]), waypoint(2, 300.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"AssaultRoller").unwrap();
+    let unit = new_object(&mut list, &mut ctx, thing, team, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    for _ in 0..3 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let members = |list: &ObjectList| {
+        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+            unreachable!();
+        };
+        state.assault_transport.as_ref().unwrap().members.len()
+    };
+    assert_eq!(members(&list), 2);
+    // A script's order resets it: its riders are no longer members, until
+    // its next update takes them on again.
+    ai_follow_waypoint_path(&mut list, &mut ctx, unit, module, 0, CommandSource::Script).unwrap();
+    assert_eq!(members(&list), 0);
     let mut furthest: f32 = 0.0;
     for _ in 0..3000 {
         update_objects(&mut list, &mut ctx).unwrap();

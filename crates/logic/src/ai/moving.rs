@@ -1652,6 +1652,13 @@ pub(super) fn check_can_follow(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    // AssaultTransportAIUpdate::aiDoCommand: any other command from
+    // outside the AI resets it, forgetting its members.
+    if source != CommandSource::Ai {
+        if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
+            *state = Default::default();
+        }
+    }
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(false);
@@ -1668,7 +1675,11 @@ pub(super) fn check_can_follow(
         unreachable!("an AI behavior module");
     };
     let name = thing.behavior_modules[i].name.as_slice();
-    if !MOVING_AI_MODULES.contains(&name) && name != b"RailedTransportAIUpdate" {
+    // An assault transport's machine is the plain AIStateMachine.
+    if !MOVING_AI_MODULES.contains(&name)
+        && name != b"RailedTransportAIUpdate"
+        && name != b"AssaultTransportAIUpdate"
+    {
         return Err(unsupported(&format!(
             "a unit with {} following a waypoint path is not ported",
             String::from_utf8_lossy(name)
