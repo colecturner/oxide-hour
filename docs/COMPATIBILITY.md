@@ -3162,6 +3162,17 @@ A bike (`RiderChangeContain`) that dies does what a transport does when it
 dies, except that each rider coming off is destroyed with the dead bike.
 A rider leaving a living bike stops by name.
 
+Subdual damage works on a body with a `SubdualDamageCap`. It adds to the
+body's subdual damage, up to the cap, instead of taking health; the rest
+of the damage still runs as usual. Once that reaches the body's greatest
+health, the object is disabled as `SUBDUED` until it drops back below.
+The `SubdualDamageHelper` wakes on each gain. Every heal rate, it takes
+back the heal amount as unresistable subdual damage, and it sleeps once
+none is left. Not ported, and stopped by name:
+- subduing something with special powers, riders or slaves (what
+  `setDisabled` would also do to those);
+- a jammed projectile.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -135,6 +135,9 @@ fn update_module(
         // reads each weapon's status, which refreshes it once it can fire
         // again.
         "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
+        "SubdualDamage helper" => {
+            return crate::body::update_subdual_damage_helper(list, ctx, at.object, at.module)
+        }
         _ => {}
     }
     match data {

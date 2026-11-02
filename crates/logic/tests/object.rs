@@ -1043,6 +1043,15 @@ Object Shooter
   End
   Locomotor = SET_NORMAL Legs
 End
+Object Subduable
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+    SubdualDamageCap = 150
+    SubdualDamageHealRate = 100
+    SubdualDamageHealAmount = 50
+  End
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -14446,4 +14455,104 @@ fn a_weapon_that_kills_its_firer_kills_it() {
     assert_eq!(health(&list.objects[blasted]), 90.0);
     assert!(list.objects[shooter].effectively_dead);
     assert_eq!(health(&list.objects[spared]), 100.0);
+}
+
+#[test]
+fn subdual_damage_disables_a_unit_until_it_heals_away() {
+    use iron_dunes_logic::body::{attempt_damage, health, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::pathfind;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"Subduable").unwrap();
+    let made = new_object(&mut list, &mut ctx, thing, player, 0).unwrap();
+    let subdual = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == "SUBDUAL_MISSILE")
+        .unwrap();
+    let subdued = |list: &ObjectList| list.objects[made].disabled_mask & 1 << 10 != 0;
+    let damage = |list: &ObjectList| {
+        let o = &list.objects[made];
+        match &o.modules[o.body.unwrap()].state {
+            ModuleState::ActiveBody(body) => body.current_subdual_damage,
+            _ => unreachable!(),
+        }
+    };
+    let info = DamageInfo {
+        damage_type: subdual,
+        death_type: 0,
+        source: None,
+        amount: 120.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
+    // Its health is untouched; past its greatest health, it is subdued.
+    assert_eq!(health(&list.objects[made]), 100.0);
+    assert_eq!(damage(&list), 120.0);
+    assert!(subdued(&list));
+    attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
+    assert_eq!(damage(&list), 150.0);
+    // Every third update, 50 heals away; at 100 it is still subdued,
+    // below, free again.
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        seen.push((damage(&list), subdued(&list)));
+    }
+    assert_eq!(
+        seen,
+        [
+            (150.0, true),
+            (150.0, true),
+            (150.0, true),
+            (100.0, true),
+            (100.0, true),
+            (100.0, true),
+            (50.0, false),
+            (50.0, false),
+            (50.0, false),
+            (0.0, false),
+            (0.0, false),
+            (0.0, false),
+        ]
+    );
+    assert_eq!(health(&list.objects[made]), 100.0);
 }

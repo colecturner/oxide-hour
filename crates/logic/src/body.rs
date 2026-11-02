@@ -91,6 +91,8 @@ pub struct ActiveBody {
     /// `m_frontCrushed` and `m_backCrushed`.
     pub front_crushed: bool,
     pub back_crushed: bool,
+    /// `m_currentSubdualDamage`.
+    pub current_subdual_damage: f32,
 }
 
 /// `MaxHealthChangeType`.
@@ -165,6 +167,7 @@ impl ActiveBody {
             last_damage_type: 0,
             front_crushed: false,
             back_crushed: false,
+            current_subdual_damage: 0.0,
         };
         if body.damage_state == BODY_RUBBLE && is_kind_of(thing, "STRUCTURE") {
             changes.max_height_above_position = Some(rubble_height(thing, globals));
@@ -657,8 +660,11 @@ pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
 /// a human one with retaliation on, which a message from the client turns
 /// on after the game starts). If it dies, its killer scores it and its die
 /// modules run; a body that has none takes unresistable damage as that. A hive or undead body's
-/// own handling, killing a pilot or garrison, status damage, damage
-/// modifiers from battle plans and subdual damage are not ported.
+/// own handling, killing a pilot or garrison, status damage and damage
+/// modifiers from battle plans are not ported. Subdual damage, for a body
+/// with a cap, adds to its subdual damage instead of taking health (the
+/// rest goes on as for damage), and subdues it once that reaches its
+/// greatest health.
 pub fn attempt_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -722,19 +728,32 @@ pub fn attempt_damage(
         }
         _ => {}
     }
+    let mut already_handled = false;
     if type_name.starts_with("SUBDUAL_") {
-        let Some(data) = crate::upgrade::module_data(list, ctx, object, module) else {
+        let Some(ModuleData::ActiveBody(data)) =
+            crate::upgrade::module_data(list, ctx, object, module)
+        else {
             return Ok(());
         };
-        let cap = match data {
-            ModuleData::ActiveBody(d) => d.subdual_damage_cap,
-            _ => 0.0,
-        };
+        let cap = data.subdual_damage_cap;
         if cap <= 0.0 {
             return Ok(());
         }
-        return Err(unsupported("subdual damage is not ported"));
+        // internalAddSubdualDamage, which only caps it.
+        let body = active_body(&mut list.objects[object]).expect("an active body");
+        let was = body.max_health <= body.current_subdual_damage;
+        body.current_subdual_damage = (body.current_subdual_damage + amount).min(cap);
+        let now = body.max_health <= body.current_subdual_damage;
+        already_handled = true;
+        if was != now {
+            on_subdual_change(list, ctx, object, now)?;
+        }
+        notify_subdual_damage(list, ctx, object, data.subdual_damage_heal_rate, amount);
     }
+    let o = &list.objects[object];
+    let ModuleState::ActiveBody(state) = &o.modules[module].state else {
+        unreachable!("an active body");
+    };
     if amount > 0.0 || info.kill {
         let amount = if info.kill {
             state.current_health
@@ -771,7 +790,9 @@ pub fn attempt_damage(
             .source
             .map(|s| crate::upgrade::controlling_player(list, ctx, s));
         let o = &mut list.objects[object];
-        internal_change_health(o, thing, &ctx.body, -amount);
+        if !already_handled {
+            internal_change_health(o, thing, &ctx.body, -amount);
+        }
         let body = active_body(o).expect("an active body");
         if replaces {
             body.last_damage_source = source_id;
@@ -821,6 +842,140 @@ pub fn attempt_damage(
         list.objects[object].status |= crate::physics::OBJECT_STATUS_REPULSOR;
     }
     Ok(())
+}
+
+/// `DISABLED_SUBDUED`.
+const DISABLED_SUBDUED: usize = 10;
+
+/// `ActiveBody::onSubdualChange`: anything but a projectile is disabled
+/// while subdued. What `setDisabled` would also do for it is not ported:
+/// pausing its special powers, its rider and its slaves; nor are a
+/// container's riders told to idle, an internet center's to hack again,
+/// or a projectile jammed.
+fn on_subdual_change(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    now_subdued: bool,
+) -> io::Result<()> {
+    let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "PROJECTILE") {
+        if now_subdued {
+            return Err(unsupported("a jammed projectile is not ported"));
+        }
+        return Ok(());
+    }
+    let powers = list.objects[object]
+        .modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::SpecialPower(_)));
+    if powers
+        || crate::contain::contain_count(list, ctx, object) > 0
+        || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+    {
+        return Err(unsupported(
+            "subduing something with special powers, riders or slaves is not ported",
+        ));
+    }
+    if now_subdued {
+        crate::properties::set_disabled(list, object, DISABLED_SUBDUED, ctx);
+    } else {
+        crate::properties::clear_disabled(list, object, DISABLED_SUBDUED, ctx);
+    }
+    Ok(())
+}
+
+/// `Object::notifySubdualDamage`: gaining it, the subdual damage helper
+/// waits its heal rate and wakes. The tint is the drawable's.
+fn notify_subdual_damage(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    heal_rate: u32,
+    amount: f32,
+) {
+    if amount <= 0.0 {
+        return;
+    }
+    let helper = list.objects[object].modules.iter().position(|m| {
+        m.kind == crate::module::ModuleKind::Helper(crate::module::Helper::SubdualDamage)
+    });
+    let Some(helper) = helper else {
+        return;
+    };
+    list.objects[object].modules[helper].state = ModuleState::SubdualDamageHelper {
+        healing_step_countdown: heal_rate as i32,
+    };
+    wake_module(list, ctx, object, helper, crate::update::UPDATE_SLEEP_NONE);
+}
+
+/// `SubdualDamageHelper::update`: every heal rate, its body takes back the
+/// heal amount, as unresistable subdual damage; it sleeps once there is
+/// none.
+pub(crate) fn update_subdual_damage_helper(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    helper: usize,
+) -> io::Result<u32> {
+    let o = &list.objects[object];
+    let data = o
+        .body
+        .and_then(|b| crate::upgrade::module_data(list, ctx, object, b));
+    let (rate, amount) = match data {
+        Some(ModuleData::ActiveBody(d)) => {
+            (d.subdual_damage_heal_rate, d.subdual_damage_heal_amount)
+        }
+        _ => (0, 0.0),
+    };
+    let countdown = match &mut list.objects[object].modules[helper].state {
+        ModuleState::SubdualDamageHelper {
+            healing_step_countdown,
+        } => healing_step_countdown,
+        state => {
+            *state = ModuleState::SubdualDamageHelper {
+                healing_step_countdown: 0,
+            };
+            let ModuleState::SubdualDamageHelper {
+                healing_step_countdown,
+            } = state
+            else {
+                unreachable!()
+            };
+            healing_step_countdown
+        }
+    };
+    *countdown -= 1;
+    if *countdown > 0 {
+        return Ok(crate::update::UPDATE_SLEEP_NONE);
+    }
+    *countdown = rate as i32;
+    let subdual_unresistable = DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == "SUBDUAL_UNRESISTABLE")
+        .expect("a damage type");
+    attempt_damage(
+        list,
+        ctx,
+        object,
+        &DamageInfo {
+            damage_type: subdual_unresistable,
+            death_type: 0,
+            kill: false,
+            source: None,
+            amount: -amount,
+        },
+    )?;
+    let o = &list.objects[object];
+    let any = o.body.is_some_and(|b| {
+        matches!(&o.modules[b].state, ModuleState::ActiveBody(body) if body.current_subdual_damage > 0.0)
+    });
+    Ok(if any {
+        crate::update::UPDATE_SLEEP_NONE
+    } else {
+        crate::update::UPDATE_SLEEP_FOREVER
+    })
 }
 
 /// Damage modules whose healing callback does something, which is not

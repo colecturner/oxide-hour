@@ -76,6 +76,10 @@ pub enum ModuleKind {
 pub enum ModuleState {
     /// A helper, whose state is not modelled yet.
     Helper,
+    /// `SubdualDamageHelper`, once told of subdual damage.
+    SubdualDamageHelper {
+        healing_step_countdown: i32,
+    },
     /// `ProjectileStreamUpdate`, once told of a projectile.
     ProjectileStream(Box<crate::projectile::ProjectileStream>),
     /// A behavior module whose constructor is not ported yet: its
