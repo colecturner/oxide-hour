@@ -631,6 +631,16 @@ pub enum AiCommand {
     Hunt,
     AttackArea(usize),
     Enter(crate::object::ObjectId),
+    Wander {
+        waypoint: usize,
+        panic: bool,
+    },
+    WanderInPlace,
+    FollowWaypointPathExact {
+        waypoint: usize,
+        as_team: bool,
+    },
+    FollowWaypointPathAsTeam(usize),
     AttackObject {
         victim: crate::object::ObjectId,
         max_shots: Option<i32>,
@@ -759,6 +769,12 @@ pub enum AiStateId {
     Attack(Box<AttackState>),
     /// `AI_HUNT` and `AI_ATTACK_AREA`.
     Hunt(Box<HuntState>),
+    /// `AI_WANDER` and `AI_PANIC`.
+    Wander(Box<WanderState>),
+    /// `AI_WANDER_IN_PLACE`.
+    WanderInPlace(Box<WanderInPlaceState>),
+    /// `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT` and `_AS_TEAM_EXACT`.
+    FollowWaypointExact(Box<FollowExactState>),
     /// `AI_ENTER`.
     Enter(EnterState),
     /// `AI_DOCK`.
@@ -790,6 +806,34 @@ pub struct AttackState {
     pub stop_if_in_range: bool,
     /// `m_lockedWeaponOnEnter`: the slot of the weapon locked on entering.
     pub locked_weapon_on_enter: Option<usize>,
+}
+
+/// `AIWanderState` or `AIPanicState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WanderState {
+    pub move_to: MoveToState,
+    pub current_waypoint: usize,
+    pub prior_waypoint: Option<usize>,
+    pub group_offset: [f32; 2],
+    pub timer: i32,
+    pub wait_frames: i32,
+    pub panic: bool,
+}
+
+/// `AIWanderInPlaceState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WanderInPlaceState {
+    pub move_to: MoveToState,
+    pub origin: [f32; 3],
+    pub timer: i32,
+    pub wait_frames: i32,
+}
+
+/// `AIFollowWaypointPathExactState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FollowExactState {
+    pub move_to: MoveToState,
+    pub last_waypoint: usize,
 }
 
 /// `AIHuntState` or `AIAttackAreaState`: `m_nextEnemyScanTime`, and the
@@ -872,6 +916,10 @@ pub struct FollowWaypointPathState {
     pub current_waypoint: Option<usize>,
     pub prior_waypoint: Option<usize>,
     pub frames_sleeping: i32,
+    /// `m_moveAsGroup`, `m_groupOffset` and `m_appendGoalPosition`.
+    pub as_group: bool,
+    pub group_offset: [f32; 2],
+    pub append_goal_position: bool,
 }
 
 /// A `FlightDeckBehavior`'s space: where its jet parks (the bone's

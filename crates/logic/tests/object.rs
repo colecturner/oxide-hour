@@ -5533,6 +5533,145 @@ fn a_networked_shot_asks_its_kind_for_a_locked_burst() {
 }
 
 #[test]
+fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
+    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path_as_team;
+    use iron_dunes_logic::ai::wander::{
+        ai_follow_waypoint_path_exact, ai_wander, ai_wander_in_place,
+    };
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 200.0, vec![1]), waypoint(2, 300.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"Hauler").unwrap();
+    let group = ctx.players.players[0].default_team;
+    let new_unit =
+        |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: Option<usize>, y: f32| {
+            let unit = new_object(list, ctx, thing, team, 0).unwrap();
+            set_position(list, ctx, unit, [100.0, y, 0.0]).unwrap();
+            unit
+        };
+    let (roamer, panicker, exact, near, far) = (
+        new_unit(&mut list, &mut ctx, team, 200.0),
+        new_unit(&mut list, &mut ctx, team, 150.0),
+        new_unit(&mut list, &mut ctx, team, 250.0),
+        new_unit(&mut list, &mut ctx, group, 180.0),
+        new_unit(&mut list, &mut ctx, group, 220.0),
+    );
+    let settled = new_unit(&mut list, &mut ctx, team, 120.0);
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ai_of = |list: &ObjectList, unit| pathfind::ai_module(list, unit).unwrap();
+    let m = ai_of(&list, roamer);
+    ai_wander_in_place(&mut list, &mut ctx, roamer, m, CommandSource::Ai).unwrap();
+    let m = ai_of(&list, panicker);
+    ai_wander(&mut list, &mut ctx, panicker, m, 0, true, CommandSource::Ai).unwrap();
+    let m = ai_of(&list, exact);
+    ai_follow_waypoint_path_exact(&mut list, &mut ctx, exact, m, 0, false, CommandSource::Ai)
+        .unwrap();
+    let m = ai_of(&list, settled);
+    ai_wander(&mut list, &mut ctx, settled, m, 1, false, CommandSource::Ai).unwrap();
+    let origin = list.objects[roamer].position;
+    let mut roamed: f32 = 0.0;
+    let state_of =
+        |list: &ObjectList, unit| last_ai(&list.objects[unit]).machine.clone().unwrap().state;
+    assert!(matches!(state_of(&list, panicker), AiStateId::Wander(w) if w.panic));
+    for _ in 0..1500 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        let at = list.objects[roamer].position;
+        roamed = roamed.max((at[0] - origin[0]).hypot(at[1] - origin[1]));
+    }
+    // Wandering in place never ends and goes somewhere near where it began.
+    assert!(matches!(
+        state_of(&list, roamer),
+        AiStateId::WanderInPlace(_)
+    ));
+    assert!(roamed > 1.0, "{roamed}");
+    assert!(roamed < 100.0, "{roamed}");
+    // The others went along their paths, and ended idle at the last waypoint.
+    for unit in [panicker, exact, settled] {
+        let state = last_ai(&list.objects[unit]);
+        assert!(state.is_idle(), "{:?}", state_of(&list, unit));
+        assert!(list.objects[unit].position[0] > 250.0);
+    }
+    assert_eq!(last_ai(&list.objects[exact]).completed_waypoint, Some(0));
+    assert_eq!(last_ai(&list.objects[panicker]).completed_waypoint, Some(1));
+    // A team keeps its members' offsets from its center and goes on together.
+    for unit in [near, far] {
+        let m = ai_of(&list, unit);
+        ai_follow_waypoint_path_as_team(&mut list, &mut ctx, unit, m, 0, CommandSource::Ai)
+            .unwrap();
+    }
+    assert_eq!(ctx.teams.teams[group.unwrap()].current_waypoint, Some(0));
+    for _ in 0..1500 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert!(last_ai(&list.objects[near]).is_idle());
+    assert!(last_ai(&list.objects[far]).is_idle());
+    let (a, b) = (list.objects[near].position, list.objects[far].position);
+    assert!(a[0] > 250.0 && b[0] > 250.0, "{a:?} {b:?}");
+    assert!(b[1] - a[1] > 20.0, "{a:?} {b:?}");
+}
+
+#[test]
 fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
     use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
     use iron_dunes_logic::frame::update_objects;

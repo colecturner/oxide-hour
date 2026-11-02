@@ -1069,6 +1069,15 @@ pub(crate) fn model_condition(
     {
         c |= condition_bit("GARRISONED");
     }
+    let panicking = o.modules.iter().any(|m| match &m.state {
+        crate::module::ModuleState::Ai(state) => state.machine.as_ref().is_some_and(
+            |machine| matches!(&machine.state, crate::module::AiStateId::Wander(w) if w.panic),
+        ),
+        _ => false,
+    });
+    if panicking {
+        c |= condition_bit("PANICKING");
+    }
     Ok(c)
 }
 

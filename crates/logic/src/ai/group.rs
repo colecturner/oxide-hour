@@ -255,3 +255,48 @@ pub(crate) fn group_move_to_position(
     }
     Ok(())
 }
+
+/// `AIGroup::getCenter`: of those with an AI not held inside something.
+pub(crate) fn group_center(list: &ObjectList, group: &[usize]) -> [f32; 3] {
+    let mut sum = [0.0; 3];
+    let mut count = 0;
+    for &member in group {
+        let o = &list.objects[member];
+        if o.disabled_mask & DISABLED_HELD != 0 || ai_at(list, member).is_none() {
+            continue;
+        }
+        for (s, v) in sum.iter_mut().zip(o.position) {
+            *s += v;
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return group
+            .first()
+            .map_or([0.0; 3], |&member| list.objects[member].position);
+    }
+    sum.map(|v| v / count as f32)
+}
+
+/// `AIGroup::recompute`'s speed: the slowest of those that can move, leaving
+/// out any slowed by damage, who fall out of formation.
+pub(crate) fn group_speed(list: &ObjectList, ctx: &NewObjectContext<'_>, group: &[usize]) -> f32 {
+    let mut speed = 9_999_999_999.9f32;
+    for &member in group {
+        let o = &list.objects[member];
+        if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+            || o.disabled_mask & DISABLED_HELD != 0
+        {
+            continue;
+        }
+        let Some(module) = ai_at(list, member) else {
+            continue;
+        };
+        let max = super::locomotion::current_locomotor_speed(list, ctx, member, module);
+        let damage = crate::body::damage_state(list, member);
+        if speed > max && damage < ctx.minefield.movement_penalty_damage_state {
+            speed = max;
+        }
+    }
+    speed
+}

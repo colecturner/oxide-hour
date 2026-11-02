@@ -21,6 +21,7 @@ pub mod missile;
 pub mod mood;
 pub mod moving;
 pub mod supply;
+pub mod wander;
 
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -906,6 +907,18 @@ fn update_state_machine(
             hunt::update(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::Wander(_) => {
+            wander::update_wander(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::WanderInPlace(_) => {
+            wander::update_wander_in_place(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::FollowWaypointExact(_) => {
+            wander::update_follow_exact(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::Enter(_) => {
             moving::update_enter(list, ctx, object, module)?;
             return Ok(None);
@@ -1566,7 +1579,7 @@ pub(crate) fn apply_motive_force(
 /// repulsor status, or a living enemy: a structure or a unit that is not
 /// inert, either able to attack, which is not ported) and that is not
 /// stealthed unless detected or disguised.
-fn closest_repulsor(
+pub(super) fn closest_repulsor(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

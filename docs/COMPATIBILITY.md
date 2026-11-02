@@ -2935,6 +2935,16 @@ the building dying or being really damaged with riders, station points of
 non-enclosing garrisons, healing garrisons, and entering overlords, helixes and
 tunnels.
 
+Scripted units wander along a path or panic along it (`TEAM_WANDER`,
+`TEAM_PANIC`), mill around where they stand (`TEAM_WANDER_IN_PLACE`), and follow
+a path's points without a search and through other units, off the map if it
+goes there (`*_FOLLOW_WAYPOINTS_EXACT`). A team following a path as a team
+(`TEAM_FOLLOW_WAYPOINTS` with its flag) keeps each member's offset from its
+center at the slowest member's speed, and the first to arrive moves the whole
+team to the next waypoint; a skirmish AI's team may arrive early by
+`SkirmishGroupFudgeDistance` for each member. A repulsor met while wandering
+stops the map by name, as `AI_MOVE_AWAY_FROM_REPULSORS` is not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

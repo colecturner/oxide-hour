@@ -557,6 +557,22 @@ fn do_recent_command(
             ai_attack_move_to_position(list, ctx, object, module, pos, source)
         }
         AiCommand::Hunt => super::hunt::ai_hunt(list, ctx, object, module, source),
+        AiCommand::Wander { waypoint, panic } => {
+            super::wander::ai_wander(list, ctx, object, module, waypoint, panic, source)
+        }
+        AiCommand::WanderInPlace => {
+            super::wander::ai_wander_in_place(list, ctx, object, module, source)
+        }
+        AiCommand::FollowWaypointPathExact { waypoint, as_team } => {
+            super::wander::ai_follow_waypoint_path_exact(
+                list, ctx, object, module, waypoint, as_team, source,
+            )
+        }
+        AiCommand::FollowWaypointPathAsTeam(waypoint) => {
+            super::moving::ai_follow_waypoint_path_as_team(
+                list, ctx, object, module, waypoint, source,
+            )
+        }
         AiCommand::Enter(goal) => match list.find(goal) {
             Some(goal) => ai_enter(list, ctx, object, module, goal, source),
             None => Ok(()),

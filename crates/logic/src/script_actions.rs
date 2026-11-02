@@ -1384,11 +1384,138 @@ pub(crate) fn execute_action(
             let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) else {
                 return Ok(());
             };
-            if p[2].int != 0 {
-                return Err(not_ported("following a path as a team"));
+            let as_team = p[2].int != 0;
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                if as_team {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::ai::moving::ai_follow_waypoint_path_as_team(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            way,
+                            CommandSource::Script,
+                        )?;
+                    }
+                } else {
+                    follow_waypoints(list, ctx, member, way, false)?;
+                }
             }
-            for member in members {
-                follow_waypoints(list, ctx, member, way, false)?;
+            Ok(())
+        }
+        action::NAMED_FOLLOW_WAYPOINTS_EXACT => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                let pos = list.objects[unit].position;
+                if let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) {
+                    if let Some(module) = ai_module_of(list, unit) {
+                        crate::spawn::choose_locomotor_set(
+                            list,
+                            ctx,
+                            unit,
+                            module,
+                            LOCOMOTORSET_NORMAL,
+                        );
+                        crate::ai::wander::ai_follow_waypoint_path_exact(
+                            list,
+                            ctx,
+                            unit,
+                            module,
+                            way,
+                            false,
+                            CommandSource::Script,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_FOLLOW_WAYPOINTS_EXACT => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let members = ctx.teams.teams[team].members.clone();
+            if members.is_empty() {
+                return Ok(());
+            }
+            let mut sum = [0.0f32; 3];
+            for &member in &members {
+                for (s, v) in sum.iter_mut().zip(list.objects[member].position) {
+                    *s += v;
+                }
+            }
+            let pos = sum.map(|v| v / members.len() as f32);
+            let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) else {
+                return Ok(());
+            };
+            let as_team = p[2].int != 0;
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::wander::ai_follow_waypoint_path_exact(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        way,
+                        as_team,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_WANDER | action::TEAM_PANIC => {
+            let panic = a.action_type == action::TEAM_PANIC;
+            let set = if panic {
+                crate::module::LOCOMOTORSET_PANIC
+            } else {
+                crate::module::LOCOMOTORSET_WANDER
+            };
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                let Some(module) = ai_module_of(list, member) else {
+                    continue;
+                };
+                let pos = list.objects[member].position;
+                let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) else {
+                    return Ok(());
+                };
+                crate::spawn::choose_locomotor_set(list, ctx, member, module, set);
+                crate::ai::wander::ai_wander(
+                    list,
+                    ctx,
+                    member,
+                    module,
+                    way,
+                    panic,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
+        action::TEAM_WANDER_IN_PLACE => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                let Some(module) = ai_module_of(list, member) else {
+                    continue;
+                };
+                crate::spawn::choose_locomotor_set(
+                    list,
+                    ctx,
+                    member,
+                    module,
+                    crate::module::LOCOMOTORSET_WANDER,
+                );
+                crate::ai::wander::ai_wander_in_place(
+                    list,
+                    ctx,
+                    member,
+                    module,
+                    CommandSource::Script,
+                )?;
             }
             Ok(())
         }

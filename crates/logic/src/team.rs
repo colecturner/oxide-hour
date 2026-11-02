@@ -184,6 +184,8 @@ pub struct Team {
     /// The team member list: indexes into the object list's objects, the
     /// newest first.
     pub members: Vec<usize>,
+    /// `m_currentWaypoint`, an index into the terrain's.
+    pub current_waypoint: Option<usize>,
     /// `m_commonAttackTarget`.
     pub common_attack_target: crate::object::ObjectId,
 }
@@ -359,6 +361,7 @@ impl TeamFactory {
             cur_units: 0,
             destroy_threshold: 0,
             members: Vec::new(),
+            current_waypoint: None,
             common_attack_target: crate::object::INVALID_ID,
         });
         prototype.instances.insert(0, index);
