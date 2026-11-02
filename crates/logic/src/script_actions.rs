@@ -224,6 +224,20 @@ fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
 }
 
+/// `ScriptActions::doNamedSetUnmanned`: disabled, and gone to the neutral team so
+/// that it looks abandoned. Deselecting it is the client's.
+pub fn set_unmanned(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    crate::properties::set_disabled(list, object, DISABLED_UNMANNED, ctx);
+    if let Some(neutral) = ctx.players.players[0].default_team {
+        crate::capture::set_team(list, ctx, object, neutral)?;
+    }
+    Ok(())
+}
+
 /// `changeObjectPanelFlagForSingleObject`; the names are exact.
 fn change_object_panel_flag(
     list: &mut ObjectList,
@@ -1312,12 +1326,8 @@ pub(crate) fn execute_action(
         }
         action::TEAM_SET_UNMANNED_STATUS => {
             if let Some(team) = team_named(list, ctx, &p[0].string) {
-                let neutral = ctx.players.players[0].default_team;
                 for member in ctx.teams.teams[team].members.clone() {
-                    crate::properties::set_disabled(list, member, DISABLED_UNMANNED, ctx);
-                    if let Some(neutral) = neutral {
-                        crate::capture::set_team(list, ctx, member, neutral)?;
-                    }
+                    set_unmanned(list, ctx, member)?;
                 }
             }
             Ok(())
@@ -1432,6 +1442,12 @@ pub(crate) fn execute_action(
                     destination,
                     CommandSource::Script,
                 )?;
+            }
+            Ok(())
+        }
+        action::NAMED_SET_UNMANNED_STATUS => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                set_unmanned(list, ctx, unit)?;
             }
             Ok(())
         }

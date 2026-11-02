@@ -6480,6 +6480,82 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
 }
 
 #[test]
+fn an_unmanned_vehicle_is_disabled_and_neutral() {
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::script_actions::set_unmanned;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let truck = data.things.find_index(b"TroopTruck").unwrap();
+    let unit = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
+    pathfind::new_map(&mut list, &ctx);
+    partition::update(&mut list, &mut ctx).unwrap();
+    set_unmanned(&mut list, &mut ctx, unit).unwrap();
+    const UNMANNED: u32 = 1 << 5;
+    assert_ne!(list.objects[unit].disabled_mask & UNMANNED, 0);
+    assert_eq!(
+        Some(list.objects[unit].team),
+        ctx.players.players[0].default_team
+    );
+}
+
+#[test]
 fn a_hijacker_may_enter_only_what_it_could_hijack() {
     use iron_dunes_logic::ai::moving::ai_enter;
     use iron_dunes_logic::frame::update_objects;

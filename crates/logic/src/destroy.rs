@@ -62,6 +62,11 @@ pub fn destroy_object(
     for module in &o.modules {
         if let ModuleKind::Behavior(i) = module.kind {
             let name = thing.behavior_modules[i].name.as_slice();
+            // PowerPlantUpgrade::onDelete: nothing to clean up unless upgraded.
+            let upgraded = module.upgrade.as_ref().is_some_and(|u| u.executed);
+            if name == b"PowerPlantUpgrade" && !upgraded {
+                continue;
+            }
             if ON_DELETE_MODULES.contains(&name) {
                 return Err(unsupported(format!(
                     "destroying an object with {} is not ported",

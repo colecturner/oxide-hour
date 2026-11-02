@@ -3063,7 +3063,9 @@ stops by name elsewhere, so it has no position to measure range to.
 `canEnterObject` now asks a unit's crate modules whether they would like to collide
 with the goal, by each one's `isValidToExecute`, so hijackers, terrorists, saboteurs,
 salvagers and pilots may head for what they could act on. What each does on arrival
-is still ported one by one. A jet destroyed on a flight deck gives up its space.
+is still ported one by one. A jet destroyed on a flight deck gives up its space. `NAMED_SET_UNMANNED_STATUS`
+disables a unit and gives it to the neutral team. A power
+plant without its upgrade has nothing to clean up as it is destroyed.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
