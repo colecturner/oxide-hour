@@ -88,12 +88,27 @@ pub struct Weapon {
 /// `NO_MAX_SHOTS_LIMIT`.
 pub(crate) const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
 
-/// `WeaponLockType`, those ported: a lock lasting till a clip is emptied.
+/// `WeaponLockType`: a temporary lock lasts till a clip is emptied, a
+/// permanent one till the weapon set changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WeaponLock {
     #[default]
     NotLocked,
     Temporarily,
+    Permanently,
+}
+
+/// `WeaponSet::setWeaponLock`, for a lock: if the slot holds a weapon it
+/// becomes the current one, unless a temporary lock meets a permanent one.
+pub(crate) fn set_weapon_lock(set: &mut WeaponSet, slot: usize, lock: WeaponLock) -> bool {
+    if set.weapons.get(slot).is_none_or(|w| w.is_none()) {
+        return false;
+    }
+    if lock == WeaponLock::Permanently || set.lock != WeaponLock::Permanently {
+        set.current = slot;
+        set.lock = lock;
+    }
+    true
 }
 
 /// `WeaponSet`, as it is first looked at: the template set in use, its
@@ -708,11 +723,11 @@ fn assist_attack(
     let Some(ai) = crate::pathfind::ai_module(list, object) else {
         return Ok(());
     };
-    let set = &mut list.objects[object].weapon_set;
-    if set.weapons[d.weapon_slot].is_some() {
-        set.current = d.weapon_slot;
-        set.lock = WeaponLock::Temporarily;
-    }
+    set_weapon_lock(
+        &mut list.objects[object].weapon_set,
+        d.weapon_slot,
+        WeaponLock::Temporarily,
+    );
     crate::ai::attack::ai_attack_object_with_max_shots(
         list,
         ctx,

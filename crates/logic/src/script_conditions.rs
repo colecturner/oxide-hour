@@ -102,8 +102,8 @@ pub(crate) fn trigger_named(
         .position(|trigger| trigger.trigger_name == name)
 }
 
-/// `isSpecialPowerTriggered`, `Midway` and `Completed`, each removing what it
-/// finds: of that power, from the named source when there is one. A named
+/// `isSpecialPowerTriggered`, `Midway`, `Completed` and `isUpgradeComplete`,
+/// each removing what it finds: of that power or upgrade, from the named source when there is one. A named
 /// source that has gone can never answer.
 fn special_power_noted(
     list: &mut ObjectList,
@@ -114,12 +114,11 @@ fn special_power_noted(
     let source = match c.condition_type {
         condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED
         | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED
-        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED => {
-            match unit_named(list, &p[2].string) {
-                Some(unit) => Some(list.objects[unit].id),
-                None => return false,
-            }
-        }
+        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_BUILT_UPGRADE_FROM_NAMED => match unit_named(list, &p[2].string) {
+            Some(unit) => Some(list.objects[unit].id),
+            None => return false,
+        },
         _ => None,
     };
     let Some(player) = player_from_param(list, ctx, &p[0]) else {
@@ -131,6 +130,9 @@ fn special_power_noted(
         | condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED => &mut e.triggered_special_powers,
         condition::PLAYER_MIDWAY_SPECIAL_POWER
         | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED => &mut e.midway_special_powers,
+        condition::PLAYER_BUILT_UPGRADE | condition::PLAYER_BUILT_UPGRADE_FROM_NAMED => {
+            &mut e.completed_upgrades
+        }
         _ => &mut e.finished_special_powers,
     };
     let found = notes.iter().position(|(who, power, from)| {
@@ -939,7 +941,9 @@ pub(crate) fn evaluate_condition(
         | condition::PLAYER_MIDWAY_SPECIAL_POWER
         | condition::PLAYER_MIDWAY_SPECIAL_POWER_FROM_NAMED
         | condition::PLAYER_COMPLETED_SPECIAL_POWER
-        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED => special_power_noted(list, ctx, c),
+        | condition::PLAYER_COMPLETED_SPECIAL_POWER_FROM_NAMED
+        | condition::PLAYER_BUILT_UPGRADE
+        | condition::PLAYER_BUILT_UPGRADE_FROM_NAMED => special_power_noted(list, ctx, c),
         condition::SKIRMISH_SPECIAL_POWER_READY => skirmish_special_power_ready(list, ctx, c)?,
         // No music plays in the logic, so no track ever completes.
         condition::MUSIC_TRACK_HAS_COMPLETED => false,

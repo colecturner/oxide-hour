@@ -33,12 +33,15 @@ use crate::player::{AiKind, Relationship};
 use crate::production::{production, production_module, queue_create_unit};
 use crate::properties::update_obj_values_from_map_properties;
 use crate::terrain::ground_height;
-use crate::upgrade::{controlling_player, module_data, on_build_complete, update_upgrade_modules};
+use crate::upgrade::{
+    controlling_player, module_data, on_build_complete, template_mask, update_upgrade_modules,
+};
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NAMEKEY_INVALID;
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::thing::{GeometryInfo, BUILDABLE_STATUS_NAMES, GEOMETRY_NAMES};
+use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
 use iron_dunes_map::sides::BuildListInfo;
 use std::io;
 
@@ -1321,25 +1324,8 @@ fn is_possible_to_make_unit(
     builder: usize,
     thing: usize,
 ) -> bool {
-    let o = &list.objects[builder];
-    let name = if o.command_set_override.is_empty() {
-        &ctx.things.templates[o.template].command_set
-    } else {
-        &o.command_set_override
-    };
-    let Some(set) = ctx.commands.find_set(name) else {
-        return false;
-    };
-    // CommandSet::getCommandButton: an override by a script, or the set's.
-    let overrides = &list.control_bar_overrides;
-    let found = ctx.commands.sets[set]
-        .buttons
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &b)| match overrides.get(&(name.clone(), slot)) {
-            Some(&over) => over,
-            None => b,
-        })
+    let found = crate::command_button::command_buttons_of(list, ctx, builder)
+        .into_iter()
         .filter_map(|b| {
             let button = &ctx.commands.buttons[b];
             matches!(
@@ -1352,6 +1338,58 @@ fn is_possible_to_make_unit(
         .rfind(|&t| is_equivalent_to(ctx, t, thing));
     let player = controlling_player(list, ctx, builder);
     found.is_some_and(|t| can_build(list, ctx, player, t))
+}
+
+/// `AIPlayer::buildUpgrade`: a player upgrade the player neither has nor is
+/// making, and can pay for, is queued at the first thing of its build list
+/// finished and not sold that has a button for it and will take it.
+pub fn build_upgrade(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    name: &[u8],
+) -> io::Result<()> {
+    if ctx.players.players[player].ai.is_none() {
+        return Ok(());
+    }
+    let key = ctx.name_keys.name_to_key(name);
+    let Some(upgrade) = ctx
+        .upgrades
+        .templates
+        .iter()
+        .rposition(|u| u.name_key == key)
+    else {
+        return Ok(());
+    };
+    let template = &ctx.upgrades.templates[upgrade];
+    if template.upgrade_type == UPGRADE_TYPE_OBJECT {
+        return Ok(());
+    }
+    let (mask, cost) = (template_mask(template), template.cost);
+    let p = &ctx.players.players[player];
+    if p.upgrades_in_progress & mask == mask
+        || p.upgrades_completed & mask == mask
+        || i64::from(p.money) < i64::from(cost)
+    {
+        return Ok(());
+    }
+    let factories: Vec<_> = p.build_list.iter().map(|info| info.object_id).collect();
+    for id in factories {
+        let Some(factory) = list.find(id) else {
+            continue;
+        };
+        if list.objects[factory].status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD)
+            != 0
+            || !crate::command_button::can_produce_upgrade(list, ctx, factory, upgrade)
+            || crate::production::production_module(list, ctx, factory).is_none()
+        {
+            continue;
+        }
+        if crate::production::queue_upgrade(list, ctx, factory, upgrade)? {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 /// `Player::canBuild`: allowed by the player's switches and the

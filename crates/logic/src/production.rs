@@ -5,9 +5,10 @@
 // See LICENSE.md.
 //! `ProductionUpdate`: the queue of units a factory is making, its doors
 //! and what it puts out of them. Units are only queued by computer players
-//! after a dozer so far, and upgrades are not ported.
+//! after a dozer so far; upgrades by scripts and computer players.
 use crate::ai_team::on_unit_produced;
 use crate::art::condition_bit;
+use crate::command_button::can_produce_upgrade;
 use crate::contain::is_equivalent_to;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -15,16 +16,23 @@ use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectList};
 use crate::spawn::{exit_object_via_door, reserve_door_for_exit};
 use crate::update::UPDATE_SLEEP_NONE;
-use crate::upgrade::{controlling_player, module_data, on_build_complete};
+use crate::upgrade::{
+    add_player_upgrade, affected_by_upgrade, controlling_player, give_upgrade, module_data,
+    on_build_complete, remove_upgrade_in_production, template_mask, UpgradeStatus,
+};
 use iron_dunes_data::module::{ModuleData, ProductionUpdateModuleData};
 use iron_dunes_data::thing::BUILD_COMPLETION_NAMES;
+use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
-/// `ProductionEntry`, for a unit.
+/// `ProductionEntry`, for a unit or an upgrade.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProductionEntry {
     /// `m_objectToProduce`.
     pub unit: usize,
+    /// `m_upgradeToResearch`: with `PRODUCTION_UPGRADE`, an index among the
+    /// upgrade templates.
+    pub upgrade: Option<usize>,
     pub production_id: u32,
     pub frames_under_construction: i32,
     pub quantity_total: i32,
@@ -99,12 +107,15 @@ impl Default for Production {
 impl Production {
     /// `countUnitTypeInQueue`.
     pub fn count_unit_type_in_queue(&self, unit: usize) -> usize {
-        self.queue.iter().filter(|e| e.unit == unit).count()
+        self.queue
+            .iter()
+            .filter(|e| e.upgrade.is_none() && e.unit == unit)
+            .count()
     }
 }
 
 /// `getProductionUpdateInterface`: the object's production module.
-pub(crate) fn production_module(
+pub fn production_module(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -118,7 +129,7 @@ pub(crate) fn production_module(
 }
 
 /// The factory's queue, if it has one.
-pub(crate) fn production<'a>(
+pub fn production<'a>(
     list: &'a ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -171,6 +182,89 @@ pub(crate) fn queue_create_unit(
         quantity_total: quantity,
         ..ProductionEntry::default()
     });
+}
+
+/// `ProductionUpdate::queueUpgrade`: refused if the player cannot afford
+/// a player upgrade or the object has no use for an object upgrade, if it
+/// is already in this queue or no button here makes it, if the player has
+/// it or is making it elsewhere, or if the queue is full. The player pays
+/// and has the upgrade in production.
+pub(crate) fn queue_upgrade(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    factory: usize,
+    upgrade: usize,
+) -> io::Result<bool> {
+    let module = production_module(list, ctx, factory).expect("a factory");
+    let player = controlling_player(list, ctx, factory);
+    let template = &ctx.upgrades.templates[upgrade];
+    let (object_type, cost) = (template.upgrade_type == UPGRADE_TYPE_OBJECT, template.cost);
+    let mask = template_mask(template);
+    if object_type {
+        if list.objects[factory].upgrades_completed & mask == mask
+            || !affected_by_upgrade(list, ctx, factory, upgrade)?
+        {
+            return Ok(false);
+        }
+    } else if i64::from(ctx.players.players[player].money) < i64::from(cost) {
+        return Ok(false);
+    }
+    let queued = production(list, ctx, factory).expect("a factory's queue");
+    if queued.queue.iter().any(|e| e.upgrade == Some(upgrade))
+        || !can_produce_upgrade(list, ctx, factory, upgrade)
+    {
+        return Ok(false);
+    }
+    let p = &ctx.players.players[player];
+    if !object_type
+        && (p.upgrades_completed & mask == mask || p.upgrades_in_progress & mask == mask)
+    {
+        return Ok(false);
+    }
+    let Some(ModuleData::ProductionUpdate(data)) = module_data(list, ctx, factory, module) else {
+        unreachable!("a factory's module");
+    };
+    let max_queue_entries = data.max_queue_entries;
+    if production(list, ctx, factory).map_or(0, |q| q.queue.len()) as i64
+        >= i64::from(max_queue_entries)
+    {
+        return Ok(false);
+    }
+    let p = &mut ctx.players.players[player];
+    p.money -= (cost.max(0) as u32).min(p.money);
+    state(list, factory, module).queue.push(ProductionEntry {
+        upgrade: Some(upgrade),
+        ..ProductionEntry::default()
+    });
+    // The original marks an object upgrade so too, though only its queue
+    // is ever looked at for one, and nothing clears the mark.
+    add_player_upgrade(list, player, upgrade, UpgradeStatus::InProduction, ctx)?;
+    Ok(true)
+}
+
+/// `ProductionUpdate::update` with an upgrade done: the script engine hears
+/// of it, the player or the object has it, and the entry goes.
+fn finish_upgrade(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    upgrade: usize,
+) -> io::Result<()> {
+    let player = controlling_player(list, ctx, object);
+    let id = list.objects[object].id;
+    let template = &ctx.upgrades.templates[upgrade];
+    if let Some(scripts) = list.scripts.as_mut() {
+        scripts
+            .completed_upgrades
+            .push((player, template.name.clone(), id));
+    }
+    state(list, object, module).queue.remove(0);
+    if template.upgrade_type == UPGRADE_TYPE_OBJECT {
+        give_upgrade(list, object, template_mask(template), ctx)
+    } else {
+        add_player_upgrade(list, player, upgrade, UpgradeStatus::Complete, ctx)
+    }
 }
 
 /// `ThingTemplate::calcTimeToBuild`, with the low energy penalty, and with
@@ -291,7 +385,7 @@ fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut Production
     }
 }
 
-/// `ProductionUpdate::update`, with a unit at the head of the queue: its
+/// `ProductionUpdate::update`, with a unit or upgrade at the head: its
 /// doors, the construction complete condition's time and the model
 /// conditions due; then a frame's work on the head of the queue, unless
 /// the factory is being sold. (A dozer in the queue is never cancelled,
@@ -335,11 +429,18 @@ pub(crate) fn update(
     }
     let entry = &mut state(list, object, module).queue[0];
     entry.frames_under_construction += 1;
-    let (frames, unit) = (entry.frames_under_construction, entry.unit);
+    let (frames, unit, upgrade) = (entry.frames_under_construction, entry.unit, entry.upgrade);
     let player = controlling_player(list, ctx, object);
-    let total = calc_time_to_build(list, ctx, player, unit);
+    let total = match upgrade {
+        // UpgradeTemplate::calcTimeToBuild.
+        Some(upgrade) => (ctx.upgrades.templates[upgrade].build_time * 30.0) as i32,
+        None => calc_time_to_build(list, ctx, player, unit),
+    };
     if frames as f32 / total as f32 * 100.0 >= 100.0 {
-        finish_unit(list, ctx, object, module, d, unit, now)?;
+        match upgrade {
+            Some(upgrade) => finish_upgrade(list, ctx, object, module, upgrade)?,
+            None => finish_unit(list, ctx, object, module, d, unit, now)?,
+        }
     }
     Ok(UPDATE_SLEEP_NONE)
 }
@@ -410,9 +511,10 @@ fn finish_unit(
     Ok(())
 }
 
-/// `cancelAndRefundAllProduction`: the cost of each unit in the queue goes
-/// back to the player, its queue emptied.
-pub(crate) fn cancel_and_refund_all_production(
+/// `cancelAndRefundAllProduction`: the cost of each unit and upgrade in the
+/// queue goes back to the player, its queue emptied, and a player upgrade
+/// is no longer in production.
+pub fn cancel_and_refund_all_production(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -423,7 +525,17 @@ pub(crate) fn cancel_and_refund_all_production(
         unreachable!("a production module");
     };
     for entry in std::mem::take(&mut state.queue) {
-        let cost = crate::ai_player::calc_cost_to_build(ctx, player, entry.unit);
+        let cost = match entry.upgrade {
+            Some(upgrade) => {
+                let template = &ctx.upgrades.templates[upgrade];
+                let cost = template.cost;
+                if template.upgrade_type != UPGRADE_TYPE_OBJECT {
+                    remove_upgrade_in_production(ctx, player, upgrade);
+                }
+                cost
+            }
+            None => crate::ai_player::calc_cost_to_build(ctx, player, entry.unit),
+        };
         let p = &mut ctx.players.players[player];
         p.money = p.money.wrapping_add(cost as u32);
     }

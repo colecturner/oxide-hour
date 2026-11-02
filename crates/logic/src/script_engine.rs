@@ -193,6 +193,8 @@ pub struct ScriptEngine {
     pub triggered_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     pub midway_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     pub finished_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
+    /// `m_completedUpgrades`.
+    pub completed_upgrades: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     /// What a `SKIRMISH_SPECIAL_POWER_READY` condition's power parameter
     /// keeps in its integer, by the parameter's address.
     pub(crate) power_ready_frames: HashMap<usize, i32>,

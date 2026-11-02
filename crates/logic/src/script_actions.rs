@@ -1463,6 +1463,69 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_USE_COMMANDBUTTON_ABILITY => {
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            for button in crate::command_button::command_buttons_of(list, ctx, unit) {
+                let name = &ctx.commands.buttons[button].name;
+                if !name.is_empty() && *name == p[1].string {
+                    crate::command_button::do_command_button(
+                        list,
+                        ctx,
+                        unit,
+                        button,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_USE_COMMANDBUTTON_ABILITY_ON_NAMED => {
+            let (Some(unit), Some(target)) =
+                (unit_named(list, &p[0].string), unit_named(list, &p[2].string))
+            else {
+                return Ok(());
+            };
+            for button in crate::command_button::command_buttons_of(list, ctx, unit) {
+                let name = &ctx.commands.buttons[button].name;
+                if !name.is_empty() && *name == p[1].string {
+                    crate::command_button::do_command_button_at_object(
+                        list,
+                        ctx,
+                        unit,
+                        button,
+                        target,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_USE_COMMANDBUTTON_ABILITY => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(button) = ctx.commands.find_button(&p[1].string) else {
+                return Ok(());
+            };
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                crate::command_button::do_command_button(
+                    list,
+                    ctx,
+                    member,
+                    button,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
+        action::AI_PLAYER_BUILD_UPGRADE => {
+            if let Some(player) = player_named(list, ctx, &p[0].string) {
+                crate::ai_player::build_upgrade(list, ctx, player, &p[1].string)?;
+            }
+            Ok(())
+        }
         action::BUILD_TEAM => {
             if let Some(proto) = ctx.teams.find_team_prototype(&p[0].string, ctx.name_keys) {
                 let owner = ctx.teams.prototypes[proto].owner;

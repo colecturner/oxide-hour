@@ -58,6 +58,51 @@ Object Dozer
     MaxHealth = 100
   End
 End
+Upgrade Upgrade_Better
+  Type = PLAYER
+  BuildTime = 0.1
+  BuildCost = 100
+End
+Upgrade Upgrade_Armor
+  Type = OBJECT
+  BuildTime = 0.1
+  BuildCost = 50
+End
+Object Lab
+  KindOf = STRUCTURE IMMOBILE
+  CommandSet = LabSet
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 9
+  End
+  Behavior = ArmorUpgrade ModuleTag_Armor
+    TriggeredBy = Upgrade_Armor
+  End
+End
+Upgrade Upgrade_Speed
+  Type = PLAYER
+  BuildTime = 0.1
+  BuildCost = 10
+End
+CommandButton Command_Speed
+  Command = PLAYER_UPGRADE
+  Upgrade = Upgrade_Speed
+End
+CommandButton Command_Better
+  Command = PLAYER_UPGRADE
+  Upgrade = Upgrade_Better
+End
+CommandButton Command_Armor
+  Command = OBJECT_UPGRADE
+  Upgrade = Upgrade_Armor
+End
+CommandSet LabSet
+  1 = Command_Better
+  2 = Command_Armor
+  3 = Command_Speed
+End
 CommandButton Command_Dozer
   Command = UNIT_BUILD
   Object = Dozer
@@ -78,6 +123,176 @@ fn build_entry(name: &[u8], location: [f32; 3], initially: bool) -> BuildListInf
         health: 50,
         ..BuildListInfo::default()
     }
+}
+
+#[test]
+fn upgrade_buttons_research_at_a_price_and_complete_for_the_player_or_object() {
+    use iron_dunes_logic::ai_player::build_upgrade;
+    use iron_dunes_logic::command_button::do_command_button;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::production::{cancel_and_refund_all_production, production};
+    use iron_dunes_logic::script_engine::ScriptEngine;
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let team = players.players[computer].default_team;
+
+    let mut list = ObjectList::default();
+    list.scripts = Some(Box::new(ScriptEngine::default()));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let lab_type = data.things.find_index(b"Lab").unwrap();
+    let lab = new_object(&mut list, &mut ctx, lab_type, team, 0).unwrap();
+    new_map(&mut list, &mut ctx).unwrap();
+    ctx.players.players[computer].energy_production = 1;
+    ctx.players.players[computer].money = 200;
+    let button = |ctx: &NewObjectContext<'_>, name: &[u8]| ctx.commands.find_button(name).unwrap();
+    let mask = |ctx: &NewObjectContext<'_>, name: &[u8]| {
+        let upgrade = ctx
+            .upgrades
+            .templates
+            .iter()
+            .find(|u| u.name == name)
+            .unwrap();
+        iron_dunes_logic::upgrade::template_mask(upgrade)
+    };
+    let run = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        for _ in 0..4 {
+            ctx.frame += 1;
+            update_objects(list, ctx).unwrap();
+        }
+    };
+
+    // A disabled lab does nothing; then the player pays once, however many
+    // times the button is pressed, and the computer's own request is refused.
+    let better = button(&ctx, b"Command_Better");
+    list.objects[lab].disabled_mask = 1;
+    do_command_button(&mut list, &mut ctx, lab, better, CommandSource::Script).unwrap();
+    assert_eq!(ctx.players.players[computer].money, 200);
+    list.objects[lab].disabled_mask = 0;
+    for _ in 0..2 {
+        do_command_button(&mut list, &mut ctx, lab, better, CommandSource::Script).unwrap();
+    }
+    build_upgrade(&mut list, &mut ctx, computer, b"Upgrade_Better").unwrap();
+    assert_eq!(ctx.players.players[computer].money, 100);
+    let better_mask = mask(&ctx, b"Upgrade_Better");
+    assert_eq!(
+        ctx.players.players[computer].upgrades_in_progress,
+        better_mask
+    );
+    assert_eq!(production(&list, &ctx, lab).unwrap().queue.len(), 1);
+    run(&mut list, &mut ctx);
+    let p = &ctx.players.players[computer];
+    assert_eq!(p.upgrades_completed, better_mask);
+    assert_eq!(p.upgrades_in_progress, 0);
+    assert!(production(&list, &ctx, lab).unwrap().queue.is_empty());
+    let id = list.objects[lab].id;
+    assert_eq!(
+        list.scripts.as_ref().unwrap().completed_upgrades,
+        [(computer, b"Upgrade_Better".to_vec(), id)]
+    );
+    // A second research of what the player has is refused.
+    do_command_button(&mut list, &mut ctx, lab, better, CommandSource::Script).unwrap();
+    assert_eq!(ctx.players.players[computer].money, 100);
+
+    // An object upgrade comes to the lab and is not bought twice.
+    let armor = button(&ctx, b"Command_Armor");
+    do_command_button(&mut list, &mut ctx, lab, armor, CommandSource::Script).unwrap();
+    assert_eq!(ctx.players.players[computer].money, 50);
+    run(&mut list, &mut ctx);
+    assert_eq!(
+        list.objects[lab].upgrades_completed,
+        mask(&ctx, b"Upgrade_Armor")
+    );
+    assert_eq!(
+        ctx.players.players[computer].upgrades_completed,
+        better_mask
+    );
+    do_command_button(&mut list, &mut ctx, lab, armor, CommandSource::Script).unwrap();
+    assert_eq!(ctx.players.players[computer].money, 50);
+
+    // A computer finds the factory of its build list; cancelling repays it
+    // and the upgrade is no longer in production.
+    build_upgrade(&mut list, &mut ctx, computer, b"Upgrade_Speed").unwrap();
+    assert_eq!(ctx.players.players[computer].money, 40);
+    // The original also leaves an object upgrade marked in production.
+    let armor_mask = mask(&ctx, b"Upgrade_Armor");
+    assert_eq!(
+        ctx.players.players[computer].upgrades_in_progress,
+        mask(&ctx, b"Upgrade_Speed") | armor_mask
+    );
+    let module = iron_dunes_logic::production::production_module(&list, &ctx, lab).unwrap();
+    cancel_and_refund_all_production(&mut list, &mut ctx, lab, module);
+    assert_eq!(ctx.players.players[computer].money, 50);
+    assert_eq!(
+        ctx.players.players[computer].upgrades_in_progress,
+        armor_mask
+    );
+    assert!(production(&list, &ctx, lab).unwrap().queue.is_empty());
 }
 
 #[test]

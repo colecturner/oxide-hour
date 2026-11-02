@@ -377,6 +377,47 @@ pub(crate) fn give_upgrade(
     update_upgrade_modules(list, object, ctx)
 }
 
+/// `Object::affectedByUpgrade`: with what the player and object have
+/// already, for upgrades that need others too, some upgrade module would
+/// run.
+pub(crate) fn affected_by_upgrade(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    upgrade: usize,
+) -> io::Result<bool> {
+    let player = controlling_player(list, ctx, object);
+    let key = ctx.players.players[player].upgrades_completed
+        | list.objects[object].upgrades_completed
+        | template_mask(&ctx.upgrades.templates[upgrade]);
+    let upgrades = ctx.upgrades;
+    for module in 0..list.objects[object].modules.len() {
+        let Some(mux) = &list.objects[object].modules[module].upgrade else {
+            continue;
+        };
+        let data = module_data(list, ctx, object, module).expect("a behavior module");
+        let mux_data = data.upgrade_mux().expect("upgrade mux data");
+        if mux.would_upgrade(mux_data, key, upgrades, ctx.name_keys)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `Player::removeUpgrade`, for one not yet complete: gone from the list
+/// and from the player's masks.
+pub(crate) fn remove_upgrade_in_production(
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    template: usize,
+) {
+    let mask = template_mask(&ctx.upgrades.templates[template]);
+    let p = &mut ctx.players.players[player];
+    p.upgrades.retain(|u| u.template != template);
+    p.upgrades_in_progress &= !mask;
+    p.upgrades_completed &= !mask;
+}
+
 /// `Player::addUpgrade`: the upgrade joins the front of the player's list
 /// unless already there, with its new status; once complete
 /// (`onUpgradeCompleted`) every object of every team of the player's team

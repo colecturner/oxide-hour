@@ -97,6 +97,7 @@ pub(crate) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_
     weapons.made = true;
     weapons.set = set;
     weapons.current = 0;
+    weapons.lock = WeaponLock::NotLocked;
     weapons.weapons = templates.map(|t| t.map(|t| Weapon::loaded(t, now)));
 }
 
@@ -117,8 +118,8 @@ pub(super) fn is_out_of_ammo(
 }
 
 /// `WeaponSet::chooseBestWeaponForTarget`, preferring the most damage,
-/// the ready above the unready, and the primary on a tie. No weapon is
-/// locked yet (only special powers lock one).
+/// the ready above the unready, and the primary on a tie. A locked weapon
+/// is kept.
 pub(super) fn choose_best_weapon(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -814,6 +815,7 @@ pub(super) fn fire_weapon(
     if set.weapons[current]
         .as_ref()
         .is_some_and(|w| w.status == WeaponStatus::ReloadingClip)
+        && set.lock == WeaponLock::Temporarily
     {
         set.lock = WeaponLock::NotLocked;
     }

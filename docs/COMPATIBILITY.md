@@ -2965,6 +2965,14 @@ queued for its supply centers and sent to them; recounting a center's gatherers
 once it has enough, and a reinforcement joining a team already busy, stop the map
 by name.
 
+Factories research upgrades (`ProductionUpdate::queueUpgrade` with its refusals,
+the upgrade's price and time, refunds on cancelling) for script command buttons on
+a named unit or a team and for `AI_PLAYER_BUILD_UPGRADE`; `PLAYER_BUILT_UPGRADE`
+and its named form hear of them. `STOP`, `SWITCH_WEAPON` (the permanent weapon
+lock), firing at an object and the hijack, carbomb and sabotage buttons work.
+Special power, firing at a position, unit build, sell, hack and combat drop buttons
+stop the map, naming the button.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
