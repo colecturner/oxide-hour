@@ -3084,6 +3084,11 @@ destroyed and everything standing on it dies of the fall; healed, the layer retu
 death effects and creation lists run from its death frame. `BRIDGE_BROKEN` and `BRIDGE_REPAIRED`
 answer from this. The scaffolding of a dozer's repair is not ported, so none is ever up.
 
+A carrier with an empty space queues a replacement jet, which its player pays for at the full
+cost when `BuildAssistant::canMakeUnit` allows it. The jet appears at its runway's first creation
+point and taxis from the hangar to its space. A flight deck reads its runways' bones and reserves
+spaces. Its runways themselves, launches, landing on it, and moving a jet up stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

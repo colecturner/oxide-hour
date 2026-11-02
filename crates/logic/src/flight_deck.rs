@@ -5,12 +5,12 @@
 //! Its own AI is a stump: the base AI update never runs.
 
 use crate::ai::{ai, ai_mut, OBJECT_STATUS_AIRBORNE_TARGET};
-use crate::module::{FlightDeck, FlightDeckSpace};
+use crate::module::{FlightDeck, FlightDeckRunway, FlightDeckSpace};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::parking_place::bone_position_and_angle;
+use crate::parking_place::{bone_position_and_angle, PpInfo};
 use crate::pathfind::ai_module;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
@@ -42,9 +42,9 @@ fn deck(list: &mut ObjectList, object: usize, module: usize) -> &mut FlightDeck 
 /// spaces is not ported), with the bone's angle. For each space, if the
 /// payload's template exists, a jet joins the controlling player's
 /// default team, produced by the carrier, with its deck height status,
-/// placed and turned to the space, and the space is its. The runways'
-/// bones (for takeoff, landing, taxiing and creation) are only read by
-/// launches, landings and replacements.
+/// placed and turned to the space, and the space is its. Then each runway's
+/// bones: its takeoff and landing strips, its taxi points, and its creation
+/// points, of which the first says how a replacement faces.
 fn build_info(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -94,8 +94,36 @@ fn build_info(
             spaces.push(space);
         }
     }
+    let mut runways = Vec::new();
+    for col in 0..data.num_cols.max(0) as usize {
+        let info = &data.runway_info[col];
+        let bone = |name: &[u8]| bone_position_and_angle(list, ctx, object, name);
+        let mut creation = Vec::new();
+        let mut start_orient = 0.0;
+        for name in &info.creation_bone_names {
+            let (pos, angle) = bone(name)?;
+            if creation.is_empty() {
+                start_orient = angle;
+            }
+            creation.push(pos);
+        }
+        runways.push(FlightDeckRunway {
+            start: bone(&info.takeoff_bone_names[0])?.0,
+            end: bone(&info.takeoff_bone_names[1])?.0,
+            landing_start: bone(&info.landing_bone_names[0])?.0,
+            landing_end: bone(&info.landing_bone_names[1])?.0,
+            taxi: info
+                .taxi_bone_names
+                .iter()
+                .map(|name| Ok(bone(name)?.0))
+                .collect::<io::Result<_>>()?,
+            creation,
+            start_orient,
+        });
+    }
     let deck = deck(list, object, module);
     deck.spaces = spaces;
+    deck.runways = runways;
     deck.got_info = true;
     Ok(())
 }
@@ -107,6 +135,208 @@ fn live(list: &ObjectList, id: crate::object::ObjectId) -> Option<usize> {
         return None;
     }
     list.find(id).filter(|&j| !list.objects[j].effectively_dead)
+}
+
+/// `purgeDead`, of the spaces.
+fn purge_dead(list: &mut ObjectList, object: usize, module: usize) {
+    for at in 0..deck(list, object, module).spaces.len() {
+        let id = deck(list, object, module).spaces[at].object_in_space;
+        if id != INVALID_ID && live(list, id).is_none() {
+            deck(list, object, module).spaces[at].object_in_space = INVALID_ID;
+        }
+    }
+}
+
+fn module_data_of<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    module: usize,
+) -> &'a FlightDeckBehaviorModuleData {
+    match crate::upgrade::module_data(list, ctx, object, module) {
+        Some(ModuleData::FlightDeckBehavior(d)) => d,
+        _ => unreachable!("a flight deck's data"),
+    }
+}
+
+/// `calcPPInfo` of the jet's space, on a runway nobody holds yet.
+fn calc_pp_info(
+    list: &mut ObjectList,
+    data: &FlightDeckBehaviorModuleData,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) -> Option<PpInfo> {
+    const APPROACH_DIST: f32 = 0.75;
+    let deck = deck(list, object, module);
+    let space = deck.spaces.iter().find(|s| s.object_in_space == id)?;
+    let runway = &deck.runways[space.runway];
+    let (start, end, landing_start, landing_end) = (
+        runway.start,
+        runway.end,
+        runway.landing_start,
+        runway.landing_end,
+    );
+    let height = data.approach_height + data.landing_deck_height_offset;
+    let delta = [0, 1, 2].map(|i| start[i] - end[i]);
+    Some(PpInfo {
+        parking_space: space.prep,
+        parking_orientation: space.orientation,
+        runway_prep: space.prep,
+        runway_start: start,
+        runway_end: end,
+        runway_approach: [
+            landing_start[0] + (landing_start[0] - landing_end[0]) * APPROACH_DIST,
+            landing_start[1] + (landing_start[1] - landing_end[1]) * APPROACH_DIST,
+            landing_start[2] + height,
+        ],
+        runway_exit: [
+            end[0] + (end[0] - start[0]) * APPROACH_DIST,
+            end[1] + (end[1] - start[1]) * APPROACH_DIST,
+            end[2] + height,
+        ],
+        runway_takeoff_dist: (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+            .sqrt(),
+    })
+}
+
+/// `FlightDeckBehavior::reserveSpace`: the jet's space, or the first empty
+/// one, is its; on a deck with a height it stands at that height.
+pub(crate) fn reserve_space(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+    offset: f32,
+) -> io::Result<Option<PpInfo>> {
+    let data = module_data_of(list, ctx, object, module);
+    build_info_needed(list, object, module)?;
+    purge_dead(list, object, module);
+    let spaces = &mut deck(list, object, module).spaces;
+    let space = spaces
+        .iter()
+        .position(|s| s.object_in_space == id)
+        .or_else(|| spaces.iter().position(|s| s.object_in_space == INVALID_ID));
+    let Some(space) = space else {
+        return Ok(None);
+    };
+    spaces[space].object_in_space = id;
+    let orientation = spaces[space].orientation;
+    if data.landing_deck_height_offset != 0.0 {
+        if let Some(jet) = list.find(id) {
+            list.objects[jet].status |= OBJECT_STATUS_DECK_HEIGHT_OFFSET;
+        }
+    }
+    let mut info = calc_pp_info(list, data, object, module, id);
+    if let Some(info) = &mut info {
+        if offset != 0.0 {
+            info.parking_space[0] += offset * orientation.cos();
+            info.parking_space[1] += offset * orientation.sin();
+        }
+    }
+    Ok(info)
+}
+
+/// The bones are read on the deck's first update; a jet asking before then
+/// came from nowhere stock maps make.
+fn build_info_needed(list: &mut ObjectList, object: usize, module: usize) -> io::Result<()> {
+    if deck(list, object, module).got_info {
+        return Ok(());
+    }
+    Err(unsupported(
+        "a flight deck asked for a space before its first update is not ported",
+    ))
+}
+
+/// `getCreationLocations` of the jet's runway.
+pub(crate) fn creation_locations(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) -> Option<Vec<[f32; 3]>> {
+    let deck = deck(list, object, module);
+    let space = deck.spaces.iter().find(|s| s.object_in_space == id)?;
+    Some(deck.runways[space.runway].creation.clone())
+}
+
+/// `FlightDeckBehavior::exitObjectViaDoor`: a replacement takes the first
+/// empty space and appears at its runway's first creation point, facing as
+/// it does, in the pathfinder's map, and taxis from the hangar to the space.
+pub(crate) fn exit_object_via_door(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    let id = list.objects[made].id;
+    let d = deck(list, object, module);
+    let Some(at) = d
+        .spaces
+        .iter()
+        .position(|s| s.object_in_space == INVALID_ID)
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a flight deck made a jet with no space for it",
+        ));
+    };
+    d.spaces[at].object_in_space = id;
+    let (prep, runway) = (d.spaces[at].prep, d.spaces[at].runway);
+    let offset = crate::ai::jet::parking_offset(list, ctx, made);
+    if reserve_space(list, ctx, object, module, id, offset)?.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a flight deck made a jet with no space for it",
+        ));
+    }
+    let d = deck(list, object, module);
+    let start = d.runways[runway].creation.first().copied();
+    let angle = d.runways[runway].start_orient;
+    let Some(start) = start else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a flight deck's runway has no creation points",
+        ));
+    };
+    set_position(list, ctx, made, start)?;
+    set_orientation(list, ctx, made, angle)?;
+    crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
+    if let Some(ai) = ai_module(list, made) {
+        let carrier = list.objects[object].id;
+        crate::ai::moving::ai_follow_path(
+            list,
+            ctx,
+            made,
+            ai,
+            vec![prep],
+            carrier,
+            crate::module::CommandSource::Ai,
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+/// `queueCreateUnit` of a replacement, which the player pays for: refused by
+/// `BuildAssistant::canMakeUnit` for lack of a button or money or room.
+fn queue_replacement(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    thing: usize,
+) {
+    if !crate::ai_player::is_possible_to_make_unit(list, ctx, object, thing) {
+        return;
+    }
+    let player = controlling_player(list, ctx, object);
+    let cost = crate::ai_player::calc_cost_to_build(ctx, player, thing);
+    if i64::from(cost) > i64::from(ctx.players.players[player].money) {
+        return;
+    }
+    crate::production::queue_create_unit(list, ctx, object, thing, cost);
 }
 
 /// `FlightDeckBehavior::releaseSpace`, with `purgeDead`: the dead lose their
@@ -144,15 +374,28 @@ fn is_able_to_give_up_parking_space(list: &ObjectList, jet: Option<usize>) -> io
         return Ok(true);
     }
     match ai_module(list, jet) {
-        Some(m) if !ai(list, jet, m).is_idle() => {
-            Err(unsupported("a busy jet on a flight deck is not ported"))
+        Some(m)
+            if !ai(list, jet, m).is_idle()
+                && !crate::ai::jet::is_taxiing_to_parking(list, jet, m) =>
+        {
+            if ai(list, jet, m)
+                .jet
+                .as_ref()
+                .is_some_and(|j| j.has_pending_command)
+            {
+                return Err(unsupported(
+                    "a flight deck jet's pending order is not ported",
+                ));
+            }
+            // No runway is held for its takeoff, which nothing orders yet.
+            Ok(true)
         }
         _ => Ok(false),
     }
 }
 
-/// `FlightDeckBehavior::isAbleToMoveForward`: an idle jet on the deck. A
-/// busy one, which may be reloading, is not ported.
+/// `FlightDeckBehavior::isAbleToMoveForward`: an idle or reloading jet on
+/// the deck.
 fn is_able_to_move_forward(list: &ObjectList, jet: usize) -> io::Result<bool> {
     let Some(m) = ai_module(list, jet) else {
         return Ok(false);
@@ -160,12 +403,7 @@ fn is_able_to_move_forward(list: &ObjectList, jet: usize) -> io::Result<bool> {
     if list.objects[jet].status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
         return Ok(false);
     }
-    if ai(list, jet, m).is_idle() {
-        return Ok(true);
-    }
-    Err(unsupported(
-        "a busy jet moving up a flight deck is not ported",
-    ))
+    Ok(ai(list, jet, m).is_idle() || crate::ai::jet::is_reloading(list, jet, m))
 }
 
 /// `FlightDeckBehavior::hasReservedSpace`.
@@ -203,8 +441,8 @@ pub(crate) fn set_healee(deck: &mut FlightDeck, id: crate::object::ObjectId, add
 /// jet is gone or can give it up takes the first jet of its runway
 /// behind it that can move forward (`isAbleToMoveForward`), which taxis
 /// there; moving a jet up is not ported. A carrier with an empty space
-/// and a production queue, not producing and past its delay, would queue
-/// a replacement, which is not ported. With no jet it may not attack.
+/// and a production queue, not producing and past its delay, queues a
+/// replacement. With no jet it may not attack.
 /// No order to take off has been given (only a player's or script's
 /// command designates one), so no wave is launched and no ramp raised;
 /// the catapult's steam is a particle effect.
@@ -216,12 +454,8 @@ pub(crate) fn update(
     data: &FlightDeckBehaviorModuleData,
 ) -> io::Result<u32> {
     build_info(list, ctx, object, module, data)?;
-    let mut spaces = deck(list, object, module).spaces.clone();
-    for space in &mut spaces {
-        if space.object_in_space != INVALID_ID && live(list, space.object_in_space).is_none() {
-            space.object_in_space = INVALID_ID;
-        }
-    }
+    purge_dead(list, object, module);
+    let spaces = deck(list, object, module).spaces.clone();
     let now = ctx.frame;
     let healing = deck(list, object, module).healing.clone();
     let alive: Vec<_> = healing
@@ -265,19 +499,15 @@ pub(crate) fn update(
         deck(list, object, module).started_production_frame = crate::update::UPDATE_SLEEP_FOREVER;
     }
     if spaces.iter().any(|s| s.object_in_space == INVALID_ID) {
-        let production = list.objects[object]
-            .modules
-            .iter()
-            .enumerate()
-            .any(|(m, _)| {
-                matches!(
-                    crate::upgrade::module_data(list, ctx, object, m),
-                    Some(ModuleData::ProductionUpdate(_))
-                )
-            });
+        let queue = crate::production::production(list, ctx, object).map(|p| p.queue.len());
         let d = deck(list, object, module);
-        if production && now >= d.next_allowed_production_frame && d.has_payload {
-            return Err(unsupported("a flight deck's replacement jet is not ported"));
+        if queue == Some(0) && now >= d.next_allowed_production_frame && d.has_payload {
+            let payload = ctx.things.find_index(&data.thing_template_name);
+            queue_replacement(list, ctx, object, payload.expect("a flight deck's payload"));
+            let d = deck(list, object, module);
+            d.started_production_frame = now;
+            d.next_allowed_production_frame =
+                now + data.replacement_frames + data.dock_animation_frames;
         }
     }
     let has_aircraft = spaces.iter().any(|s| s.object_in_space != INVALID_ID);

@@ -1456,7 +1456,7 @@ pub(crate) fn find_factory(
 /// `BuildAssistant::isPossibleToMakeUnit`: the last button of the
 /// builder's command set that builds something like the unit, whose
 /// template the player must be able to build.
-fn is_possible_to_make_unit(
+pub(crate) fn is_possible_to_make_unit(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     builder: usize,

@@ -293,7 +293,10 @@ fn reserve_via(
     match exit {
         Exit::SpawnPoint(exit) => reserve_door(list, ctx, object, exit),
         Exit::Queue(exit) => Ok(is_free_to_exit(list, object, exit)),
-        Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Tunnel(_) => Ok(true),
+        // "Uses the same door for all production."
+        Exit::FlightDeck(_) | Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Tunnel(_) => {
+            Ok(true)
+        }
     }
 }
 
@@ -332,6 +335,9 @@ fn exit_via(
         Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made),
         Exit::Queue(exit) => exit_queue(list, ctx, object, exit, made),
         Exit::Default(exit) => exit_default(list, ctx, object, exit, made),
+        Exit::FlightDeck(exit) => {
+            crate::flight_deck::exit_object_via_door(list, ctx, object, exit, made)
+        }
     }
 }
 
@@ -465,6 +471,7 @@ enum Exit {
     /// A `TunnelContain`'s, which always has a door free.
     Tunnel(usize),
     Queue(usize),
+    FlightDeck(usize),
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
@@ -480,10 +487,9 @@ fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
                 return Ok(Exit::SupplyCenter(module))
             }
             Some(ModuleData::DefaultProductionExitUpdate(_)) => return Ok(Exit::Default(module)),
-            Some(ModuleData::FlightDeckBehavior(_) | ModuleData::ParkingPlaceBehavior(_)) => {
-                return Err(unsupported(
-                    "leaving by a flight deck or parking place is not ported",
-                ))
+            Some(ModuleData::FlightDeckBehavior(_)) => return Ok(Exit::FlightDeck(module)),
+            Some(ModuleData::ParkingPlaceBehavior(_)) => {
+                return Err(unsupported("leaving by a parking place is not ported"))
             }
             Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Exit::Queue(module)),
             _ => {}

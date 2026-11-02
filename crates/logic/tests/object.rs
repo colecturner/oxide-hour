@@ -781,6 +781,46 @@ Object PromotedTruck
   Geometry = CYLINDER
   GeometryMajorRadius = 10.0
 End
+Object ReplacingJet
+  Behavior = JetAIUpdate ModuleTag_AI
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Locomotor = SET_NORMAL Legs
+  Locomotor = SET_TAXIING Legs
+  BuildCost = 100
+  BuildTime = 1.0
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+CommandButton Command_BuildReplacingJet
+  Command = UNIT_BUILD
+  Object = ReplacingJet
+End
+CommandSet ReplacingCarrierSet
+  1 = Command_BuildReplacingJet
+End
+Object ReplacingCarrier
+  KindOf = FS_AIRFIELD
+  CommandSet = ReplacingCarrierSet
+  Behavior = FlightDeckBehavior ModuleTag_Deck
+    NumRunways = 1
+    NumSpacesPerRunway = 1
+    Runway1Spaces = Space1
+    Runway1Creation = CreateA CreateB
+    PayloadTemplate = ReplacingJet
+    ReplacementDelay = 10000
+    DockAnimationDelay = 1000
+    LandingDeckHeightOffset = 5.0
+    ParkingCleanupPeriod = 3000
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -6836,6 +6876,130 @@ fn a_hijacker_may_enter_only_what_it_could_hijack() {
         .insert(1, Relationship::Enemies);
     ai_enter(&mut list, &mut ctx, unit, module, target, source).unwrap();
     assert!(entering(&list));
+}
+
+#[test]
+fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let carrier = data.things.find_index(b"ReplacingCarrier").unwrap();
+    let carrier = new_object(&mut list, &mut ctx, carrier, mine, 0).unwrap();
+    set_position(&mut list, &ctx, carrier, [100.0, 100.0, 0.0]).unwrap();
+    ctx.players.players[1].money = 1000;
+    ctx.players.players[1].can_build_units = true;
+    ctx.minefield.min_low_energy_production_speed = 1.0;
+    ctx.minefield.max_low_energy_production_speed = 1.0;
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    let carrier_id = list.objects[carrier].id;
+    let jets = |list: &ObjectList| -> Vec<usize> {
+        (0..list.objects.len())
+            .filter(|&o| {
+                list.objects[o].producer == carrier_id && !list.objects[o].effectively_dead
+            })
+            .collect()
+    };
+    for _ in 0..3 {
+        step(&mut list, &mut ctx);
+    }
+    let first = jets(&list);
+    assert_eq!(first.len(), 1);
+    // Nothing is queued with the deck full, and no money goes.
+    assert_eq!(ctx.players.players[1].money, 1000);
+
+    iron_dunes_logic::body::attempt_damage(
+        &mut list,
+        &mut ctx,
+        first[0],
+        &iron_dunes_logic::body::DamageInfo {
+            damage_type: 0,
+            death_type: 0,
+            source: None,
+            amount: 1000.0,
+            kill: true,
+        },
+    )
+    .unwrap();
+    step(&mut list, &mut ctx);
+    step(&mut list, &mut ctx);
+    assert_eq!(ctx.players.players[1].money, 900, "the player pays");
+    assert!(jets(&list).is_empty());
+    let mut built = None;
+    for _ in 0..60 {
+        step(&mut list, &mut ctx);
+        built = jets(&list).first().copied();
+        if built.is_some() {
+            break;
+        }
+    }
+    let jet = built.expect("a replacement");
+    assert_ne!(jet, first[0]);
+    assert_eq!(ctx.players.players[1].money, 900, "only one is paid for");
+    // It stands at the deck's height, with the space, and comes up from the
+    // hangar's first creation point (these have no art, so the carrier's).
+    let status = list.objects[jet].status;
+    assert_ne!(status & (1 << 29), 0);
+    let pos = list.objects[jet].position;
+    assert_eq!((pos[0], pos[1]), (100.0, 100.0));
+    for _ in 0..20 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(jets(&list), [jet]);
+    assert_eq!(ctx.players.players[1].money, 900);
 }
 
 #[test]

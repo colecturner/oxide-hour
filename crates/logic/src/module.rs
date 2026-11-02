@@ -1091,16 +1091,31 @@ pub struct FlightDeckSpace {
     pub object_in_space: crate::object::ObjectId,
 }
 
+/// `FlightDeckBehavior`'s `RunwayInfo`, from its bones: its takeoff and
+/// landing strips, the points it taxis over, the points from a creation on
+/// (the first where a replacement appears) and the way that one faces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightDeckRunway {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub landing_start: [f32; 3],
+    pub landing_end: [f32; 3],
+    pub taxi: Vec<[f32; 3]>,
+    pub creation: Vec<[f32; 3]>,
+    pub start_orient: f32,
+}
+
 /// `FlightDeckBehavior`'s own state: whether its spaces are built and
 /// its payload's template found, the spaces, and its cleanup and
-/// production frames, and who it heals. Its runways, launch timers and
-/// designated command are not kept: nothing reserves a runway or orders a
-/// launch yet.
+/// production frames, and who it heals. Its launch timers and designated
+/// command, and who holds a runway, are not kept: nothing reserves a runway
+/// or orders a launch yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlightDeck {
     pub got_info: bool,
     pub has_payload: bool,
     pub spaces: Vec<FlightDeckSpace>,
+    pub runways: Vec<FlightDeckRunway>,
     pub next_cleanup_frame: u32,
     pub started_production_frame: u32,
     pub next_allowed_production_frame: u32,
@@ -1826,6 +1841,7 @@ impl Module {
                         got_info: false,
                         has_payload: false,
                         spaces: Vec::new(),
+                        runways: Vec::new(),
                         next_cleanup_frame: 0,
                         started_production_frame: UPDATE_SLEEP_FOREVER,
                         next_allowed_production_frame: 0,
