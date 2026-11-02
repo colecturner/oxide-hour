@@ -670,9 +670,129 @@ pub(super) fn exit_approach(
     Ok(())
 }
 
+/// `Weapon::computeApproachTarget` for a victim, with no angle offset:
+/// along the line from the victim to the unit (between their bounding
+/// circles), nine tenths of the weapon's range from the victim, at the
+/// victim's height; the unit's own place if it is right there. An
+/// aircraft that adjusts its destination then finds a free cell in range
+/// near it. Backing away from a victim within the weapon's minimum range
+/// is not ported.
+fn compute_approach_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<[f32; 3]> {
+    let (s, v) = (&list.objects[object], &list.objects[victim]);
+    // getVectorTo(victim, unit), FROM_BOUNDINGSPHERE_2D.
+    let mut dir = [s.position[0] - v.position[0], s.position[1] - v.position[1]];
+    let actual = dir[0] * dir[0] + dir[1] * dir[1];
+    let total = bounding_circle_radius(&v.geometry) + bounding_circle_radius(&s.geometry);
+    if total > 0.0 {
+        let actual = actual.sqrt();
+        let shrunken = actual - total;
+        let shrink = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken / actual
+        };
+        dir = [dir[0] * shrink, dir[1] * shrink];
+    }
+    let dist = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+    let minimum = weapon.minimum_attack_range;
+    if minimum > PATHFIND_CELL_SIZE_F && dist < minimum {
+        return Err(unsupported(
+            "an aircraft backing off to its weapon's minimum range is not ported",
+        ));
+    }
+    if dist < 0.001 {
+        return Ok(s.position);
+    }
+    if is_contact_weapon(weapon) {
+        return Ok(v.position);
+    }
+    let dir = [dir[0] / dist, dir[1] / dist];
+    let bonus = crate::weapon::compute_bonus(list, ctx, object, weapon)?;
+    let range = attack_range(weapon, &bonus) * 0.9;
+    let mut approach = [
+        range * dir[0] + v.position[0],
+        range * dir[1] + v.position[1],
+        v.position[2],
+    ];
+    if crate::pathfind::destination::is_aircraft_that_adjusts_destination(
+        ctx,
+        ai(list, object, module),
+    ) {
+        adjust_target_destination(list, ctx, object, victim, weapon, &mut approach)?;
+    }
+    Ok(approach)
+}
+
+/// `Pathfinder::adjustTargetDestination`: from the cell of the place (its
+/// corner for a unit that sits on corners), spiralling out over at most
+/// 400 more, the first ground cell the unit could take as its goal whose
+/// place is within range of the victim (`checkForTarget`). Nothing off the
+/// map.
+fn adjust_target_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+    dest: &mut [f32; 3],
+) -> io::Result<bool> {
+    use crate::pathfind::destination::{adjust_coord_to_cell, check_destination, world_to_cell};
+    let (radius, center) = crate::pathfind::radius_and_center(&list.objects[object].geometry);
+    let mut at = *dest;
+    if !center {
+        at[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        at[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let (cell, outside) = world_to_cell(list, at);
+    if outside {
+        return Ok(false);
+    }
+    let ground = crate::object::LAYER_GROUND;
+    let check = |cell: [i32; 2], dest: &mut [f32; 3]| -> io::Result<bool> {
+        if check_destination(list, ctx, object, cell, ground, radius, center)? {
+            let pos = adjust_coord_to_cell(list, ctx, cell, center, ground)?;
+            if is_goal_pos_within_attack_range(list, ctx, object, pos, victim, weapon)? {
+                *dest = pos;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let [mut i, mut j] = cell;
+    if check([i, j], dest)? {
+        return Ok(true);
+    }
+    let mut limit = 400;
+    let mut delta = 1;
+    while limit > 0 {
+        for (di, dj, grow) in [(1, 0, false), (0, 1, true), (-1, 0, false), (0, -1, true)] {
+            for _ in 0..delta {
+                i += di;
+                j += dj;
+                limit -= 1;
+                if check([i, j], dest)? {
+                    return Ok(true);
+                }
+            }
+            if grow {
+                delta += 1;
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// `AIUpdateInterface::computeAttackPath` from the pathfinder's queue: whether
-/// it is settled, with a path or in range without one. Going on the ground
-/// only: an aircraft's approach is not ported. A contact weapon goes right to
+/// it is settled, with a path or in range without one. An aircraft in the
+/// air heads straight for a place in range of its victim
+/// ([`compute_approach_target`]). A contact weapon goes right to
 /// the victim, unless that is hardly a step. Otherwise the pathfinder finds a
 /// place to attack from; one short of that, near the unit, unstacks it.
 pub(super) fn compute_attack_path(
@@ -743,9 +863,38 @@ pub(super) fn compute_attack_path(
     let local = [x, y, height];
     let [ox, oy, oz] = list.objects[object].position;
     if oz - ground_height(ctx.terrain, ox, oy) > 0.0 && !land_bound {
-        return Err(unsupported(
-            "an aircraft's approach to its victim is not ported",
-        ));
+        let approach = compute_approach_target(list, ctx, object, module, victim, weapon)?;
+        // A straight path already there, to here, stays.
+        if let Some(path) = &ai(list, object, module).path {
+            let close = path
+                .first()
+                .and_then(|start| path.nodes[start].next_optimized);
+            if let Some(close) = close {
+                let at = path.nodes[close].position;
+                let (dx, dy) = (approach[0] - at[0], approach[1] - at[1]);
+                if path.nodes[close].next_optimized.is_none() && dx * dx + dy * dy < 0.25 {
+                    return Ok(true);
+                }
+            }
+        }
+        destroy_path(ai_mut(list, object, module));
+        let mut path = crate::pathfind::path::Path {
+            cpop_countdown: crate::pathfind::path::MAX_CPOP,
+            ..crate::pathfind::path::Path::default()
+        };
+        path.prepend_node(approach, crate::object::LAYER_GROUND);
+        let mut from = list.objects[object].position;
+        from[2] = approach[2];
+        path.prepend_node(from, crate::object::LAYER_GROUND);
+        let first = path.first().expect("a node");
+        let next = path.nodes[first].next;
+        path.set_next_optimized(first, next);
+        let state = ai_mut(list, object, module);
+        state.path = Some(path);
+        state.path_timestamp = now;
+        state.blocked_frames = 0;
+        state.is_blocked_and_stuck = false;
+        return Ok(true);
     }
     destroy_path(ai_mut(list, object, module));
     list.pathfinder.ignore_obstacle = ai(list, object, module).ignore_obstacle;

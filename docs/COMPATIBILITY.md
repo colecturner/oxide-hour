@@ -3173,6 +3173,16 @@ none is left. Not ported, and stopped by name:
   `setDisabled` would also do to those);
 - a jammed projectile.
 
+An aircraft in the air that approaches its victim to attack it heads
+straight there on a path of two nodes (`computeAttackPath`). The target is
+`Weapon::computeApproachTarget`: along the line from the victim to the
+aircraft, measured between their bounding circles, at nine tenths of the
+weapon's range from the victim. An aircraft that hovers or has wings then
+takes the first cell it could claim within range, spiralling out from
+that place (`adjustTargetDestination`). A straight path already ending
+there stays. Still not ported: backing off from a victim inside the
+weapon's minimum range.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
