@@ -1155,6 +1155,36 @@ Object Sharpshooter
   End
   Locomotor = SET_NORMAL Legs
 End
+CommandButton Command_HuntRifle
+  Command = FIRE_WEAPON
+  WeaponSlot = SECONDARY
+End
+CommandButton Command_HuntStop
+  Command = STOP
+End
+CommandSet HunterSet
+  1 = Command_HuntRifle
+  2 = Command_HuntStop
+End
+Object Hunter
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE
+  CommandSet = HunterSet
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY LongRifle
+    Weapon = SECONDARY LongRifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = CommandButtonHuntUpdate ModuleTag_Hunt
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object OpenBus
   ShroudClearingRange = 200.0
   Behavior = AIUpdateInterface ModuleTag_AI
@@ -4787,6 +4817,114 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
             .state,
         AiStateId::Hunt(_)
     ));
+}
+
+#[test]
+fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
+    use iron_dunes_logic::ai::hunt::ai_hunt;
+    use iron_dunes_logic::command_button::team_hunt_with_command_button;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::weapon::WeaponLock;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let hunter = data.things.find_index(b"Hunter").unwrap();
+    let unit = new_object(&mut list, &mut ctx, hunter, team, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let hunt_module = list.objects[unit]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::CommandButtonHunt { .. }))
+        .unwrap();
+    let ai_module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let button_of = |list: &ObjectList| match list.objects[unit].modules[hunt_module].state {
+        ModuleState::CommandButtonHunt { button } => button,
+        _ => unreachable!("a command button hunt"),
+    };
+    let rifle = data.commands.find_button(b"Command_HuntRifle").unwrap();
+    let stop = data.commands.find_button(b"Command_HuntStop").unwrap();
+    let team = team.unwrap();
+
+    // A button that does not hunt changes nothing.
+    team_hunt_with_command_button(&mut list, &mut ctx, team, stop).unwrap();
+    assert_eq!(button_of(&list), None);
+
+    // The weapon button sets it hunting with that weapon, locked.
+    team_hunt_with_command_button(&mut list, &mut ctx, team, rifle).unwrap();
+    assert_eq!(button_of(&list), Some(rifle));
+    assert_eq!(
+        last_ai(&list.objects[unit]).last_command_source,
+        CommandSource::Ai
+    );
+    assert!(matches!(
+        last_ai(&list.objects[unit]).machine.as_ref().unwrap().state,
+        AiStateId::Hunt(_)
+    ));
+    let lock = |list: &ObjectList| {
+        let set = &list.objects[unit].weapon_set;
+        (set.current, set.lock)
+    };
+    assert_eq!(lock(&list), (1, WeaponLock::Temporarily));
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(button_of(&list), Some(rifle));
+
+    // An order from a script ends the hunt at its next update.
+    ai_hunt(&mut list, &mut ctx, unit, ai_module, CommandSource::Script).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(button_of(&list), None);
 }
 
 #[test]

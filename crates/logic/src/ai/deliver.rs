@@ -140,7 +140,7 @@ fn is_moving_to(list: &ObjectList, object: usize, module: usize) -> bool {
     }
 }
 
-fn is_idle_state(list: &ObjectList, object: usize, module: usize) -> bool {
+pub(crate) fn is_idle_state(list: &ObjectList, object: usize, module: usize) -> bool {
     let machine = ai(list, object, module)
         .machine
         .as_ref()

@@ -12,9 +12,11 @@ use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::production::{production_module, queue_upgrade};
-use crate::upgrade::{affected_by_upgrade, template_mask};
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use crate::upgrade::{affected_by_upgrade, module_data, template_mask};
 use crate::weapon::{set_weapon_lock, WeaponLock};
 use iron_dunes_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
+use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
 use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
@@ -287,4 +289,124 @@ pub fn do_command_button_at_object(
         _ => {}
     }
     Ok(())
+}
+
+/// `doTeamHuntWithCommandButton`'s test of the button: a special power that
+/// targets an object, a weapon, or a way of entering.
+fn can_hunt_with(ctx: &NewObjectContext<'_>, button: usize) -> bool {
+    let b = &ctx.commands.buttons[button];
+    match GUI_COMMAND_NAMES[b.command] {
+        "SPECIAL_POWER" => {
+            b.special_power.is_some()
+                && (option(b, "NEED_TARGET_ENEMY_OBJECT")
+                    || option(b, "NEED_TARGET_NEUTRAL_OBJECT")
+                    || option(b, "NEED_TARGET_ALLY_OBJECT"))
+        }
+        "SWITCH_WEAPON" | "FIRE_WEAPON" | "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB"
+        | "SABOTAGE_BUILDING" => true,
+        _ => false,
+    }
+}
+
+/// `doTeamHuntWithCommandButton`: each member with an AI, the button in its
+/// command set and a `CommandButtonHuntUpdate` starts hunting with it.
+pub fn team_hunt_with_command_button(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+    button: usize,
+) -> io::Result<()> {
+    if !can_hunt_with(ctx, button) {
+        return Ok(());
+    }
+    for member in ctx.teams.teams[team].members.clone() {
+        if ai_module(list, member).is_none()
+            || !command_buttons_of(list, ctx, member).contains(&button)
+        {
+            continue;
+        }
+        let hunt = (0..list.objects[member].modules.len()).find_map(|m| {
+            match module_data(list, ctx, member, m) {
+                Some(ModuleData::CommandButtonHuntUpdate(d)) => Some((m, d)),
+                _ => None,
+            }
+        });
+        if let Some((module, data)) = hunt {
+            set_hunt_button(list, ctx, member, module, data, button)?;
+        }
+    }
+    Ok(())
+}
+
+/// `CommandButtonHuntUpdate::setCommandButton`: if the object's command set
+/// has the button, it stops what it is doing, updates at once and wakes.
+fn set_hunt_button(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &CommandButtonHuntUpdateModuleData,
+    button: usize,
+) -> io::Result<()> {
+    let found = command_buttons_of(list, ctx, object).contains(&button);
+    let found = found.then_some(button);
+    list.objects[object].modules[module].state = ModuleState::CommandButtonHunt { button: found };
+    if found.is_none() || ai_module(list, object).is_none() {
+        return Ok(());
+    }
+    crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
+    hunt_update(list, ctx, object, module, data)?;
+    crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
+    Ok(())
+}
+
+/// `CommandButtonHuntUpdate::update`: the hunt ends with an order from anyone
+/// but the AI itself. A weapon hunts and stays locked; a special power or a
+/// way of entering scans for a victim while idle, which is not ported.
+pub(crate) fn hunt_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &CommandButtonHuntUpdateModuleData,
+) -> io::Result<u32> {
+    let ModuleState::CommandButtonHunt { button } = list.objects[object].modules[module].state
+    else {
+        unreachable!("a command button hunt");
+    };
+    let (Some(ai), Some(button)) = (ai_module(list, object), button) else {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    };
+    let ModuleState::Ai(state) = &list.objects[object].modules[ai].state else {
+        unreachable!("an AI module");
+    };
+    if state.last_command_source != CommandSource::Ai {
+        list.objects[object].modules[module].state =
+            ModuleState::CommandButtonHunt { button: None };
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let commands = ctx.commands;
+    let b = &commands.buttons[button];
+    match GUI_COMMAND_NAMES[b.command] {
+        "SWITCH_WEAPON" | "FIRE_WEAPON" => {
+            if crate::ai::deliver::is_idle_state(list, object, ai) {
+                crate::ai::hunt::ai_hunt(list, ctx, object, ai, CommandSource::Ai)?;
+            }
+            // Just till the weapon is empty or the attack is done.
+            crate::ai::attack::update_weapon_set(list, ctx, object);
+            set_weapon_lock(
+                &mut list.objects[object].weapon_set,
+                b.weapon_slot as usize,
+                WeaponLock::Temporarily,
+            );
+            Ok(UPDATE_SLEEP_NONE)
+        }
+        "SPECIAL_POWER" | "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING" => {
+            if !crate::ai::deliver::is_idle_state(list, object, ai) {
+                return Ok(data.scan_frames);
+            }
+            Err(not_ported(b, " scanning for a victim to hunt"))
+        }
+        _ => Ok(UPDATE_SLEEP_FOREVER),
+    }
 }

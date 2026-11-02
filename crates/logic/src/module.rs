@@ -87,6 +87,10 @@ pub enum ModuleState {
     /// its own state is not.
     Scheduled,
     Production(Box<crate::production::Production>),
+    /// `CommandButtonHuntUpdate`'s `m_commandButton`.
+    CommandButtonHunt {
+        button: Option<usize>,
+    },
     /// `BridgeBehavior`'s `m_towerID`.
     Bridge {
         towers: [crate::object::ObjectId; 4],
@@ -362,8 +366,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 14] = [
-    b"CommandButtonHuntUpdate",
+const SLEEP_FOREVER_MODULES: [&[u8]; 13] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
@@ -2077,6 +2080,11 @@ impl Module {
                         .expect("the poisoned death type"),
                     ..Default::default()
                 })
+            }
+            // CommandButtonHuntUpdate.cpp: asleep until a script sets its button.
+            ModuleData::CommandButtonHuntUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::CommandButtonHunt { button: None }
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);

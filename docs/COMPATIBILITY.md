@@ -3015,6 +3015,10 @@ a goal on the wall. The repulsor flight has a test; the wall goal does not, and
 `waypoint_goal_layer` now follows the original's `m_goalLayer` for a follow path's goal,
 where the port had taken the destination's layer.
 
+`TEAM_HUNT_WITH_COMMAND_BUTTON` sets `CommandButtonHuntUpdate`: a weapon button hunts
+with its weapon locked until someone other than the AI gives an order. A special power
+or a way of entering scans for a victim while idle, which stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

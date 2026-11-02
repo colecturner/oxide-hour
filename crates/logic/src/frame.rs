@@ -259,6 +259,9 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::CommandButtonHuntUpdate(d)) => {
+            crate::command_button::hunt_update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::FireWeaponUpdate(d)) => {
             crate::weapon::update_fire_weapon(list, ctx, at.object, at.module, d)?;
             Ok(UPDATE_SLEEP_NONE)

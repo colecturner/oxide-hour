@@ -836,6 +836,14 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::TEAM_HUNT_WITH_COMMAND_BUTTON => {
+            let team = team_named(list, ctx, &p[0].string);
+            let button = ctx.commands.find_button(&p[1].string);
+            if let (Some(team), Some(button)) = (team, button) {
+                crate::command_button::team_hunt_with_command_button(list, ctx, team, button)?;
+            }
+            Ok(())
+        }
         action::TEAM_LOAD_TRANSPORTS => {
             if let Some(team) = team_named(list, ctx, &p[0].string) {
                 do_load_all_transports(list, ctx, team)?;
