@@ -1862,16 +1862,30 @@ fn set_allowed_to_chase(list: &mut ObjectList, id: crate::object::ObjectId, allo
     }
 }
 
-/// `DeployStyleAIUpdate::update`: an idle unit (the only state ported)
-/// has no path, no attack and no guard to deploy for, and nothing to
-/// finish deploying, so it stays ready to move, without its moving
-/// condition. Then the AI update, every frame.
+/// `DeployStyleAIUpdate::update` while it stays ready to move, idle or heading
+/// somewhere: it has no attack or guard to deploy for and nothing to finish
+/// deploying, so the AI moves it. Deploying for an attack, with its busy state
+/// and its turrets, is not ported. Then the AI update, every frame.
 pub(crate) fn update_deploy_style(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
+    let deploying = ai(list, object, module).machine.as_ref().is_some_and(|m| {
+        matches!(
+            m.state,
+            AiStateId::Attack(_)
+                | AiStateId::AttackMoveTo(_)
+                | AiStateId::Hunt(_)
+                | AiStateId::Guard(_)
+        )
+    });
+    if deploying {
+        return Err(unsupported(
+            "a deploy-style unit attacking or guarding is not ported",
+        ));
+    }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
 }

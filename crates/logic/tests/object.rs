@@ -1390,6 +1390,19 @@ Object AssaultBay
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Launcher
+  KindOf = VEHICLE
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = DeployStyleAIUpdate ModuleTag_AI
+    PackTime = 1000
+    UnpackTime = 1000
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Tomahawk
   Behavior = DeployStyleAIUpdate ModuleTag_AI
     PackTime = 1000
@@ -5919,6 +5932,92 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
         state.machine.as_ref().unwrap().state,
         AiStateId::Idle
     ));
+}
+
+#[test]
+fn a_deploy_style_unit_moves_while_it_is_ready_to_move() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{CommandSource, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let launcher = data.things.find_index(b"Launcher").unwrap();
+    let unit = new_object(&mut list, &mut ctx, launcher, mine, 0).unwrap();
+    let at = [100.0, 100.0, 0.0];
+    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let goal = [200.0, 100.0, 0.0];
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        goal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..30 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert!(list.objects[unit].position[0] > 100.0);
 }
 
 #[test]

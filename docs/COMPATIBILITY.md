@@ -3034,6 +3034,8 @@ A group on the ground moves in columns: `friend_computeGroundPath`, `Pathfinder:
 
 Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and take the garrisoned bonus, and lose both on leaving; when it dies they come out, and capturing it leaves them inside. It takes a portable structure as valid but putting one in, or a payload, stops by name, since none is carried in stock maps yet.
 
+A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack or a guard, with its busy state and turrets, stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
