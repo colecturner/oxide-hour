@@ -1018,6 +1018,67 @@ pub(crate) fn transport_on_die(
     Ok(())
 }
 
+/// `OpenContain::onDie` of a bike (`RiderChangeContain`): as a transport's
+/// (`killRidersWhoAreNotFreeToExit` is the transport's), but each rider
+/// coming off is destroyed by `RiderChangeContain::onRemoving`, as the bike
+/// is dead, before the rest of the transport's leaving.
+pub(crate) fn rider_change_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bike: usize,
+    module: usize,
+    d: &RiderChangeContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let t = &d.transport;
+    if !is_die_applicable(list, bike, &t.open.die_mux, info) {
+        return Ok(());
+    }
+    if t.open.damage_percentage_to_units > 0.0 {
+        process_damage_to_contained(list, ctx, bike, module, t)?;
+    }
+    for rider in overlord(list, bike, module).contained.clone() {
+        if list.objects[rider].contained_by != Some(bike)
+            || is_specific_rider_free_to_exit(list, ctx, bike, rider)?
+        {
+            continue;
+        }
+        if t.destroy_riders_who_are_not_free_to_exit {
+            destroy_object(list, ctx, rider)?;
+        } else {
+            kill(list, ctx, rider)?;
+        }
+    }
+    // removeAllContained, each by OpenContain::removeFromContainViaIterator.
+    while let Some(&rider) = overlord(list, bike, module).contained.first() {
+        let thing = &ctx.things.templates[list.objects[rider].template];
+        let stealthy = is_kind_of(thing, "STEALTH_GARRISON");
+        let enclosing = is_enclosing_container_for(list, bike, module, rider);
+        let contain = overlord(list, bike, module);
+        contain.contained.retain(|&r| r != rider);
+        if stealthy {
+            contain.stealth_units_contained -= 1;
+        }
+        if enclosing {
+            register_object(list, rider);
+            add_object_to_pathfind_map(list, ctx, rider);
+            let position = list.objects[bike].position;
+            set_position(list, ctx, rider, position)?;
+        }
+        let layer = list.objects[bike].layer;
+        set_layer(list, ctx, rider, layer)?;
+        if !list.objects[bike].effectively_dead {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a rider leaving a living bike is not ported",
+            ));
+        }
+        destroy_object(list, ctx, rider)?;
+        on_removed_from(list, ctx, rider);
+    }
+    Ok(())
+}
+
 /// `OpenContain::processDamageToContained`, on a copy of the riders as
 /// they may leave as they are hurt: a share of each one's greatest health
 /// from the container, unresistable, then death if the share is all of it.
@@ -2364,6 +2425,18 @@ pub(crate) fn remove_from_contain(
             remove_from_garrison(list, ctx, container, module, rider)?;
         }
         return Ok(());
+    }
+    // A bike's rider being destroyed as it comes off is no longer listed.
+    let bike = (0..list.objects[container].modules.len()).find(|&m| {
+        matches!(
+            module_data(list, ctx, container, m),
+            Some(ModuleData::RiderChangeContain(_))
+        )
+    });
+    if let Some(module) = bike {
+        if !overlord(list, container, module).contained.contains(&rider) {
+            return Ok(());
+        }
     }
     let Some((module, d)) = transport_module(list, ctx, container) else {
         return Err(io::Error::new(

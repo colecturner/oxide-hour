@@ -3158,6 +3158,10 @@ the firer is given a huge amount of the weapon's damage when it comes up
 among those in range, whatever the other masks say. Without a radius, the
 firer gets that damage, from itself, in place of the victim's.
 
+A bike (`RiderChangeContain`) that dies does what a transport does when it
+dies, except that each rider coming off is destroyed with the dead bike.
+A rider leaving a living bike stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

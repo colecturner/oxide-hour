@@ -2621,6 +2621,10 @@ Object RiderBike
   End
   Locomotor = SET_NORMAL Feet
   Locomotor = SET_TAXIING Legs
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
 End
 Object Carrier
   Behavior = OverlordContain ModuleTag_Contain
@@ -4170,6 +4174,27 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
     assert_eq!(ai.current_locomotor, Some(0));
     for rider in [1, 2] {
         assert_eq!(list.objects[rider].contained_by, Some(made));
+    }
+    // When the bike dies, its riders are destroyed with it.
+    let info = iron_dunes_logic::body::DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
+    assert!(list.objects[made].effectively_dead);
+    let ModuleState::Transport(contain) = &list.objects[made].modules[module].state else {
+        unreachable!()
+    };
+    assert!(contain.contained.is_empty());
+    for rider in [1, 2] {
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_ne!(
+            list.objects[rider].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            0
+        );
     }
 }
 
