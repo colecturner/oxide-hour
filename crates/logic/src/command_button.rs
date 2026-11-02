@@ -140,7 +140,13 @@ pub fn do_command_button(
                 queue_upgrade(list, ctx, object, upgrade)?;
             }
         }
-        "SPECIAL_POWER" if b.special_power.is_some() => return Err(not_ported(b, "")),
+        "SPECIAL_POWER" if b.special_power.is_some() => {
+            if source != CommandSource::Script {
+                return Err(not_ported(b, " from other than a script"));
+            }
+            let power = b.special_power.as_deref().expect("a special power");
+            crate::special_power::do_special_power(list, ctx, object, power)?;
+        }
         "FIRE_WEAPON" if ai_module(list, object).is_some() => {
             if !option(b, "NEED_TARGET_ENEMY_OBJECT")
                 && !option(b, "NEED_TARGET_NEUTRAL_OBJECT")

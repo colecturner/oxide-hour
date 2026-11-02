@@ -3133,6 +3133,14 @@ and the gun barrels shown at the points (client side) are not ported.
 Scripts can turn a named unit or a team to face a named unit or a waypoint;
 a jet or Chinook told to stops by name.
 
+A script can push a special power button that needs no target
+(`Object::doSpecialPower`, forced). A plain `SpecialPower` module tells its
+ability and, unless the ability starts the attack, triggers the power. A
+`BaikonurLaunchPower` does the same and then sets `DOOR_1_OPENING`, even
+while the power is paused: the rocket lifts off. A disabled object does
+nothing. Other power modules stop by name, and so does such a button
+pushed by anyone other than a script.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

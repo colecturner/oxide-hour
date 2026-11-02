@@ -406,7 +406,30 @@ pub fn do_special_power_at_object(
     power: &[u8],
     target: usize,
 ) -> io::Result<()> {
-    if ctx.special_powers.find(power).is_none() {
+    do_special_power_on(list, ctx, object, power, Some(target))
+}
+
+/// `Object::doSpecialPower`, forced by a script, with the module's
+/// `doSpecialPower`: as `do_special_power_at_object` with no target. A
+/// `BaikonurLaunchPower` (doing nothing while disabled) then opens its
+/// door, paused or not: the rocket lifts off.
+pub fn do_special_power(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> io::Result<()> {
+    do_special_power_on(list, ctx, object, power, None)
+}
+
+fn do_special_power_on(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target: Option<usize>,
+) -> io::Result<()> {
+    if list.objects[object].disabled_mask != 0 || ctx.special_powers.find(power).is_none() {
         return Ok(());
     }
     let found = (0..list.objects[object].modules.len()).find_map(|m| {
@@ -417,31 +440,35 @@ pub fn do_special_power_at_object(
     let Some((timer, data, module)) = found else {
         return Ok(());
     };
-    if !matches!(data, ModuleData::SpecialPower(_)) {
-        return Err(unsupported(
-            "doing this special power at an object is not ported",
-        ));
-    }
+    let launch = match data {
+        ModuleData::SpecialPower(_) => false,
+        ModuleData::BaikonurLaunchPower(_) if target.is_none() => true,
+        _ => {
+            let at = if target.is_some() {
+                " at an object"
+            } else {
+                ""
+            };
+            return Err(unsupported(&format!(
+                "doing this special power{at} is not ported"
+            )));
+        }
+    };
     let ModuleState::SpecialPower(state) = &list.objects[object].modules[timer].state else {
         unreachable!("a special power module");
     };
-    if state.paused_count > 0 || list.objects[object].disabled_mask != 0 {
-        return Ok(());
+    if state.paused_count == 0 {
+        if let Some((at, ability)) =
+            crate::special_ability::module_for_power(list, ctx, object, power)
+        {
+            crate::special_ability::initiate_intent(list, ctx, object, at, ability, target, None)?;
+        }
+        if !module.update_module_starts_attack {
+            mark_triggered(list, ctx, object, power)?;
+        }
     }
-    if let Some((at, ability)) = crate::special_ability::module_for_power(list, ctx, object, power)
-    {
-        crate::special_ability::initiate_intent(
-            list,
-            ctx,
-            object,
-            at,
-            ability,
-            Some(target),
-            None,
-        )?;
-    }
-    if !module.update_module_starts_attack {
-        mark_triggered(list, ctx, object, power)?;
+    if launch {
+        list.objects[object].module_conditions |= condition_bit("DOOR_1_OPENING");
     }
     Ok(())
 }

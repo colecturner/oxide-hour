@@ -988,6 +988,24 @@ Object Grenadier
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+SpecialPower LaunchRocket
+  Enum = SPECIAL_LAUNCH_BAIKONUR_ROCKET
+  ReloadTime = 1000
+End
+Object RocketPad
+  Behavior = BaikonurLaunchPower ModuleTag_Launch
+    SpecialPowerTemplate = LaunchRocket
+    DetonationObject = Nothing
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
+CommandButton Command_LaunchRocket
+  Command = SPECIAL_POWER
+  SpecialPower = LaunchRocket
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -13938,4 +13956,79 @@ fn a_unit_told_to_face_a_place_turns_to_it_and_goes_idle() {
     );
     assert_eq!(list.objects[unit].position[0], 100.0);
     assert_eq!(state(&list), AiStateId::Idle);
+}
+
+#[test]
+fn a_script_launches_the_rocket_and_the_pad_opens() {
+    use iron_dunes_logic::command_button::do_command_button;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::pathfind;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let mut list = ObjectList::default();
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let pad = data.things.find_index(b"RocketPad").unwrap();
+    let pad = new_object(&mut list, &mut ctx, pad, player, 0).unwrap();
+    let button = data.commands.find_button(b"Command_LaunchRocket").unwrap();
+    let opening = 1u128
+        << iron_dunes_data::module::MODEL_CONDITION_NAMES
+            .iter()
+            .position(|&n| n == "DOOR_1_OPENING")
+            .unwrap();
+    let ready = |list: &ObjectList| {
+        list.objects[pad]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::SpecialPower(timer) => Some(timer.available_on_frame),
+                _ => None,
+            })
+            .unwrap()
+    };
+    ctx.frame = 10;
+    // Disabled, it does nothing.
+    list.objects[pad].disabled_mask = 1;
+    do_command_button(&mut list, &mut ctx, pad, button, CommandSource::Script).unwrap();
+    assert_eq!(list.objects[pad].module_conditions & opening, 0);
+    list.objects[pad].disabled_mask = 0;
+    do_command_button(&mut list, &mut ctx, pad, button, CommandSource::Script).unwrap();
+    // The door opens and the power recharges from now: a second.
+    assert_ne!(list.objects[pad].module_conditions & opening, 0);
+    assert_eq!(ready(&list), 40);
 }
