@@ -226,6 +226,19 @@ pub(crate) fn current_locomotor_surfaces(
         .map(|current| template(ctx, &state.locomotor_set.locomotors[current]).surfaces)
 }
 
+/// `Locomotor::getMovePriority` of the current locomotor.
+pub(crate) fn current_locomotor_priority(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Option<usize> {
+    let state = super::ai(list, object, module);
+    state
+        .current_locomotor
+        .map(|current| template(ctx, &state.locomotor_set.locomotors[current]).move_priority)
+}
+
 /// `Pathfinder::validMovementTerrain` on the ground layer: a cell on the
 /// map that is an obstacle or impassable, or whose type the locomotor's
 /// own surfaces cross.

@@ -2595,6 +2595,445 @@ fn build_actual_path(
     Ok(path)
 }
 
+/// `Path::optimize`'s and `optimizeGroundPath`'s check for horizontal,
+/// vertical and diagonal runs of steps, each of which is passable. Each run's
+/// check leaves its last step's difference in dx or dy for the checks after
+/// it, as the original's does.
+fn straight_run(path: &Path, anchor: usize, node: usize) -> bool {
+    let pos = |n: usize| path.nodes[n].position;
+    let (a, n) = (pos(anchor), pos(node));
+    let mut dx = (n[0] - a[0]) as i32;
+    let mut dy = (n[1] - a[1]) as i32;
+    let mut might_be_passable = false;
+    let steps = |f: &mut dyn FnMut(i32, i32) -> bool| {
+        let mut ok = true;
+        let mut tmp = path.nodes[node].prev;
+        while let Some(t) = tmp {
+            if t == anchor {
+                break;
+            }
+            let next = path.nodes[t].next.expect("a next node");
+            let (tp, np) = (pos(t), pos(next));
+            if !f((np[0] - tp[0]) as i32, (np[1] - tp[1]) as i32) {
+                ok = false;
+            }
+            tmp = path.nodes[t].prev;
+        }
+        ok
+    };
+    if dx == 0 {
+        might_be_passable = steps(&mut |x, _| {
+            dx = x;
+            x == 0
+        });
+    }
+    if dy == 0 {
+        might_be_passable = steps(&mut |_, y| {
+            dy = y;
+            y == 0
+        });
+    }
+    if dx == dy {
+        might_be_passable = steps(&mut |x, y| {
+            dx = x;
+            dy = y;
+            y == x
+        });
+    }
+    if dx == -dy {
+        might_be_passable = steps(&mut |x, y| {
+            dx = x;
+            dy = y;
+            y == -x
+        });
+    }
+    might_be_passable
+}
+
+/// `Pathfinder::clearCellForDiameter`: the widest diameter up to the one asked
+/// for, stepping down by two, whose square around a cell (without its outside
+/// corners above a radius of one) is clear of obstacles, fences a crusher
+/// cannot pass and fixed units that cannot be crushed; 0 for off the map. A
+/// diameter of nothing that is clear answers 1.
+fn clear_cell_for_diameter(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    crusher: bool,
+    cell_x: i32,
+    cell_y: i32,
+    layer: u8,
+    mut diameter: i32,
+) -> i32 {
+    let pf = &list.pathfinder;
+    loop {
+        let radius = diameter / 2;
+        let above = if radius == 0 { 1 } else { radius };
+        let cut_corners = radius > 1;
+        let mut clear = true;
+        for i in cell_x - radius..cell_x + above {
+            let x_edge = i == cell_x - radius || i == cell_x + above - 1;
+            for j in cell_y - radius..cell_y + above {
+                let y_edge = j == cell_y - radius || j == cell_y + above - 1;
+                if x_edge && y_edge && cut_corners {
+                    continue;
+                }
+                let Some(at) = pf.on(layer, i, j) else {
+                    return 0;
+                };
+                let cell = pf.c(at);
+                if cell.kind != CellType::Clear {
+                    let fence = cell.kind == CellType::Obstacle
+                        && cell.info.is_some_and(|i| i.obstacle_is_fence);
+                    if !fence || !crusher {
+                        clear = false;
+                    }
+                }
+                if cell.flags == CellFlags::UnitPresentFixed && diameter >= 2 {
+                    let unit = cell.info.map_or(INVALID_ID, |i| i.pos_unit);
+                    if let Some(unit) = list.find(unit) {
+                        let level =
+                            ctx.things.templates[list.objects[unit].template].crushable_level;
+                        if level > i32::from(crusher) as _ {
+                            clear = false;
+                        }
+                    }
+                }
+                if !clear {
+                    break;
+                }
+            }
+        }
+        if clear {
+            return if radius == 0 { 1 } else { 2 * radius };
+        }
+        if diameter < 2 {
+            return 0;
+        }
+        diameter -= 2;
+    }
+}
+
+/// `Pathfinder::groundCellsCallback`: a cell in the line to the goal, as wide
+/// as the path and not yet looked at, opens as a step from the one before.
+#[allow(clippy::too_many_arguments)]
+fn examine_ground_cell_on_line(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    layer: u8,
+    from: Option<[i32; 2]>,
+    to: [i32; 2],
+    crusher: bool,
+    diameter: i32,
+    goal: usize,
+) -> i32 {
+    let pf = &list.pathfinder;
+    let Some(at) = pf.on(layer, to[0], to[1]) else {
+        return 1;
+    };
+    let Some(from) = from.and_then(|f| pf.on(layer, f[0], f[1])) else {
+        return 0;
+    };
+    if pf.on_list(at) {
+        return 1;
+    }
+    if clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], layer, diameter) != diameter {
+        return 1;
+    }
+    let pf = &mut list.pathfinder;
+    if !pf.allocate(at) {
+        return 1;
+    }
+    let cost = (pf.info(from).cost_so_far as f32 + 0.5 * COST_ORTHOGONAL as f32) as u32;
+    let remaining = pf.cost_to_goal(at, goal);
+    let info = pf.info_mut(at);
+    info.blocked_by_ally = false;
+    info.cost_so_far = cost;
+    info.total_cost = cost + remaining;
+    pf.set_parent(at, from);
+    pf.put_on_sorted_open_list(at);
+    0
+}
+
+/// `Pathfinder::isGroundPathPassable`: each cell along the line is as wide as
+/// the path, or follows another of its bridge's.
+fn is_ground_path_passable(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    crusher: bool,
+    start: [f32; 3],
+    layer: u8,
+    end: [f32; 3],
+    diameter: i32,
+) -> io::Result<bool> {
+    let (start, _) = world_to_cell(list, start);
+    let (end, _) = world_to_cell(list, end);
+    let ret = iterate_cells_along_line(&list.pathfinder, start, end, |from, to| {
+        if list.pathfinder.on(layer, to[0], to[1]).is_none() {
+            return Ok(0);
+        }
+        let wide = clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], layer, diameter);
+        if wide == diameter || (from.is_some() && layer != LAYER_GROUND) {
+            return Ok(0);
+        }
+        Ok(1)
+    })?;
+    Ok(ret == 0)
+}
+
+/// `Path::optimizeGroundPath`: from each anchor, the farthest node (not more
+/// than three steps past a change of layer) it reaches in a line as wide as
+/// the path or by a straight run of steps becomes its next optimized node;
+/// otherwise the next node does. Then a next node within two cells that is not
+/// the last is passed over.
+fn optimize_ground_path(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    crusher: bool,
+    path: &mut Path,
+    diameter: i32,
+) -> io::Result<()> {
+    const ALLOWED_STEPS: i32 = 3;
+    let mut anchor = path.first().expect("a node");
+    let last = path.last().expect("a node");
+    while anchor != last {
+        let mut optimized_segment = false;
+        let mut layer = path.nodes[anchor].layer;
+        let mut cur_layer = layer;
+        let mut count = 0;
+        let mut node = path.nodes[anchor].next.expect("a next node");
+        while let Some(next) = path.nodes[node].next {
+            count += 1;
+            if cur_layer == LAYER_GROUND {
+                if path.nodes[node].layer != cur_layer {
+                    layer = path.nodes[node].layer;
+                    if count > ALLOWED_STEPS {
+                        break;
+                    }
+                }
+            } else if path.nodes[next].layer != cur_layer && count > ALLOWED_STEPS {
+                break;
+            }
+            cur_layer = path.nodes[node].layer;
+            node = next;
+        }
+        while node != anchor {
+            let (a, n) = (path.nodes[anchor].position, path.nodes[node].position);
+            if is_ground_path_passable(list, ctx, crusher, a, layer, n, diameter)?
+                || straight_run(path, anchor, node)
+            {
+                path.set_next_optimized(anchor, Some(node));
+                anchor = node;
+                optimized_segment = true;
+                break;
+            }
+            node = path.nodes[node].prev.expect("a previous node");
+        }
+        if !optimized_segment {
+            let next = path.nodes[anchor].next;
+            path.set_next_optimized(anchor, next);
+            anchor = next.expect("a next node");
+        }
+    }
+    let mut anchor = path.first();
+    while let Some(at) = anchor {
+        if let Some(node) = path.nodes[at].next_optimized {
+            let after = path.nodes[node].next_optimized;
+            if after.is_some() {
+                let (a, n) = (path.nodes[at].position, path.nodes[node].position);
+                let (dx, dy) = (n[0] - a[0], n[1] - a[1]);
+                if dx * dx + dy * dy < PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 3.9 {
+                    path.set_next_optimized(at, after);
+                }
+            }
+        }
+        anchor = path.nodes[at].next_optimized;
+    }
+    path.is_optimized = true;
+    Ok(())
+}
+
+/// `Pathfinder::findGroundPath`: a path for a group between two points on the
+/// ground, as wide as the diameter where it can be, the goal moved to the
+/// nearest cell that wide within eight cells. Only the blocks the hierarchical
+/// path crosses (and those within three cells) are searched, if there is one.
+pub fn find_ground_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    raw_to: [f32; 3],
+    diameter: i32,
+    crusher: bool,
+) -> io::Result<Option<Path>> {
+    known_zones(list)?;
+    let ground = surface("GROUND");
+    list.pathfinder.set_all_passable(false);
+    if find_hierarchical_path(list, ctx, true, ground, from, raw_to, false, false)?.is_none() {
+        list.pathfinder.set_all_passable(true);
+    }
+    if raw_to[0] == 0.0 && raw_to[1] == 0.0 {
+        return Ok(None);
+    }
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let (clip_from, to) = clip(list, from, raw_to);
+    list.pathfinder.is_tunneling = false;
+    let destination_layer = layer_for_destination(list, ctx, to)?;
+    let (mut cell, _) = world_to_cell(list, to);
+    let wide = |list: &ObjectList, c: [i32; 2]| {
+        clear_cell_for_diameter(list, ctx, crusher, c[0], c[1], destination_layer, diameter)
+    };
+    if wide(list, cell) != diameter {
+        const MAX_OFFSET: i32 = 8;
+        let mut found = false;
+        let mut offset = 1;
+        'search: while offset < MAX_OFFSET {
+            let saved = cell;
+            let o = offset;
+            for step in [
+                [o, 0],
+                [0, o],
+                [-o, 0],
+                [-o, 0],
+                [0, -o],
+                [0, -o],
+                [o, 0],
+                [o, 0],
+            ] {
+                cell[0] += step[0];
+                cell[1] += step[1];
+                if wide(list, cell) == diameter {
+                    found = true;
+                    break 'search;
+                }
+            }
+            offset += 1;
+            cell = saved;
+        }
+        if !found {
+            return Ok(None);
+        }
+    }
+    let from_layer = layer_for_destination(list, ctx, from)?;
+    let (start, _) = world_to_cell(list, clip_from);
+    let pf = &mut list.pathfinder;
+    let Some(goal) = pf.on(destination_layer, cell[0], cell[1]) else {
+        return Ok(None);
+    };
+    if !pf.allocate(goal) {
+        return Ok(None);
+    }
+    let Some(parent) = pf.on(from_layer, start[0], start[1]) else {
+        return Ok(None);
+    };
+    if parent != goal && !pf.allocate(parent) {
+        pf.release(goal);
+        return Ok(None);
+    }
+    let zone1 = pf.zones.effective_zone(ground, false, pf.c(parent).zone);
+    let zone2 = pf.zones.effective_zone(ground, false, pf.c(goal).zone);
+    if zone1 != zone2 {
+        pf.release(goal);
+        pf.release(parent);
+        return Ok(None);
+    }
+    pf.start_pathfind(parent, Some(goal));
+    pf.open_list = Some(parent);
+    pf.closed_list = None;
+    // The original declares this outside its loop and does not set it for
+    // the goal cell, which takes the last cost worked out.
+    let mut new_cost_so_far = 0u32;
+    const ADJACENT: [usize; 5] = [0, 1, 2, 3, 0];
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        if parent == goal {
+            list.pathfinder.is_tunneling = false;
+            let mut path = Path::default();
+            prepend_cells(list, ctx, &mut path, from, goal, false)?;
+            optimize_ground_path(list, ctx, crusher, &mut path, diameter)?;
+            let pf = &mut list.pathfinder;
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        check_change_layers(&mut list.pathfinder, parent);
+        let layer = list.pathfinder.layer_of(parent);
+        let (start, end) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
+        let mut cells = Vec::new();
+        iterate_cells_along_line(&list.pathfinder, start, end, |prev, cell| {
+            cells.push((prev, cell));
+            Ok(0)
+        })?;
+        for (prev, cell) in cells {
+            if examine_ground_cell_on_line(list, ctx, layer, prev, cell, crusher, diameter, goal)
+                != 0
+            {
+                break;
+            }
+        }
+        let mut neighbor_flags = [false; 8];
+        for (i, delta) in DELTA.iter().enumerate() {
+            let coord = [start[0] + delta[0], start[1] + delta[1]];
+            let Some(new) = list.pathfinder.on(layer, coord[0], coord[1]) else {
+                continue;
+            };
+            let pf = &list.pathfinder;
+            if pf.layer_of(new) == LAYER_GROUND
+                && !pf.is_passable(coord[0], coord[1])
+                && ![[3, 3], [-3, 3], [3, -3], [-3, -3]]
+                    .iter()
+                    .any(|d: &[i32; 2]| pf.is_passable(coord[0] + d[0], coord[1] + d[1]))
+            {
+                continue;
+            }
+            let on_list = pf.on_list(new);
+            if new != goal {
+                if i >= 4 && !neighbor_flags[ADJACENT[i - 4]] && !neighbor_flags[ADJACENT[i - 3]] {
+                    continue;
+                }
+                let clear = clear_cell_for_diameter(
+                    list, ctx, crusher, coord[0], coord[1], layer, diameter,
+                );
+                let pf = &mut list.pathfinder;
+                if pf.c(new).kind != CellType::Clear || pf.c(new).pinched {
+                    continue;
+                }
+                neighbor_flags[i] = true;
+                if !pf.allocate(new) {
+                    continue;
+                }
+                new_cost_so_far = pf.cost_so_far(new, parent);
+                if clear < diameter {
+                    let penalty = 0.6 * ((diameter - clear) as u32 * COST_ORTHOGONAL) as f32;
+                    new_cost_so_far = (new_cost_so_far as f32 + penalty) as u32;
+                }
+                pf.info_mut(new).blocked_by_ally = false;
+            }
+            let pf = &mut list.pathfinder;
+            let remaining = pf.cost_to_goal(new, goal);
+            if on_list && pf.info(new).cost_so_far <= new_cost_so_far {
+                continue;
+            }
+            pf.info_mut(new).cost_so_far = new_cost_so_far;
+            pf.set_parent(new, parent);
+            pf.info_mut(new).total_cost = new_cost_so_far + remaining;
+            if pf.info(new).closed {
+                pf.remove_from_closed_list(new);
+            }
+            if pf.info(new).open {
+                pf.remove_from_open_list(new);
+            }
+            pf.put_on_sorted_open_list(new);
+        }
+    }
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.release(goal);
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
 /// `Path::optimize`: from each anchor, the farthest node (before the
 /// last, not past one that cannot be optimized, nor more than three steps
 /// past a change of layer, the first change setting the layer the lines
@@ -2660,60 +3099,14 @@ fn optimize(
                 }
             }
             if !passable {
-                let mut dx = (n[0] - a[0]) as i32;
-                let mut dy = (n[1] - a[1]) as i32;
-                let mut might_be_passable = false;
+                let dx = (n[0] - a[0]) as i32;
+                let dy = (n[1] - a[1]) as i32;
                 if dx.abs() == PATHFIND_CELL_SIZE_F as i32
                     && dy.abs() == PATHFIND_CELL_SIZE_F as i32
                 {
                     passable = true;
                 }
-                // Each run's check leaves its last step's difference in
-                // dx or dy for the checks after it, as the original's
-                // does.
-                let steps = |path: &Path, f: &mut dyn FnMut(i32, i32) -> bool| {
-                    let mut ok = true;
-                    let mut tmp = path.nodes[node].prev;
-                    while let Some(t) = tmp {
-                        if t == anchor {
-                            break;
-                        }
-                        let next = path.nodes[t].next.expect("a next node");
-                        let (tp, np) = (pos(path, t), pos(path, next));
-                        if !f((np[0] - tp[0]) as i32, (np[1] - tp[1]) as i32) {
-                            ok = false;
-                        }
-                        tmp = path.nodes[t].prev;
-                    }
-                    ok
-                };
-                if dx == 0 {
-                    might_be_passable = steps(path, &mut |x, _| {
-                        dx = x;
-                        x == 0
-                    });
-                }
-                if dy == 0 {
-                    might_be_passable = steps(path, &mut |_, y| {
-                        dy = y;
-                        y == 0
-                    });
-                }
-                if dx == dy {
-                    might_be_passable = steps(path, &mut |x, y| {
-                        dx = x;
-                        dy = y;
-                        y == x
-                    });
-                }
-                if dx == -dy {
-                    might_be_passable = steps(path, &mut |x, y| {
-                        dx = x;
-                        dy = y;
-                        y == -x
-                    });
-                }
-                if might_be_passable {
+                if straight_run(path, anchor, node) {
                     passable = true;
                 }
             }

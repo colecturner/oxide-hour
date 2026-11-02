@@ -3030,6 +3030,8 @@ first one in takes all of them for its player and they go back when the last one
 leaves. `SET_CAVE_INDEX` moves an empty cave to another set. A cave defects with
 `Object::defect`, of which production and parked units stop by name.
 
+A group on the ground moves in columns: `friend_computeGroundPath`, `Pathfinder::findGroundPath` (a search for a path six cells wide, narrower only at a cost) and `Path::optimizeGroundPath`, then `friend_moveInfantryToPos` and `friend_moveVehicleToPos`, with their column evening, their priorities on foot and their places at the goal. The original leaves the cost of a step onto the goal cell unset, which takes the cost last worked out; the port keeps that. Formations, which belong to a human player's orders, are still not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

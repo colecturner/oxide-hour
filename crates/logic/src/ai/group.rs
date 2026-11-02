@@ -3,20 +3,27 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `AIGroup`: orders to a team's members as one. Formations belong to a human
-//! player's orders; a script's groups have none. Columns moving along a shared
-//! ground path are not ported, and stop the map when a group would use one.
+//! player's orders; a script's groups have none. A large or spread out group
+//! on the ground moves in columns along a shared path.
 
-use super::moving::ai_move_to_position;
-use super::{ai, layer_height, unsupported};
+use super::locomotion::current_locomotor_priority;
+use super::moving::{ai_follow_path, ai_move_to_position};
+use super::{ai, layer_height};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleState};
-use crate::object::{layer_for_destination, NewObjectContext, ObjectList, LAYER_GROUND};
+use crate::object::{
+    layer_for_destination, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND,
+};
 use crate::partition::active_extent_hi;
-use crate::pathfind::destination::adjust_destination_for_group;
-use crate::pathfind::search::is_line_passable;
-use crate::pathfind::{remove_goal, update_goal, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::destination::{adjust_destination, adjust_destination_for_group};
+use crate::pathfind::path::Path;
+use crate::pathfind::search::{find_ground_path, is_line_passable};
+use crate::pathfind::{maximum_pathfind_extent, remove_goal, update_goal, PATHFIND_CELL_SIZE_F};
 use crate::physics::is_doing_ground_movement;
+use crate::player::PlayerType;
+use crate::upgrade::controlling_player;
+use iron_dunes_data::locomotor::LOCO_MOVES_MIDDLE;
 use std::io;
 
 /// `DISABLED_HELD`.
@@ -24,6 +31,10 @@ const DISABLED_HELD: u32 = 1 << 3;
 /// `STD_WAYPOINT_CLAMP_MARGIN` and `STD_AIRCRAFT_EXTRA_MARGIN`, as integers.
 const STD_WAYPOINT_CLAMP_MARGIN: i32 = (PATHFIND_CELL_SIZE_F * 4.0) as i32;
 const STD_AIRCRAFT_EXTRA_MARGIN: f32 = PATHFIND_CELL_SIZE_F * 10.0;
+/// `PATH_DIAMETER_IN_CELLS`.
+const PATH_DIAMETER_IN_CELLS: i32 = 6;
+/// `LOCO_MOVES_FRONT`, the back being 0.
+const LOCO_MOVES_FRONT: usize = 2;
 
 fn ai_at(list: &ObjectList, object: usize) -> Option<usize> {
     list.objects[object]
@@ -70,15 +81,15 @@ fn min_max_and_center(list: &ObjectList, group: &[usize]) -> ([f32; 2], [f32; 2]
     (min, max, center.map(|v| v / count as f32))
 }
 
-/// `friend_computeGroundPath`, as far as whether a group would have a path:
-/// spread out or on foot or wheels in numbers, or close enough together to
-/// walk as one. Each member's goal is removed on the way.
-fn wants_ground_path(
+/// `friend_computeGroundPath`: a path from the unit nearest the center, for a
+/// group spread out or on foot or wheels in numbers, or close enough together
+/// to walk as one. Each member's goal is removed on the way.
+fn compute_ground_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     group: &[usize],
     pos: [f32; 3],
-) -> io::Result<bool> {
+) -> io::Result<Option<Path>> {
     let (min, max, group_center) = min_max_and_center(list, group);
     let data = ctx.ai_data;
     let sqr = |v: f32| v * v;
@@ -115,7 +126,7 @@ fn wants_ground_path(
         }
     }
     let Some(center_unit) = center_unit else {
-        return Ok(false);
+        return Ok(None);
     };
     let center = list.objects[center_unit].position;
     let (dx, dy) = (max[0] - min[0], max[1] - min[1]);
@@ -123,10 +134,12 @@ fn wants_ground_path(
         dist_sqr = dx * dx + dy * dy;
     }
     if dist_sqr < sqr(data.min_distance_for_group) {
-        return Ok(false);
+        return Ok(None);
     }
-    if dist_sqr > sqr(data.distance_requires_group) || infantry > 6 || vehicles > 4 {
-        return Ok(true);
+    let mut close_enough =
+        dist_sqr > sqr(data.distance_requires_group) || infantry > 6 || vehicles > 4;
+    if close_enough {
+        return find_ground_path(list, ctx, center, pos, PATH_DIAMETER_IN_CELLS, false);
     }
     // All on foot with an open line to the center are close enough.
     let mut passable = true;
@@ -144,7 +157,353 @@ fn wants_ground_path(
             }
         }
     }
-    Ok(passable)
+    close_enough |= passable;
+    if !close_enough {
+        return Ok(None);
+    }
+    find_ground_path(list, ctx, center, pos, PATH_DIAMETER_IN_CELLS, false)
+}
+
+/// The `clampToMap` of a column's places: a computer's keep inside the
+/// pathable area and others' inside what can be seen, a cell in from the edge.
+fn clamp_to_map(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    dest: &mut [f32; 3],
+    player: PlayerType,
+) {
+    let hi = if player == PlayerType::Computer {
+        maximum_pathfind_extent(ctx)
+    } else {
+        active_extent_hi(list.partition.active_boundary, ctx.terrain)
+    };
+    for axis in 0..2 {
+        if dest[axis] < PATHFIND_CELL_SIZE_F {
+            dest[axis] = PATHFIND_CELL_SIZE_F;
+        }
+        if dest[axis] > hi[axis] - PATHFIND_CELL_SIZE_F {
+            dest[axis] = hi[axis] - PATHFIND_CELL_SIZE_F;
+        }
+    }
+}
+
+/// `Coord2D::normalize`.
+fn normalized(v: [f32; 2]) -> [f32; 2] {
+    let length = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    if length == 0.0 {
+        return v;
+    }
+    [v[0] / length, v[1] / length]
+}
+
+/// A member's place in `SimpleObjectIterator`, with its columns.
+struct Marcher {
+    member: usize,
+    numeric: f32,
+    /// The wide column at the destination and the narrow one along the path.
+    wide: i32,
+    narrow: i32,
+}
+
+/// `SimpleObjectIterator::sort` of `ITER_SORTED_FAR_TO_NEAR`, a stable merge.
+fn sort_far_to_near(marchers: &mut [Marcher]) {
+    marchers.sort_by(|a, b| {
+        b.numeric
+            .partial_cmp(&a.numeric)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+/// The evening of a column: the emptiest of `columns` (of every `step`) nearest
+/// to the one wanted, `center` being the column of no offset.
+fn even_column(columns: &mut [i32], step: usize, center: i32, wanted: i32) -> i32 {
+    let min = columns.iter().step_by(step).copied().min().unwrap_or(0);
+    let (mut delta, mut best) = (10000, -1);
+    for (i, &count) in columns.iter().enumerate().step_by(step) {
+        if count == min {
+            let dx = (center + wanted - i as i32).abs();
+            if dx < delta {
+                delta = dx;
+                best = i as i32;
+            }
+        }
+    }
+    if best >= 0 {
+        columns[best as usize] += 1;
+        return best - center;
+    }
+    wanted
+}
+
+/// `AIGroup::friend_moveInfantryToPos` and `friend_moveVehicleToPos`: those of
+/// the kind that are enough to march do so along the ground path, each with a
+/// path of its own alongside it at an offset for its column, in columns kept
+/// even, to places at the destination in a wider set of columns behind the
+/// goal. Whether they went; a path too short for either drops it.
+fn move_column_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+    ground_path: &mut Option<Path>,
+    infantry: bool,
+) -> io::Result<bool> {
+    let Some(path) = ground_path.as_ref() else {
+        return Ok(false);
+    };
+    let center = group_center(list, group);
+    let mut nodes = Vec::new();
+    let mut node = path.first();
+    while let Some(at) = node {
+        nodes.push(path.nodes[at].position);
+        node = path.nodes[at].next_optimized;
+    }
+    let end_point = path.nodes[path.last().expect("a node")].position;
+    let far_enough_sqr = (PATH_DIAMETER_IN_CELLS as f32 * PATHFIND_CELL_SIZE_F).powi(2);
+    let dist_sqr = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+    let start_point = nodes[0];
+    let start_node = nodes
+        .iter()
+        .position(|&n| dist_sqr(n, start_point) > far_enough_sqr);
+    let mut end_node = nodes
+        .iter()
+        .rposition(|&n| dist_sqr(n, end_point) > far_enough_sqr);
+    if !infantry && end_node == Some(0) {
+        end_node = None;
+    }
+    let (Some(start_node), Some(end_node)) = (start_node, end_node) else {
+        *ground_path = None;
+        return Ok(false);
+    };
+    let mut start_vector = normalized([
+        nodes[start_node][0] - start_point[0],
+        nodes[start_node][1] - start_point[1],
+    ]);
+    let end_vector = normalized([
+        end_point[0] - nodes[end_node][0],
+        end_point[1] - nodes[end_node][1],
+    ]);
+    let normal_of = |v: [f32; 2]| normalized([-v[1], v[0]]);
+    let mut start_normal = normal_of(start_vector);
+    let end_normal = normal_of(end_vector);
+
+    let mut use_end_vector = false;
+    let mut player_type = PlayerType::Computer;
+    let mut marchers = Vec::new();
+    for &member in group {
+        let o = &list.objects[member];
+        let thing = &ctx.things.templates[o.template];
+        if o.disabled_mask & DISABLED_HELD != 0 {
+            continue;
+        }
+        if !is_kind_of(thing, if infantry { "INFANTRY" } else { "VEHICLE" }) {
+            continue;
+        }
+        let Some(module) = ai_at(list, member) else {
+            continue;
+        };
+        if infantry {
+            if is_kind_of(thing, "MOB_NEXUS") {
+                return Ok(false);
+            }
+        } else if !is_doing_ground_movement(list, ctx, member, ai(list, member, module))? {
+            continue;
+        }
+        let player = controlling_player(list, ctx, member);
+        player_type = ctx.players.players[player].player_type;
+        let at = list.objects[member].position;
+        remove_goal(list, ctx, member)?;
+        let (dx, dy) = (at[0] - center[0], at[1] - center[1]);
+        marchers.push(Marcher {
+            member,
+            numeric: dx * start_normal[0] + dy * start_normal[1],
+            wide: 0,
+            narrow: 0,
+        });
+        if dist_sqr(at, start_point) > dist_sqr(at, end_point) {
+            use_end_vector = true;
+        }
+    }
+    let units = marchers.len() as i32;
+    let min_units = if infantry {
+        ctx.ai_data.min_infantry_for_group
+    } else {
+        ctx.ai_data.min_vehicles_for_group
+    };
+    if units < min_units {
+        return Ok(false);
+    }
+    // Each insertion heads the original's list.
+    marchers.reverse();
+    if use_end_vector {
+        start_vector = end_vector;
+        start_normal = end_normal;
+        for marcher in &mut marchers {
+            let at = list.objects[marcher.member].position;
+            let (dx, dy) = (at[0] - center[0], at[1] - center[1]);
+            marcher.numeric = dx * start_normal[0] + dy * start_normal[1];
+        }
+    }
+    sort_far_to_near(&mut marchers);
+
+    let priority = |list: &ObjectList, ctx: &NewObjectContext<'_>, member: usize| {
+        ai_at(list, member).and_then(|module| current_locomotor_priority(list, ctx, member, module))
+    };
+    let few = if infantry { 16 } else { 5 };
+    let mut next = Vec::with_capacity(marchers.len());
+    for (index, marcher) in marchers.iter().enumerate() {
+        let index = index as i32;
+        let (narrow, wide) = if infantry {
+            let narrow = (1 - index / ((units + 1) / 3).max(1)).max(-1);
+            let wide = (2 - index / ((units + 3) / 5).max(1)).max(-2);
+            (narrow, wide)
+        } else {
+            let mut narrow = 1 - index / ((units + 1) / 2).max(1);
+            if narrow == 0 {
+                narrow = -1;
+            }
+            let wide = (1 - index / ((units + 1) / 3).max(1)).max(-1);
+            (narrow, wide)
+        };
+        let wide = if units < few { narrow } else { wide };
+        let mut adjust = 0.0f32;
+        if infantry {
+            // Without a locomotor it counts as at the front, here only.
+            match priority(list, ctx, marcher.member) {
+                Some(p) if p == LOCO_MOVES_MIDDLE => adjust = -100.0 * PATHFIND_CELL_SIZE_F,
+                Some(0) => adjust = -200.0 * PATHFIND_CELL_SIZE_F,
+                _ => {}
+            }
+        }
+        let at = list.objects[marcher.member].position;
+        let (dx, dy) = (at[0] - center[0], at[1] - center[1]);
+        next.push(Marcher {
+            member: marcher.member,
+            numeric: adjust + dx * start_vector[0] + dy * start_vector[1],
+            wide,
+            narrow,
+        });
+    }
+    // Each insertion heads the original's list.
+    next.reverse();
+    let mut marchers = next;
+    sort_far_to_near(&mut marchers);
+
+    // Even out the columns, by priority on foot. Vehicles leave out the
+    // priority but not its loop, so they are evened three times over.
+    let (mut narrow_columns, mut wide_columns) = if infantry {
+        (vec![0; 3], vec![0; 5])
+    } else {
+        (vec![0; 3], vec![0; 3])
+    };
+    for group_priority in (0..=LOCO_MOVES_FRONT).rev() {
+        for marcher in &mut marchers {
+            let (step, narrow_center, wide_center) = if infantry { (1, 1, 2) } else { (2, 1, 1) };
+            if infantry {
+                let p = priority(list, ctx, marcher.member).unwrap_or(LOCO_MOVES_MIDDLE);
+                if p != group_priority {
+                    continue;
+                }
+            }
+            marcher.narrow = even_column(&mut narrow_columns, step, narrow_center, marcher.narrow);
+            marcher.wide = even_column(&mut wide_columns, 1, wide_center, marcher.wide);
+            if units < few {
+                marcher.wide = marcher.narrow;
+            }
+        }
+    }
+
+    let mut column_factor = [0; 5];
+    let layer = layer_for_destination(list, ctx, pos)?;
+    let cell = PATHFIND_CELL_SIZE_F;
+    for marcher in &marchers {
+        let unit = marcher.member;
+        let (narrow, wide) = (marcher.narrow, marcher.wide);
+        let factor = column_factor[(wide + 2) as usize];
+        column_factor[(wide + 2) as usize] = factor + 1;
+        let side = if factor & 1 != 0 {
+            0.5 * cell
+        } else {
+            -0.5 * cell
+        };
+
+        let mut own_path: Vec<[f32; 3]> = Vec::new();
+        let mut node = start_node;
+        let mut previous = 0;
+        let mut prev_pos = list.objects[unit].position;
+        loop {
+            let mut dest = nodes[node];
+            let Some(next_node) =
+                (node + 1..nodes.len()).find(|&n| dist_sqr(nodes[n], dest) > far_enough_sqr)
+            else {
+                break;
+            };
+            let corner = [
+                nodes[next_node][0] - nodes[previous][0],
+                nodes[next_node][1] - nodes[previous][1],
+            ];
+            let corner_normal = normalized([-corner[1], corner[0]]);
+            let offset = if infantry { cell * 2.1 } else { cell * 1.5 };
+            for axis in 0..2 {
+                dest[axis] += offset * narrow as f32 * corner_normal[axis];
+                dest[axis] += side * corner_normal[axis];
+            }
+            let current = [dest[0] - prev_pos[0], dest[1] - prev_pos[1]];
+            clamp_to_map(list, ctx, &mut dest, player_type);
+            if corner[0] * current[0] + corner[1] * current[1] > 0.0 {
+                own_path.push(dest);
+                prev_pos = dest;
+            }
+            node += 1;
+            for n in previous + 1..node {
+                if dist_sqr(nodes[n], nodes[node]) > far_enough_sqr {
+                    previous = n;
+                }
+            }
+        }
+
+        let mut dest = pos;
+        let offset = if infantry {
+            cell * 2.2
+        } else if units < 5 {
+            cell * 1.5
+        } else {
+            cell * 3.2
+        };
+        for axis in 0..2 {
+            dest[axis] += offset * wide as f32 * end_normal[axis];
+            if factor & 1 != 0 {
+                dest[axis] += cell * end_normal[axis];
+            }
+        }
+        if infantry {
+            let p = priority(list, ctx, unit).unwrap_or(LOCO_MOVES_MIDDLE);
+            let delta = p as i32 - LOCO_MOVES_FRONT as i32;
+            for axis in 0..2 {
+                dest[axis] += delta as f32 * cell * end_vector[axis];
+            }
+        }
+        for axis in 0..2 {
+            dest[axis] -= factor as f32 * offset * end_vector[axis];
+        }
+        dest[2] = layer_height(list, ctx, dest[0], dest[1], layer)?;
+        while let Some(&last) = own_path.last() {
+            let current = [dest[0] - last[0], dest[1] - last[1]];
+            if end_vector[0] * current[0] + end_vector[1] * current[1] <= 0.0 {
+                own_path.pop();
+            } else {
+                break;
+            }
+        }
+        clamp_to_map(list, ctx, &mut dest, player_type);
+        adjust_destination(list, ctx, unit, &mut dest)?;
+        update_goal(list, ctx, unit, dest, LAYER_GROUND)?;
+        own_path.push(dest);
+        let module = ai_at(list, unit).expect("a marcher has an AI");
+        ai_follow_path(list, ctx, unit, module, own_path, INVALID_ID, source, false)?;
+    }
+    Ok(true)
 }
 
 /// `clampWaypointPosition`.
@@ -203,18 +562,18 @@ fn compute_individual_destination(
 /// `AIGroup::groupMoveToPosition` without a waypoint to add to: the nearest
 /// to the destination first, each to its own place there. A script's group is
 /// never told to tighten.
-pub(crate) fn group_move_to_position(
+pub fn group_move_to_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     group: &[usize],
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    if wants_ground_path(list, ctx, group, pos)? {
-        return Err(unsupported(
-            "a group moving along a ground path is not ported",
-        ));
-    }
+    let mut ground_path = compute_ground_path(list, ctx, group, pos)?;
+    let did_infantry =
+        move_column_to_position(list, ctx, group, pos, source, &mut ground_path, true)?;
+    let did_vehicles =
+        move_column_to_position(list, ctx, group, pos, source, &mut ground_path, false)?;
     let mut extra_margin = 0.0f32;
     for &member in group {
         let o = &list.objects[member];
@@ -232,9 +591,19 @@ pub(crate) fn group_move_to_position(
     for &member in group {
         let o = &list.objects[member];
         let thing = &ctx.things.templates[o.template];
-        if o.disabled_mask & DISABLED_HELD != 0
-            || is_kind_of(thing, "IMMOBILE")
-            || ai_at(list, member).is_none()
+        let Some(module) = ai_at(list, member) else {
+            continue;
+        };
+        if o.disabled_mask & DISABLED_HELD != 0 || is_kind_of(thing, "IMMOBILE") {
+            continue;
+        }
+        if is_kind_of(thing, "INFANTRY") && did_infantry {
+            continue;
+        }
+        if is_kind_of(thing, "VEHICLE")
+            && did_vehicles
+            && is_doing_ground_movement(list, ctx, member, ai(list, member, module))?
+            && !is_kind_of(thing, "CLIFF_JUMPER")
         {
             continue;
         }
@@ -243,6 +612,8 @@ pub(crate) fn group_move_to_position(
         let (dx, dy) = (o.position[0] - goal[0], o.position[1] - goal[1]);
         movers.push((dx * dx + dy * dy, member));
     }
+    // Each insertion heads the original's list, before its stable sort.
+    movers.reverse();
     movers.sort_by(|a, b| a.0.total_cmp(&b.0));
     // The nearest is the center each offset is measured from.
     let Some(center) = movers.first().map(|&(_, m)| list.objects[m].position) else {

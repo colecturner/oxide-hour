@@ -5638,6 +5638,161 @@ fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
 }
 
 #[test]
+fn a_group_marches_in_columns_along_a_ground_path_around_a_ridge() {
+    use iron_dunes_logic::ai::group::group_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::pathfind::search::find_ground_path;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.min_distance_for_group = 100.0;
+    data.ai_data.distance_requires_group = 500.0;
+    // A ridge of cliffs from the south edge up to y = 500, with open land to
+    // its north, and a walled box in the north east.
+    let flip_state_width = (81 + 7) / 8;
+    let mut cell_cliff_state = vec![0u8; 81 * flip_state_width as usize];
+    let mut cliff = |x: usize, y: usize| {
+        cell_cliff_state[y * flip_state_width as usize + (x >> 3)] |= 1 << (x & 7);
+    };
+    for y in 0..50 {
+        for x in 25..28 {
+            cliff(x, y);
+        }
+    }
+    for i in 55..76 {
+        for (x, y) in [(i, 55), (i, 75), (55, i), (75, i)] {
+            cliff(x, y);
+        }
+    }
+    let height_map = WorldHeightMap {
+        width: 81,
+        height: 81,
+        data: vec![0; 81 * 81],
+        boundaries: vec![(80, 80)],
+        flip_state_width,
+        cell_cliff_state,
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let from = [130.0, 100.0, 0.0];
+    let goal = [500.0, 100.0, 0.0];
+    // The shared path goes over the end of the ridge, a path's width clear.
+    let path = find_ground_path(&mut list, &ctx, from, goal, 6, false)
+        .unwrap()
+        .unwrap();
+    assert!(path.is_optimized);
+    let mut node = path.first();
+    let mut north = 0.0f32;
+    while let Some(at) = node {
+        north = north.max(path.nodes[at].position[1]);
+        node = path.nodes[at].next_optimized;
+    }
+    assert!(north >= 500.0, "{north}");
+    assert_eq!(path.nodes[path.first().unwrap()].position, from);
+    // A goal with no way to it has no path, and the search can go again.
+    let walled = [650.0, 650.0, 0.0];
+    assert!(find_ground_path(&mut list, &ctx, from, walled, 6, false)
+        .unwrap()
+        .is_none());
+    assert!(find_ground_path(&mut list, &ctx, from, goal, 6, false)
+        .unwrap()
+        .is_some());
+
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let mut group = Vec::new();
+    for i in 0..8 {
+        let unit = new_object(&mut list, &mut ctx, rookie, team, 0).unwrap();
+        let at = [100.0 + i as f32 * 10.0, 100.0, 0.0];
+        iron_dunes_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
+        group.push(unit);
+    }
+    partition::update(&mut list, &mut ctx).unwrap();
+    group_move_to_position(&mut list, &mut ctx, &group, goal, CommandSource::Script).unwrap();
+    let mut ends = Vec::new();
+    for &unit in &group {
+        let ai = last_ai(&list.objects[unit]);
+        let machine = ai.machine.as_ref().unwrap();
+        assert!(
+            matches!(machine.state, AiStateId::FollowPath(_)),
+            "{:?}",
+            machine.state
+        );
+        assert!(machine.goal_path.len() > 1, "{:?}", machine.goal_path);
+        // Each marches over the ridge's end.
+        assert!(machine.goal_path.iter().any(|p| p[1] >= 480.0));
+        let end = *machine.goal_path.last().unwrap();
+        assert!(!ends.contains(&end), "{end:?} twice");
+        ends.push(end);
+    }
+    // They spread over the columns at the goal, near it, on its side of the
+    // ridge.
+    for end in &ends {
+        assert!(
+            end[0] > 280.0 && (end[0] - goal[0]).abs() < 100.0,
+            "{end:?}"
+        );
+        assert!((end[1] - goal[1]).abs() < 100.0, "{end:?}");
+    }
+    for _ in 0..30 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+
+    // Two together keep to a move each: too few to march.
+    let (a, b) = (group[0], group[1]);
+    let pair = [a, b];
+    group_move_to_position(&mut list, &mut ctx, &pair, goal, CommandSource::Script).unwrap();
+    let machine = last_ai(&list.objects[a]).machine.as_ref().unwrap();
+    assert!(
+        !matches!(machine.state, AiStateId::FollowPath(_)),
+        "{:?}",
+        machine.state
+    );
+}
+
+#[test]
 fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
     use iron_dunes_logic::ai::hunt::ai_hunt;
     use iron_dunes_logic::frame::update_objects;
