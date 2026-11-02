@@ -3077,6 +3077,13 @@ its `STATION` bones as it updates, and come down to the ground as they leave. A 
 vision building, which nothing activates yet, has nothing to clean up on deletion or
 capture.
 
+A bridge and its towers share damage and healing by the same fraction of their own health, and
+die together. A bridge's damage state change sets off its template's transition effects, in the
+logic's random order, and reaches the terrain logic: made rubble, its pathfinding layer is
+destroyed and everything standing on it dies of the fall; healed, the layer returns. Its timed
+death effects and creation lists run from its death frame. `BRIDGE_BROKEN` and `BRIDGE_REPAIRED`
+answer from this. The scaffolding of a dozer's repair is not ported, so none is ever up.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

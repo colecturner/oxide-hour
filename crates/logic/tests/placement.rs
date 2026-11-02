@@ -8,14 +8,16 @@ use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::body::{
+    attempt_damage, attempt_healing, BodyGlobals, DamageInfo, BODY_RUBBLE,
+};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, LAYER_WALL};
+use iron_dunes_logic::object::{set_layer, NewObjectContext, ObjectList, LAYER_WALL};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind::CellType;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
@@ -164,6 +166,7 @@ fn placement_follows_the_original() {
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
         crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
@@ -453,6 +456,7 @@ End
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
         crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
@@ -542,6 +546,230 @@ const FRAMES: usize = 3;
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
 /// Loads every INI file the engine loads at startup, then starts a new
 /// game on every stock map and plans its objects. Reads only.
+#[test]
+fn a_bridge_and_its_towers_share_damage_healing_and_death() {
+    let mut data = GameData::default();
+    let ini = "\
+PlayerTemplate FactionAmerica
+  Side = America
+End
+Object Tower
+  KindOf = STRUCTURE IMMOBILE BRIDGE_TOWER
+  Geometry = BOX
+  GeometryMajorRadius = 5.0
+  GeometryMinorRadius = 5.0
+  Body = ActiveBody ModuleTag_B
+    MaxHealth = 200.0
+    InitialHealth = 200.0
+  End
+  Behavior = BridgeTowerBehavior ModuleTag_T
+  End
+End
+Object Landmark
+  IsBridge = Yes
+  KindOf = STRUCTURE IMMOBILE BRIDGE
+  Geometry = BOX
+  GeometryMajorRadius = 30.0
+  GeometryMinorRadius = 10.0
+  Body = ActiveBody ModuleTag_B
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = BridgeBehavior ModuleTag_T
+  End
+End
+Object WallPiece
+  KindOf = WALK_ON_TOP_OF_WALL
+  Geometry = BOX
+  GeometryMajorRadius = 25.0
+  GeometryMinorRadius = 25.0
+End
+Object Tank
+  Body = ActiveBody ModuleTag_B
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+End
+Bridge Landmark
+  TowerObjectNameFromLeft = Tower
+  TowerObjectNameFromRight = Tower
+  TowerObjectNameToLeft = Tower
+  TowerObjectNameToRight = Tower
+End
+";
+    data.load_ini(ini.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    data.ai_data.wall_height = 40.0;
+    let at = |name: &str, location: [f32; 3], properties: Dict| MapObject {
+        location,
+        name: name.into(),
+        angle: 0.0,
+        flags: 0,
+        properties,
+        runtime_flags: 0,
+    };
+    let z = 16.0 * MAP_HEIGHT_SCALE;
+    let mut objects = vec![
+        at("Landmark", [50.0, 50.0, 0.0], Dict::default()),
+        at("Tank", [50.0, 50.0, z], Dict::default()),
+    ];
+    let mut sides = SidesList::default();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut dict = Dict::default();
+    dict.set(
+        keys.name_to_key(b"playerName"),
+        DictValue::AsciiString(Vec::new()),
+    );
+    sides.sides.push(SidesInfo {
+        dict,
+        ..SidesInfo::default()
+    });
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut ctx = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+    let height_map = WorldHeightMap {
+        width: 20,
+        height: 20,
+        data: vec![16; 400],
+        boundaries: vec![(19, 19)],
+        ..WorldHeightMap::default()
+    };
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.roads = Some(&data.roads);
+    let mut list = ObjectList::default();
+    let mut random = Random::new(0);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    let options = PlacementOptions {
+        use_trees: false,
+        force_fluff_to_prop: true,
+    };
+    place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
+    ctx.frame = 5;
+    let healths = |list: &ObjectList| -> Vec<f32> {
+        list.objects[..5]
+            .iter()
+            .map(iron_dunes_logic::body::health)
+            .collect()
+    };
+    let (bridge, tower, tank) = (0, 1, 5);
+    let layer = list.bridges[0].layer;
+    set_layer(&mut list, &ctx, tank, layer).unwrap();
+    let damage = |amount: f32, source: Option<usize>| DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source,
+        amount,
+        kill: false,
+    };
+
+    // A hit on the bridge takes the same fraction from each tower.
+    attempt_damage(&mut list, &mut ctx, bridge, &damage(25.0, None)).unwrap();
+    assert_eq!(healths(&list), [75.0, 150.0, 150.0, 150.0, 150.0]);
+    // A hit on a tower takes it from the bridge and the other towers.
+    attempt_damage(&mut list, &mut ctx, tower, &damage(50.0, None)).unwrap();
+    assert_eq!(healths(&list), [50.0, 100.0, 100.0, 100.0, 100.0]);
+    // Passed on from a tower or the bridge, it stops where it lands.
+    attempt_damage(&mut list, &mut ctx, bridge, &damage(10.0, Some(tower))).unwrap();
+    assert_eq!(healths(&list), [40.0, 100.0, 100.0, 100.0, 100.0]);
+    attempt_damage(&mut list, &mut ctx, tower, &damage(10.0, Some(bridge))).unwrap();
+    assert_eq!(healths(&list), [40.0, 90.0, 100.0, 100.0, 100.0]);
+    // Healing goes the same way.
+    attempt_healing(&mut list, &mut ctx, bridge, 10.0, None).unwrap();
+    assert_eq!(healths(&list), [50.0, 110.0, 120.0, 120.0, 120.0]);
+    attempt_healing(&mut list, &mut ctx, tower, 20.0, None).unwrap();
+    assert_eq!(healths(&list), [60.0, 130.0, 140.0, 140.0, 140.0]);
+
+    // Killed through a tower, all fall together, and the layer is gone with
+    // what stood on it.
+    let ground_cell = |list: &ObjectList| {
+        let layer = &list.pathfinder.layers[usize::from(list.bridges[0].layer)];
+        layer.cells.iter().any(|c| c.connect_layer == 0)
+    };
+    assert!(ground_cell(&list));
+    list.bridge_damage_states_changed = false;
+    attempt_damage(
+        &mut list,
+        &mut ctx,
+        tower,
+        &DamageInfo {
+            kill: true,
+            ..damage(1000.0, None)
+        },
+    )
+    .unwrap();
+    for o in 0..=tank {
+        assert!(list.objects[o].effectively_dead, "{o}");
+    }
+    assert_eq!(list.bridges[0].cur_damage_state, BODY_RUBBLE);
+    assert!(list.bridges[0].damage_state_changed);
+    assert!(list.bridge_damage_states_changed);
+    let cells = &list.pathfinder.layers[usize::from(layer)];
+    assert!(cells.destroyed);
+    assert!(cells
+        .cells
+        .iter()
+        .all(|c| c.kind == CellType::BridgeImpassable));
+    let death_frame = |list: &ObjectList| {
+        list.objects[bridge]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Bridge { death_frame, .. } => Some(death_frame),
+                _ => None,
+            })
+    };
+    assert_eq!(death_frame(&list), Some(5));
+
+    // Healed from rubble, the bridge is usable and alive to its timers again.
+    attempt_healing(&mut list, &mut ctx, bridge, 100.0, None).unwrap();
+    assert_ne!(list.bridges[0].cur_damage_state, BODY_RUBBLE);
+    assert!(list.bridges[0].damage_state_changed);
+    assert_eq!(death_frame(&list), Some(0));
+    let cells = &list.pathfinder.layers[usize::from(layer)];
+    assert!(!cells.destroyed);
+    assert!(ground_cell(&list));
+}
+
 #[test]
 fn landmark_bridges_and_wall_pieces_take_their_layers() {
     let mut data = GameData::default();
@@ -663,6 +891,7 @@ End
         ai_data: &data.ai_data,
         weapons: &data.weapons,
         ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
         crates: &data.crates,
         ranks: &data.ranks,
         special_powers: &data.special_powers,
@@ -716,7 +945,8 @@ End
     }
     assert!(list.objects[0].modules.iter().any(|m| m.state
         == ModuleState::Bridge {
-            towers: [2, 3, 4, 5]
+            towers: [2, 3, 4, 5],
+            death_frame: 0,
         }));
     let pf = &list.pathfinder;
     assert_eq!(pf.zones.unknown, None);
@@ -964,6 +1194,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                 ai_data: &data.ai_data,
                 weapons: &data.weapons,
                 ocls: &data.ocls,
+                fx_lists: &data.fx_lists,
                 crates: &data.crates,
                 ranks: &data.ranks,
                 special_powers: &data.special_powers,

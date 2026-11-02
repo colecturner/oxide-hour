@@ -251,16 +251,8 @@ fn update_module(
             crate::projectile::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
-        // BridgeBehavior.cpp: only a bridge that has died (its death frame
-        // set in onDie, which is not ported) launches its timed effects
-        // and object creation lists; a living one waits, every frame.
-        Some(ModuleData::BridgeBehavior(_)) => {
-            if list.objects[at.object].effectively_dead {
-                return Err(unsupported(
-                    "a dead bridge's effects are not ported".to_owned(),
-                ));
-            }
-            Ok(UPDATE_SLEEP_NONE)
+        Some(ModuleData::BridgeBehavior(d)) => {
+            crate::bridge::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::CommandButtonHuntUpdate(d)) => {
             crate::command_button::hunt_update(list, ctx, at.object, at.module, d)
@@ -710,6 +702,8 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script) {
         return Ok(());
     }
+    // `TerrainLogic::update`: bridge damage states have not changed this frame now.
+    list.bridge_damage_states_changed = false;
     update_sleepy_modules(list, ctx)?;
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;

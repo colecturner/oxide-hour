@@ -207,6 +207,8 @@ pub struct ObjectList {
     /// The terrain logic's bridges, in the order they were added: the
     /// original's list is this reversed, as each joins its front.
     pub bridges: Vec<crate::terrain::Bridge>,
+    /// `TerrainLogic`'s `m_bridgeDamageStatesChanged`.
+    pub bridge_damage_states_changed: bool,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
     /// `AutoDepositUpdate::getUpgradedSupplyBoost`'s function `static`
@@ -244,6 +246,7 @@ impl Default for ObjectList {
             teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),
             bridges: Vec::new(),
+            bridge_damage_states_changed: false,
             sleepy_updates: SleepyUpdates::default(),
             auto_deposit_boost_upgrade: None,
             morale_upgrades: None,
@@ -314,6 +317,8 @@ pub struct NewObjectContext<'a> {
     pub weapons: &'a WeaponStore,
     /// `TheObjectCreationListStore`.
     pub ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
+    /// `TheFXListStore`.
+    pub fx_lists: &'a iron_dunes_data::fx_list::FxListStore,
     /// `TheCrateSystem`.
     pub crates: &'a iron_dunes_data::crate_data::CrateSystem,
     /// `TheRankInfoStore`.

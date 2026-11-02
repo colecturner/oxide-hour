@@ -325,51 +325,55 @@ impl Pathfinder {
         terrain: &Terrain<'_>,
     ) -> io::Result<()> {
         for index in 0..LAYER_LAST {
-            if self.layers[index].is_unused() {
-                continue;
+            if !self.layers[index].is_unused() {
+                self.classify_layer(index, bridges, terrain)?;
             }
-            let Some(bridge) = self.layers[index].bridge else {
-                continue;
-            };
-            let bridge = &bridges[bridge];
+        }
+        Ok(())
+    }
+
+    /// `PathfindLayer::classifyCells` of one layer in use.
+    pub(super) fn classify_layer(
+        &mut self,
+        index: usize,
+        bridges: &[Bridge],
+        terrain: &Terrain<'_>,
+    ) -> io::Result<()> {
+        let Some(bridge) = self.layers[index].bridge else {
+            return Ok(());
+        };
+        let bridge = &bridges[bridge];
+        let layer = &mut self.layers[index];
+        layer.start_cell = [-1; 2];
+        layer.end_cell = [-1; 2];
+        let ([w, h], origin) = (layer.size, layer.origin);
+        for i in 0..w {
+            for j in 0..h {
+                self.classify_layer_map_cell(index, i + origin[0], j + origin[1], bridge, terrain)?;
+            }
+            let info = &bridge.info;
+            let mut dir = crate::terrain::normalize([
+                info.to[0] - info.from[0],
+                info.to[1] - info.from[1],
+                info.to[2] - info.from[2],
+            ]);
+            dir[0] *= PATHFIND_CELL_SIZE_F * 0.7;
+            dir[1] *= PATHFIND_CELL_SIZE_F * 0.7;
+            let cell = |v: f32| real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
             let layer = &mut self.layers[index];
-            layer.start_cell = [-1; 2];
-            layer.end_cell = [-1; 2];
-            let ([w, h], origin) = (layer.size, layer.origin);
+            layer.start_cell = [cell(info.from[0] - dir[0]), cell(info.from[1] - dir[1])];
+            layer.end_cell = [cell(info.to[0] + dir[0]), cell(info.to[1] + dir[1])];
+        }
+        if self.layers[index].destroyed {
             for i in 0..w {
                 for j in 0..h {
-                    self.classify_layer_map_cell(
-                        index,
-                        i + origin[0],
-                        j + origin[1],
-                        bridge,
-                        terrain,
-                    )?;
-                }
-                let info = &bridge.info;
-                let mut dir = crate::terrain::normalize([
-                    info.to[0] - info.from[0],
-                    info.to[1] - info.from[1],
-                    info.to[2] - info.from[2],
-                ]);
-                dir[0] *= PATHFIND_CELL_SIZE_F * 0.7;
-                dir[1] *= PATHFIND_CELL_SIZE_F * 0.7;
-                let cell = |v: f32| real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
-                let layer = &mut self.layers[index];
-                layer.start_cell = [cell(info.from[0] - dir[0]), cell(info.from[1] - dir[1])];
-                layer.end_cell = [cell(info.to[0] + dir[0]), cell(info.to[1] + dir[1])];
-            }
-            if self.layers[index].destroyed {
-                for i in 0..w {
-                    for j in 0..h {
-                        let layer = &mut self.layers[index];
-                        let at = layer.at(i, j);
-                        if layer.cells[at].connect_layer == LAYER_GROUND {
-                            let ground = self.at(i + origin[0], j + origin[1]);
-                            self.cells[ground].connect_layer = LAYER_INVALID;
-                        }
-                        self.layers[index].cells[at].kind = CellType::BridgeImpassable;
+                    let layer = &mut self.layers[index];
+                    let at = layer.at(i, j);
+                    if layer.cells[at].connect_layer == LAYER_GROUND {
+                        let ground = self.at(i + origin[0], j + origin[1]);
+                        self.cells[ground].connect_layer = LAYER_INVALID;
                     }
+                    self.layers[index].cells[at].kind = CellType::BridgeImpassable;
                 }
             }
         }

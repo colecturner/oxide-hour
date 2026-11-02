@@ -114,6 +114,9 @@ pub struct Bridge {
     pub object: Option<crate::object::ObjectId>,
     /// `curDamageState`.
     pub cur_damage_state: u8,
+    /// `damageStateChanged`: the last look at it saw it become, or stop
+    /// being, rubble.
+    pub damage_state_changed: bool,
     /// The pathfinding layer `Pathfinder::addBridge` gave it.
     pub layer: u8,
 }
@@ -138,6 +141,7 @@ impl Bridge {
             bounds,
             object: None,
             cur_damage_state: crate::body::BODY_PRISTINE,
+            damage_state_changed: false,
             layer: crate::object::LAYER_GROUND,
         }
     }

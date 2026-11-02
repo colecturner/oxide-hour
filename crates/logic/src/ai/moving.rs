@@ -2667,7 +2667,7 @@ pub(crate) fn update_layer(
     object: usize,
     mut layer: u8,
 ) -> io::Result<()> {
-    if layer != LAYER_GROUND && !object_interacts_with_bridge_layer(list, object, layer)? {
+    if layer != LAYER_GROUND && !object_interacts_with_bridge_layer(list, object, layer, true)? {
         layer = LAYER_GROUND;
     }
     crate::object::set_layer(list, ctx, object, layer)
@@ -2675,11 +2675,12 @@ pub(crate) fn update_layer(
 
 /// `TerrainLogic::objectInteractsWithBridgeLayer`: a unit on a wall, or
 /// over one, touches it; a unit over a bridge or at its ends touches it
-/// when near its height, and the bridge is not rubble.
-fn object_interacts_with_bridge_layer(
+/// when near its height, and (if asked) the bridge is not rubble.
+pub(crate) fn object_interacts_with_bridge_layer(
     list: &ObjectList,
     object: usize,
     layer: u8,
+    consider_bridge_health: bool,
 ) -> io::Result<bool> {
     let o = &list.objects[object];
     let [x, y, z] = o.position;
@@ -2699,7 +2700,7 @@ fn object_interacts_with_bridge_layer(
     }
     let delta = (z - bridge.bridge_height(x, y)?).abs();
     Ok(delta <= crate::pathfind::layer::LAYER_Z_CLOSE_ENOUGH_F
-        && bridge.cur_damage_state != crate::body::BODY_RUBBLE)
+        && (!consider_bridge_health || bridge.cur_damage_state != crate::body::BODY_RUBBLE))
 }
 
 /// `AIUpdateInterface::doPathfind`, as the pathfinder's queue reaches

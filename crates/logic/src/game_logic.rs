@@ -4,7 +4,6 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
-use crate::body::{damage_state, BODY_RUBBLE};
 use crate::dict::ascii;
 use crate::module::ModuleState;
 use crate::object::{
@@ -316,7 +315,7 @@ fn create_tower(
     set_orientation(list, ctx, created, angle)?;
     let (tower_id, bridge_id) = (list.objects[created].id, list.objects[bridge].id);
     for module in &mut list.objects[bridge].modules {
-        if let ModuleState::Bridge { towers } = &mut module.state {
+        if let ModuleState::Bridge { towers, .. } = &mut module.state {
             towers[kind] = tower_id;
             break;
         }
@@ -330,30 +329,6 @@ fn create_tower(
     }
     if crate::body::is_indestructible(&list.objects[bridge]) {
         crate::body::set_indestructible(list, ctx, created, true);
-    }
-    Ok(())
-}
-
-/// `TerrainLogic::updateBridgeDamageStates`: each bridge takes its
-/// object's damage state. A bridge made rubble, or no longer rubble,
-/// changes its layer and what stands on it, which is not ported.
-fn update_bridge_damage_states(list: &mut ObjectList) -> io::Result<()> {
-    for at in (0..list.bridges.len()).rev() {
-        let Some(id) = list.bridges[at].object else {
-            continue;
-        };
-        let object = list.find(id).expect("a bridge's object");
-        let state = damage_state(list, object);
-        let bridge = &mut list.bridges[at];
-        if state != bridge.cur_damage_state {
-            if state == BODY_RUBBLE || bridge.cur_damage_state == BODY_RUBBLE {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a bridge made rubble, or repaired, is not ported",
-                ));
-            }
-            bridge.cur_damage_state = state;
-        }
     }
     Ok(())
 }
@@ -390,7 +365,7 @@ pub fn place_map_objects(
         for bridge in &terrain.bridges {
             add_bridge_to_logic(list, ctx, bridge, &objects[bridge.map_object])?;
         }
-        update_bridge_damage_states(list)?;
+        crate::bridge::update_bridge_damage_states(list, ctx)?;
     }
 
     let mut templates: Vec<_> = objects.iter().map(|o| things.find_index(&o.name)).collect();

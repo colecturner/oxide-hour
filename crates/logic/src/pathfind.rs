@@ -549,6 +549,26 @@ impl Pathfinder {
         Ok(())
     }
 
+    /// `changeBridgeState`: a change makes the layer's cells over again, and
+    /// the zones dirty.
+    pub(crate) fn change_bridge_state(
+        &mut self,
+        layer: u8,
+        repaired: bool,
+        bridges: &[crate::terrain::Bridge],
+        terrain: &Terrain<'_>,
+        frame: u32,
+    ) -> io::Result<()> {
+        let index = usize::from(layer);
+        if self.layers[index].is_unused() || self.layers[index].destroyed == !repaired {
+            return Ok(());
+        }
+        self.layers[index].destroyed = !repaired;
+        self.classify_layer(index, bridges, terrain)?;
+        self.zones.mark_zones_dirty(frame);
+        Ok(())
+    }
+
     /// `classifyFence`: the fence's line, a cell's tenth wide, stepped
     /// in half cells, inserted or removed. The last row and column of
     /// cells never take it.

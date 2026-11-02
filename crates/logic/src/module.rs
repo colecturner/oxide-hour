@@ -93,9 +93,10 @@ pub enum ModuleState {
     CommandButtonHunt {
         button: Option<usize>,
     },
-    /// `BridgeBehavior`'s `m_towerID`.
+    /// `BridgeBehavior`'s `m_towerID` and `m_deathFrame`.
     Bridge {
         towers: [crate::object::ObjectId; 4],
+        death_frame: u32,
     },
     /// `BridgeTowerBehavior`'s `m_bridgeID` and `m_type`.
     BridgeTower {
@@ -1683,6 +1684,7 @@ impl Module {
             ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide { need_disable: true },
             ModuleData::BridgeBehavior(_) => ModuleState::Bridge {
                 towers: [crate::object::INVALID_ID; 4],
+                death_frame: 0,
             },
             ModuleData::OverlordContain(_) => ModuleState::Overlord(Box::default()),
             ModuleData::TransportContain(_)

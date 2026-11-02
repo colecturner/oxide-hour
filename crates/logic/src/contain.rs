@@ -934,7 +934,7 @@ pub(crate) fn update_door(list: &mut ObjectList, object: usize, module: usize) {
 /// (`Drawable::getPristineBonePositions`) through the drawable's
 /// transform (`Thing::convertBonePosToWorldPos`), else the object's
 /// position.
-fn single_logical_bone_position(
+pub(crate) fn single_logical_bone_position(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

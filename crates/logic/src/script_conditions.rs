@@ -1200,10 +1200,16 @@ pub(crate) fn evaluate_condition(
                 _ => false,
             }
         }
-        // TerrainLogic::anyBridgesDamageStatesChanged: a bridge's damage state
-        // changes only in BridgeBehavior::onBodyDamageStateChange, which stops
-        // by name, so none has.
-        condition::BRIDGE_BROKEN | condition::BRIDGE_REPAIRED => false,
+        condition::BRIDGE_BROKEN => {
+            list.bridge_damage_states_changed
+                && unit_named(list, &p[0].string)
+                    .is_some_and(|unit| crate::bridge::bridge_just_changed(list, unit, true))
+        }
+        condition::BRIDGE_REPAIRED => {
+            list.bridge_damage_states_changed
+                && unit_named(list, &p[0].string)
+                    .is_some_and(|unit| crate::bridge::bridge_just_changed(list, unit, false))
+        }
         condition::SUPPLY_SOURCE_SAFE => {
             let frame = ctx.frame;
             if let Some(answer) = cached_answer(list, c, |custom| frame > custom) {

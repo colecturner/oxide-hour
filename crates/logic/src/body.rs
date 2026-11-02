@@ -329,7 +329,7 @@ pub(crate) fn set_indestructible(
         .modules
         .iter()
         .find_map(|m| match m.state {
-            ModuleState::Bridge { towers } => Some(towers),
+            ModuleState::Bridge { towers, .. } => Some(towers),
             _ => None,
         });
     for tower in towers.into_iter().flatten() {
@@ -612,6 +612,12 @@ fn on_damage(
                     info.source,
                 )?;
             }
+            Some(ModuleData::BridgeBehavior(_)) => {
+                crate::bridge::on_damage(list, ctx, object, info)?;
+            }
+            _ if name == b"BridgeTowerBehavior" => {
+                crate::bridge::tower_on_damage(list, ctx, object, info)?;
+            }
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -846,7 +852,7 @@ const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
 /// as is the last healing. Damage modules hear of the health rising and
 /// of a new damage state ([`on_body_damage_state_change`]). The damage
 /// effects are the client's.
-pub(crate) fn attempt_healing(
+pub fn attempt_healing(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -885,8 +891,14 @@ pub(crate) fn attempt_healing(
         body.damage_state != old_state,
     );
     if raised {
-        for (module, _) in damage_callbacks(list, ctx, object, &ON_HEALING_MODULES) {
+        for (module, name) in damage_callbacks(list, ctx, object, &ON_HEALING_MODULES) {
             match crate::upgrade::module_data(list, ctx, object, module) {
+                Some(ModuleData::BridgeBehavior(_)) => {
+                    crate::bridge::on_healing(list, ctx, object, amount, source)?;
+                }
+                _ if name == b"BridgeTowerBehavior" => {
+                    crate::bridge::tower_on_healing(list, ctx, object, amount, source)?;
+                }
                 Some(ModuleData::PoisonedBehavior(_)) => {
                     crate::poison::on_healing(list, ctx, object, module);
                 }
@@ -1061,6 +1073,12 @@ fn on_body_damage_state_change(
             }
             // No stock Helix carries a portable structure to tell.
             b"HelixContain" => {}
+            b"BridgeBehavior" => {
+                crate::bridge::on_body_damage_state_change(
+                    list, ctx, object, module, old_state, new_state,
+                )?;
+            }
+            b"BridgeTowerBehavior" => {}
             b"GarrisonContain" => {
                 let thing = &ctx.things.templates[list.objects[object].template];
                 if new_state == REALLY_DAMAGED
