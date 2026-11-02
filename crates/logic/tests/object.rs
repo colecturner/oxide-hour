@@ -618,6 +618,20 @@ Object Grotto
   Geometry = CYLINDER
   GeometryMajorRadius = 10.0
 End
+Object Lookout
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = GarrisonContain ModuleTag_Contain
+    ContainMax = 2
+    AllowInsideKindOf = INFANTRY
+    IsEnclosingContainer = No
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 20.0
+End
 Object Warren
   KindOf = STRUCTURE
   Body = ActiveBody ModuleTag_Body
@@ -7350,6 +7364,130 @@ fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
         list.objects[helix].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
         0
     );
+}
+
+#[test]
+fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{CommandSource, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, _theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let trooper = data.things.find_index(b"Trooper").unwrap();
+    let lookout = data.things.find_index(b"Lookout").unwrap();
+    let building = new_object(&mut list, &mut ctx, lookout, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, building, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [120.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        building,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..600 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, Some(building));
+    // It stays where it stood, in sight, until it has a station.
+    assert_ne!(list.objects[unit].position, [200.0, 200.0, 0.0]);
+    let garrison = list.objects[building]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Garrison(_)))
+        .unwrap();
+    let ModuleState::Garrison(state) = &mut list.objects[building].modules[garrison].state else {
+        unreachable!();
+    };
+    assert!(state.stations_loaded);
+    state.stations = vec![([230.0, 200.0, 30.0], 0)];
+    for _ in 0..3 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert_eq!(list.objects[unit].position, [230.0, 200.0, 30.0]);
+    // Dead, it leaves, down on the ground.
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(list.objects[unit].contained_by, None);
+    assert_eq!(list.objects[unit].position[2], 0.0);
 }
 
 #[test]

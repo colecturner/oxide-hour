@@ -165,9 +165,6 @@ fn on_capture(
             Some(ModuleData::OverchargeBehavior(_)) => {
                 return Err(not_ported("capturing an overcharge behavior"));
             }
-            Some(ModuleData::SpyVisionUpdate(_)) => {
-                return Err(not_ported("capturing a spy vision"));
-            }
             Some(ModuleData::TunnelContain(_)) => {
                 return Err(not_ported("capturing a tunnel"));
             }

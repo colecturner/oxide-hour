@@ -3072,6 +3072,11 @@ player's pilot heads for its nearest healthy vehicle, promotes it on touching it
 its script name goes with it. Veterancy crates that promote all near follow the same
 path. Destroying a battle plan building before it has picked a plan needs nothing.
 
+A garrison that does not enclose its riders is ported: they stay in sight and held at
+its `STATION` bones as it updates, and come down to the ground as they leave. A spy
+vision building, which nothing activates yet, has nothing to clean up on deletion or
+capture.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

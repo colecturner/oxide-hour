@@ -21,7 +21,7 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 9] = [
+const ON_DELETE_MODULES: [&[u8]; 8] = [
     b"BridgeBehavior",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
@@ -30,7 +30,6 @@ const ON_DELETE_MODULES: [&[u8]; 9] = [
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
     b"CostModifierUpgrade",
-    b"SpyVisionUpdate",
 ];
 
 fn unsupported(message: String) -> io::Error {

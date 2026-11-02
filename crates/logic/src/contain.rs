@@ -110,6 +110,10 @@ pub struct GarrisonState {
     pub contain: TransportContain,
     pub door_close_countdown: u32,
     pub original_team: Option<usize>,
+    /// `m_stationPointList` and `m_stationGarrisonPointsInitialized`, of a
+    /// container whose riders stay in sight.
+    pub stations: Vec<([f32; 3], crate::object::ObjectId)>,
+    pub stations_loaded: bool,
 }
 
 fn garrison(list: &mut ObjectList, object: usize, module: usize) -> &mut GarrisonState {
@@ -2050,10 +2054,74 @@ pub(crate) fn update_tunnel(
     Ok(())
 }
 
+/// `GarrisonContain::loadStationGarrisonPoints`: its `STATION` bones as a
+/// pristine garrisoned building has them, all vacant. Up to its capacity.
+fn load_station_garrison_points(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    let flags = list.objects[container].module_conditions;
+    let damage = condition_bit("REALLYDAMAGED")
+        | condition_bit("RUBBLE")
+        | condition_bit("SPECIAL_DAMAGED")
+        | condition_bit("DAMAGED");
+    list.objects[container].module_conditions = (flags & !damage) | condition_bit("GARRISONED");
+    let max = d.open.contain_max.max(0) as usize;
+    let bones = pristine_bone_transforms(list, ctx, container, b"STATION", 1, max);
+    list.objects[container].module_conditions = flags;
+    let transform = object_transform(list, container);
+    let state = garrison(list, container, module);
+    state.stations = bones?
+        .iter()
+        .map(|bone| {
+            (
+                transform.transform_vector(bone.translation()),
+                crate::object::INVALID_ID,
+            )
+        })
+        .collect();
+    state.stations_loaded = true;
+    Ok(())
+}
+
+/// `GarrisonContain::positionObjectsAtStationGarrisonPoints`: each stays at the
+/// station it has, or takes a vacant one (`pickAStationForMe`), from next time on.
+fn position_objects_at_stations(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    if !garrison(list, container, module).stations_loaded {
+        load_station_garrison_points(list, ctx, container, module, d)?;
+    }
+    for rider in garrison(list, container, module).contain.contained.clone() {
+        let id = list.objects[rider].id;
+        let state = garrison(list, container, module);
+        match state.stations.iter().find(|(_, occupant)| *occupant == id) {
+            Some(&(position, _)) => set_position(list, ctx, rider, position)?,
+            None => {
+                if let Some(vacant) = state
+                    .stations
+                    .iter_mut()
+                    .find(|(_, occupant)| *occupant == crate::object::INVALID_ID)
+                {
+                    vacant.1 = id;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `OpenContain::addToContain` of a `GarrisonContain`, then its
-/// `onContaining`: held, with a garrisoned weapon, at the building's center;
-/// the building can attack and joins the rider's player. A building's station
-/// points, for those not enclosing, are not ported.
+/// `onContaining`: held, with a garrisoned weapon; the building can attack and
+/// joins the rider's player. An enclosing one's riders go to its center, out of
+/// the world; another's stay in sight, at its station points.
 fn add_to_garrison(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2068,12 +2136,7 @@ fn add_to_garrison(
     if list.objects[rider].contained_by.is_some() {
         return Ok(());
     }
-    if !d.is_enclosing_container {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a garrison's station points are not ported",
-        ));
-    }
+    let enclosing = d.is_enclosing_container;
     let thing = &ctx.things.templates[list.objects[rider].template];
     let player = controlling_player(list, ctx, rider);
     let contain = &mut garrison(list, container, module).contain;
@@ -2082,13 +2145,20 @@ fn add_to_garrison(
         contain.stealth_units_contained += 1;
     }
     contain.player_entered_mask = 1 << player;
-    remove_obj_from_world(list, ctx, rider)?;
+    if enclosing {
+        remove_obj_from_world(list, ctx, rider)?;
+    }
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
     list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
-    let position = list.objects[container].position;
-    set_position(list, ctx, rider, position)?;
+    if enclosing {
+        let position = list.objects[container].position;
+        set_position(list, ctx, rider, position)?;
+    }
     recalc_apparent_controlling_player(list, ctx, container, module)?;
+    if !enclosing && !garrison(list, container, module).stations_loaded {
+        load_station_garrison_points(list, ctx, container, module, d)?;
+    }
     on_contained_by(list, ctx, container, rider, true);
     Ok(())
 }
@@ -2138,14 +2208,34 @@ fn remove_from_garrison(
         contain.stealth_units_contained -= 1;
     }
     let empty = contain.contained.is_empty();
-    register_object(list, rider);
-    add_object_to_pathfind_map(list, ctx, rider);
+    let enclosing = match module_data(list, ctx, container, module) {
+        Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
+        _ => true,
+    };
+    if enclosing {
+        register_object(list, rider);
+        add_object_to_pathfind_map(list, ctx, rider);
+    }
     let (position, layer) = (
         list.objects[container].position,
         list.objects[container].layer,
     );
-    set_position(list, ctx, rider, position)?;
+    if enclosing {
+        set_position(list, ctx, rider, position)?;
+    }
     set_layer(list, ctx, rider, layer)?;
+    if !enclosing {
+        // removeObjectFromStationPoint, down to the ground.
+        let id = list.objects[rider].id;
+        for station in &mut garrison(list, container, module).stations {
+            if station.1 == id {
+                station.1 = crate::object::INVALID_ID;
+            }
+        }
+        let [x, y, _] = list.objects[rider].position;
+        let ground = ground_height(ctx.terrain, x, y);
+        set_position(list, ctx, rider, [x, y, ground])?;
+    }
     list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
     clear_disabled(list, rider, DISABLED_HELD, ctx);
     if empty {
@@ -2177,6 +2267,10 @@ pub(crate) fn update_garrison(
         if list.objects[rider].effectively_dead {
             remove_from_garrison(list, ctx, object, module, rider)?;
         }
+    }
+    // matchObjectsToGarrisonPoints.
+    if !d.is_enclosing_container {
+        position_objects_at_stations(list, ctx, object, module, d)?;
     }
     if !riders.is_empty() {
         let thing = &ctx.things.templates[list.objects[object].template];
