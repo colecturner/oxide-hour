@@ -3215,6 +3215,19 @@ free first, as its SlavedUpdate hears of its slaver's death: it forgets
 the slaver and guard point, becomes selectable and is no longer held,
 so it flies with its own physics.
 
+A HelicopterSlowDeathBehavior works. It begins as a slow death does,
+then picks a frame for its blade to fly off, spirals to the left from
+where it faces at its forward speed, spins about itself at its least
+spin, and its locomotor lifts gravity less its fall fraction and brakes
+no more than allowed. Once its update wakes, until it lands it spins
+(the spin ping-ponging between least and most), is pushed along the
+spiral (whose speed damps), and on the blade's frame runs the blade's
+creation list at the blade bone and a veteran's pilot ejection. It
+lands on its highest layer's ground (or in a tree), is held and marked
+SPECIAL_DAMAGED, and after its delay runs its blow-up list, leaves its
+rubble with its transform and is destroyed. The sound and smoke are the
+client's.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -1084,6 +1084,39 @@ Object Gunship
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object CrashingCopter
+  KindOf = VEHICLE
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = HelicopterSlowDeathBehavior ModuleTag_Death
+    DestructionDelay = 99999999
+    SpiralOrbitTurnRate = 140.0
+    SpiralOrbitForwardSpeed = 350.0
+    SpiralOrbitForwardSpeedDamping = .9999
+    MaxBraking = 190
+    MinSelfSpin = 100
+    MaxSelfSpin = 300
+    SelfSpinUpdateDelay = 100
+    SelfSpinUpdateAmount = 10
+    FallHowFast = 12.0%
+    MinBladeFlyOffDelay = 100
+    MaxBladeFlyOffDelay = 100
+    DelayFromGroundToFinalDeath = 100
+    FinalRubbleObject = CopterRubble
+  End
+  Locomotor = SET_NORMAL GunshipRotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object CopterRubble
+End
 Weapon LongGun
   AttackRange = 100.0
   MinimumAttackRange = 40.0
@@ -15261,4 +15294,113 @@ fn a_wanderer_standing_still_sets_off_somewhere_near() {
         let off = move_to.goal_position[axis] - 105.0;
         assert!((0.0..=60.0).contains(&off), "{off}");
     }
+}
+
+#[test]
+fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let _ = theirs;
+    let copter = data.things.find_index(b"CrashingCopter").unwrap();
+    let rubble = data.things.find_index(b"CopterRubble").unwrap();
+    let flier = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, flier, [205.0, 205.0, 0.0]).unwrap();
+    for _ in 0..10 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert!(list.objects[flier].position[2] > 1.0);
+    let info = iron_dunes_logic::body::DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, flier, &info).unwrap();
+    assert!(list.objects[flier].effectively_dead);
+    let start = list.objects[flier].orientation;
+    let held = 1 << iron_dunes_data::module::DISABLED_HELD;
+    let mut landed = None;
+    for frame in 0..300 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if !list.is_live(flier) {
+            break;
+        }
+        if landed.is_none() && list.objects[flier].disabled_mask & held != 0 {
+            landed = Some(frame);
+        }
+    }
+    // It spun and drifted on its way down, was held on landing, and a few
+    // frames later was destroyed, its rubble left behind.
+    let landed = landed.expect("it landed");
+    assert!(landed > 0, "{landed}");
+    assert!(!list.is_live(flier));
+    let rubble = list
+        .objects
+        .iter()
+        .position(|o| o.template == rubble)
+        .expect("rubble");
+    assert_ne!(list.objects[rubble].orientation, start);
+    let [x, y, _] = list.objects[rubble].position;
+    assert!((x - 205.0).abs() + (y - 205.0).abs() > 1.0, "{x} {y}");
 }

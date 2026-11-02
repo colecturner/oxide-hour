@@ -5,8 +5,9 @@
 //! `SlowDeathBehavior`: a dying object picks one of its slow deaths by
 //! their probabilities, sinks, runs each phase's effects, and is destroyed
 //! at the end. The level of detail's scale for slow deaths is taken as 1;
-//! the effects and model conditions are the client's. The jet, helicopter, battle bus and neutron missile
-//! slow deaths are not ported.
+//! the effects and model conditions are the client's. The helicopter's
+//! spiral down is ported; the jet, battle bus and neutron missile slow
+//! deaths are not.
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
@@ -18,7 +19,9 @@ use crate::properties::set_disabled;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::{SlowDeathBehaviorModuleData, DISABLED_HELD};
+use iron_dunes_data::module::{
+    HelicopterSlowDeathBehaviorModuleData, ModuleData, SlowDeathBehaviorModuleData, DISABLED_HELD,
+};
 use std::io;
 
 const SLOW_DEATH_ACTIVATED: u32 = 1 << 0;
@@ -51,7 +54,28 @@ pub struct SlowDeathState {
     pub sink_frame: u32,
     pub midpoint_frame: u32,
     pub destruction_frame: u32,
+    /// `HelicopterSlowDeathBehavior`'s own.
+    pub helicopter: HelicopterState,
 }
+
+/// `HelicopterSlowDeathBehavior`'s state.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HelicopterState {
+    /// `m_orbitDirection`: `ORBIT_DIRECTION_LEFT`, 1, or right, -1.
+    pub orbit_direction: i32,
+    pub forward_angle: f32,
+    pub forward_speed: f32,
+    /// Radians a frame.
+    pub self_spin: f32,
+    pub self_spin_towards_max: bool,
+    pub last_self_spin_update_frame: u32,
+    /// Frames left until the blade flies off.
+    pub blade_fly_off_frame: u32,
+    pub hit_ground_frame: u32,
+}
+
+/// `ORBIT_DIRECTION_LEFT`.
+const ORBIT_DIRECTION_LEFT: i32 = 1;
 
 fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -177,11 +201,13 @@ fn begin_slow_death(
     sink_frame += now;
     destruction_frame += now;
     midpoint_frame += now;
+    let helicopter = state_mut(list, object, module).helicopter;
     *state_mut(list, object, module) = SlowDeathState {
         flags,
         sink_frame,
         midpoint_frame,
         destruction_frame,
+        helicopter,
     };
     do_phase_stuff(list, ctx, object, d, PHASE_INITIAL)
 }
@@ -310,22 +336,175 @@ pub(crate) fn on_die(
     for (m, modifier) in candidates {
         roll -= modifier;
         if roll <= 0 {
+            match module_data(list, ctx, object, m) {
+                Some(ModuleData::SlowDeath(picked)) => {
+                    return begin_slow_death(list, ctx, object, m, picked);
+                }
+                Some(ModuleData::HelicopterSlowDeath(picked)) => {
+                    return begin_helicopter_slow_death(list, ctx, object, m, picked);
+                }
+                _ => {}
+            }
             let thing = &ctx.things.templates[list.objects[object].template];
             let ModuleKind::Behavior(i) = list.objects[object].modules[m].kind else {
                 unreachable!("a behavior module");
             };
-            let nugget = &thing.behavior_modules[i];
-            if nugget.name != b"SlowDeathBehavior" {
-                return Err(unsupported(format!(
-                    "{}'s beginSlowDeath is not ported",
-                    String::from_utf8_lossy(&nugget.name)
-                )));
-            }
-            let picked = module_data(list, ctx, object, m)
-                .and_then(slow_death)
-                .expect("slow death data");
-            return begin_slow_death(list, ctx, object, m, picked);
+            return Err(unsupported(format!(
+                "{}'s beginSlowDeath is not ported",
+                String::from_utf8_lossy(&thing.behavior_modules[i].name)
+            )));
         }
     }
     Ok(())
+}
+
+/// `HelicopterSlowDeathBehavior::beginSlowDeath`: the base's, then a
+/// frame for the blade to fly off, a spiral to the left from where it
+/// faces at the forward speed, spinning at the least; its locomotor lifts
+/// less than gravity and brakes no more than allowed. The sound and the
+/// attached smoke are the client's.
+fn begin_helicopter_slow_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &HelicopterSlowDeathBehaviorModuleData,
+) -> io::Result<()> {
+    begin_slow_death(list, ctx, object, module, &d.slow_death)?;
+    let blade = ctx
+        .random
+        .real_f32(d.min_blade_fly_off_delay, d.max_blade_fly_off_delay) as u32;
+    let forward_angle = list.objects[object].orientation;
+    let h = &mut state_mut(list, object, module).helicopter;
+    h.blade_fly_off_frame = blade;
+    h.orbit_direction = ORBIT_DIRECTION_LEFT;
+    h.forward_angle = forward_angle;
+    h.forward_speed = d.spiral_orbit_forward_speed;
+    h.self_spin = d.min_self_spin;
+    h.self_spin_towards_max = true;
+    let Some(ai) = crate::pathfind::ai_module(list, object) else {
+        return Ok(());
+    };
+    let lift = -ctx.minefield.gravity * (1.0 - d.fall_how_fast);
+    let state = crate::ai::ai_mut(list, object, ai);
+    if let Some(current) = state.current_locomotor {
+        let locomotor = &mut state.locomotor_set.locomotors[current];
+        locomotor.max_lift = lift;
+        locomotor.max_braking = d.max_braking;
+    }
+    Ok(())
+}
+
+/// `HelicopterSlowDeathBehavior::update`: the base's; then, until it hits
+/// the ground, it spins about itself (the spin ping-ponging between its
+/// least and most), is pushed along its spiral, and in time throws its
+/// blade (and a veteran's pilot). Once on the ground of its highest layer
+/// (or in a tree) it is held; a while later it blows up into its rubble.
+/// The effects are the client's.
+pub(crate) fn update_helicopter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &HelicopterSlowDeathBehaviorModuleData,
+) -> io::Result<u32> {
+    update(list, ctx, object, module, &d.slow_death)?;
+    let state = *state_mut(list, object, module);
+    if state.flags & SLOW_DEATH_ACTIVATED == 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let now = ctx.frame;
+    let mut h = state.helicopter;
+    if h.hit_ground_frame == 0 {
+        let mut transform = crate::art::object_transform(list, object);
+        transform.pre_rotate_z(h.self_spin * h.orbit_direction as f32);
+        crate::object::set_transform_matrix(list, ctx, object, &transform)?;
+        if d.self_spin_update_delay != 0.0
+            && now.wrapping_sub(h.last_self_spin_update_frame) as f32 > d.self_spin_update_delay
+        {
+            if h.self_spin_towards_max {
+                h.self_spin += d.self_spin_update_amount / 30.0;
+                if h.self_spin > d.max_self_spin {
+                    h.self_spin = d.max_self_spin;
+                    h.self_spin_towards_max = false;
+                }
+            } else {
+                h.self_spin -= d.self_spin_update_amount / 30.0;
+                if h.self_spin < d.min_self_spin {
+                    h.self_spin = d.min_self_spin;
+                    h.self_spin_towards_max = true;
+                }
+            }
+            h.last_self_spin_update_frame = now;
+        }
+        let force = [
+            h.forward_angle.cos() * h.forward_speed,
+            h.forward_angle.sin() * h.forward_speed,
+            0.0,
+        ];
+        crate::physics::apply_motive_force_of(list, ctx, object, force);
+        h.forward_angle += d.spiral_orbit_turn_rate * h.orbit_direction as f32;
+        h.forward_speed *= d.spiral_orbit_forward_speed_damping;
+        state_mut(list, object, module).helicopter = h;
+        if h.blade_fly_off_frame > 0 {
+            h.blade_fly_off_frame -= 1;
+            state_mut(list, object, module).helicopter = h;
+            if h.blade_fly_off_frame == 0 {
+                // The bone through the drawable's transform; without the
+                // bone, its position is taken as the bone's.
+                let bones =
+                    crate::art::pristine_bone_transforms(list, ctx, object, &d.blade_bone, 0, 1)?;
+                let blade = bones
+                    .first()
+                    .map_or(list.objects[object].position, |b| b.translation());
+                let blade = crate::art::object_transform(list, object).transform_vector(blade);
+                crate::ocl::create_at(list, ctx, d.ocl_blade, object, blade, None, None)?;
+                if d.ocl_eject_pilot.is_some() && list.objects[object].veterancy_level > 0 {
+                    crate::ocl::create(list, ctx, d.ocl_eject_pilot, object, None, 0)?;
+                }
+            }
+        }
+    }
+    let tree = h.hit_ground_frame == 0
+        && physics_module(list, ctx, object)
+            .and_then(|p| match &list.objects[object].modules[p].state {
+                ModuleState::Physics(p) => list.find(p.last_collidee),
+                _ => None,
+            })
+            .is_some_and(|t| {
+                is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
+            });
+    if h.hit_ground_frame == 0 {
+        let [x, y, z] = list.objects[object].position;
+        let layer = crate::ai::highest_layer_for_destination(list, ctx, [x, y, 99999.0])?;
+        crate::object::set_layer(list, ctx, object, layer)?;
+        let ground = crate::ai::layer_height(list, ctx, x, y, layer)?;
+        if z <= ground + 1.0 || tree {
+            h.hit_ground_frame = now;
+            state_mut(list, object, module).helicopter = h;
+            crate::ocl::create(list, ctx, d.ocl_hit_ground, object, None, 0)?;
+            set_disabled(list, object, DISABLED_HELD, ctx);
+            list.objects[object].module_conditions |= crate::art::condition_bit("SPECIAL_DAMAGED");
+        }
+    }
+    if h.hit_ground_frame != 0
+        && now.wrapping_sub(h.hit_ground_frame) as f32 > d.delay_from_ground_to_final_death
+    {
+        crate::ocl::create(list, ctx, d.ocl_final_blow_up, object, None, 0)?;
+        let Some(template) = ctx.things.find_index(&d.final_rubble_object) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "no FinalRubbleObject {}",
+                    String::from_utf8_lossy(&d.final_rubble_object)
+                ),
+            ));
+        };
+        let team = list.objects[object].team;
+        let rubble = crate::object::new_object(list, ctx, template, Some(team), 0)?;
+        let transform = crate::art::object_transform(list, object);
+        crate::object::set_transform_matrix(list, ctx, rubble, &transform)?;
+        destroy_object(list, ctx, object)?;
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
