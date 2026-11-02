@@ -229,8 +229,8 @@ fn update_module(
         Some(ModuleData::DeliverPayloadAiUpdate(_)) => {
             ai::deliver::update(list, ctx, at.object, at.module)
         }
-        Some(ModuleData::DeployStyleAiUpdate(_)) => {
-            ai::update_deploy_style(list, ctx, at.object, at.module)
+        Some(ModuleData::DeployStyleAiUpdate(d)) => {
+            ai::deploy::update_deploy_style(list, ctx, at.object, at.module, d)
         }
         // HackInternetAIUpdate.cpp: an idle hacker has no pending command
         // (nothing gives one yet), and its machine's extra states (unpack,

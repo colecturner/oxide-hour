@@ -1485,6 +1485,27 @@ Object Launcher
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Rocketeer
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000.0
+    InitialHealth = 100000.0
+  End
+  VisionRange = 100.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = DeployStyleAIUpdate ModuleTag_AI
+    PackTime = 1000
+    UnpackTime = 1000
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Tomahawk
   Behavior = DeployStyleAIUpdate ModuleTag_AI
     PackTime = 1000
@@ -6438,6 +6459,155 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
         last_ai(&list.objects[chinook]).chinook,
         Some(ChinookFlightStatus::Flying)
     );
+}
+
+#[test]
+fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{CommandSource, DeployStage, ModuleState};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let theirs = ctx.players.players[0].default_team;
+    let unit = new_object(&mut list, &mut ctx, rocketeer, mine, 0).unwrap();
+    let victim = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, victim, [260.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let stage = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(ai) => ai.deploy_stage,
+        _ => unreachable!(),
+    };
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    let health = |list: &ObjectList| iron_dunes_logic::body::health(&list.objects[victim]);
+    let full = health(&list);
+    // In range, it unpacks for a second before it can fire.
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        victim,
+        i32::MAX,
+        CommandSource::Script,
+    )
+    .unwrap();
+    step(&mut list, &mut ctx);
+    step(&mut list, &mut ctx);
+    assert_eq!(stage(&list), DeployStage::Deploy);
+    for _ in 0..20 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(stage(&list), DeployStage::Deploy);
+    assert_eq!(health(&list), full);
+    for _ in 0..12 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(stage(&list), DeployStage::ReadyToAttack);
+    for _ in 0..30 {
+        step(&mut list, &mut ctx);
+        if health(&list) < full {
+            break;
+        }
+    }
+    assert!(health(&list) < full);
+    // Told to move, it packs up, and only then goes.
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        [400.0, 200.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+    step(&mut list, &mut ctx);
+    pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+    step(&mut list, &mut ctx);
+    assert_eq!(stage(&list), DeployStage::Undeploy);
+    let x = list.objects[unit].position[0];
+    for _ in 0..20 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(stage(&list), DeployStage::Undeploy);
+    assert_eq!(list.objects[unit].position[0], x);
+    for _ in 0..80 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(stage(&list), DeployStage::ReadyToMove);
+    assert!(list.objects[unit].position[0] > x + 10.0);
 }
 
 #[test]

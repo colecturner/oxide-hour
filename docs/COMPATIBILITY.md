@@ -3055,6 +3055,11 @@ attacks the network, chase it until the guard's chase time ends, then go back in
 and never set; the port takes it as false, so `TunnelNetworkScan` does not run. A
 tunnel taken by an enemy while a unit walks to it ends the walk.
 
+`DeployStyleAIUpdate` is ported in full: it deploys with a victim in range or while
+idly guarding, packs to move, reverses either part way, centers its turrets first
+when it must, and holds its other states busy while it does. Attacking a position
+stops by name elsewhere, so it has no position to measure range to.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

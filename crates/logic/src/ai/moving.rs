@@ -1441,6 +1441,10 @@ pub(crate) fn exit_state_to_clear(
 ) -> io::Result<()> {
     let state = ai_mut(list, object, module);
     let machine = state.machine.as_ref().expect("a machine");
+    if machine.temporary.as_ref().is_some_and(|t| t.busy) {
+        state.machine.as_mut().expect("a machine").temporary = None;
+    }
+    let machine = state.machine.as_ref().expect("a machine");
     if machine.temporary.as_ref().is_some_and(|t| !t.is_move_to) {
         return Err(unsupported(
             "stopping a unit in a temporary state is not ported",
@@ -2167,7 +2171,7 @@ pub(super) fn end_follow_waypoint_path(list: &mut ObjectList, object: usize, mod
 /// move-to or follow-path state.
 fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToState {
     let m = machine(list, object, module);
-    if let Some(temporary) = &mut m.temporary {
+    if let Some(temporary) = m.temporary.as_mut().filter(|t| !t.busy) {
         return &mut temporary.move_to;
     }
     match &mut m.state {
@@ -3148,6 +3152,7 @@ fn set_temporary_move_out_of_the_way(
         move_to,
         frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
         is_move_to: false,
+        busy: false,
     });
     Ok(())
 }
@@ -3199,6 +3204,7 @@ fn set_temporary_move_to(
         move_to,
         frame_end: ctx.frame + 20 * LOGICFRAMES_PER_SECOND,
         is_move_to: true,
+        busy: false,
     });
     Ok(())
 }
@@ -3209,6 +3215,10 @@ fn set_temporary_move_to(
 /// instance of that state, a current `AI_MOVE_TO` carries on from it.
 fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
     let m = machine(list, object, module);
+    if m.temporary.as_ref().is_some_and(|t| t.busy) {
+        m.temporary = None;
+        return;
+    }
     if m.temporary.as_ref().is_some_and(|t| t.is_move_to) {
         let temporary = m.temporary.take().expect("a temporary state");
         if let AiStateId::MoveTo(state) = &mut m.state {
@@ -3219,6 +3229,26 @@ fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
     }
     exit_out_of_the_way(list, object, module);
     machine(list, object, module).temporary = None;
+}
+
+/// `setTemporaryState(AI_BUSY, UPDATE_SLEEP_NONE)`: any other ends for it, and it
+/// runs out of time on the next frame unless set again.
+pub(super) fn set_busy_temporary_state(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    if machine(list, object, module).temporary.is_some() {
+        exit_temporary_state(list, object, module);
+    }
+    let move_to = new_move_to(list, object, module, [0.0; 3], false);
+    machine(list, object, module).temporary = Some(crate::module::TemporaryState {
+        move_to,
+        frame_end: ctx.frame + UPDATE_SLEEP_NONE,
+        is_move_to: false,
+        busy: true,
+    });
 }
 
 /// `AIStateMachine::updateStateMachine` of a temporary state, the dead
@@ -3237,6 +3267,13 @@ pub(crate) fn update_temporary_state(
         .as_ref()
         .expect("a temporary state");
     let (is_move_to, frame_end) = (temporary.is_move_to, temporary.frame_end);
+    if temporary.busy {
+        if frame_end >= ctx.frame && !list.objects[object].effectively_dead {
+            return Ok(false);
+        }
+        exit_temporary_state(list, object, module);
+        return Ok(true);
+    }
     let arrived = list.objects[object].effectively_dead
         || if is_move_to {
             update_move_to_goal(list, ctx, object, module);

@@ -486,6 +486,9 @@ pub struct AiState {
     pub ignore_obstacle: crate::object::ObjectId,
     /// `m_currentVictimID`.
     pub current_victim: crate::object::ObjectId,
+    /// `DeployStyleAIUpdate`'s `m_state` and `m_frameToWaitForDeploy`.
+    pub deploy_stage: DeployStage,
+    pub deploy_frame: u32,
     /// `m_ignoreCollisionsUntil`: the frame until which its collisions
     /// leave it alone.
     pub ignore_collisions_until: u32,
@@ -821,6 +824,19 @@ pub struct TemporaryState {
     /// Whether it is `AI_MOVE_TO`, the very state a machine moving already
     /// is in, rather than `AI_MOVE_OUT_OF_THE_WAY`.
     pub is_move_to: bool,
+    /// Whether it is `AI_BUSY`, which only holds the machine.
+    pub busy: bool,
+}
+
+/// `DeployStateTypes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeployStage {
+    #[default]
+    ReadyToMove,
+    Deploy,
+    ReadyToAttack,
+    Undeploy,
+    AligningTurrets,
 }
 
 /// The AI states ported.
@@ -1311,6 +1327,8 @@ impl AiState {
             bump_speed_limit: FAST_AS_POSSIBLE,
             ignore_obstacle: crate::object::INVALID_ID,
             current_victim: crate::object::INVALID_ID,
+            deploy_stage: DeployStage::ReadyToMove,
+            deploy_frame: 0,
             move_out_of_way: [crate::object::INVALID_ID; 2],
             ignore_collisions_until: 0,
             can_path_through_units: false,
