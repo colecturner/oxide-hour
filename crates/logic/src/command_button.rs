@@ -244,7 +244,8 @@ pub fn do_command_button_at_object(
     match (GUI_COMMAND_NAMES[b.command], ai) {
         ("COMBATDROP", Some(_)) => return Err(not_ported(b, " at an object")),
         ("SPECIAL_POWER", _) if b.special_power.is_some() => {
-            return Err(not_ported(b, " at an object"))
+            let power = b.special_power.as_deref().expect("a special power");
+            crate::special_power::do_special_power_at_object(list, ctx, object, power, target)?;
         }
         ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
         ("FIRE_WEAPON", Some(ai)) => {

@@ -121,7 +121,7 @@ pub(crate) fn grant_temporary_stealth(
 }
 
 /// `StealthUpdate::update`, for an object with no saved disguise to
-/// restore, no disguise transition and no victim (none attacks yet): a
+/// restore and no victim (none attacks yet): a
 /// disabled one sleeps forever. Temporary stealth counts down, and ends at
 /// once when its player commands the unit. Its own rules apply
 /// (or, with `UseRiderStealth`, its first rider's, [`stealth_owner`]);
@@ -144,6 +144,20 @@ pub(crate) fn update(
     };
     if !enabled {
         return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if update_disguise_transition(list, ctx, object, module, data)? {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if data.reveal_distance_from_target > 0.0 {
+        let victim = ai_module(list, object)
+            .and_then(|ai| list.find(crate::ai::ai(list, object, ai).current_victim));
+        if let Some(victim) = victim {
+            let reveal = data.reveal_distance_from_target;
+            if crate::partition::center_distance_sqr_2d(list, object, victim) <= reveal * reveal {
+                mark_as_detected(list, ctx, object, module, data, 0)?;
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+        }
     }
     let owner = stealth_owner(list, object, data)?;
     let mut stealth_delay = data.stealth_delay;
@@ -169,8 +183,6 @@ pub(crate) fn update(
             }
         }
     }
-    // A reveal distance from the target needs the AI's current victim:
-    // none attacks yet.
     let allowed = allowed_to_stealth(list, ctx, object, module, data, owner)?;
     let o = &mut list.objects[object];
     let ModuleState::Stealth {
@@ -573,9 +585,166 @@ pub(crate) fn update_detector(
     Ok(data.update_rate)
 }
 
+/// The transition of `StealthUpdate::update`: over its frames the model
+/// changes at the halfway point. True when a disguise has just finished
+/// coming off, which turns the stealth off too. A mine, which never
+/// transitions, is left out of this as in the original.
+fn update_disguise_transition(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &StealthUpdateModuleData,
+) -> io::Result<bool> {
+    if crate::game_logic::is_kind_of(&ctx.things.templates[list.objects[object].template], "MINE") {
+        return Ok(false);
+    }
+    let ModuleState::Stealth {
+        disguise_transition_frames,
+        transitioning_to_disguise,
+        disguise_halfpoint_reached,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    if *disguise_transition_frames == 0 {
+        return Ok(false);
+    }
+    *disguise_transition_frames -= 1;
+    let total = if *transitioning_to_disguise {
+        data.disguise_transition_frames
+    } else {
+        data.disguise_reveal_transition_frames
+    };
+    let factor = 1.0 - (*disguise_transition_frames as f32 / total as f32);
+    let change = factor >= 0.5 && !*disguise_halfpoint_reached;
+    if change {
+        *disguise_halfpoint_reached = true;
+    }
+    let (left, gaining) = (*disguise_transition_frames, *transitioning_to_disguise);
+    if change {
+        change_visual_disguise(list, ctx, object, module);
+    }
+    if left == 0 && !gaining {
+        if let ModuleState::Stealth { enabled, .. } =
+            &mut list.objects[object].modules[module].state
+        {
+            *enabled = false;
+        }
+        list.objects[object].status &= !(OBJECT_STATUS_STEALTHED | OBJECT_STATUS_DETECTED);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// `StealthUpdate::changeVisualDisguise`, without its drawable: the unit is
+/// or is no longer disguised. Its physics stop as the new drawable appears.
+fn change_visual_disguise(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let ModuleState::Stealth {
+        disguise_as_template,
+        disguise_as_player_index,
+        disguised,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    if disguise_as_template.is_some() {
+        *disguised = true;
+        list.objects[object].status |= status_bit("DISGUISED");
+        list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
+        crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+    } else if *disguise_as_player_index != -1 {
+        *disguise_as_player_index = -1;
+        *disguised = false;
+        list.objects[object].status &= !status_bit("DISGUISED");
+        list.objects[object].module_conditions &= !crate::art::condition_bit("DISGUISED");
+    }
+}
+
+/// `StealthUpdate::disguiseAsObject`: as a target (as whatever it is itself
+/// disguised as), over time, or with none, out of any disguise.
+pub fn disguise_as_object(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: Option<usize>,
+) -> io::Result<()> {
+    let Some((module, data)) = stealth_of(list, ctx, object) else {
+        return Ok(());
+    };
+    let looks = target.map(|t| {
+        let theirs = list.objects[t].modules.iter().find_map(|m| match m.state {
+            ModuleState::Stealth {
+                disguise_as_template: Some(template),
+                disguise_as_player_index,
+                ..
+            } => Some((template, disguise_as_player_index)),
+            _ => None,
+        });
+        theirs.unwrap_or_else(|| {
+            (
+                list.objects[t].template,
+                controlling_player(list, ctx, t) as i32,
+            )
+        })
+    });
+    let ModuleState::Stealth {
+        enabled,
+        disguise_as_template,
+        disguise_as_player_index,
+        transitioning_to_disguise,
+        disguised,
+        disguise_transition_frames,
+        disguise_halfpoint_reached,
+        ..
+    } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    match looks {
+        Some((template, player)) => {
+            *disguise_as_template = Some(template);
+            *disguise_as_player_index = player;
+            *enabled = true;
+            *transitioning_to_disguise = true;
+            *disguise_transition_frames = data.disguise_transition_frames;
+            *disguise_halfpoint_reached = false;
+            crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
+        }
+        None if *disguised => {
+            *disguise_as_template = None;
+            *disguise_as_player_index = 0;
+            *disguise_transition_frames = data.disguise_reveal_transition_frames;
+            *transitioning_to_disguise = false;
+            *disguise_halfpoint_reached = false;
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+/// `StealthUpdate::markAsDetected`, with the default frames.
+pub fn mark_as_detected_by_ability(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let Some((module, data)) = stealth_of(list, ctx, object) else {
+        return Ok(());
+    };
+    mark_as_detected(list, ctx, object, module, data, 0)
+}
+
 /// `StealthUpdate::markAsDetected` for some frames: detected until at least
 /// then, and enemies who can see it may be told to attack it, by the rules of
-/// whoever owns the stealth. Removing a disguise is not ported.
+/// whoever owns the stealth. A disguise comes off for good.
 fn mark_as_detected(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -585,20 +754,31 @@ fn mark_as_detected(
     frames: u32,
 ) -> io::Result<()> {
     let owner = stealth_owner(list, object, data)?;
-    let order_idles = if owner == object {
-        data.order_idle_enemies_to_attack_me_upon_reveal
+    let (stealth_delay, order_idles) = if owner == object {
+        (
+            data.stealth_delay,
+            data.order_idle_enemies_to_attack_me_upon_reveal,
+        )
     } else {
         let Some((_, rider)) = stealth_of(list, ctx, owner) else {
             return Err(unsupported(
                 "stealth by a rider without stealth, whose delay is not set, is not ported",
             ));
         };
-        rider.order_idle_enemies_to_attack_me_upon_reveal
+        (
+            rider.stealth_delay,
+            rider.order_idle_enemies_to_attack_me_upon_reveal,
+        )
     };
-    if list.objects[object].status & status_bit("DISGUISED") != 0 {
-        return Err(unsupported(
-            "removing a detected unit's disguise is not ported",
-        ));
+    let is_disguised = matches!(
+        list.objects[object].modules[module].state,
+        ModuleState::Stealth {
+            disguised: true,
+            ..
+        }
+    );
+    if is_disguised {
+        disguise_as_object(list, ctx, object, None)?;
     }
     let now = ctx.frame;
     let ModuleState::Stealth {
@@ -608,7 +788,9 @@ fn mark_as_detected(
     else {
         unreachable!("a stealth module");
     };
-    if *detection_expires_frame < now + frames {
+    if frames == 0 {
+        *detection_expires_frame = now + stealth_delay;
+    } else if *detection_expires_frame < now + frames {
         *detection_expires_frame = now + frames;
     }
     if order_idles {

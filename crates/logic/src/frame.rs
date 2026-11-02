@@ -391,6 +391,9 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::SpecialAbilityUpdate(d)) => {
+            crate::special_ability::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::CleanupHazardUpdate(d)) => {
             heal::update_cleanup_hazard(list, ctx, at.object, at.module, d)
         }

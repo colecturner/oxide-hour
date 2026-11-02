@@ -59,7 +59,7 @@ fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
 
-pub(crate) fn status_bit(name: &str) -> u128 {
+pub fn status_bit(name: &str) -> u128 {
     1 << OBJECT_STATUS_NAMES
         .iter()
         .position(|n| *n == name)

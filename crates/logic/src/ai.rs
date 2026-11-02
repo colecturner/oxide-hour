@@ -16,6 +16,7 @@ pub mod deploy;
 pub mod docking;
 pub mod dozer;
 pub mod evacuate;
+pub mod face;
 pub mod group;
 pub mod guard;
 pub mod hunt;
@@ -970,6 +971,10 @@ fn update_state_machine(
             return Ok(None);
         }
         AiStateId::Busy => return Ok(None),
+        AiStateId::Face { .. } => {
+            face::update(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::Idle => {}
     }
     let frames = idle_update(list, ctx, object, module)?;

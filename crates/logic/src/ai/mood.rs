@@ -469,7 +469,7 @@ pub(super) fn eyes(list: &ObjectList, object: usize) -> [f32; 3] {
 /// eye, and no obstacle in `isViewBlockedByObstacle`, which ignores flying
 /// victims and checks the terrain again for mobile attackers: from
 /// `getFiringLineOfSightOrigin` to the victim's center.
-fn has_line_of_sight(
+pub(crate) fn has_line_of_sight(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,

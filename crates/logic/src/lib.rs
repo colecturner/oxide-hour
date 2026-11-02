@@ -56,6 +56,7 @@ pub mod script_engine;
 pub mod shroud_range;
 pub mod slow_death;
 pub mod spawn;
+pub mod special_ability;
 pub mod special_power;
 pub mod stealth;
 pub mod sticky_bomb;

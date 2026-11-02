@@ -234,6 +234,14 @@ pub enum ModuleState {
         next_black_market_check_frame: u32,
         /// `m_framesGranted`: what is left of temporary stealth.
         frames_granted: u32,
+        /// `m_disguiseAsTemplate` and `m_disguiseAsPlayerIndex`, -1 for
+        /// no disguise ever.
+        disguise_as_template: Option<usize>,
+        disguise_as_player_index: i32,
+        transitioning_to_disguise: bool,
+        disguised: bool,
+        disguise_transition_frames: u32,
+        disguise_halfpoint_reached: bool,
     },
     /// `ParkingPlaceBehavior`.
     ParkingPlace(ParkingPlace),
@@ -244,6 +252,8 @@ pub enum ModuleState {
         next_scan_frames: i32,
         next_shot_available_in_frames: i32,
     },
+    /// `SpecialAbilityUpdate`.
+    SpecialAbility(Box<crate::special_ability::SpecialAbility>),
     /// `CleanupHazardUpdate`.
     CleanupHazard {
         best_target: crate::object::ObjectId,
@@ -380,14 +390,13 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 12] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 11] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
     b"OverchargeBehavior",
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
-    b"SpecialAbilityUpdate",
     b"SpyVisionUpdate",
     b"StructureCollapseUpdate",
     b"StructureToppleUpdate",
@@ -850,6 +859,11 @@ pub enum AiStateId {
     Idle,
     /// `AI_BUSY`, `AIBusyState`: nothing, until told otherwise.
     Busy,
+    /// `AI_FACE_OBJECT` or `AI_FACE_POSITION`, `AIFaceState`.
+    Face {
+        object: bool,
+        can_turn_in_place: bool,
+    },
     /// `ChinookTakeoffOrLandingState`.
     ChinookFlight {
         dest: [f32; 3],
@@ -1992,6 +2006,12 @@ impl Module {
                     detection_expires_frame: 0,
                     next_black_market_check_frame: 0,
                     frames_granted: 0,
+                    disguise_as_template: None,
+                    disguise_as_player_index: -1,
+                    transitioning_to_disguise: false,
+                    disguised: false,
+                    disguise_transition_frames: 0,
+                    disguise_halfpoint_reached: false,
                 }
             }
             // FireWeaponWhenDeadBehavior.cpp: an active one gives itself its
@@ -2187,6 +2207,11 @@ impl Module {
             ModuleData::CommandButtonHuntUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::CommandButtonHunt { button: None }
+            }
+            // SpecialAbilityUpdate.cpp: asleep until told of its power.
+            ModuleData::SpecialAbilityUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::SpecialAbility(Box::default())
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);

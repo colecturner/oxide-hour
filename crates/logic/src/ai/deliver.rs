@@ -208,7 +208,11 @@ fn extent_hi(list: &ObjectList, ctx: &NewObjectContext<'_>) -> [f32; 2] {
 }
 
 /// `PhysicsBehavior::resetDynamicPhysics`.
-fn reset_dynamic_physics(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+pub(crate) fn reset_dynamic_physics(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
     if let Some(p) = physics_module(list, ctx, object) {
         if let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state {
             physics.accel = [0.0; 3];

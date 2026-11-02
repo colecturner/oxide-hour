@@ -862,6 +862,51 @@ Object Cleaner
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+SpecialPower DisguiseAsTank
+  Enum = SPECIAL_DISGUISE_AS_VEHICLE
+  ReloadTime = 1000
+End
+Object DisguisedTankModel
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+CommandButton Command_DisguiseAsTank
+  Command = SPECIAL_POWER
+  SpecialPower = DisguiseAsTank
+End
+Object BombTruck
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Stride
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 100
+    InnateStealth = No
+    DisguisesAsTeam = Yes
+    DisguiseTransitionTime = 300
+    DisguiseRevealTransitionTime = 300
+  End
+  Behavior = SpecialAbility ModuleTag_Power
+    SpecialPowerTemplate = DisguiseAsTank
+    UpdateModuleStartsAttack = Yes
+  End
+  Behavior = SpecialAbilityUpdate ModuleTag_Ability
+    SpecialPowerTemplate = DisguiseAsTank
+    StartAbilityRange = 50
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -3251,6 +3296,12 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             detection_expires_frame: 0,
             next_black_market_check_frame: 0,
             frames_granted: 0,
+            disguise_as_template: None,
+            disguise_as_player_index: -1,
+            transitioning_to_disguise: false,
+            disguised: false,
+            disguise_transition_frames: 0,
+            disguise_halfpoint_reached: false,
         }
     );
     assert!(matches!(
@@ -13120,4 +13171,144 @@ fn a_sequential_script_runs_its_actions_in_turn_and_waits_when_told() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detected() {
+    use iron_dunes_logic::command_button::do_command_button_at_object;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let truck = data.things.find_index(b"BombTruck").unwrap();
+    let tank = data.things.find_index(b"DisguisedTankModel").unwrap();
+    let unit = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
+    let neutral = ctx.players.players[0].default_team;
+    let model = new_object(&mut list, &mut ctx, tank, neutral, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [50.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, model, [300.0, 200.0, 0.0]).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    let disguised_bit = iron_dunes_logic::death::status_bit("DISGUISED");
+    let look = |list: &ObjectList| {
+        list.objects[unit]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguise_as_template,
+                    disguised,
+                    enabled,
+                    ..
+                } => Some((disguise_as_template, disguised, enabled)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let button = data
+        .commands
+        .find_button(b"Command_DisguiseAsTank")
+        .unwrap();
+    step(&mut list, &mut ctx);
+    assert_eq!(look(&list), (None, false, false));
+    do_command_button_at_object(
+        &mut list,
+        &mut ctx,
+        unit,
+        button,
+        model,
+        CommandSource::Script,
+    )
+    .unwrap();
+    // It walks up first: too far to take the look yet.
+    step(&mut list, &mut ctx);
+    assert_eq!(look(&list).0, None);
+    assert!(list.objects[unit].position[0] < 240.0);
+    for _ in 0..600 {
+        step(&mut list, &mut ctx);
+        if look(&list).1 {
+            break;
+        }
+    }
+    // Close enough, the look is the tank's, by halfway through the change.
+    assert!(list.objects[unit].position[0] > 200.0);
+    assert_eq!(look(&list), (Some(tank), true, true));
+    assert_ne!(list.objects[unit].status & disguised_bit, 0);
+    for _ in 0..30 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(look(&list), (Some(tank), true, true));
+    let cooled = list.objects[unit]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::SpecialPower(timer) => Some(timer.available_on_frame),
+            _ => None,
+        })
+        .unwrap();
+    assert!(cooled > 0);
+    iron_dunes_logic::stealth::mark_as_detected_by_ability(&mut list, &mut ctx, unit).unwrap();
+    for _ in 0..6 {
+        step(&mut list, &mut ctx);
+    }
+    // At halfway the look has come off; at the end, the stealth too.
+    assert_eq!(look(&list), (None, false, true));
+    assert_eq!(list.objects[unit].status & disguised_bit, 0);
+    for _ in 0..12 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(look(&list), (None, false, false));
 }

@@ -1446,7 +1446,7 @@ pub(crate) fn exit_state_to_clear(
     }
     match machine.state {
         AiStateId::Idle | AiStateId::Busy => Ok(()),
-        AiStateId::Exit { .. } => {
+        AiStateId::Exit { .. } | AiStateId::Face { .. } => {
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }

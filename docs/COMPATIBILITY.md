@@ -3094,6 +3094,15 @@ location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the ar
 waits, and gives up for anyone else's order. `AI_BUSY` is now a state. Other special powers fired
 at a location stop by name.
 
+A unit told to do a special ability at an object now does what
+`SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
+triggers, packs and finishes, and gives up when told anything else. Only a bomb
+truck's disguise is ported: over its transition it takes on the look of its
+target, or whatever its target is disguised as, and being detected takes the
+look off for good, as does coming within its reveal distance of what it attacks.
+It turns to face its target first, by the AI's facing state. Fleeing
+afterward, persistence and the other abilities stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -395,6 +395,102 @@ pub fn do_special_power_at_location(
     }
 }
 
+/// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
+/// while paused or disabled; its ability is told, and a power that does not
+/// wait for its ability is triggered at the target. Only a `SpecialAbility`
+/// is ported.
+pub fn do_special_power_at_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target: usize,
+) -> io::Result<()> {
+    if ctx.special_powers.find(power).is_none() {
+        return Ok(());
+    }
+    let found = (0..list.objects[object].modules.len()).find_map(|m| {
+        let data = module_data(list, ctx, object, m)?;
+        let module = data.special_power_module()?;
+        (module.special_power.as_deref() == Some(power)).then_some((m, data, module))
+    });
+    let Some((timer, data, module)) = found else {
+        return Ok(());
+    };
+    if !matches!(data, ModuleData::SpecialPower(_)) {
+        return Err(unsupported(
+            "doing this special power at an object is not ported",
+        ));
+    }
+    let ModuleState::SpecialPower(state) = &list.objects[object].modules[timer].state else {
+        unreachable!("a special power module");
+    };
+    if state.paused_count > 0 || list.objects[object].disabled_mask != 0 {
+        return Ok(());
+    }
+    if let Some((at, ability)) = crate::special_ability::module_for_power(list, ctx, object, power)
+    {
+        crate::special_ability::initiate_intent(
+            list,
+            ctx,
+            object,
+            at,
+            ability,
+            Some(target),
+            None,
+        )?;
+    }
+    if !module.update_module_starts_attack {
+        mark_triggered(list, ctx, object, power)?;
+    }
+    Ok(())
+}
+
+/// `SpecialPowerModule::triggerSpecialPower`, with no location: scripts hear
+/// of it, the rest of `aboutToDoSpecialPower` is the client's, and the power
+/// recharges. A view object, with no location, could not be placed.
+pub(crate) fn mark_triggered(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> io::Result<()> {
+    let Some(template) = ctx.special_powers.find(power) else {
+        return Ok(());
+    };
+    if template.view_object_range != 0.0 && template.view_object_duration != 0 {
+        return Err(unsupported("a special power's view object is not ported"));
+    }
+    let player = controlling_player(list, ctx, object);
+    let id = list.objects[object].id;
+    if let Some(scripts) = &mut list.scripts {
+        scripts
+            .triggered_special_powers
+            .push((player, power.to_vec(), id));
+    }
+    let now = ctx.frame;
+    let timer = list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::SpecialPower(timer) if timer.power == power => Some(timer),
+            _ => None,
+        });
+    let Some(timer) = timer else {
+        return Ok(());
+    };
+    if template.shared_synced_timer {
+        ctx.players.players[player].reset_or_start_special_power_ready_frame(
+            &template.name,
+            template.reload_time,
+            now,
+        );
+    } else {
+        timer.available_on_frame = now.wrapping_add(template.reload_time);
+    }
+    Ok(())
+}
+
 /// `getSpecialPowerModule` with `canUseSpecialPower`, `isReady` and
 /// `getReadyFrame`: nothing if the object cannot use the power, then `None`
 /// if it is ready, or the frame it will be.
