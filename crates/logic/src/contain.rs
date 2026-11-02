@@ -183,7 +183,7 @@ pub(crate) fn contain_module_data<'a>(
 /// passenger or, with `None`, anyone: `TransportContain` lets only
 /// infantry, or asks an overlord-style container it rides on; an overlord
 /// also lets portable structures and voids it when it is nested, as a
-/// helix does, which lets only infantry (it carries no portable structure
+/// helix does, which lets only infantry (none carries a portable structure
 /// yet). Then the module's flag and, nested, the outer container. Only
 /// containers built on `TransportContain` hold passengers yet.
 pub(crate) fn is_passenger_allowed_to_fire(
@@ -535,6 +535,11 @@ pub(crate) fn add_to_contain(
             }
             debug_assert_eq!(list.objects[container].status & OBJECT_STATUS_STEALTHED, 0);
         }
+    }
+
+    // HelixContain::onContaining: the garrisoned version of its weapon.
+    if let Kind::Helix = kind {
+        list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
     }
 
     on_contained_by(list, ctx, container, rider, enclosing);
@@ -1075,6 +1080,7 @@ fn transport_module<'a>(
     (0..list.objects[container].modules.len()).find_map(|module| {
         match module_data(list, ctx, container, module) {
             Some(ModuleData::TransportContain(d)) => Some((module, d)),
+            Some(ModuleData::HelixContain(d)) => Some((module, &d.transport)),
             _ => None,
         }
     })
@@ -1560,7 +1566,12 @@ pub(crate) fn is_valid_for_entering(
         }
         ModuleData::HealContain(d) => open_is_valid_for_rider(list, ctx, container, rider, &d.open),
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
-        ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
+        // HelixContain::isValidContainerFor: it carries no portable structure
+        // yet, so would take one.
+        ModuleData::HelixContain(d) => {
+            let thing = &ctx.things.templates[list.objects[rider].template];
+            is_kind_of(thing, "PORTABLE_STRUCTURE") || transport(&d.transport, Kind::Helix)
+        }
         // TunnelTracker::isValidContainerFor: all units but aircraft.
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             let thing = &ctx.things.templates[list.objects[rider].template];
@@ -1642,7 +1653,7 @@ pub(crate) fn get_contain_max(
         ModuleData::GarrisonContain(d) => d.open.contain_max,
         ModuleData::HealContain(d) => d.open.contain_max,
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
-        ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
+        ModuleData::HelixContain(d) => d.transport.slot_capacity,
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => ctx.max_tunnel_capacity,
         _ => return Err(not_enterable("this kind of container")),
     })
@@ -1681,6 +1692,21 @@ pub(crate) fn add_entering(
             Kind::RiderChange(d),
             ctx,
         ),
+        ModuleData::HelixContain(d) => {
+            let thing = &ctx.things.templates[list.objects[rider].template];
+            if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+                return Err(not_enterable("a helix as its portable structure"));
+            }
+            add_to_contain(
+                list,
+                container,
+                module,
+                rider,
+                &d.transport,
+                Kind::Helix,
+                ctx,
+            )
+        }
         ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
         ModuleData::HealContain(_) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -2081,13 +2107,7 @@ pub(crate) fn remove_from_contain(
         }
         return Ok(());
     }
-    let found = (0..list.objects[container].modules.len()).find_map(|module| {
-        match module_data(list, ctx, container, module) {
-            Some(ModuleData::TransportContain(d)) => Some((module, d)),
-            _ => None,
-        }
-    });
-    let Some((module, d)) = found else {
+    let Some((module, d)) = transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a rider leaving other than a plain transport is not ported",
@@ -2132,8 +2152,15 @@ fn remove_from_contain_via_iterator(
     set_position(list, ctx, rider, position)?;
     set_layer(list, ctx, rider, layer)?;
 
-    // TransportContain::onRemoving.
+    // TransportContain::onRemoving. HelixContain::onRemoving gives back the
+    // regular weapon too.
     clear_disabled(list, rider, DISABLED_HELD, ctx);
+    if matches!(
+        module_data(list, ctx, container, module),
+        Some(ModuleData::HelixContain(_))
+    ) {
+        list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
+    }
     if !d.exit_bone.is_empty() {
         let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
         if let Some(bone) = bones.first() {

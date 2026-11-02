@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 22] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 21] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
@@ -35,7 +35,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 22] = [
     b"EMPUpdate",
     b"FlightDeckBehavior",
     b"HelicopterSlowDeathBehavior",
-    b"HelixContain",
     b"HijackerUpdate",
     b"InternetHackContain",
     b"JetSlowDeathBehavior",
@@ -283,6 +282,10 @@ pub(crate) fn on_die(
             if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, object, module) {
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
             }
+        }
+        // HelixContain::onDie: it carries no portable structure to kill yet.
+        if let Some(ModuleData::HelixContain(h)) = module_data(list, ctx, object, module) {
+            crate::contain::transport_on_die(list, ctx, object, module, &h.transport, info)?;
         }
         if let Some(ModuleData::PropagandaTowerBehavior(d)) = module_data(list, ctx, object, module)
         {

@@ -171,7 +171,9 @@ fn on_capture(
             Some(ModuleData::TunnelContain(_)) => {
                 return Err(not_ported("capturing a tunnel"));
             }
-            Some(ModuleData::HelixContain(_) | ModuleData::OverlordContain(_))
+            // HelixContain::onCapture only changes its portable structure's
+            // team, of which there is none yet: its riders stay.
+            Some(ModuleData::OverlordContain(_))
                 if crate::contain::contain_count(list, ctx, object) > 0 =>
             {
                 return Err(not_ported("capturing a carrier with its rider"));

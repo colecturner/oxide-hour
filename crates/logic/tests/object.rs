@@ -660,6 +660,26 @@ Object Trooper
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Copter
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = HelixContain ModuleTag_Contain
+    ContainMax = 2
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object TroopTruck
   ShroudClearingRange = 200.0
   KindOf = VEHICLE TRANSPORT
@@ -5899,6 +5919,123 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
         state.machine.as_ref().unwrap().state,
         AiStateId::Idle
     ));
+}
+
+#[test]
+fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{CommandSource, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let trooper = data.things.find_index(b"Trooper").unwrap();
+    let copter = data.things.find_index(b"Copter").unwrap();
+    let helix = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, helix, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [150.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        helix,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..600 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    const GARRISONED: u32 = 1;
+    const HELD: u32 = 1 << 3;
+    assert_eq!(list.objects[unit].contained_by, Some(helix));
+    assert_ne!(list.objects[unit].disabled_mask & HELD, 0);
+    assert_ne!(list.objects[unit].weapon_bonus_condition & GARRISONED, 0);
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, helix, &info).unwrap();
+    assert_eq!(list.objects[unit].contained_by, None);
+    assert_eq!(list.objects[unit].disabled_mask & HELD, 0);
+    assert_eq!(list.objects[unit].weapon_bonus_condition & GARRISONED, 0);
+    // A destroyed helix takes those inside with it.
+    let helix = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
+    set_position(&mut list, &ctx, helix, [300.0, 300.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, helix).unwrap();
+    assert_ne!(
+        list.objects[helix].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        0
+    );
 }
 
 #[test]

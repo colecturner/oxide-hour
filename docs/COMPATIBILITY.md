@@ -2914,7 +2914,7 @@ Attack priority sets are made and applied by scripts and teach a unit's mood sea
 
 Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, or until no member is contained, looping as asked. A team's group holds members as `AIGroup::add` does.
 
-A script's group move sends each member to its own offset from the destination, the nearest first (`adjustDestination` with the group's destination, with `tightenPath` and `checkPathCost`). Columns along a shared ground path are not ported and stop the map by name.
+A script's group move sends each member to its own offset from the destination, the nearest first (`adjustDestination` with the group's destination, with `tightenPath` and `checkPathCost`). A large or spread out group marches in columns along a shared ground path instead.
 
 Hunting (`TEAM_HUNT`, `NAMED_HUNT`, `PLAYER_HUNT`) and attacking an area
 (`TEAM_ATTACK_AREA`, `NAMED_ATTACK_AREA`) are `AIHuntState` and
@@ -3031,6 +3031,8 @@ leaves. `SET_CAVE_INDEX` moves an empty cave to another set. A cave defects with
 `Object::defect`, of which production and parked units stop by name.
 
 A group on the ground moves in columns: `friend_computeGroundPath`, `Pathfinder::findGroundPath` (a search for a path six cells wide, narrower only at a cost) and `Path::optimizeGroundPath`, then `friend_moveInfantryToPos` and `friend_moveVehicleToPos`, with their column evening, their priorities on foot and their places at the goal. The original leaves the cost of a step onto the goal cell unset, which takes the cost last worked out; the port keeps that. Formations, which belong to a human player's orders, are still not ported.
+
+Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and take the garrisoned bonus, and lose both on leaving; when it dies they come out, and capturing it leaves them inside. It takes a portable structure as valid but putting one in, or a payload, stops by name, since none is carried in stock maps yet.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
