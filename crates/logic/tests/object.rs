@@ -614,6 +614,29 @@ Object Trooper
     Mass = 5
   End
   Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object TroopTruck
+  ShroudClearingRange = 200.0
+  KindOf = VEHICLE TRANSPORT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 2
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+  End
 End
 Object CivilianHouse
   KindOf = STRUCTURE IMMOBILE
@@ -3464,6 +3487,8 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
             // LOADED and WEAPONSET_PLAYER_UPGRADE, at the update's check.
             condition_state: 1 << 70 | 1 << 17,
             frame_exit_not_busy: 0,
+            door_close_countdown: 0,
+            which_exit_path: 1,
         }
     );
     // Its rifle (not its knife) arms the transport.
@@ -3630,6 +3655,8 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             payload_created: true,
             condition_state: 0,
             frame_exit_not_busy: 0,
+            door_close_countdown: 0,
+            which_exit_path: 1,
         }
     );
     let turret = &list.objects[1];
@@ -5669,6 +5696,159 @@ fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
     let (a, b) = (list.objects[near].position, list.objects[far].position);
     assert!(a[0] > 250.0 && b[0] > 250.0, "{a:?} {b:?}");
     assert!(b[1] - a[1] > 20.0, "{a:?} {b:?}");
+}
+
+#[test]
+fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::reinforce::do_create_reinforcements;
+    use iron_dunes_logic::team::CreateUnitsInfo;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    // Across the rows the members stand in, and each team from its own place,
+    // or the trucks' paths would send those standing in their way aside.
+    let waypoint = |id: u32, name: &[u8], x: f32, y: f32| Waypoint {
+        id,
+        name: name.to_vec(),
+        location: [x, y, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links: Vec::new(),
+    };
+    let waypoints = [
+        waypoint(1, b"Start", 200.0, 100.0),
+        waypoint(2, b"Rally", 200.0, 300.0),
+        waypoint(3, b"Dock", 400.0, 100.0),
+    ];
+    let on_foot = players.players[0].default_team.unwrap();
+    let carried = players.players[1].default_team.unwrap();
+    let (on_foot_name, carried_name) = (
+        teams.prototypes[teams.teams[on_foot].prototype]
+            .name
+            .clone(),
+        teams.prototypes[teams.teams[carried].prototype]
+            .name
+            .clone(),
+    );
+    let troopers = vec![CreateUnitsInfo {
+        min_units: 3,
+        max_units: 3,
+        unit_thing_name: b"Trooper".to_vec(),
+    }];
+    for (team, transport, start) in [
+        (on_foot, &b""[..], &b"Start"[..]),
+        (carried, &b"TroopTruck"[..], &b"Dock"[..]),
+    ] {
+        let proto = teams.teams[team].prototype;
+        let info = &mut teams.prototypes[proto].template;
+        info.units_info = troopers.clone();
+        info.transport_unit_type = transport.to_vec();
+        info.start_reinforce_waypoint = start.to_vec();
+        info.transports_exit = true;
+        teams.teams[team].active = false;
+    }
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    update_objects(&mut list, &mut ctx).unwrap();
+    // No such waypoint or team does nothing.
+    do_create_reinforcements(&mut list, &mut ctx, b"Nobody", b"Rally").unwrap();
+    do_create_reinforcements(&mut list, &mut ctx, &on_foot_name, b"Nowhere").unwrap();
+    assert!(ctx.teams.teams[on_foot].members.is_empty());
+    // On foot, the team is active at once and walks from the origin.
+    do_create_reinforcements(&mut list, &mut ctx, &on_foot_name, b"Rally").unwrap();
+    assert!(ctx.teams.teams[on_foot].active);
+    let walkers = ctx.teams.teams[on_foot].members.clone();
+    assert_eq!(walkers.len(), 3);
+    assert!(walkers.iter().all(|&w| list.objects[w].position[1] < 150.0));
+    // Carried, two trucks are needed for three troopers, the second made at
+    // the destination, and the team is not active until they let them out.
+    do_create_reinforcements(&mut list, &mut ctx, &carried_name, b"Rally").unwrap();
+    assert!(!ctx.teams.teams[carried].active);
+    let members = ctx.teams.teams[carried].members.clone();
+    let truck = ctx.things.find_index(b"TroopTruck").unwrap();
+    let is_truck = |list: &ObjectList, m: usize| list.objects[m].template == truck;
+    let trucks: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|&m| is_truck(&list, m))
+        .collect();
+    let riders: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|&m| !is_truck(&list, m))
+        .collect();
+    assert_eq!((trucks.len(), riders.len()), (2, 3));
+    assert!(riders
+        .iter()
+        .all(|&r| list.objects[r].contained_by.is_some()));
+    let mut activated = false;
+    for _ in 0..1500 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        activated |= ctx.teams.teams[carried].active;
+    }
+    assert!(activated);
+    for walker in walkers {
+        assert!(list.objects[walker].position[1] > 250.0);
+    }
+    // Their riders are out at the rally, and the trucks left and were deleted.
+    for rider in riders {
+        let o = &list.objects[rider];
+        assert!(o.contained_by.is_none(), "{:?}", o.position);
+        assert!(o.position[1] > 200.0, "{:?}", o.position);
+    }
+    let left = ctx.teams.teams[carried]
+        .members
+        .iter()
+        .filter(|&&m| is_truck(&list, m))
+        .count();
+    assert_eq!(left, 0);
 }
 
 #[test]

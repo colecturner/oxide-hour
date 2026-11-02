@@ -769,6 +769,10 @@ pub enum AiStateId {
     Attack(Box<AttackState>),
     /// `AI_HUNT` and `AI_ATTACK_AREA`.
     Hunt(Box<HuntState>),
+    /// `AI_MOVE_AND_EVACUATE` and `AI_MOVE_AND_EVACUATE_AND_EXIT`.
+    MoveAndEvacuate(Box<MoveAndEvacuateState>),
+    /// `AI_MOVE_AND_DELETE`.
+    MoveAndDelete(Box<MoveAndDeleteState>),
     /// `AI_WANDER` and `AI_PANIC`.
     Wander(Box<WanderState>),
     /// `AI_WANDER_IN_PLACE`.
@@ -806,6 +810,22 @@ pub struct AttackState {
     pub stop_if_in_range: bool,
     /// `m_lockedWeaponOnEnter`: the slot of the weapon locked on entering.
     pub locked_weapon_on_enter: Option<usize>,
+}
+
+/// `AIMoveAndEvacuateState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveAndEvacuateState {
+    pub move_to: MoveToState,
+    pub origin: [f32; 3],
+    /// `AI_MOVE_AND_EVACUATE_AND_EXIT`: it goes on to `AI_MOVE_AND_DELETE`.
+    pub and_exit: bool,
+}
+
+/// `AIMoveAndDeleteState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveAndDeleteState {
+    pub move_to: MoveToState,
+    pub append_goal_position: bool,
 }
 
 /// `AIWanderState` or `AIPanicState`.

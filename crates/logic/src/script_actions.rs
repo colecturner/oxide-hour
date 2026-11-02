@@ -1463,6 +1463,9 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::CREATE_REINFORCEMENT_TEAM => {
+            crate::reinforce::do_create_reinforcements(list, ctx, &p[0].string, &p[1].string)
+        }
         action::TEAM_WANDER | action::TEAM_PANIC => {
             let panic = a.action_type == action::TEAM_PANIC;
             let set = if panic {

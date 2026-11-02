@@ -1,0 +1,242 @@
+// Based on EA's ScriptActions.cpp and DeliverPayloadAIUpdate.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `ScriptActions::doCreateReinforcements`: a team made at its origin
+//! waypoint, in a transport if it has one, sent to a waypoint.
+
+use crate::ai::deliver::deliver_payload;
+use crate::ai::evacuate::ai_move_to_and_evacuate;
+use crate::ai::group::{group_move_to_position, team_group};
+use crate::ai::moving::ai_move_to_position;
+use crate::contain::{add_entering, has_contain, is_equivalent_to, is_valid_for_entering};
+use crate::game_logic::is_kind_of;
+use crate::module::{CommandSource, LOCOMOTORSET_NORMAL};
+use crate::object::{new_object, set_orientation, set_position, NewObjectContext, ObjectList};
+use crate::pathfind::ai_module;
+use crate::spawn::choose_locomotor_set;
+use crate::terrain::ground_height;
+use crate::upgrade::module_data;
+use iron_dunes_data::module::{DeliverPayloadAiUpdateModuleData, ModuleData};
+use iron_dunes_data::ocl::DeliverPayloadData;
+use std::io;
+
+/// `DISABLED_HELD`.
+const DISABLED_HELD: u32 = 1 << 3;
+
+fn not_ported(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
+}
+
+fn location(ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<[f32; 3]> {
+    let terrain = ctx.terrain?;
+    terrain
+        .waypoints
+        .iter()
+        .find(|waypoint| waypoint.name == name)
+        .map(|waypoint| waypoint.location)
+}
+
+/// The transport's `DeliverPayloadAIUpdate`, and its module, if it has one.
+fn delivery<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<(usize, &'a DeliverPayloadAiUpdateModuleData)> {
+    let module = ai_module(list, object)?;
+    match module_data(list, ctx, object, module) {
+        Some(ModuleData::DeliverPayloadAiUpdate(data)) => Some((module, data)),
+        _ => None,
+    }
+}
+
+/// `new object`, `setPosition` and `setOrientation(0)`.
+fn make_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    template: usize,
+    team: usize,
+    position: [f32; 3],
+) -> io::Result<usize> {
+    let made = new_object(list, ctx, template, Some(team), 0)?;
+    set_position(list, ctx, made, position)?;
+    set_orientation(list, ctx, made, 0.0)?;
+    Ok(made)
+}
+
+/// `doCreateReinforcements`. With no such waypoint or prototype, nothing. The
+/// members stand in rows at the origin. A team that starts full, with
+/// transports of its own to load into, is not ported.
+pub fn do_create_reinforcements(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team_name: &[u8],
+    waypoint: &[u8],
+) -> io::Result<()> {
+    let Some(destination) = location(ctx, waypoint) else {
+        return Ok(());
+    };
+    let Some(proto) = ctx.teams.find_team_prototype(team_name, ctx.name_keys) else {
+        return Ok(());
+    };
+    let info = ctx.teams.prototypes[proto].template.clone();
+    let mut origin = destination;
+    let mut need_to_move = false;
+    if let Some(start) = location(ctx, &info.start_reinforce_waypoint) {
+        origin = start;
+        need_to_move = origin[0] != destination[0] || origin[1] != destination[1];
+    }
+    let Some(team) = ctx.teams.create_inactive_team(team_name, ctx.name_keys) else {
+        return Ok(());
+    };
+    let transport_template = ctx.things.find_index(&info.transport_unit_type);
+    let mut transport = None;
+    if let Some(template) = transport_template {
+        transport = Some(make_at(list, ctx, template, team, origin)?);
+    }
+    let first_transport = transport;
+    let delivered = first_transport.and_then(|made| delivery(list, ctx, made));
+    let put_in_container = delivered
+        .map(|(_, data)| data.put_in_container_name.as_slice())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| ctx.things.find_index(name));
+    for unit in &info.units_info {
+        let Some(template) = ctx.things.find_index(&unit.unit_thing_name) else {
+            continue;
+        };
+        let mut pos = origin;
+        let mut radius = None;
+        for j in 0..unit.max_units {
+            let made = new_object(list, ctx, template, Some(team), 0)?;
+            let major = list.objects[made].geometry.major_radius;
+            pos[0] = (f64::from(origin[0]) + 2.25 * f64::from(j) * f64::from(major)) as f32;
+            pos[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+            set_position(list, ctx, made, pos)?;
+            set_orientation(list, ctx, made, 0.0)?;
+            radius = Some(major);
+        }
+        if let Some(major) = radius {
+            pos[1] += 2.0 * major;
+        }
+        origin[1] = pos[1];
+    }
+    origin = destination;
+    if info.team_starts_full {
+        let own_transport = ctx.teams.teams[team].members.iter().any(|&member| {
+            Some(member) != first_transport
+                && is_kind_of(
+                    &ctx.things.templates[list.objects[member].template],
+                    "TRANSPORT",
+                )
+        });
+        if own_transport {
+            return Err(not_ported(
+                "a reinforcement team loading into its own transports",
+            ));
+        }
+    }
+    let mut transport_count = 1.0f32;
+    if let Some(first) = first_transport.filter(|&made| has_contain(list, ctx, made)) {
+        let mut current = first;
+        for member in ctx.teams.teams[team].members.clone() {
+            let (member_template, current_template) = (
+                list.objects[member].template,
+                list.objects[current].template,
+            );
+            if is_equivalent_to(ctx, member_template, current_template)
+                || list.objects[member].contained_by.is_some()
+            {
+                continue;
+            }
+            let mut pos = origin;
+            pos[0] += transport_count * list.objects[current].geometry.major_radius;
+            pos[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+            if !is_valid_for_entering(list, ctx, current, member, false)? {
+                continue;
+            }
+            if !is_valid_for_entering(list, ctx, current, member, true)? {
+                // Full: another is made, here, at the destination.
+                let template = transport_template.expect("a first transport has its template");
+                current = make_at(list, ctx, template, team, pos)?;
+                transport_count += 1.0;
+            }
+            let mut rider = member;
+            if let Some(template) = put_in_container {
+                let chute = new_object(list, ctx, template, Some(team), 0)?;
+                set_position(list, ctx, chute, pos)?;
+                let Some((module, data)) = crate::parachute::parachute_module(list, ctx, chute)
+                else {
+                    return Err(not_ported("a delivery's container other than a parachute"));
+                };
+                if crate::parachute::is_valid_container_for(list, ctx, chute, module, member, data)
+                {
+                    crate::parachute::add_to_contain(list, ctx, chute, module, member)?;
+                    rider = chute;
+                }
+            }
+            add_entering(list, ctx, current, rider)?;
+        }
+        transport = Some(current);
+    }
+    let Some(transport) = transport else {
+        ctx.teams.teams[team].set_active();
+        if need_to_move {
+            let group = team_group(list, ctx, team);
+            group_move_to_position(list, ctx, &group, destination, CommandSource::Script)?;
+        }
+        return Ok(());
+    };
+    let transport_template = list.objects[transport].template;
+    for member in ctx.teams.teams[team].members.clone() {
+        let module = ai_module(list, member);
+        if is_equivalent_to(ctx, list.objects[member].template, transport_template) {
+            if let Some((delivering, data)) = delivered {
+                // The original's own: always the first transport that delivers.
+                let payload = DeliverPayloadData {
+                    drop_offset: data.drop_offset,
+                    drop_variance: data.drop_variance,
+                    dist_to_target: data.max_distance_to_target,
+                    max_attempts: data.max_number_attempts,
+                    drop_delay: data.drop_delay,
+                    delivery_decal: data.delivery_decal.clone(),
+                    delivery_decal_radius: data.delivery_decal_radius,
+                    ..DeliverPayloadData::default()
+                };
+                let first = first_transport.expect("a delivery has a transport");
+                deliver_payload(
+                    list,
+                    ctx,
+                    first,
+                    delivering,
+                    destination,
+                    destination,
+                    &payload,
+                )?;
+            } else if let Some(module) = module {
+                choose_locomotor_set(list, ctx, member, module, LOCOMOTORSET_NORMAL);
+                ai_move_to_and_evacuate(
+                    list,
+                    ctx,
+                    member,
+                    module,
+                    destination,
+                    info.transports_exit,
+                )?;
+            }
+        } else if list.objects[member].disabled_mask & DISABLED_HELD == 0 {
+            if let Some(module) = module {
+                choose_locomotor_set(list, ctx, member, module, LOCOMOTORSET_NORMAL);
+                ai_move_to_position(
+                    list,
+                    ctx,
+                    member,
+                    module,
+                    destination,
+                    CommandSource::Script,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

@@ -2945,6 +2945,16 @@ team to the next waypoint; a skirmish AI's team may arrive early by
 `SkirmishGroupFudgeDistance` for each member. A repulsor met while wandering
 stops the map by name, as `AI_MOVE_AWAY_FROM_REPULSORS` is not ported.
 
+`CREATE_REINFORCEMENT_TEAM` makes a team in rows at its origin waypoint. On foot
+it is active at once and moves as a group. With a transport, the members board,
+another transport being made at the destination when one is full, each in a
+parachute if the transport delivers from the air. An airborne delivery goes by
+`deliverPayloadViaModuleData`; a ground transport moves in `AI_MOVE_AND_EVACUATE`,
+lets its riders out through its door and exit paths on arrival, activates the
+team, and with `teamTransportsExit` returns in `AI_MOVE_AND_DELETE` to vanish. An
+order to a transport locked into those states, and a team that starts full with
+transports of its own (`PartitionSolver`), stop the map by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

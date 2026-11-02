@@ -13,6 +13,7 @@ pub mod chase;
 pub mod deliver;
 pub mod docking;
 pub mod dozer;
+pub mod evacuate;
 pub mod group;
 pub mod hunt;
 pub mod jet;
@@ -905,6 +906,14 @@ fn update_state_machine(
         }
         AiStateId::Hunt(_) => {
             hunt::update(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::MoveAndEvacuate(_) => {
+            evacuate::update_move_and_evacuate(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::MoveAndDelete(_) => {
+            evacuate::update_move_and_delete(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Wander(_) => {

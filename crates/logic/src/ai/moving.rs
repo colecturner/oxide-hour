@@ -377,7 +377,7 @@ pub fn ai_follow_path(
         return Ok(());
     }
     if !ai(list, object, module).is_idle() {
-        return Err(unsupported("a busy unit following a path is not ported"));
+        exit_state_to_clear(list, ctx, object, module)?;
     }
     // AIStateMachine::clear: StateMachine::clear and internalClear, the
     // goal path, and friend_notifyStateMachineChanged.
@@ -1427,6 +1427,9 @@ pub(crate) fn exit_state_to_clear(
             exit_follow_waypoint_path(list, ctx, object, module);
             Ok(())
         }
+        AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Err(unsupported(
+            "an order to a transport locked into its reinforcement run is not ported",
+        )),
         AiStateId::WanderInPlace(_) => {
             exit_move_to_idle(list, ctx, object, module);
             Ok(())
@@ -1951,6 +1954,8 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::Taxi(state) => &mut state.move_to,
         AiStateId::FollowPath(state) => &mut state.move_to,
         AiStateId::FollowWaypointPath(state) => &mut state.move_to,
+        AiStateId::MoveAndEvacuate(state) => &mut state.move_to,
+        AiStateId::MoveAndDelete(state) => &mut state.move_to,
         AiStateId::Wander(state) => &mut state.move_to,
         AiStateId::WanderInPlace(state) => &mut state.move_to,
         AiStateId::FollowWaypointExact(state) => &mut state.move_to,
