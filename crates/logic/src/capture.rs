@@ -22,6 +22,50 @@ fn not_ported(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
 }
 
+/// `Object::defect` with no detection time, for a cave: nothing contained,
+/// under construction or sold defects, nor to its own default team. It goes
+/// idle on its new team, with the mines it owns. Its production and parked
+/// units would go with it, which is not ported.
+pub(crate) fn defect(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    team: usize,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    if o.contained_by.is_some() {
+        return Ok(());
+    }
+    let player = controlling_player(list, ctx, object);
+    if ctx.players.players[player].default_team == Some(team)
+        || o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | crate::death::status_bit("SOLD")) != 0
+    {
+        return Ok(());
+    }
+    for module in 0..o.modules.len() {
+        if matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::ProductionUpdate(_) | ModuleData::ParkingPlaceBehavior(_))
+        ) {
+            return Err(not_ported("defecting with production or parked units"));
+        }
+    }
+    set_team(list, ctx, object, team)?;
+    handle_partition_cell_maintenance(list, ctx, object);
+    if crate::pathfind::ai_module(list, object).is_some() {
+        crate::ai_player::ai_idle_from(list, ctx, object, crate::module::CommandSource::Ai)?;
+    }
+    // The mines this structure owns, the hard way.
+    let id = list.objects[object].id;
+    for mine in 0..list.objects.len() {
+        let thing = &ctx.things.templates[list.objects[mine].template];
+        if crate::game_logic::is_kind_of(thing, "MINE") && list.objects[mine].producer == id {
+            set_team(list, ctx, mine, team)?;
+        }
+    }
+    Ok(())
+}
+
 /// `Object::setTeam`.
 pub(crate) fn set_team(
     list: &mut ObjectList,

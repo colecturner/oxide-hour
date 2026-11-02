@@ -525,6 +525,11 @@ fn update_module(
         Some(ModuleData::GarrisonContain(d)) => {
             contain::update_garrison(list, ctx, at.object, at.module, d)
         }
+        // CaveContain.cpp: only OpenContain's update, its door, every frame.
+        Some(ModuleData::CaveContain(_)) => {
+            contain::update_door(list, at.object, at.module);
+            Ok(UPDATE_SLEEP_NONE)
+        }
         Some(ModuleData::TunnelContain(d)) => {
             contain::update_tunnel(list, ctx, at.object, at.module, d)?;
             Ok(UPDATE_SLEEP_NONE)

@@ -599,6 +599,18 @@ Locomotor Stride
   TurnRate = 360
   Appearance = TWO_LEGS
 End
+Object Grotto
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = CaveContain ModuleTag_Contain
+    CaveIndex = 2
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+End
 Object Warren
   KindOf = STRUCTURE
   Body = ActiveBody ModuleTag_Body
@@ -4855,6 +4867,144 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
             .state,
         AiStateId::Hunt(_)
     ));
+}
+
+#[test]
+fn caves_of_one_index_are_joined_and_taken_by_whoever_is_inside() {
+    use iron_dunes_logic::ai::deliver::ai_exit;
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::contain::try_to_set_cave_index;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::upgrade::on_build_complete;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let neutral = players.players[0].default_team;
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let (grotto, trooper) = (
+        data.things.find_index(b"Grotto").unwrap(),
+        data.things.find_index(b"Trooper").unwrap(),
+    );
+    let near = new_object(&mut list, &mut ctx, grotto, neutral, 0).unwrap();
+    let far = new_object(&mut list, &mut ctx, grotto, neutral, 0).unwrap();
+    let apart = new_object(&mut list, &mut ctx, grotto, neutral, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    set_position(&mut list, &ctx, near, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, far, [400.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, apart, [400.0, 300.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    for cave in [near, far, apart] {
+        on_build_complete(&mut list, cave, &mut ctx).unwrap();
+    }
+    assert_eq!(list.cave_trackers.len(), 3);
+    assert_eq!(list.cave_trackers[2].as_ref().unwrap().tunnel_ids.len(), 3);
+
+    // Another index, while no one is inside: the cave leaves the others.
+    try_to_set_cave_index(&mut list, &mut ctx, apart, 4).unwrap();
+    let apart_id = list.objects[apart].id;
+    assert_eq!(list.cave_trackers[2].as_ref().unwrap().tunnel_ids.len(), 2);
+    assert_eq!(
+        list.cave_trackers[4].as_ref().unwrap().tunnel_ids,
+        [apart_id]
+    );
+
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let run = |list: &mut ObjectList,
+               ctx: &mut NewObjectContext<'_>,
+               frames: u32,
+               done: &dyn Fn(&ObjectList) -> bool| {
+        for _ in 0..frames {
+            let frame = ctx.frame;
+            pathfind::process_pathfind_queue(list, ctx, frame).unwrap();
+            partition::update(list, ctx).unwrap();
+            update_objects(list, ctx).unwrap();
+            if done(list) {
+                return true;
+            }
+        }
+        false
+    };
+    run(&mut list, &mut ctx, 2, &|_| false);
+
+    // The first one in takes all the joined caves for its player, not the one
+    // of another index.
+    let source = CommandSource::Script;
+    ai_enter(&mut list, &mut ctx, unit, module, near, source).unwrap();
+    assert!(run(&mut list, &mut ctx, 900, &|l| l.objects[unit]
+        .contained_by
+        .is_some()));
+    let (neutral, mine) = (neutral.unwrap(), mine.unwrap());
+    assert_eq!(list.cave_trackers[2].as_ref().unwrap().contained, [unit]);
+    assert_eq!(list.objects[near].team, mine);
+    assert_eq!(list.objects[far].team, mine);
+    assert_eq!(list.objects[apart].team, neutral);
+
+    // No change of index with someone inside.
+    try_to_set_cave_index(&mut list, &mut ctx, far, 4).unwrap();
+    assert_eq!(list.cave_trackers[2].as_ref().unwrap().tunnel_ids.len(), 2);
+
+    // Out again, and they all go back.
+    ai_exit(&mut list, &mut ctx, unit, module).unwrap();
+    assert!(run(&mut list, &mut ctx, 30, &|l| l.objects[unit]
+        .contained_by
+        .is_none()));
+    assert!(list.cave_trackers[2].as_ref().unwrap().contained.is_empty());
+    assert_eq!(list.objects[near].team, neutral);
+    assert_eq!(list.objects[far].team, neutral);
 }
 
 #[test]

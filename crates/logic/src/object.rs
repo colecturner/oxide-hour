@@ -192,6 +192,8 @@ pub struct ObjectList {
     pub rank_level_limit: i32,
     /// `GameLogic::m_thingTemplateBuildableOverrides`, by template.
     pub buildable_overrides: std::collections::HashMap<usize, u8>,
+    /// `TheCaveSystem`'s `m_tunnelTrackerVector`.
+    pub cave_trackers: Vec<Option<crate::player::TunnelTracker>>,
     /// `GameLogic::m_controlBarOverrides`, by command set and slot.
     pub control_bar_overrides: std::collections::HashMap<(Vec<u8>, usize), Option<usize>>,
     /// `ScriptEngine::m_frameObjectCountChanged`.
@@ -235,6 +237,7 @@ impl Default for ObjectList {
             hulk_max_lifetime_override: -1,
             rank_level_limit: 1000,
             buildable_overrides: std::collections::HashMap::new(),
+            cave_trackers: Vec::new(),
             control_bar_overrides: std::collections::HashMap::new(),
             frame_object_count_changed: 0,
             frame_objects_changed_trigger_areas: 0,

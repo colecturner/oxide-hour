@@ -87,6 +87,8 @@ pub enum ModuleState {
     /// its own state is not.
     Scheduled,
     Production(Box<crate::production::Production>),
+    /// `CaveContain`'s state, with `OpenContain`'s door.
+    Cave(crate::contain::CaveState),
     /// `CommandButtonHuntUpdate`'s `m_commandButton`.
     CommandButtonHunt {
         button: Option<usize>,
@@ -1635,6 +1637,9 @@ impl Module {
             | ModuleData::InternetHackContain(_)
             | ModuleData::HelixContain(_) => ModuleState::Transport(Box::default()),
             ModuleData::GarrisonContain(_) => ModuleState::Garrison(Box::default()),
+            ModuleData::CaveContain(d) => {
+                ModuleState::Cave(crate::contain::CaveState::new(d.cave_index))
+            }
             ModuleData::HealContain(_) | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
                 door_close_countdown: 0,
             },

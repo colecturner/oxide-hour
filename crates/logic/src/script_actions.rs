@@ -836,6 +836,12 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::SET_CAVE_INDEX => {
+            if let Some(cave) = unit_named(list, &p[0].string) {
+                crate::contain::try_to_set_cave_index(list, ctx, cave, p[1].int)?;
+            }
+            Ok(())
+        }
         action::TEAM_HUNT_WITH_COMMAND_BUTTON => {
             let team = team_named(list, ctx, &p[0].string);
             let button = ctx.commands.find_button(&p[1].string);

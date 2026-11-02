@@ -487,6 +487,7 @@ pub fn on_build_complete(
     object: usize,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    crate::contain::cave_on_build_complete(list, object);
     for module in 0..list.objects[object].modules.len() {
         let ModuleState::Create {
             need_to_run_on_build_complete,

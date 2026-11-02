@@ -27,11 +27,10 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 23] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 22] = [
     b"BridgeBehavior",
     b"BridgeTowerBehavior",
     b"BunkerBusterBehavior",
-    b"CaveContain",
     b"DamDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
@@ -255,6 +254,11 @@ pub(crate) fn on_die(
                 "{}'s onDie is not ported",
                 String::from_utf8_lossy(name)
             )));
+        }
+        if let Some(ModuleData::CaveContain(d)) = module_data(list, ctx, object, module) {
+            if is_die_applicable(list, object, &d.open.die_mux, info) {
+                crate::contain::cave_on_die(list, ctx, object)?;
+            }
         }
         if let Some(ModuleData::TunnelContain(d)) = module_data(list, ctx, object, module) {
             if is_die_applicable(list, object, &d.open.die_mux, info) {

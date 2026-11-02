@@ -900,7 +900,8 @@ fn door_close_countdown(list: &mut ObjectList, object: usize, module: usize) -> 
             door_close_countdown,
         } => door_close_countdown,
         ModuleState::Garrison(state) => &mut state.door_close_countdown,
-        _ => unreachable!("a GarrisonContain, HealContain or TunnelContain module"),
+        ModuleState::Cave(cave) => &mut cave.door_close_countdown,
+        _ => unreachable!("a GarrisonContain, HealContain, TunnelContain or CaveContain module"),
     }
 }
 
@@ -1091,25 +1092,187 @@ pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[u
         })
 }
 
-/// The tunnel system a tunnel shares: its controlling player's.
+/// `CaveContain`'s state, with `OpenContain`'s door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaveState {
+    pub cave_index: i32,
+    /// `m_originalTeam`: the team to go back to when everyone has left.
+    pub original_team: Option<usize>,
+    pub need_to_run_on_build_complete: bool,
+    pub door_close_countdown: u32,
+}
+
+impl CaveState {
+    /// `CaveContain::onCreate`.
+    pub(crate) fn new(cave_index: i32) -> Self {
+        Self {
+            cave_index,
+            original_team: None,
+            need_to_run_on_build_complete: true,
+            door_close_countdown: 0,
+        }
+    }
+}
+
+/// The cave's state, if the object is one.
+fn cave_state(list: &ObjectList, object: usize) -> Option<&CaveState> {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Cave(cave) => Some(cave),
+            _ => None,
+        })
+}
+
+fn cave_state_mut(list: &mut ObjectList, object: usize) -> Option<&mut CaveState> {
+    list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::Cave(cave) => Some(cave),
+            _ => None,
+        })
+}
+
+/// `CaveSystem::getTunnelTrackerForCaveIndex`.
+fn cave_tracker(list: &ObjectList, index: i32) -> Option<&TunnelTracker> {
+    list.cave_trackers
+        .get(usize::try_from(index).ok()?)?
+        .as_ref()
+}
+
+fn cave_tracker_mut(list: &mut ObjectList, index: i32) -> Option<&mut TunnelTracker> {
+    list.cave_trackers
+        .get_mut(usize::try_from(index).ok()?)?
+        .as_mut()
+}
+
+/// `CaveSystem::registerNewCave`: a tracker for the index, if it has none.
+fn register_new_cave(list: &mut ObjectList, index: i32) {
+    let Ok(slot) = usize::try_from(index) else {
+        return;
+    };
+    if slot >= list.cave_trackers.len() {
+        list.cave_trackers.resize(slot + 1, None);
+    }
+    list.cave_trackers[slot].get_or_insert_with(TunnelTracker::default);
+}
+
+/// `CaveContain::onBuildComplete`, once: the cave joins the tracker of its index.
+pub(crate) fn cave_on_build_complete(list: &mut ObjectList, object: usize) {
+    let id = list.objects[object].id;
+    let Some(cave) = cave_state_mut(list, object) else {
+        return;
+    };
+    if !cave.need_to_run_on_build_complete {
+        return;
+    }
+    cave.need_to_run_on_build_complete = false;
+    let index = cave.cave_index;
+    register_new_cave(list, index);
+    if let Some(tracker) = cave_tracker_mut(list, index) {
+        tracker.tunnel_ids.push(id);
+    }
+}
+
+/// `CaveSystem::canSwitchIndexToIndex`: neither may have anyone inside.
+fn can_switch_cave_index(list: &ObjectList, old: i32, new: i32) -> bool {
+    [old, new]
+        .iter()
+        .all(|&index| cave_tracker(list, index).is_none_or(|tracker| tracker.contained.is_empty()))
+}
+
+/// `CaveContain::tryToSetCaveIndex`: leave one set of joined caves for
+/// another, if both are empty.
+pub fn try_to_set_cave_index(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    new_index: i32,
+) -> io::Result<()> {
+    let Some(old) = cave_state(list, object).map(|cave| cave.cave_index) else {
+        return Ok(());
+    };
+    if !can_switch_cave_index(list, old, new_index) {
+        return Ok(());
+    }
+    on_tunnel_destroyed(list, ctx, object)?;
+    let id = list.objects[object].id;
+    cave_state_mut(list, object).expect("a cave").cave_index = new_index;
+    register_new_cave(list, new_index);
+    if let Some(tracker) = cave_tracker_mut(list, new_index) {
+        tracker.tunnel_ids.push(id);
+    }
+    Ok(())
+}
+
+/// `CaveContain::onDie`: one still being built never registered.
+pub(crate) fn cave_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    if list.objects[object].status & crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return Ok(());
+    }
+    on_tunnel_destroyed(list, ctx, object)
+}
+
+/// `CaveContain::changeTeamOnAllConnectedCaves`: joined caves are taken and
+/// given back together.
+fn change_team_on_all_connected_caves(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    cave: usize,
+    new_team: Option<usize>,
+    set_original_teams: bool,
+) -> io::Result<()> {
+    let index = cave_state(list, cave).expect("a cave").cave_index;
+    let ids = cave_tracker(list, index).map_or(Vec::new(), |t| t.tunnel_ids.clone());
+    for id in ids {
+        let Some(current) = list.find(id) else {
+            continue;
+        };
+        let team = list.objects[current].team;
+        let Some(state) = cave_state_mut(list, current) else {
+            continue;
+        };
+        state.original_team = set_original_teams.then_some(team);
+        if let Some(team) = new_team {
+            crate::capture::defect(list, ctx, current, team)?;
+        }
+    }
+    Ok(())
+}
+
+/// The tracker a tunnel or cave shares: a tunnel's controlling player's, or
+/// that of a cave's index.
 fn tunnel_system<'a>(
-    list: &ObjectList,
+    list: &'a ObjectList,
     ctx: &'a NewObjectContext<'_>,
     tunnel: usize,
 ) -> Option<&'a TunnelTracker> {
+    if let Some(cave) = cave_state(list, tunnel) {
+        return cave_tracker(list, cave.cave_index);
+    }
     let player = controlling_player(list, ctx, tunnel);
     ctx.players.players[player].tunnel_system.as_ref()
 }
 
 fn tunnel_system_mut<'a>(
-    list: &ObjectList,
+    list: &'a mut ObjectList,
     ctx: &'a mut NewObjectContext<'_>,
     tunnel: usize,
 ) -> Option<&'a mut TunnelTracker> {
+    if let Some(index) = cave_state(list, tunnel).map(|cave| cave.cave_index) {
+        return cave_tracker_mut(list, index);
+    }
     let player = controlling_player(list, ctx, tunnel);
     ctx.players.players[player].tunnel_system.as_mut()
 }
 
+/// A `TunnelContain` or `CaveContain`, whose riders are on a shared tracker.
 pub(crate) fn has_tunnel_contain(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1118,7 +1281,7 @@ pub(crate) fn has_tunnel_contain(
     (0..list.objects[object].modules.len()).any(|module| {
         matches!(
             module_data(list, ctx, object, module),
-            Some(ModuleData::TunnelContain(_))
+            Some(ModuleData::TunnelContain(_) | ModuleData::CaveContain(_))
         )
     })
 }
@@ -1222,7 +1385,7 @@ pub(crate) fn exit_object_via_door(
             .find(|&module| {
                 matches!(
                     module_data(list, ctx, container, module),
-                    Some(ModuleData::TunnelContain(_))
+                    Some(ModuleData::TunnelContain(_) | ModuleData::CaveContain(_))
                 )
             })
             .expect("a tunnel's module");
@@ -1399,7 +1562,7 @@ pub(crate) fn is_valid_for_entering(
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
         ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
         // TunnelTracker::isValidContainerFor: all units but aircraft.
-        ModuleData::TunnelContain(_) => {
+        ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             let thing = &ctx.things.templates[list.objects[rider].template];
             let tunnels = tunnel_system(list, ctx, container);
             tunnels.is_some_and(|t| {
@@ -1480,7 +1643,7 @@ pub(crate) fn get_contain_max(
         ModuleData::HealContain(d) => d.open.contain_max,
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
         ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
-        ModuleData::TunnelContain(_) => ctx.max_tunnel_capacity,
+        ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => ctx.max_tunnel_capacity,
         _ => return Err(not_enterable("this kind of container")),
     })
 }
@@ -1523,7 +1686,9 @@ pub(crate) fn add_entering(
             io::ErrorKind::Unsupported,
             "a unit entering a heal pad is not ported",
         )),
-        ModuleData::TunnelContain(_) => add_to_tunnel(list, ctx, container, rider),
+        ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
+            add_to_tunnel(list, ctx, container, rider)
+        }
         _ => Err(not_enterable("this kind of container")),
     }
 }
@@ -1566,9 +1731,11 @@ pub(crate) fn on_collide(
     Ok(())
 }
 
-/// `OpenContain::addToContain` of a `TunnelContain`, then its `onContaining`:
-/// on its system's list, out of the world and held. A booby trap is none as
-/// objects are made.
+/// `OpenContain::addToContain` of a `TunnelContain` or `CaveContain`, then its
+/// `onContaining`: on the shared list, out of the world and held. The first
+/// into a set of caves takes them all for its player
+/// (`recalcApparentControllingPlayer`). A booby trap is none as objects are
+/// made.
 fn add_to_tunnel(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1583,6 +1750,17 @@ fn add_to_tunnel(
     }
     remove_obj_from_world(list, ctx, rider)?;
     set_disabled(list, rider, DISABLED_HELD, ctx);
+    let team = list.objects[container].team;
+    if let Some(cave) = cave_state_mut(list, container) {
+        if cave.original_team.is_none() {
+            cave.original_team = Some(team);
+        }
+        if contain_count(list, ctx, container) == 1 {
+            let player = controlling_player(list, ctx, rider);
+            let team = ctx.players.players[player].default_team;
+            change_team_on_all_connected_caves(list, ctx, container, team, true)?;
+        }
+    }
     on_contained_by(list, ctx, container, rider, true);
     Ok(())
 }
@@ -1604,14 +1782,19 @@ pub(crate) fn on_tunnel_destroyed(
         return Ok(());
     }
     tunnels.tunnel_ids.retain(|&other| other != id);
-    let Some(&first) = tunnels.tunnel_ids.first() else {
-        for rider in std::mem::take(&mut tunnels.contained) {
+    let first = tunnels.tunnel_ids.first().copied();
+    let riders = if first.is_none() {
+        std::mem::take(&mut tunnels.contained)
+    } else {
+        tunnels.contained.clone()
+    };
+    let Some(first) = first else {
+        for rider in riders {
             on_removed_from(list, ctx, rider);
             crate::destroy::destroy_object(list, ctx, rider)?;
         }
         return Ok(());
     };
-    let riders = tunnels.contained.clone();
     if let Some(valid) = list.find(first) {
         for rider in riders {
             if list.objects[rider].contained_by == Some(tunnel) {
@@ -1624,7 +1807,7 @@ pub(crate) fn on_tunnel_destroyed(
 
 /// `TunnelTracker::updateNemesis`.
 fn update_tunnel_nemesis(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     tunnel: usize,
     target: usize,
@@ -1652,18 +1835,19 @@ fn update_tunnel_nemesis(
 /// `TunnelTracker::getCurNemesis`: one remembered for four seconds, while it
 /// can be seen and is alive.
 pub(crate) fn current_tunnel_nemesis(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     tunnel: usize,
 ) -> Option<usize> {
     let now = ctx.frame;
-    let tunnels = tunnel_system_mut(list, ctx, tunnel)?;
-    if tunnels.cur_nemesis == crate::object::INVALID_ID {
+    let tunnels = tunnel_system(list, ctx, tunnel)?;
+    let (nemesis, stamp) = (tunnels.cur_nemesis, tunnels.nemesis_timestamp);
+    if nemesis == crate::object::INVALID_ID {
         return None;
     }
     let mut target = None;
-    if tunnels.nemesis_timestamp + 4 * 30 >= now {
-        target = list.find(tunnels.cur_nemesis).filter(|&target| {
+    if stamp + 4 * 30 >= now {
+        target = list.find(nemesis).filter(|&target| {
             let o = &list.objects[target];
             let hidden = o.status & crate::death::status_bit("STEALTHED") != 0
                 && o.status
@@ -1674,7 +1858,9 @@ pub(crate) fn current_tunnel_nemesis(
         });
     }
     if target.is_none() {
-        tunnels.cur_nemesis = crate::object::INVALID_ID;
+        if let Some(tunnels) = tunnel_system_mut(list, ctx, tunnel) {
+            tunnels.cur_nemesis = crate::object::INVALID_ID;
+        }
     }
     target
 }
@@ -2093,10 +2279,12 @@ pub(crate) fn exit_tunnel(
     module: usize,
     exit: usize,
 ) -> io::Result<()> {
-    let Some(ModuleData::TunnelContain(d)) = module_data(list, ctx, container, module) else {
-        unreachable!("a TunnelContain module");
+    let open = match module_data(list, ctx, container, module) {
+        Some(ModuleData::TunnelContain(d)) => &d.open,
+        Some(ModuleData::CaveContain(d)) => &d.open,
+        _ => unreachable!("a TunnelContain or CaveContain module"),
     };
-    let (door_open_time, exits) = (d.open.door_open_time, d.open.number_of_exit_paths);
+    let (door_open_time, exits) = (open.door_open_time, open.number_of_exit_paths);
     tunnel_on_removing(list, ctx, container, exit)?;
     *door_close_countdown(list, container, module) = door_open_time;
     if door_open_time != 0 {
@@ -2153,5 +2341,13 @@ fn tunnel_on_removing(
         ));
     };
     tunnels.contained.retain(|&rider| rider != object);
+    // CaveContain::onRemoving, with no one left: back to the original team.
+    let empty = tunnels.contained.is_empty();
+    if empty {
+        if let Some(cave) = cave_state(list, container) {
+            let original = cave.original_team;
+            change_team_on_all_connected_caves(list, ctx, container, original, false)?;
+        }
+    }
     Ok(())
 }

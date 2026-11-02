@@ -3025,6 +3025,11 @@ hits it as the nemesis, which nothing yet asks about. Capturing or selling a tun
 still stops by name, and a stealth check on an enemy tunnel's occupants does not yet see
 those inside.
 
+Caves of one index share a tracker the same way (`CaveContain`, `CaveSystem`). The
+first one in takes all of them for its player and they go back when the last one
+leaves. `SET_CAVE_INDEX` moves an empty cave to another set. A cave defects with
+`Object::defect`, of which production and parked units stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
