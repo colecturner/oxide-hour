@@ -87,7 +87,7 @@ pub fn do_create_reinforcements(
         origin = start;
         need_to_move = origin[0] != destination[0] || origin[1] != destination[1];
     }
-    let Some(team) = ctx.teams.create_inactive_team(team_name, ctx.name_keys) else {
+    let Some(team) = crate::ai_team::create_inactive_team(list, ctx, team_name)? else {
         return Ok(());
     };
     let transport_template = ctx.things.find_index(&info.transport_unit_type);

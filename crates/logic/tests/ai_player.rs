@@ -81,6 +81,151 @@ fn build_entry(name: &[u8], location: [f32; 3], initially: bool) -> BuildListInf
 }
 
 #[test]
+fn a_computer_player_builds_a_team_and_activates_it_when_done() {
+    use iron_dunes_logic::ai_team::build_specific_ai_team;
+    use iron_dunes_logic::team::CreateUnitsInfo;
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let team = players.players[computer].default_team;
+
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let barracks = data.things.find_index(b"Barracks").unwrap();
+    let factory = new_object(&mut list, &mut ctx, barracks, team, 0).unwrap();
+    new_map(&mut list, &mut ctx).unwrap();
+    list.objects[factory].command_set_override = b"BarracksSet".to_vec();
+    let team = team.unwrap();
+    let proto = ctx.teams.teams[team].prototype;
+    ctx.teams.prototypes[proto].template.units_info = vec![
+        CreateUnitsInfo {
+            min_units: 1,
+            max_units: 2,
+            unit_thing_name: b"Dozer".to_vec(),
+        },
+        CreateUnitsInfo {
+            min_units: 1,
+            max_units: 1,
+            unit_thing_name: b"Nothing".to_vec(),
+        },
+    ];
+    ctx.teams.teams[team].active = false;
+    ctx.players.players[computer].can_build_units = true;
+    ctx.players.players[computer].energy_production = 1;
+    ctx.players.players[computer].money = 300;
+    // Too little money for the average team still queues; units disabled do not.
+    ctx.players.players[computer].can_build_units = false;
+    build_specific_ai_team(&mut list, &mut ctx, computer, proto, false).unwrap();
+    let queued = |ctx: &NewObjectContext<'_>| {
+        ctx.players.players[computer]
+            .ai
+            .as_ref()
+            .unwrap()
+            .team_build_queue
+            .clone()
+    };
+    assert!(queued(&ctx).is_empty());
+    ctx.players.players[computer].can_build_units = true;
+    build_specific_ai_team(&mut list, &mut ctx, computer, proto, false).unwrap();
+    let orders = queued(&ctx)[0].work_orders.clone();
+    // The required come first, each order for what the team's list named.
+    assert_eq!(orders.len(), 2);
+    assert_eq!((orders[0].required, orders[0].num_required), (true, 1));
+    assert_eq!((orders[1].required, orders[1].num_required), (false, 1));
+    assert!(!ctx.teams.teams[team].active);
+    // The money buys the first, and the second waits; the team is ready once
+    // its work is done, and starts when the money for the other comes in.
+    let mut active_at = None;
+    for frame in 1..600 {
+        ctx.frame = frame;
+        update_objects(&mut list, &mut ctx).unwrap();
+        if frame == 200 {
+            assert!(!ctx.teams.teams[team].active);
+            assert_eq!(queued(&ctx)[0].work_orders[0].num_completed, 1);
+            ctx.players.players[computer].money = 300;
+        }
+        if ctx.teams.teams[team].active {
+            active_at = Some(frame);
+            break;
+        }
+    }
+    assert!(active_at.is_some());
+    assert!(queued(&ctx).is_empty());
+    let dozer = data.things.find_index(b"Dozer").unwrap();
+    let built = ctx.teams.teams[team]
+        .members
+        .iter()
+        .filter(|&&m| list.objects[m].template == dozer)
+        .count();
+    assert_eq!(built, 2);
+}
+
+#[test]
 fn a_computer_player_builds_its_list_then_runs_its_timers() {
     let mut data = GameData::default();
     data.init_upgrade_center();
@@ -276,7 +421,8 @@ fn a_computer_player_builds_its_list_then_runs_its_timers() {
     assert_eq!(built.position, [10.0, 20.0, 0.0]);
     let p = &ctx.players.players[computer];
     assert_eq!(p.money, 700);
-    assert_eq!(p.ai.as_ref().unwrap().team_build_queue.len(), 1);
+    // Its order is done, and with it the default team's entry in the queue.
+    assert!(p.ai.as_ref().unwrap().team_build_queue.is_empty());
 }
 
 const DOZER_OBJECTS: &str = "\

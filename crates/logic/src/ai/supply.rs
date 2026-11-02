@@ -356,11 +356,35 @@ fn find_best_supply_warehouse(
     object: usize,
     module: usize,
 ) -> io::Result<Option<usize>> {
+    let is_warehouse = |d: &ModuleData| matches!(d, ModuleData::SupplyWarehouseDockUpdate(_));
+    if let Some(dock) = preferred_dock(list, ctx, object, module, is_warehouse)? {
+        return Ok(Some(dock));
+    }
     let scan = warehouse_scan_distance(list, ctx, object, module);
     let max_distance = scan * scan;
     let player = controlling_player(list, ctx, object);
     let ids = live_ids(list, &mut ctx.players.players[player].supply_warehouses);
     best_of(list, ctx, object, module, &ids, Some(max_distance))
+}
+
+/// The dock override of `findBestSupplyWarehouse` and `findBestSupplyCenter`:
+/// the dock a player chose, if it has the right module and can be reached.
+fn preferred_dock(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    is_kind: impl Fn(&ModuleData) -> bool,
+) -> io::Result<Option<usize>> {
+    let Some(dock) = list.find(ai(list, object, module).preferred_dock) else {
+        return Ok(None);
+    };
+    let has_module = (0..list.objects[dock].modules.len())
+        .any(|m| module_data(list, ctx, dock, m).is_some_and(&is_kind));
+    if has_module && relative_cost(list, ctx, object, module, dock)?.is_some() {
+        return Ok(Some(dock));
+    }
+    Ok(None)
 }
 
 /// `findBestSupplyCenter`: the cheapest in the list's order, however far.
@@ -370,6 +394,10 @@ fn find_best_supply_center(
     object: usize,
     module: usize,
 ) -> io::Result<Option<usize>> {
+    let is_center = |d: &ModuleData| matches!(d, ModuleData::SupplyCenterDockUpdate(_));
+    if let Some(dock) = preferred_dock(list, ctx, object, module, is_center)? {
+        return Ok(Some(dock));
+    }
     let player = controlling_player(list, ctx, object);
     let ids = live_ids(list, &mut ctx.players.players[player].supply_centers);
     best_of(list, ctx, object, module, &ids, None)

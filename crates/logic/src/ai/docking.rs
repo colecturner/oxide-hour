@@ -119,9 +119,13 @@ pub(crate) fn ai_dock(
         return Ok(());
     }
     if !ai(list, object, module).is_idle() {
-        return Err(unsupported("a busy unit's dock is not ported"));
+        super::moving::exit_state_to_clear(list, ctx, object, module)?;
     }
     let goal_id = list.objects[goal].id;
+    // SupplyTruckAIUpdate::privateDock: a player's dock is its favorite.
+    if source == CommandSource::Player && ai(list, object, module).supply_truck.is_some() {
+        ai_mut(list, object, module).preferred_dock = goal_id;
+    }
     let goal_position = list.objects[goal].position;
     let m = machine(list, object, module);
     m.sleep_till = 0;

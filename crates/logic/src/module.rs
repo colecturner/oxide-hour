@@ -499,6 +499,8 @@ pub struct AiState {
     /// A supply truck's or worker's `m_forcePending`
     /// (`setForceWantingState`): set as a supply center puts it out.
     pub force_wanting: bool,
+    /// `SupplyTruckAIUpdate`'s `m_preferredDock`.
+    pub preferred_dock: crate::object::ObjectId,
     /// A supply truck's or worker's `m_numberBoxes`.
     pub number_boxes: i32,
     /// `WorkerStateMachine`'s state: `AS_SUPPLY_TRUCK` rather than the
@@ -1199,6 +1201,7 @@ impl AiState {
             flight_deck: None,
             supply_truck: None,
             force_wanting: false,
+            preferred_dock: crate::object::INVALID_ID,
             number_boxes: 0,
             worker_as_supply_truck: false,
             chinook: None,

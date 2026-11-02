@@ -2955,6 +2955,16 @@ team, and with `teamTransportsExit` returns in `AI_MOVE_AND_DELETE` to vanish. A
 order to a transport locked into those states, and a team that starts full with
 transports of its own (`PartitionSolver`), stop the map by name.
 
+A computer player allowed to build units now builds teams (`AIPlayer`'s
+`selectTeamToBuild`, `selectTeamToReinforce`, `queueUnits`, `checkQueuedTeams`
+and `checkReadyTeams`, and `BUILD_TEAM` and `RECRUIT_TEAM`): it picks at random
+among the highest priority teams whose production condition holds, recruits what
+it can from teams below it, queues the rest at factories, and activates the team
+when it is built and idle, or disbands it when time runs out. Supply trucks are
+queued for its supply centers and sent to them; recounting a center's gatherers
+once it has enough, and a reinforcement joining a team already busy, stop the map
+by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

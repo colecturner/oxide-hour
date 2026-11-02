@@ -1463,6 +1463,24 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::BUILD_TEAM => {
+            if let Some(proto) = ctx.teams.find_team_prototype(&p[0].string, ctx.name_keys) {
+                let owner = ctx.teams.prototypes[proto].owner;
+                if ctx.players.players[owner].ai.is_some() {
+                    crate::ai_team::build_specific_ai_team(list, ctx, owner, proto, true)?;
+                }
+            }
+            Ok(())
+        }
+        action::RECRUIT_TEAM => {
+            if let Some(proto) = ctx.teams.find_team_prototype(&p[0].string, ctx.name_keys) {
+                let owner = ctx.teams.prototypes[proto].owner;
+                if ctx.players.players[owner].ai.is_some() {
+                    crate::ai_team::recruit_specific_ai_team(list, ctx, owner, proto, p[1].real)?;
+                }
+            }
+            Ok(())
+        }
         action::CREATE_REINFORCEMENT_TEAM => {
             crate::reinforce::do_create_reinforcements(list, ctx, &p[0].string, &p[1].string)
         }

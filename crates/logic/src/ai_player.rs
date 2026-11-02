@@ -81,6 +81,8 @@ pub struct AiPlayer {
     pub base_center_set: bool,
     /// `m_teamBuildQueue`, from its head.
     pub team_build_queue: Vec<TeamInQueue>,
+    /// `m_teamReadyQueue`, from its head.
+    pub team_ready_queue: Vec<TeamInQueue>,
     /// `m_skillsetSelector`: none until it first has points to spend.
     pub skillset_selector: Option<usize>,
 }
@@ -104,6 +106,16 @@ pub struct TeamInQueue {
     pub priority_build: bool,
     pub frame_started: u32,
     pub team: usize,
+    /// `m_reinforcement` and `m_reinforcementID`.
+    pub reinforcement: bool,
+    pub reinforcement_id: ObjectId,
+}
+
+impl WorkOrder {
+    /// `isWaitingToBuild`: no factory on it, and more wanted.
+    pub(crate) fn is_waiting_to_build(&self) -> bool {
+        self.factory == INVALID_ID && self.num_completed < self.num_required
+    }
 }
 
 impl AiPlayer {
@@ -122,6 +134,7 @@ impl AiPlayer {
             base_radius: 0.0,
             base_center_set: false,
             team_build_queue: Vec::new(),
+            team_ready_queue: Vec::new(),
             skillset_selector: None,
         }
     }
@@ -525,8 +538,9 @@ pub(crate) fn update_players(
 /// so bridges wait.
 fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
     do_base_building(list, ctx, player)?;
-    check_queued_teams(ctx, player)?;
-    do_team_building(ctx, player)?;
+    crate::ai_team::check_ready_teams(list, ctx, player)?;
+    crate::ai_team::check_queued_teams(list, ctx, player)?;
+    crate::ai_team::do_team_building(list, ctx, player)?;
     do_upgrades_and_skills(list, ctx, player)
 }
 
@@ -564,30 +578,6 @@ fn do_upgrades_and_skills(
     };
     for &science in &side_info.skill_sets[selector] {
         crate::special_power::attempt_to_purchase_science(list, ctx, player, science)?;
-    }
-    Ok(())
-}
-
-/// `AIPlayer::checkQueuedTeams`: a team out of time, a team built and a
-/// team (one with an idle member, here any) that runs a script as it is
-/// made are not ported, nor is finishing a unit, so none is built.
-fn check_queued_teams(ctx: &NewObjectContext<'_>, player: usize) -> io::Result<()> {
-    let queue = ctx.players.players[player]
-        .ai
-        .as_ref()
-        .map_or(&[][..], |ai| &ai.team_build_queue[..]);
-    for team in queue {
-        let proto = ctx.teams.teams[team.team].prototype;
-        let template = &ctx.teams.prototypes[proto].template;
-        if template.execute_actions
-            || (template.initial_idle_frames >= 1
-                && i64::from(ctx.frame)
-                    > i64::from(team.frame_started) + i64::from(template.initial_idle_frames))
-        {
-            return Err(unsupported(
-                "a queued team running out of time or running its script is not ported",
-            ));
-        }
     }
     Ok(())
 }
@@ -1232,7 +1222,7 @@ fn queue_dozer(
             required: true,
             ..WorkOrder::default()
         };
-        start_training(list, ctx, player, &mut order);
+        start_training(list, ctx, player, &mut order, true);
         let ai = ai_player(ctx, player);
         ai.team_build_queue.insert(
             0,
@@ -1241,6 +1231,7 @@ fn queue_dozer(
                 priority_build: true,
                 frame_started,
                 team,
+                ..TeamInQueue::default()
             },
         );
         ai.team_delay = 0;
@@ -1249,16 +1240,18 @@ fn queue_dozer(
     Ok(())
 }
 
-/// `AIPlayer::startTraining`, a busy factory being fine: the factory
+/// `AIPlayer::startTraining`, a busy factory being fine if the order says so:
+/// the factory
 /// (`BuildAssistant::canMakeUnit`: its queue must have room and the player
 /// the money) queues the unit.
-fn start_training(
+pub(crate) fn start_training(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
     order: &mut WorkOrder,
+    busy_ok: bool,
 ) {
-    let Some(factory) = find_factory(list, ctx, player, order.thing, true) else {
+    let Some(factory) = find_factory(list, ctx, player, order.thing, busy_ok) else {
         return;
     };
     if !is_possible_to_make_unit(list, ctx, factory, order.thing) {
@@ -1285,7 +1278,7 @@ fn start_training(
 /// build list that can make the unit and is not busy, or if busy ones are
 /// fine, the last one that is. (A factory the player has lost has its
 /// entry cleared, which is not ported.)
-fn find_factory(
+pub(crate) fn find_factory(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
@@ -1424,27 +1417,4 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
             })
             .sum::<usize>()
             < max
-}
-
-/// `AIPlayer::doTeamBuilding`: only a player allowed to build units
-/// (which a campaign AI is not until a script says so) queues them.
-fn do_team_building(ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
-    if ctx.players.players[player].can_build_units {
-        return Err(unsupported(
-            "an AI player's units and teams being queued is not ported",
-        ));
-    }
-    Ok(())
-}
-
-/// `AIPlayer::onUnitProduced`, from a factory (none at the start of the
-/// game does nothing): no work order is kept, so none is found, and the
-/// team delay restarts. `supplyTruck`, uninitialized in the original when
-/// no order is found, is true in the retail build, so a dozer does not
-/// restart the player's base building.
-pub(crate) fn on_unit_produced(ctx: &mut NewObjectContext<'_>, player: usize, _unit: usize) {
-    let Some(ai) = ctx.players.players[player].ai.as_mut() else {
-        return;
-    };
-    ai.team_delay = 0;
 }

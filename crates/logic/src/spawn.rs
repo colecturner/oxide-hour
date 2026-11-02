@@ -255,7 +255,7 @@ fn create_spawn(
     let team = list.objects[object].team;
     let made = new_object(list, ctx, template, Some(team), 0)?;
     let player = controlling_player(list, ctx, made);
-    crate::ai_player::on_unit_produced(ctx, player, list.objects[made].template);
+    crate::ai_team::on_unit_produced(list, ctx, player, object, made)?;
     let s = spawn(list, object, module);
     s.template_index += 1;
     if s.template_index == names.len() {

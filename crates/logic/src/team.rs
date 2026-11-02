@@ -151,6 +151,11 @@ pub struct TeamPrototype {
     pub attack_priority_name: Vec<u8>,
     /// Indexes into [`TeamFactory::teams`], the newest first.
     pub instances: Vec<usize>,
+    /// `m_productionConditionAlwaysFalse`, `m_productionConditionScript` and
+    /// that copy's `m_frameToEvaluate`.
+    pub production_condition_always_false: bool,
+    pub production_condition_script: Option<std::rc::Rc<iron_dunes_map::script::Script>>,
+    pub production_condition_frame: u32,
 }
 
 /// `Team`.
@@ -286,6 +291,9 @@ impl TeamFactory {
             attack_priority_name: Vec::new(),
             template,
             instances: Vec::new(),
+            production_condition_always_false: false,
+            production_condition_script: None,
+            production_condition_frame: 0,
         });
         index
     }

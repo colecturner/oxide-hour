@@ -5,6 +5,7 @@
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod ai;
 pub mod ai_player;
+pub mod ai_team;
 pub mod art;
 pub mod battle_plan;
 pub mod body;

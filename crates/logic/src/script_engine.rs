@@ -841,6 +841,7 @@ fn update_team_states(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
             ctx.teams.prototypes[proto].instances.retain(keep);
             for team in gone {
                 notify_of_team_destruction(list, team);
+                crate::ai_team::pre_team_destroy(ctx, team);
             }
         }
     }
@@ -1090,6 +1091,41 @@ fn execute_script(
 /// `evaluateConditions`: with the calling team and its controlling player
 /// (else the current one) latched, the or of ands, an empty and passed
 /// over, none true being false. Each stops at its first false.
+/// `evaluateConditions` of a team's production script, for its player.
+pub(crate) fn evaluate_conditions_for_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    script: &Script,
+    player: usize,
+) -> io::Result<bool> {
+    let saved = (engine(list).calling_team, engine(list).current_player);
+    let e = engine(list);
+    e.calling_team = None;
+    e.current_player = Some(player);
+    let result = evaluate_terms(list, ctx, script);
+    let e = engine(list);
+    (e.calling_team, e.current_player) = saved;
+    result
+}
+
+/// `friend_executeAction`: the actions, for a team and its player.
+pub(crate) fn friend_execute_action(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    actions: &[ScriptAction],
+    team: usize,
+) -> io::Result<()> {
+    let saved = (engine(list).calling_team, engine(list).current_player);
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    let e = engine(list);
+    e.calling_team = Some(team);
+    e.current_player = Some(owner);
+    let result = execute_actions(list, ctx, actions);
+    let e = engine(list);
+    (e.calling_team, e.current_player) = saved;
+    result
+}
+
 fn evaluate_conditions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

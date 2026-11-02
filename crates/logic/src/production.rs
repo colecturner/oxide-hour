@@ -6,7 +6,7 @@
 //! `ProductionUpdate`: the queue of units a factory is making, its doors
 //! and what it puts out of them. Units are only queued by computer players
 //! after a dozer so far, and upgrades are not ported.
-use crate::ai_player::on_unit_produced;
+use crate::ai_team::on_unit_produced;
 use crate::art::condition_bit;
 use crate::contain::is_equivalent_to;
 use crate::death::status_bit;
@@ -399,7 +399,7 @@ fn finish_unit(
         list.objects[made].producer = list.objects[object].id;
         exit_object_via_door(list, ctx, object, made)?;
         state(list, object, module).queue[0].exit_door_reserved = false;
-        on_unit_produced(ctx, player, list.objects[made].template);
+        on_unit_produced(list, ctx, player, object, made)?;
         on_build_complete(list, made, ctx)?;
         state(list, object, module).queue[0].quantity_produced += 1;
     }
