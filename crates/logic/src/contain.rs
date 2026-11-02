@@ -1904,62 +1904,107 @@ pub(crate) fn on_tunnel_destroyed(
     Ok(())
 }
 
-/// `TunnelTracker::updateNemesis`.
+/// `TunnelTracker::updateNemesis`, with what `getCurNemesis` found.
+fn update_nemesis_of(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    tunnels: &mut TunnelTracker,
+    current: Option<usize>,
+    target: usize,
+) {
+    let thing = &ctx.things.templates[list.objects[target].template];
+    let can_be = ["VEHICLE", "STRUCTURE", "INFANTRY", "AIRCRAFT"]
+        .iter()
+        .any(|kind| is_kind_of(thing, kind));
+    match current {
+        None if can_be => {
+            tunnels.cur_nemesis = list.objects[target].id;
+            tunnels.nemesis_timestamp = ctx.frame;
+        }
+        Some(nemesis) if nemesis == target => tunnels.nemesis_timestamp = ctx.frame,
+        _ => {}
+    }
+}
+
+/// `TunnelTracker::updateNemesis`, of a tunnel's system.
 fn update_tunnel_nemesis(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     tunnel: usize,
     target: usize,
 ) {
-    let now = ctx.frame;
-    let thing = &ctx.things.templates[list.objects[target].template];
-    let can_be = ["VEHICLE", "STRUCTURE", "INFANTRY", "AIRCRAFT"]
-        .iter()
-        .any(|kind| is_kind_of(thing, kind));
-    let target_id = list.objects[target].id;
     let current = current_tunnel_nemesis(list, ctx, tunnel);
-    let Some(tunnels) = tunnel_system_mut(list, ctx, tunnel) else {
+    let Some(mut tunnels) = tunnel_system(list, ctx, tunnel).cloned() else {
         return;
     };
-    match current {
-        None if can_be => {
-            tunnels.cur_nemesis = target_id;
-            tunnels.nemesis_timestamp = now;
-        }
-        Some(nemesis) if nemesis == target => tunnels.nemesis_timestamp = now,
-        _ => {}
+    update_nemesis_of(list, ctx, &mut tunnels, current, target);
+    if let Some(system) = tunnel_system_mut(list, ctx, tunnel) {
+        *system = tunnels;
     }
 }
 
-/// `TunnelTracker::getCurNemesis`: one remembered for four seconds, while it
-/// can be seen and is alive.
+/// `TunnelTracker::updateNemesis`, of a player's system.
+pub(crate) fn update_player_tunnel_nemesis(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    target: usize,
+) {
+    let current = player_tunnel_nemesis(list, ctx, player);
+    let Some(mut tunnels) = ctx.players.players[player].tunnel_system.take() else {
+        return;
+    };
+    update_nemesis_of(list, ctx, &mut tunnels, current, target);
+    ctx.players.players[player].tunnel_system = Some(tunnels);
+}
+
+/// The nemesis, if one remembered for four seconds can be seen and is alive.
+fn living_nemesis(list: &ObjectList, now: u32, nemesis: u32, stamp: u32) -> Option<usize> {
+    if nemesis == crate::object::INVALID_ID || stamp + 4 * 30 < now {
+        return None;
+    }
+    list.find(nemesis).filter(|&target| {
+        let o = &list.objects[target];
+        let hidden = o.status & crate::death::status_bit("STEALTHED") != 0
+            && o.status
+                & (crate::death::status_bit("DETECTED") | crate::death::status_bit("DISGUISED"))
+                == 0;
+        !hidden && !o.effectively_dead
+    })
+}
+
+/// `TunnelTracker::getCurNemesis`, of a tunnel's system.
 pub(crate) fn current_tunnel_nemesis(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     tunnel: usize,
 ) -> Option<usize> {
-    let now = ctx.frame;
     let tunnels = tunnel_system(list, ctx, tunnel)?;
-    let (nemesis, stamp) = (tunnels.cur_nemesis, tunnels.nemesis_timestamp);
-    if nemesis == crate::object::INVALID_ID {
-        return None;
-    }
-    let mut target = None;
-    if stamp + 4 * 30 >= now {
-        target = list.find(nemesis).filter(|&target| {
-            let o = &list.objects[target];
-            let hidden = o.status & crate::death::status_bit("STEALTHED") != 0
-                && o.status
-                    & (crate::death::status_bit("DETECTED")
-                        | crate::death::status_bit("DISGUISED"))
-                    == 0;
-            !hidden && !o.effectively_dead
-        });
-    }
+    let target = living_nemesis(
+        list,
+        ctx.frame,
+        tunnels.cur_nemesis,
+        tunnels.nemesis_timestamp,
+    );
     if target.is_none() {
         if let Some(tunnels) = tunnel_system_mut(list, ctx, tunnel) {
             tunnels.cur_nemesis = crate::object::INVALID_ID;
         }
+    }
+    target
+}
+
+/// `TunnelTracker::getCurNemesis`, of a player's system.
+pub(crate) fn player_tunnel_nemesis(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> Option<usize> {
+    let now = ctx.frame;
+    let tunnels = ctx.players.players[player].tunnel_system.as_mut()?;
+    let target = living_nemesis(list, now, tunnels.cur_nemesis, tunnels.nemesis_timestamp);
+    if target.is_none() {
+        tunnels.cur_nemesis = crate::object::INVALID_ID;
     }
     target
 }

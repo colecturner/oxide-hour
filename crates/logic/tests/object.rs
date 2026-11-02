@@ -687,6 +687,24 @@ Object Copter
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object TunnelRat
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000.0
+    InitialHealth = 100000.0
+  End
+  VisionRange = 50.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -6420,6 +6438,168 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
         last_ai(&list.objects[chinook]).chinook,
         Some(ChinookFlightStatus::Flying)
     );
+}
+
+#[test]
+fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis() {
+    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let warren = data.things.find_index(b"Warren").unwrap();
+    let rat = data.things.find_index(b"TunnelRat").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let theirs = ctx.players.players[0].default_team;
+    let first = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
+    let second = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, rat, mine, 0).unwrap();
+    let raider = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, first, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, second, [600.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 160.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, raider, [600.0, 160.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_guard_tunnel_network(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        GuardMode::Normal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    for _ in 0..400 {
+        step(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    // It goes into the nearest tunnel, and stays guarding.
+    assert_eq!(list.objects[unit].contained_by, Some(first));
+    for _ in 0..30 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(list.objects[unit].contained_by, Some(first));
+    let guard_state = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(ai) => match &ai.machine.as_ref().unwrap().state {
+            AiStateId::Guard(state) => Some((
+                state.stage,
+                state.tunnel_network,
+                state.attack.as_ref().map(|a| a.goal),
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    assert_eq!(guard_state(&list), Some((GuardStage::Idle, true, None)));
+    // An enemy hits the far tunnel: it comes out there, to attack.
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: Some(raider),
+        amount: 1.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, second, &info).unwrap();
+    let raider_id = list.objects[raider].id;
+    for _ in 0..60 {
+        step(&mut list, &mut ctx);
+        if guard_state(&list).is_some_and(|(_, _, goal)| goal == Some(raider_id)) {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, None);
+    assert!(list.objects[unit].position[0] > 500.0);
+    let (_, _, goal) = guard_state(&list).unwrap();
+    assert_eq!(goal, Some(raider_id));
+    // With it dead, it goes back in by what is now the nearest.
+    let kill = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, raider, &kill).unwrap();
+    for _ in 0..400 {
+        step(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, Some(second));
+    assert!(guard_state(&list).is_some_and(|(_, tunnel, _)| tunnel));
 }
 
 #[test]

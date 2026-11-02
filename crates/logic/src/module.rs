@@ -644,6 +644,7 @@ pub struct Jet {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiCommand {
     Idle,
+    GuardTunnelNetwork(GuardMode),
     MoveTo([f32; 3]),
     MoveToObject(crate::object::ObjectId),
     FollowPath {
@@ -740,6 +741,10 @@ pub struct GuardState {
     /// The attack of the states that have one.
     pub attack: Option<Box<AttackState>>,
     pub exit: GuardExit,
+    /// `AI_GUARD_TUNNEL_NETWORK`, with its `AITNGuardMachine`.
+    pub tunnel_network: bool,
+    /// The tunnel its `AITNGuardReturnState` goes into.
+    pub enter_goal: crate::object::ObjectId,
 }
 
 /// `TaxiType`.

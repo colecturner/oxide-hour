@@ -24,6 +24,7 @@ pub mod missile;
 pub mod mood;
 pub mod moving;
 pub mod supply;
+pub mod tunnel_guard;
 pub mod wander;
 
 use crate::contain::relationship;

@@ -1100,6 +1100,29 @@ fn private_enter(
     Ok(())
 }
 
+/// `AIEnterState::onEnter` within another state: the move, if it may enter.
+pub(super) fn begin_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+) -> io::Result<Option<MoveToState>> {
+    let (goal_id, position) = (list.objects[goal].id, list.objects[goal].position);
+    machine(list, object, module).goal_position = position;
+    if !can_enter_object(list, ctx, object, goal, true)? {
+        return Ok(None);
+    }
+    let state = ai_mut(list, object, module);
+    state.ignore_obstacle = goal_id;
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags |= ALLOW_INVALID_POSITION;
+    }
+    let mut move_to = new_move_to(list, object, module, position, false);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    Ok(Some(move_to))
+}
+
 /// `DISABLED_UNMANNED`, as a mask.
 const DISABLED_UNMANNED: u32 = 1 << 5;
 
@@ -1217,9 +1240,36 @@ pub(crate) fn update_enter(
         unreachable!("an enter state");
     };
     let goal_id = state.goal;
+    match update_enter_move(list, ctx, object, module, goal_id)? {
+        EnterStatus::Going => Ok(()),
+        EnterStatus::Ended => {
+            exit_enter(list, ctx, object, module);
+            Ok(())
+        }
+        EnterStatus::AttackGoal(goal, source) => {
+            super::attack::attack_object_from(list, ctx, object, module, goal, source)
+        }
+    }
+}
+
+/// What [`update_enter_move`] leaves to its state.
+pub(super) enum EnterStatus {
+    Going,
+    Ended,
+    /// An enemy took the goal, and it can be attacked.
+    AttackGoal(usize, CommandSource),
+}
+
+/// `AIEnterState::update`, without ending its state.
+pub(super) fn update_enter_move(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal_id: crate::object::ObjectId,
+) -> io::Result<EnterStatus> {
     let Some(goal) = list.find(goal_id) else {
-        exit_enter(list, ctx, object, module);
-        return Ok(());
+        return Ok(EnterStatus::Ended);
     };
     let above = |list: &ObjectList, at: usize| {
         let [x, y, z] = list.objects[at].position;
@@ -1228,8 +1278,7 @@ pub(crate) fn update_enter(
     let goal_above = above(list, goal);
     let self_above = above(list, object);
     if list.objects[goal].contained_by.is_some() && goal_above && !self_above {
-        exit_enter(list, ctx, object, module);
-        return Ok(());
+        return Ok(EnterStatus::Ended);
     }
     let position = list.objects[goal].position;
     internal(list, object, module).goal_position = position;
@@ -1239,17 +1288,15 @@ pub(crate) fn update_enter(
             && super::mood::is_able_to_attack(list, ctx, object)?
             && super::mood::is_able_to_attack_specific_object(list, ctx, object, goal, source)?
         {
-            return super::attack::attack_object_from(list, ctx, object, module, goal, source);
+            return Ok(EnterStatus::AttackGoal(goal, source));
         }
-        exit_enter(list, ctx, object, module);
-        return Ok(());
+        return Ok(EnterStatus::Ended);
     }
     if list.objects[object].disabled_mask & (1 << DISABLED_HELD) != 0 {
-        exit_enter(list, ctx, object, module);
-        return Ok(());
+        return Ok(EnterStatus::Ended);
     }
     if !update_internal_move_to(list, ctx, object, module)? || (goal_above && !self_above) {
-        return Ok(());
+        return Ok(EnterStatus::Going);
     }
     let (o, g) = (&list.objects[object], &list.objects[goal]);
     let (dx, dy) = (o.position[0] - g.position[0], o.position[1] - g.position[1]);
@@ -1261,18 +1308,21 @@ pub(crate) fn update_enter(
     if dx * dx + dy * dy < radius * radius {
         crate::contain::add_entering(list, ctx, goal, object)?;
     }
-    exit_enter(list, ctx, object, module);
-    Ok(())
+    Ok(EnterStatus::Ended)
 }
 
-/// The enter state ending ([`exit_move_to_idle`]), `AIEnterState::onExit`
-/// no longer ignoring the goal and the locomotor valid only where it was.
-fn exit_enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize, module: usize) {
-    let state = ai_mut(list, object, module);
+/// `AIEnterState::onExit`: no longer ignoring the goal, and the locomotor valid
+/// only where it was.
+pub(super) fn clear_enter(state: &mut crate::module::AiState) {
     state.ignore_obstacle = INVALID_ID;
     if let Some(current) = state.current_locomotor {
         state.locomotor_set.locomotors[current].flags &= !ALLOW_INVALID_POSITION;
     }
+}
+
+/// The enter state ending ([`exit_move_to_idle`]).
+fn exit_enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize, module: usize) {
+    clear_enter(ai_mut(list, object, module));
     exit_move_to_idle(list, ctx, object, module);
 }
 

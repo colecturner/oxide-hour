@@ -37,7 +37,7 @@ enum Status {
     Sleep(u32),
 }
 
-fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut GuardState {
+pub(super) fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut GuardState {
     match &mut machine(list, object, module).state {
         AiStateId::Guard(state) => state,
         _ => unreachable!("a guard"),
@@ -101,6 +101,8 @@ pub fn ai_guard(
         move_to,
         attack: None,
         exit: GuardExit::default(),
+        tunnel_network: false,
+        enter_goal: INVALID_ID,
     }));
     // AIGuardState::onEnter: initDefaultState, then setState(AI_GUARD_RETURN).
     let first = enter_stage(list, ctx, object, module)?;
@@ -134,6 +136,9 @@ pub(super) fn on_exit(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    if guard(list, object, module).tunnel_network {
+        return super::tunnel_guard::exit_stage(list, ctx, object, module);
+    }
     exit_stage(list, ctx, object, module)
 }
 
@@ -220,7 +225,7 @@ fn look_for_inner_target(
 }
 
 /// `hasAttackedMeAndICanReturnFire`, which forgets the attacker either way.
-fn has_attacked_me(
+pub(super) fn has_attacked_me(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -574,6 +579,9 @@ pub(super) fn update(
     object: usize,
     module: usize,
 ) -> io::Result<Option<u32>> {
+    if guard(list, object, module).tunnel_network {
+        return super::tunnel_guard::update(list, ctx, object, module);
+    }
     let thing = &ctx.things.templates[list.objects[object].template];
     if ai(list, object, module).jet.is_some()
         && is_out_of_ammo(list, ctx, object)

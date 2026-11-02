@@ -3048,6 +3048,13 @@ it was on. Its pings and FX are the client's. A shooter placing one is left to t
 special abilities that do so, which stop by name. Capturing an Overlord takes its
 first rider along.
 
+`TEAM_GUARD_IN_TUNNEL_NETWORK` is ported with `AITNGuardMachine`: members go into
+the nearest of their player's tunnels and wait, come out by the tunnel nearest what
+attacks the network, chase it until the guard's chase time ends, then go back in.
+`m_scanForEnemy`, read only in the original's inner state, is uninitialized there
+and never set; the port takes it as false, so `TunnelNetworkScan` does not run. A
+tunnel taken by an enemy while a unit walks to it ends the walk.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

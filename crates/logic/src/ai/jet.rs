@@ -606,6 +606,9 @@ pub(super) fn do_command(
         AiCommand::Guard(target, mode) => {
             super::guard::ai_guard(list, ctx, object, module, target, mode, source)
         }
+        AiCommand::GuardTunnelNetwork(mode) => {
+            super::tunnel_guard::ai_guard_tunnel_network(list, ctx, object, module, mode, source)
+        }
         AiCommand::Wander { waypoint, panic } => {
             super::wander::ai_wander(list, ctx, object, module, waypoint, panic, source)
         }

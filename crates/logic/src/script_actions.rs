@@ -990,6 +990,24 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::TEAM_GUARD_IN_TUNNEL_NETWORK => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::tunnel_guard::ai_guard_tunnel_network(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        GuardMode::Normal,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
         action::TEAM_GUARD | action::TEAM_GUARD_FOR_FRAMECOUNT => {
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
