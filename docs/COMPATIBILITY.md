@@ -2973,6 +2973,16 @@ lock), firing at an object and the hijack, carbomb and sabotage buttons work.
 Special power, firing at a position, unit build, sell, hack and combat drop buttons
 stop the map, naming the button.
 
+Scripts set units guarding where they stand, a position, an object or a trigger area
+(`AIGuardState` and its machine). A guard returns, waits, attacks what comes within
+its inner range, chases within its outer range until `GuardChaseUnitsDuration` runs
+out and answers whatever hits it, only noticing a hit when it wakes from its scan
+sleep as the game does. An area's radius keeps the original's error of taking half
+the sum of its low and high `y` as its half height, and an area guard's attack is
+measured from the origin in its inner state, as in the original. Picking up a crate
+is not reached, since nothing tells a unit of one, and templates that guard by
+entering stop the map by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -1396,6 +1396,12 @@ pub(crate) fn exit_state_to_clear(
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
+        AiStateId::Guard(_) => {
+            super::guard::on_exit(list, ctx, object, module)?;
+            let state = ai_mut(list, object, module);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
+            Ok(())
+        }
         AiStateId::AttackMoveTo(ref attack_move) => {
             if attack_move.attack.is_some() {
                 super::attack::exit_attack_of_attack_move(list, ctx, object, module)?;
@@ -1975,6 +1981,13 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
                 _ => &mut attack.approach_move,
             }
         }
+        AiStateId::Guard(state) => match &mut state.attack {
+            Some(attack) => match attack.stage {
+                AttackStage::Pursue => &mut attack.pursue_move,
+                _ => &mut attack.approach_move,
+            },
+            None => &mut state.move_to,
+        },
         AiStateId::Attack(state) => match state.stage {
             AttackStage::Pursue => &mut state.pursue_move,
             _ => &mut state.approach_move,
@@ -2027,6 +2040,7 @@ pub(super) fn internal_move_status(
         AiStateId::Attack(_) => true,
         AiStateId::AttackMoveTo(state) => state.attack.is_some(),
         AiStateId::Hunt(_) => true,
+        AiStateId::Guard(state) => state.attack.is_some(),
         _ => false,
     };
     let state = internal(list, object, module);

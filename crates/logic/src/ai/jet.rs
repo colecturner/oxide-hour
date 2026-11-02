@@ -557,6 +557,9 @@ fn do_recent_command(
             ai_attack_move_to_position(list, ctx, object, module, pos, source)
         }
         AiCommand::Hunt => super::hunt::ai_hunt(list, ctx, object, module, source),
+        AiCommand::Guard(target, mode) => {
+            super::guard::ai_guard(list, ctx, object, module, target, mode, source)
+        }
         AiCommand::Wander { waypoint, panic } => {
             super::wander::ai_wander(list, ctx, object, module, waypoint, panic, source)
         }

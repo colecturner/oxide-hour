@@ -32,6 +32,33 @@ pub struct PolygonTrigger {
 }
 
 impl PolygonTrigger {
+    /// `updateBounds`' `m_bounds`: low then high.
+    fn bounds(&self) -> ([i32; 2], [i32; 2]) {
+        let (mut lo, mut hi) = ([0x7f_fff0; 2], [-0x7f_fff0; 2]);
+        for p in &self.points {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(p[axis]);
+                hi[axis] = hi[axis].max(p[axis]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// `getCenterPoint`, without the height.
+    pub fn center(&self) -> [f32; 2] {
+        let (lo, hi) = self.bounds();
+        [(lo[0] + hi[0]) as f32 / 2.0, (lo[1] + hi[1]) as f32 / 2.0]
+    }
+
+    /// `getRadius`: as the game has it, half the width with half the sum of
+    /// the low and high `y`.
+    pub fn radius(&self) -> f32 {
+        let (lo, hi) = self.bounds();
+        let half_width = (hi[0] - lo[0]) as f32 / 2.0;
+        let half_height = (hi[1] + lo[1]) as f32 / 2.0;
+        (half_height * half_height + half_width * half_width).sqrt()
+    }
+
     /// `pointInTrigger`: within the points' bounds, and inside by the
     /// crossings of a ray towards +x, horizontal edges ignored.
     pub fn point_in_trigger(&self, point: [i32; 2]) -> bool {

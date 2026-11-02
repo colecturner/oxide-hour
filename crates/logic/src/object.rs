@@ -196,6 +196,8 @@ pub struct ObjectList {
     pub control_bar_overrides: std::collections::HashMap<(Vec<u8>, usize), Option<usize>>,
     /// `ScriptEngine::m_frameObjectCountChanged`.
     pub frame_object_count_changed: u32,
+    /// `m_frameObjectsChangedTriggerAreas`.
+    pub frame_objects_changed_trigger_areas: u32,
     /// The teams with `m_enteredOrExited` set, by index.
     pub teams_entered_or_exited: std::collections::BTreeSet<usize>,
     /// `WeaponStore::m_weaponDDI`, oldest first.
@@ -235,6 +237,7 @@ impl Default for ObjectList {
             buildable_overrides: std::collections::HashMap::new(),
             control_bar_overrides: std::collections::HashMap::new(),
             frame_object_count_changed: 0,
+            frame_objects_changed_trigger_areas: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),
             bridges: Vec::new(),
@@ -491,6 +494,7 @@ pub fn new_object(
     // counts; projectiles and inert things are of no general interest.
     if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
         list.frame_object_count_changed = ctx.frame;
+        list.frame_objects_changed_trigger_areas = ctx.frame;
     }
     list.objects.push(Object {
         id,
@@ -1123,6 +1127,7 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
     }
     if changed {
         o.entered_or_exited_frame = ctx.frame;
+        list.frame_objects_changed_trigger_areas = ctx.frame;
         list.teams_entered_or_exited.insert(team);
     }
     Ok(())

@@ -182,6 +182,19 @@ fn mood_vision_range(
     object: usize,
     module: usize,
 ) -> io::Result<f32> {
+    adjusted_vision_range(list, ctx, object, module, false)
+}
+
+/// `AI::getAdjustedVisionRangeForObject` with `AI_VISIONFACTOR_OWNERTYPE`,
+/// `AI_VISIONFACTOR_MOOD` and, for a guard's inner range,
+/// `AI_VISIONFACTOR_GUARDINNER`.
+pub(super) fn adjusted_vision_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    inner: bool,
+) -> io::Result<f32> {
     let o = &list.objects[object];
     if o.contained_by.is_some() {
         return largest_weapon_range(list, ctx, object);
@@ -190,9 +203,19 @@ fn mood_vision_range(
     let is_human = ctx.players.players[player].player_type == PlayerType::Human;
     let data = ctx.ai_data;
     if is_human {
-        return Ok(o.vision_range * data.guard_outer_modifier_human);
+        let modifier = if inner {
+            data.guard_inner_modifier_human
+        } else {
+            data.guard_outer_modifier_human
+        };
+        return Ok(o.vision_range * modifier);
     }
-    let range = o.vision_range * data.guard_outer_modifier_ai;
+    let modifier = if inner {
+        data.guard_inner_modifier_ai
+    } else {
+        data.guard_outer_modifier_ai
+    };
+    let range = o.vision_range * modifier;
     Ok(match ai(list, object, module).attitude {
         AI_SLEEP => 0.0,
         AI_ALERT => range * data.alert_range_modifier,
@@ -370,6 +393,44 @@ fn find_closest_enemy(
         &scored,
         ctx.ai_data.attack_priority_distance_modifier,
     ))
+}
+
+/// The filters and `getClosestObject` of `lookForInnerTarget`: the closest
+/// enemy it can attack, by its center, in the area and flying if asked.
+pub(super) fn find_guard_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+    range: f32,
+    area: Option<usize>,
+    flying_only: bool,
+) -> io::Result<Option<usize>> {
+    let trigger = area.and_then(|area| ctx.terrain?.polygon_triggers.get(area));
+    crate::partition::closest_object_to_position(list, pos, range, |other| {
+        if !live_map_enemy(list, ctx, object, other)
+            || !is_able_to_attack_specific_object(list, ctx, object, other, CommandSource::Ai)?
+        {
+            return Ok(false);
+        }
+        let [x, y, _] = list.objects[other].position;
+        if trigger.is_some_and(|trigger| !trigger.point_in_trigger([x as i32, y as i32])) {
+            return Ok(false);
+        }
+        Ok(!flying_only || is_using_airborne_locomotor(list, ctx, other))
+    })
+}
+
+/// `Object::isUsingAirborneLocomotor`.
+fn is_using_airborne_locomotor(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    crate::pathfind::ai_module(list, object).is_some_and(|ai| {
+        super::locomotion::current_locomotor_surfaces(list, ctx, object, ai)
+            .is_some_and(|surfaces| surfaces & crate::locomotor::surface("AIR") != 0)
+    })
 }
 
 /// The end of `findClosestEnemy`: of targets near to far, the best priority

@@ -15,6 +15,7 @@ pub mod docking;
 pub mod dozer;
 pub mod evacuate;
 pub mod group;
+pub mod guard;
 pub mod hunt;
 pub mod jet;
 pub mod locomotion;
@@ -907,6 +908,17 @@ fn update_state_machine(
         AiStateId::Hunt(_) => {
             hunt::update(list, ctx, object, module)?;
             return Ok(None);
+        }
+        AiStateId::Guard(_) => {
+            let frames = guard::update(list, ctx, object, module)?;
+            if let Some(frames) = frames {
+                ai_mut(list, object, module)
+                    .machine
+                    .as_mut()
+                    .expect("a machine")
+                    .sleep_till = now + frames;
+            }
+            return Ok(frames);
         }
         AiStateId::MoveAndEvacuate(_) => {
             evacuate::update_move_and_evacuate(list, ctx, object, module)?;

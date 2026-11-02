@@ -4609,6 +4609,168 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
 }
 
 #[test]
+fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
+    use iron_dunes_logic::ai::guard::ai_guard;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::module::{GuardMode, GuardStage, GuardTarget};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_inner_modifier_ai = 1.0;
+    data.ai_data.guard_inner_modifier_human = 1.0;
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 5;
+    data.ai_data.guard_enemy_return_scan_rate = 5;
+    data.ai_data.guard_chase_unit_frames = 30;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let spotter = data.things.find_index(b"Chaser").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let guard_of = |list: &ObjectList| {
+        let state = last_ai(&list.objects[shooter]);
+        match &state.machine.as_ref().unwrap().state {
+            AiStateId::Guard(guard) => guard.clone(),
+            _ => panic!("no longer guarding"),
+        }
+    };
+    let run = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, frames| {
+        for _ in 0..frames {
+            pathfind::process_pathfind_queue(list, ctx, ctx.frame).unwrap();
+            update_objects(list, ctx).unwrap();
+        }
+    };
+
+    // With the enemy out of range, it comes back and waits.
+    set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let spot = GuardTarget::Position([100.0, 100.0, 0.0]);
+    let source = CommandSource::Script;
+    let normal = GuardMode::Normal;
+    ai_guard(&mut list, &mut ctx, shooter, module, spot, normal, source).unwrap();
+    assert_eq!(guard_of(&list).stage, GuardStage::Return);
+    run(&mut list, &mut ctx, 60);
+    assert_eq!(guard_of(&list).stage, GuardStage::Idle);
+
+    // Something coming near is attacked; once gone, it goes back to waiting.
+    set_position(&mut list, &ctx, enemy, [120.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    run(&mut list, &mut ctx, 10);
+    let guard = guard_of(&list);
+    assert_eq!(guard.stage, GuardStage::Inner);
+    assert_eq!(guard.attack.as_ref().unwrap().goal, list.objects[enemy].id);
+    assert!(!list.objects[enemy].effectively_dead);
+    // Beyond the guard's range the attack gives up and it returns.
+    set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    run(&mut list, &mut ctx, 300);
+    assert_eq!(guard_of(&list).stage, GuardStage::Idle);
+    assert!(guard_of(&list).attack.is_none());
+
+    // Looking only for flyers it finds no one near, but answers being hit.
+    let flying = GuardMode::FlyingUnitsOnly;
+    ai_guard(&mut list, &mut ctx, shooter, module, spot, flying, source).unwrap();
+    run(&mut list, &mut ctx, 40);
+    assert_eq!(guard_of(&list).stage, GuardStage::Idle);
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, enemy, [120.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: Some(enemy),
+        amount: 1.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, shooter, &info).unwrap();
+    let id = list.objects[enemy].id;
+    let mut answered = false;
+    for _ in 0..10 {
+        run(&mut list, &mut ctx, 1);
+        let guard = guard_of(&list);
+        answered |= guard.stage == GuardStage::AttackAggressor && guard.nemesis == id;
+    }
+    assert!(answered);
+
+    // A new order ends the guard.
+    iron_dunes_logic::ai::hunt::ai_hunt(&mut list, &mut ctx, shooter, module, source).unwrap();
+    assert!(matches!(
+        last_ai(&list.objects[shooter])
+            .machine
+            .as_ref()
+            .unwrap()
+            .state,
+        AiStateId::Hunt(_)
+    ));
+}
+
+#[test]
 fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
     use iron_dunes_logic::ai::hunt::ai_hunt;
     use iron_dunes_logic::frame::update_objects;

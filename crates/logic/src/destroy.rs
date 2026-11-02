@@ -164,6 +164,7 @@ pub fn process_destroy_list(
             let thing = &ctx.things.templates[list.objects[object].template];
             if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
                 list.frame_object_count_changed = ctx.frame;
+                list.frame_objects_changed_trigger_areas = ctx.frame;
             }
         }
         crate::script_engine::notify_of_object_destruction(list, object);

@@ -57,6 +57,7 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
         AiStateId::Attack(state) => state,
         AiStateId::AttackMoveTo(state) => state.attack.as_mut().expect("an attack"),
         AiStateId::Hunt(state) => state.attack.as_mut().expect("an attack"),
+        AiStateId::Guard(state) => state.attack.as_mut().expect("an attack"),
         _ => unreachable!("an attack"),
     }
 }
@@ -362,6 +363,7 @@ pub(super) fn on_enter(
     match &mut machine.state {
         AiStateId::AttackMoveTo(state) => state.attack = Some(new_state),
         AiStateId::Hunt(state) => state.attack = Some(new_state),
+        AiStateId::Guard(state) => state.attack = Some(new_state),
         state => *state = AiStateId::Attack(new_state),
     }
     if !mood_allows_attack(list, ctx, object, module) {

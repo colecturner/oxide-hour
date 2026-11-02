@@ -9,7 +9,7 @@
 use crate::body::{attempt_damage, DamageInfo};
 use crate::death::kill;
 use crate::destroy::destroy_object;
-use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
+use crate::module::{CommandSource, GuardMode, GuardTarget, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
 use crate::partition::SightingInfo;
 use crate::player::{PlayerType, Relationship};
@@ -911,6 +911,88 @@ pub(crate) fn execute_action(
                             )?;
                             slots -= 1;
                         }
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_GUARD => {
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    let target = GuardTarget::Position(list.objects[unit].position);
+                    crate::ai::guard::ai_guard(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        target,
+                        GuardMode::Normal,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_GUARD | action::TEAM_GUARD_FOR_FRAMECOUNT => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            for member in ctx.teams.teams[team].members.clone() {
+                if let Some(module) = ai_module_of(list, member) {
+                    let target = GuardTarget::Position(list.objects[member].position);
+                    crate::ai::guard::ai_guard(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        target,
+                        GuardMode::Normal,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            if a.action_type == action::TEAM_GUARD_FOR_FRAMECOUNT {
+                set_sequential_timer(list, None, Some(team), p[1].int);
+            }
+            Ok(())
+        }
+        action::TEAM_GUARD_POSITION | action::TEAM_GUARD_OBJECT | action::TEAM_GUARD_AREA => {
+            let target = match a.action_type {
+                action::TEAM_GUARD_POSITION => ctx
+                    .terrain
+                    .and_then(|t| {
+                        t.waypoints
+                            .iter()
+                            .find(|w| w.name == p[1].string)
+                            .map(|w| w.location)
+                    })
+                    .map(GuardTarget::Position),
+                action::TEAM_GUARD_OBJECT => {
+                    unit_named(list, &p[1].string).map(|u| GuardTarget::Object(list.objects[u].id))
+                }
+                _ => crate::script_conditions::trigger_named(list, ctx, &p[1].string)
+                    .map(GuardTarget::Area),
+            };
+            let team = team_named(list, ctx, &p[0].string);
+            if let (Some(team), Some(target)) = (team, target) {
+                for member in crate::ai::group::team_group(list, ctx, team) {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::ai::guard::ai_guard(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            target,
+                            GuardMode::Normal,
+                            CommandSource::Script,
+                        )?;
                     }
                 }
             }

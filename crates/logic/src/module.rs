@@ -648,6 +648,65 @@ pub enum AiCommand {
         max_shots: Option<i32>,
     },
     MoveAwayFromUnit(crate::object::ObjectId),
+    Guard(GuardTarget, GuardMode),
+}
+
+/// `GuardTargetType` with what is guarded: a position, an object or a trigger
+/// area of the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GuardTarget {
+    Position([f32; 3]),
+    Object(crate::object::ObjectId),
+    Area(usize),
+}
+
+/// `GuardMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardMode {
+    Normal,
+    WithoutPursuit,
+    FlyingUnitsOnly,
+}
+
+/// The states of `AIGuardMachine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardStage {
+    Inner,
+    Return,
+    Idle,
+    Outer,
+    GetCrate,
+    AttackAggressor,
+}
+
+/// `ExitConditions`: a guard's attack always ends when no goal is left or it
+/// has gone too far; `expires` adds `m_attackGiveUpFrame`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GuardExit {
+    pub center: [f32; 3],
+    pub radius_sqr: f32,
+    pub give_up_frame: u32,
+    pub expires: bool,
+}
+
+/// `AIGuardState` and its `AIGuardMachine`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuardState {
+    pub target_to_guard: crate::object::ObjectId,
+    pub area: Option<usize>,
+    pub position: [f32; 3],
+    /// `m_nemesisToAttack`.
+    pub nemesis: crate::object::ObjectId,
+    pub mode: GuardMode,
+    pub stage: GuardStage,
+    /// `m_nextReturnScanTime` or `m_nextEnemyScanTime`.
+    pub next_scan_time: u32,
+    pub guardee_pos: [f32; 3],
+    /// `AIGuardReturnState`'s move.
+    pub move_to: MoveToState,
+    /// The attack of the states that have one.
+    pub attack: Option<Box<AttackState>>,
+    pub exit: GuardExit,
 }
 
 /// `TaxiType`.
@@ -771,6 +830,8 @@ pub enum AiStateId {
     Attack(Box<AttackState>),
     /// `AI_HUNT` and `AI_ATTACK_AREA`.
     Hunt(Box<HuntState>),
+    /// `AI_GUARD`.
+    Guard(Box<GuardState>),
     /// `AI_MOVE_AND_EVACUATE` and `AI_MOVE_AND_EVACUATE_AND_EXIT`.
     MoveAndEvacuate(Box<MoveAndEvacuateState>),
     /// `AI_MOVE_AND_DELETE`.

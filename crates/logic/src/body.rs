@@ -80,6 +80,8 @@ pub struct ActiveBody {
     pub last_healing_timestamp: u32,
     /// The last damage's source and type.
     pub last_damage_source: crate::object::ObjectId,
+    /// `m_lastDamageCleared`.
+    pub last_damage_cleared: bool,
     /// `m_lastDamageInfo`'s `m_sourceTemplate`, kept for scripts after the
     /// attacker has gone.
     pub last_damage_source_template: Option<usize>,
@@ -157,6 +159,7 @@ impl ActiveBody {
             last_damage_timestamp: 0xffff_ffff,
             last_healing_timestamp: 0xffff_ffff,
             last_damage_source: crate::object::INVALID_ID,
+            last_damage_cleared: false,
             last_damage_source_template: None,
             last_damage_source_player: None,
             last_damage_type: 0,
@@ -173,6 +176,25 @@ impl ActiveBody {
 
 /// The object's body (the last body module made), if active.
 /// The active body, to read.
+/// `getClearableLastAttacker`.
+pub(crate) fn clearable_last_attacker(object: &Object) -> Option<crate::object::ObjectId> {
+    let body = active_body_data(object)?;
+    (!body.last_damage_cleared && body.last_damage_source != crate::object::INVALID_ID)
+        .then_some(body.last_damage_source)
+}
+
+/// `clearLastAttacker`.
+pub(crate) fn clear_last_attacker(object: &mut Object) {
+    if let Some(body) = active_body(object) {
+        body.last_damage_cleared = true;
+    }
+}
+
+/// `getLastDamageInfo()->in.m_sourceID`.
+pub(crate) fn last_damage_source(object: &Object) -> crate::object::ObjectId {
+    active_body_data(object).map_or(crate::object::INVALID_ID, |body| body.last_damage_source)
+}
+
 pub(crate) fn active_body_data(object: &Object) -> Option<&ActiveBody> {
     let module = object.body?;
     match &object.modules[module].state {
@@ -461,7 +483,7 @@ pub(crate) fn estimate_damage(
 }
 
 /// What `attemptDamage` reads of a `DamageInfo`.
-pub(crate) struct DamageInfo {
+pub struct DamageInfo {
     /// An index into [`DAMAGE_TYPE_NAMES`].
     pub damage_type: usize,
     /// An index into [`DEATH_NAMES`](iron_dunes_data::armor::DEATH_NAMES).
@@ -631,7 +653,7 @@ pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
 /// modules run; a body that has none takes unresistable damage as that. A hive or undead body's
 /// own handling, killing a pilot or garrison, status damage, damage
 /// modifiers from battle plans and subdual damage are not ported.
-pub(crate) fn attempt_damage(
+pub fn attempt_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -751,6 +773,7 @@ pub(crate) fn attempt_damage(
             body.last_damage_source_player = source_player;
             body.last_damage_type = info.damage_type;
             body.last_damage_timestamp = frame;
+            body.last_damage_cleared = false;
         }
         let (prev, cur, max) = (body.prev_health, body.current_health, body.max_health);
         let new_state = body.damage_state;
@@ -855,6 +878,7 @@ pub(crate) fn attempt_healing(
     body.last_damage_source = source_id;
     body.last_damage_type = healing;
     body.last_damage_timestamp = ctx.frame;
+    body.last_damage_cleared = false;
     body.last_healing_timestamp = ctx.frame;
     let (raised, changed) = (
         body.current_health > body.prev_health,
