@@ -1084,9 +1084,75 @@ fn transport_module<'a>(
         match module_data(list, ctx, container, module) {
             Some(ModuleData::TransportContain(d)) => Some((module, d)),
             Some(ModuleData::HelixContain(d)) => Some((module, &d.transport)),
+            Some(ModuleData::OverlordContain(d)) => Some((module, &d.transport)),
             _ => None,
         }
     })
+}
+
+/// `OverlordContain::getRedirectedContain`, asked whether there is one: its
+/// first rider has a contain, once a portable structure has turned it on.
+fn has_redirected_contain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> bool {
+    let ModuleState::Overlord(contain) = &list.objects[container].modules[module].state else {
+        return false;
+    };
+    contain.redirection_activated
+        && contain
+            .contained
+            .first()
+            .is_some_and(|&rider| contain_module_data(list, ctx, rider).is_some())
+}
+
+/// `OverlordContain::onDie`: with a contain on its rider, the rider dies before
+/// the rest, so nothing is passed on to it in the middle of that. Then the
+/// transport's.
+pub(crate) fn overlord_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &OverlordContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if has_redirected_contain(list, ctx, container, module) {
+        let contain = overlord(list, container, module);
+        contain.redirection_activated = false;
+        let rider = contain.contained[0];
+        kill(list, ctx, rider)?;
+    }
+    transport_on_die(list, ctx, container, module, &d.transport, info)
+}
+
+/// `OverlordContain::onDelete`: with a contain on its rider, the rider's riders
+/// come out and then it does, so the base's deletion has nobody left to destroy.
+/// Without one, the base destroys its riders as a transport's are.
+pub(crate) fn overlord_on_delete(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &OverlordContainModuleData,
+) -> io::Result<()> {
+    if !has_redirected_contain(list, ctx, container, module) {
+        return Ok(());
+    }
+    let rider = overlord(list, container, module).contained[0];
+    let inside: Vec<usize> = (0..list.objects.len())
+        .filter(|&r| list.objects[r].contained_by == Some(rider))
+        .collect();
+    for passenger in inside {
+        remove_from_contain(list, ctx, rider, passenger)?;
+    }
+    overlord(list, container, module).redirection_activated = false;
+    while let Some(&rider) = overlord(list, container, module).contained.first() {
+        remove_from_contain_via_iterator(list, ctx, container, module, rider, &d.transport)?;
+    }
+    Ok(())
 }
 
 /// `getContainedItemsList`: those of a transport, none otherwise.
@@ -2122,8 +2188,7 @@ pub(crate) fn remove_from_contain(
     Ok(())
 }
 
-/// `OpenContain::removeFromContainViaIterator` for a plain transport,
-/// which encloses all, then `TransportContain::onRemoving` and
+/// `OpenContain::removeFromContainViaIterator` for a transport, then `TransportContain::onRemoving` and
 /// `Object::onRemovedFrom`. No unit is exposed as it comes out. The
 /// drawable's `LOADED` follows the list; the exit sounds are the client's.
 fn remove_from_contain_via_iterator(
@@ -2136,14 +2201,17 @@ fn remove_from_contain_via_iterator(
 ) -> io::Result<()> {
     let things = ctx.things;
     let thing = &things.templates[list.objects[rider].template];
+    let enclosing = is_enclosing_container_for(list, container, module, rider);
     let contain = overlord(list, container, module);
     contain.contained.retain(|&r| r != rider);
     if is_kind_of(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained -= 1;
     }
     // addOrRemoveObjFromWorld, adding.
-    register_object(list, rider);
-    add_object_to_pathfind_map(list, ctx, rider);
+    if enclosing {
+        register_object(list, rider);
+        add_object_to_pathfind_map(list, ctx, rider);
+    }
     if let Some(chute_rider) = crate::parachute::rider_of(list, rider) {
         register_object(list, chute_rider);
         add_object_to_pathfind_map(list, ctx, chute_rider);

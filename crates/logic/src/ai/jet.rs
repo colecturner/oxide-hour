@@ -457,6 +457,23 @@ fn get_producer_location(
     choose_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
 }
 
+/// `JetAIUpdate::onDelete`: its place at its airfield is given up. A flight
+/// deck's is not ported.
+pub(crate) fn on_delete(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let id = list.objects[object].id;
+    match get_pp(list, ctx, list.objects[object].producer) {
+        Some(ParkingPlace::Airfield(a, m)) => parking_place::release_space(list, ctx, a, m, id),
+        Some(ParkingPlace::FlightDeck(..)) => Err(unsupported(
+            "destroying a jet on a flight deck is not ported",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `aiDoCommand` before the base's, for a jet: whether the jet took the
 /// command to itself. Taking off or landing it waits; so does an order to
 /// idle while reloading. An order to idle in the air sends it back to base.

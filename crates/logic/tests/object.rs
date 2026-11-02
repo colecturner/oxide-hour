@@ -3566,6 +3566,10 @@ fn an_overlords_turret_rides_its_fire_point() {
     let o = &list.objects[turret];
     assert!(close(o.position, [100.0, 43.0, 8.0]), "{:?}", o.position);
     assert!((o.orientation - std::f32::consts::PI).abs() < 1e-5);
+    // A turret without a contain goes with the tank.
+    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, tank).unwrap();
+    let destroyed = iron_dunes_logic::object::OBJECT_STATUS_DESTROYED;
+    assert_ne!(list.objects[turret].status & destroyed, 0);
 }
 
 #[test]

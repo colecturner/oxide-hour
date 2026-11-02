@@ -3038,6 +3038,8 @@ A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays re
 
 A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). An order to move to evacuate stops by name. A healing airfield, its passengers joining its attacks and combat drops are not ported.
 
+Deleting or killing an Overlord follows `OverlordContain::onDelete` and `onDie`: a rider with no contain goes as a transport's riders do, and one with a contain is handled apart, in the order the original sets. A jet gives up its airfield's place when deleted (`JetAIUpdate::onDelete`); a flight deck's stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

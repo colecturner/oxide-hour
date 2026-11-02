@@ -21,16 +21,14 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 11] = [
+const ON_DELETE_MODULES: [&[u8]; 9] = [
     b"BridgeBehavior",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
     b"BattlePlanUpdate",
     b"NeutronMissileUpdate",
-    b"OverlordContain",
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
-    b"JetAIUpdate",
     b"CostModifierUpgrade",
     b"SpyVisionUpdate",
 ];
@@ -89,6 +87,12 @@ pub fn destroy_object(
         match module_data(list, ctx, object, module) {
             Some(ModuleData::SpawnBehavior(d)) => {
                 crate::spawn::on_delete(list, ctx, object, module, d)?;
+            }
+            Some(ModuleData::JetAiUpdate(_)) => {
+                crate::ai::jet::on_delete(list, ctx, object)?;
+            }
+            Some(ModuleData::OverlordContain(d)) => {
+                crate::contain::overlord_on_delete(list, ctx, object, module, d)?;
             }
             Some(ModuleData::PropagandaTowerBehavior(d)) => {
                 crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
