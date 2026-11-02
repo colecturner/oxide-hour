@@ -1440,6 +1440,55 @@ Object MissileTank
   End
   Locomotor = SET_NORMAL Spinner
 End
+Weapon JammableMissileGun
+  AttackRange = 100.0
+  PrimaryDamage = 30.0
+  PrimaryDamageRadius = 5.0
+  WeaponSpeed = 150.0
+  DelayBetweenShots = 10000
+  ProjectileObject = JammableMissile
+End
+Object JammableMissile
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+    SubdualDamageCap = 200
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = MissileAIUpdate ModuleTag_AI
+    TryToFollowTarget = Yes
+    FuelLifetime = 10000
+    IgnitionDelay = 0
+    InitialVelocity = 30
+    DistanceToTravelBeforeTurning = 5
+    DistanceToTargetForLock = 10
+    DistanceScatterWhenJammed = 75
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Locomotor = SET_NORMAL Rocket
+  Geometry = Sphere
+  GeometryMajorRadius = 1.0
+End
+Object JammableMissileTank
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY JammableMissileGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Spinner
+End
 Object PlaceMissileTank
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -14850,4 +14899,134 @@ fn an_aircraft_too_close_for_its_weapon_goes_on_past_its_victim() {
     let out = goal[0] - enemy_at[0];
     assert!((73.75..80.0).contains(&out), "{goal:?}");
     assert_eq!(goal[1], enemy_at[1]);
+}
+
+#[test]
+fn a_subdued_missile_is_jammed_and_loses_its_victim() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let tank = data.things.find_index(b"JammableMissileTank").unwrap();
+    let target = data.things.find_index(b"ShellTarget").unwrap();
+    let missile = data.things.find_index(b"JammableMissile").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, tank, mine, 0).unwrap();
+    let victim = new_object(&mut list, &mut ctx, target, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [105.0, 205.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, victim, [185.0, 205.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        shooter,
+        module,
+        victim,
+        1,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let mut fired = None;
+    for _ in 0..30 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        fired = (0..list.objects.len()).find(|&o| list.objects[o].template == missile);
+        if fired.is_some() {
+            break;
+        }
+    }
+    let fired = fired.expect("a missile");
+    let jammed = 1u128
+        << iron_dunes_data::module::MODEL_CONDITION_NAMES
+            .iter()
+            .position(|&n| n == "JAMMED")
+            .unwrap();
+    let subdual = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == "SUBDUAL_MISSILE")
+        .unwrap();
+    let info = DamageInfo {
+        damage_type: subdual,
+        death_type: 0,
+        source: None,
+        amount: 150.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, fired, &info).unwrap();
+    // Subdued, it shows it, and no longer heads for its victim, but for a
+    // place scattered from it.
+    let o = &list.objects[fired];
+    assert_ne!(o.module_conditions & jammed, 0);
+    let ai = last_ai(o);
+    let machine = ai.machine.as_ref().unwrap();
+    assert_eq!(machine.goal_object, 0);
+    let goal = machine.goal_position;
+    assert_ne!(goal, list.objects[victim].position);
+    assert!((goal[0] - 185.0).abs() <= 75.0 && (goal[1] - 205.0).abs() <= 75.0);
+    assert_eq!(goal[0].fract(), 0.0);
+    assert_eq!(goal[1].fract(), 0.0);
 }

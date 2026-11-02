@@ -850,8 +850,8 @@ const DISABLED_SUBDUED: usize = 10;
 /// `ActiveBody::onSubdualChange`: anything but a projectile is disabled
 /// while subdued. What `setDisabled` would also do for it is not ported:
 /// pausing its special powers, its rider and its slaves; nor are a
-/// container's riders told to idle, an internet center's to hack again,
-/// or a projectile jammed.
+/// container's riders told to idle or an internet center's to hack again.
+/// A subdued missile is jammed instead.
 fn on_subdual_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -861,8 +861,15 @@ fn on_subdual_change(
     let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_kind_of(thing, "PROJECTILE") {
+        // A missile is jammed; the other projectiles ignore it.
         if now_subdued {
-            return Err(unsupported("a jammed projectile is not ported"));
+            if let Some(module) = crate::projectile::projectile_module(list, ctx, object) {
+                if let ModuleState::Ai(ai) = &list.objects[object].modules[module].state {
+                    if ai.missile.is_some() {
+                        crate::ai::missile::projectile_now_jammed(list, ctx, object, module)?;
+                    }
+                }
+            }
         }
         return Ok(());
     }

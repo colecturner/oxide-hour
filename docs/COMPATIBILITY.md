@@ -3180,14 +3180,20 @@ aircraft, measured between their bounding circles, at nine tenths of the
 weapon's range from the victim. An aircraft that hovers or has wings then
 takes the first cell it could claim within range, spiralling out from
 that place (`adjustTargetDestination`). A straight path already ending
-there stays. Still not ported: backing off from a victim inside the
-weapon's minimum range.
+there stays.
 
 An aircraft inside its weapon's minimum range of its victim backs off:
 - It heads out from the victim, halfway between the weapon's ranges plus
   both bounding circles.
 - In the air, it goes the way it is facing rather than turning back.
 - The place is kept on the map, a cell inside its edges.
+
+A missile subdued by subdual damage is jammed (`projectileNowJammed`). It
+shows `JAMMED`, loses its victim, and heads instead for a place scattered
+from the victim it tracked, or from its goal position. The scatter is a
+whole random number up to `DistanceScatterWhenJammed` on each axis, since
+the original passes reals where it takes integers. Other projectiles
+ignore being subdued.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

@@ -24,7 +24,7 @@ use crate::projectile::{build_transform_matrix, detonated_damage, normalize};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::module::MissileAiUpdateModuleData;
+use iron_dunes_data::module::{MissileAiUpdateModuleData, ModuleData};
 use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
@@ -278,6 +278,42 @@ fn fire_at_object_or_position(
     ai_mut(list, object, module).current_victim = victim_id;
     let position = list.objects[object].position;
     missile_mut(list, object, module).prev_pos = position;
+    Ok(())
+}
+
+/// `MissileAIUpdate::projectileNowJammed` (its `m_isJammed` is never set,
+/// so it always runs): it shows `JAMMED` and loses its victim, heading
+/// instead for a place scattered from the victim it tracks, or from its
+/// goal position, by whole random amounts up to the data's scatter (the
+/// original passes reals for integers), on the highest layer there.
+pub(crate) fn projectile_now_jammed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let Some(ModuleData::MissileAiUpdate(data)) =
+        crate::upgrade::module_data(list, ctx, object, module)
+    else {
+        return Ok(());
+    };
+    list.objects[object].module_conditions |= crate::art::condition_bit("JAMMED");
+    let tracking = missile(list, object, module).is_tracking_target;
+    let mut target = match goal_object(list, object, module) {
+        Some(goal) if tracking => list.objects[goal].position,
+        _ => machine(list, object, module).goal_position,
+    };
+    let scatter = data.distance_scatter_when_jammed as i32;
+    target[0] += ctx.random.inclusive_i32(-scatter, scatter) as f32;
+    target[1] += ctx.random.inclusive_i32(-scatter, scatter) as f32;
+    let layer = highest_layer_for_destination(list, ctx, target)?;
+    target[2] = layer_height(list, ctx, target[0], target[1], layer)?;
+    machine(list, object, module).goal_object = INVALID_ID;
+    ai_move_to_position(list, ctx, object, module, target, CommandSource::Ai)?;
+    let m = missile_mut(list, object, module);
+    m.is_tracking_target = false;
+    m.original_target_pos = target;
+    m.victim = INVALID_ID;
     Ok(())
 }
 
