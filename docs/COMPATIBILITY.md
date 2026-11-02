@@ -3253,6 +3253,20 @@ heals a fraction of its greatest health each frame. When it dies, its
 worker and it are destroyed. Making the worker when the wait runs out is
 not ported.
 
+An UndeadBody gets a second life. On its first life, health-damaging
+damage (healing counts, as retail's check lets it) other than
+unresistable that would kill it leaves it a hit point; once taken, it is
+fully healed to its second life's greatest health, wears its SECOND_LIFE
+armor, and begins one of its applicable slow deaths, rolled by their
+probabilities as on a death. A BattleBusSlowDeathBehavior so begun (not
+a real death) starts its first death: its start list runs, it idles,
+stops, is thrown up (less its shock resistance) and spun by whole random
+steps, and its riders take their share of damage. Past its ground check
+and on the ground it lands: its landing list runs, it is marked
+SECOND_LIFE, idles, stops and is held. Thereafter, left empty, it is
+killed (PENALTY, EXTRA_4) once its delay passes without riders, checked
+every half second. A real death marks itself so and is the base's.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

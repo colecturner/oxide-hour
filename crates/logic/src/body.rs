@@ -40,6 +40,9 @@ const OBJECT_STATUS_NO_COLLISIONS: u128 = 1 << 5;
 /// `ArmorSetFlags` bits: `ARMORSET_VETERAN`, `ELITE` and `HERO`.
 const ARMORSET_VETERANCY: [u32; 3] = [1 << 0, 1 << 1, 1 << 2];
 
+/// `ARMORSET_SECOND_LIFE`.
+const ARMORSET_SECOND_LIFE: u32 = 1 << 5;
+
 /// The `GlobalData` values bodies read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyGlobals {
@@ -75,6 +78,8 @@ pub struct ActiveBody {
     pub armor_set_flags: u32,
     /// `ImmortalBody`.
     pub immortal: bool,
+    /// `UndeadBody`'s `m_isSecondLife`.
+    pub is_second_life: bool,
     /// The frames it was last damaged and healed, `0xffffffff` before.
     pub last_damage_timestamp: u32,
     pub last_healing_timestamp: u32,
@@ -158,6 +163,7 @@ impl ActiveBody {
             indestructible: false,
             armor_set_flags: 0,
             immortal,
+            is_second_life: false,
             last_damage_timestamp: 0xffff_ffff,
             last_healing_timestamp: 0xffff_ffff,
             last_damage_source: crate::object::INVALID_ID,
@@ -715,8 +721,8 @@ fn hive_taker(
 /// damage effects and sounds are the client's; no player retaliates (only
 /// a human one with retaliation on, which a message from the client turns
 /// on after the game starts). If it dies, its killer scores it and its die
-/// modules run; a body that has none takes unresistable damage as that. A hive or undead body's
-/// own handling (a hive's is ported), killing a pilot or garrison, status damage and damage
+/// modules run; a body that has none takes unresistable damage as that. A hive's and an undead
+/// body's own handling is ported (below); killing a pilot or garrison, status damage and damage
 /// modifiers from battle plans are not ported. Subdual damage, for a body
 /// with a cap, adds to its subdual damage instead of taking health (the
 /// rest goes on as for damage), and subdues it once that reaches its
@@ -727,20 +733,113 @@ pub fn attempt_damage(
     object: usize,
     info: &DamageInfo,
 ) -> io::Result<()> {
+    attempt_damage_reporting(list, ctx, object, info).map(drop)
+}
+
+/// [`attempt_damage`], with what it dealt. `UndeadBody::attemptDamage`:
+/// on its first life, health-damaging damage (healing counts) other than
+/// unresistable that would kill it leaves it a hit point, and once taken
+/// its second life starts.
+pub(crate) fn attempt_damage_reporting(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<crate::slow_death::DamageOut> {
+    let o = &list.objects[object];
+    let undead = o.body.and_then(|module| {
+        let thing = &ctx.things.templates[o.template];
+        let crate::module::ModuleKind::Behavior(i) = o.modules[module].kind else {
+            return None;
+        };
+        if thing.behavior_modules[i].name != b"UndeadBody" {
+            return None;
+        }
+        let ModuleState::ActiveBody(state) = &o.modules[module].state else {
+            return None;
+        };
+        let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
+        let health_damaging = !matches!(
+            type_name,
+            "STATUS"
+                | "SUBDUAL_MISSILE"
+                | "SUBDUAL_VEHICLE"
+                | "SUBDUAL_BUILDING"
+                | "SUBDUAL_UNRESISTABLE"
+                | "KILL_PILOT"
+                | "KILL_GARRISONED"
+        );
+        (type_name != "UNRESISTABLE"
+            && !state.is_second_life
+            && info.amount >= state.current_health
+            && health_damaging)
+            .then_some((module, state.current_health))
+    });
+    let Some((module, health)) = undead else {
+        return attempt_damage_out(list, ctx, object, info);
+    };
+    let clamped = DamageInfo {
+        damage_type: info.damage_type,
+        death_type: info.death_type,
+        source: info.source,
+        amount: info.amount.min(health - 1.0),
+        kill: info.kill,
+    };
+    let out = attempt_damage_out(list, ctx, object, &clamped)?;
+    start_second_life(list, ctx, object, module, &clamped, out)?;
+    Ok(out)
+}
+
+/// `UndeadBody::startSecondLife`: fully healed to its second life's
+/// greatest health, in its second life's armor, it begins one of its
+/// applicable slow deaths, rolled by their probabilities.
+fn start_second_life(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    info: &DamageInfo,
+    out: crate::slow_death::DamageOut,
+) -> io::Result<()> {
+    let Some(ModuleData::UndeadBody(d)) = crate::upgrade::module_data(list, ctx, object, module)
+    else {
+        unreachable!("an undead body");
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let o = &mut list.objects[object];
+    if let Some(body) = active_body(o) {
+        body.is_second_life = true;
+    }
+    set_max_health(
+        o,
+        thing,
+        &ctx.body,
+        d.second_life_max_health,
+        MaxHealthChange::FullyHeal,
+    );
+    if let Some(body) = active_body(o) {
+        body.armor_set_flags |= ARMORSET_SECOND_LIFE;
+    }
+    crate::slow_death::begin_by_roll(list, ctx, object, info, out)
+}
+
+fn attempt_damage_out(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<crate::slow_death::DamageOut> {
     let unsupported =
         |message: &str| io::Error::new(io::ErrorKind::Unsupported, message.to_owned());
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let Some(module) = o.body else {
-        return Ok(());
+        return Ok(Default::default());
     };
     let name = match o.modules[module].kind {
         crate::module::ModuleKind::Behavior(i) => thing.behavior_modules[i].name.as_slice(),
         crate::module::ModuleKind::Helper(_) => b"",
     };
-    if name == b"UndeadBody" {
-        return Err(unsupported("damaging an undead body is not ported"));
-    }
     if name == b"HiveStructureBody" {
         if let Some(ModuleData::HiveStructureBody(d)) =
             crate::upgrade::module_data(list, ctx, object, module)
@@ -748,10 +847,12 @@ pub fn attempt_damage(
             let bit = 1u64 << info.damage_type;
             if d.damage_types_to_propagate_to_slaves & bit != 0 {
                 match hive_taker(list, ctx, object, info)? {
-                    Some(Some(taker)) => return attempt_damage(list, ctx, taker, info),
+                    Some(Some(taker)) => return attempt_damage_reporting(list, ctx, taker, info),
                     // Nothing to pass it to: swallowed, or taken as a
                     // structure's.
-                    Some(None) if d.damage_types_to_swallow & bit != 0 => return Ok(()),
+                    Some(None) if d.damage_types_to_swallow & bit != 0 => {
+                        return Ok(Default::default())
+                    }
                     _ => {}
                 }
             }
@@ -768,17 +869,17 @@ pub fn attempt_damage(
             let ModuleState::InactiveBody { die_called } =
                 &mut list.objects[object].modules[module].state
             else {
-                return Ok(());
+                return Ok(Default::default());
             };
             if !*die_called {
                 *die_called = true;
                 crate::death::on_die(list, ctx, object, info, Default::default())?;
             }
         }
-        return Ok(());
+        return Ok(Default::default());
     };
     if state.indestructible || o.effectively_dead {
-        return Ok(());
+        return Ok(Default::default());
     }
     let mut amount = info.amount;
     if name == b"HighlanderBody" && type_name != "UNRESISTABLE" {
@@ -792,7 +893,10 @@ pub fn attempt_damage(
         amount,
     );
     match type_name {
-        "HEALING" => return attempt_healing(list, ctx, object, info.amount, info.source),
+        "HEALING" => {
+            attempt_healing(list, ctx, object, info.amount, info.source)?;
+            return Ok(Default::default());
+        }
         "KILL_PILOT" | "KILL_GARRISONED" | "STATUS" => {
             return Err(unsupported(
                 "killing a pilot or garrison, or status damage, is not ported",
@@ -805,11 +909,11 @@ pub fn attempt_damage(
         let Some(ModuleData::ActiveBody(data)) =
             crate::upgrade::module_data(list, ctx, object, module)
         else {
-            return Ok(());
+            return Ok(Default::default());
         };
         let cap = data.subdual_damage_cap;
         if cap <= 0.0 {
-            return Ok(());
+            return Ok(Default::default());
         }
         // internalAddSubdualDamage, which only caps it.
         let body = active_body(&mut list.objects[object]).expect("an active body");
@@ -826,6 +930,7 @@ pub fn attempt_damage(
     let ModuleState::ActiveBody(state) = &o.modules[module].state else {
         unreachable!("an active body");
     };
+    let mut out = crate::slow_death::DamageOut::default();
     if amount > 0.0 || info.kill {
         let amount = if info.kill {
             state.current_health
@@ -875,6 +980,10 @@ pub fn attempt_damage(
             body.last_damage_cleared = false;
         }
         let (prev, cur, max) = (body.prev_health, body.current_health, body.max_health);
+        out = crate::slow_death::DamageOut {
+            dealt: amount,
+            clipped: prev - cur,
+        };
         let new_state = body.damage_state;
         let last_source = body.last_damage_source;
         // Notify the player that they have been attacked by this player.
@@ -898,10 +1007,6 @@ pub fn attempt_damage(
             if let Some(source) = info.source {
                 crate::death::score_the_kill(list, ctx, source, object)?;
             }
-            let out = crate::slow_death::DamageOut {
-                dealt: amount,
-                clipped: prev - cur,
-            };
             crate::death::on_die(list, ctx, object, info, out)?;
         }
     }
@@ -913,7 +1018,7 @@ pub fn attempt_damage(
     {
         list.objects[object].status |= crate::physics::OBJECT_STATUS_REPULSOR;
     }
-    Ok(())
+    Ok(out)
 }
 
 /// `DISABLED_SUBDUED`.

@@ -6,8 +6,8 @@
 //! their probabilities, sinks, runs each phase's effects, and is destroyed
 //! at the end. The level of detail's scale for slow deaths is taken as 1;
 //! the effects and model conditions are the client's. The helicopter's
-//! spiral down is ported; the jet, battle bus and neutron missile slow
-//! deaths are not.
+//! spiral down and the battle bus's are ported; the jet and neutron
+//! missile slow deaths are not.
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
@@ -20,7 +20,8 @@ use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{
-    HelicopterSlowDeathBehaviorModuleData, ModuleData, SlowDeathBehaviorModuleData, DISABLED_HELD,
+    BattleBusSlowDeathBehaviorModuleData, HelicopterSlowDeathBehaviorModuleData, ModuleData,
+    SlowDeathBehaviorModuleData, DISABLED_HELD,
 };
 use std::io;
 
@@ -56,6 +57,17 @@ pub struct SlowDeathState {
     pub destruction_frame: u32,
     /// `HelicopterSlowDeathBehavior`'s own.
     pub helicopter: HelicopterState,
+    /// `BattleBusSlowDeathBehavior`'s own.
+    pub battle_bus: BattleBusState,
+}
+
+/// `BattleBusSlowDeathBehavior`'s state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BattleBusState {
+    pub is_real_death: bool,
+    pub is_in_first_death: bool,
+    pub ground_check_frame: u32,
+    pub penalty_death_frame: u32,
 }
 
 /// `HelicopterSlowDeathBehavior`'s state.
@@ -201,13 +213,13 @@ fn begin_slow_death(
     sink_frame += now;
     destruction_frame += now;
     midpoint_frame += now;
-    let helicopter = state_mut(list, object, module).helicopter;
+    let old = *state_mut(list, object, module);
     *state_mut(list, object, module) = SlowDeathState {
         flags,
         sink_frame,
         midpoint_frame,
         destruction_frame,
-        helicopter,
+        ..old
     };
     do_phase_stuff(list, ctx, object, d, PHASE_INITIAL)
 }
@@ -305,8 +317,7 @@ pub(crate) fn update(
 
 /// `onDie`: unless another slow death's AI has already handled it, the AI
 /// is marked dead, and the applicable slow deaths are rolled among by their
-/// probabilities. (Without an AI, each of them rolls in turn.) Picking one
-/// of the other kinds of slow death is not ported.
+/// probabilities. (Without an AI, each of them rolls in turn.)
 pub(crate) fn on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -324,6 +335,19 @@ pub(crate) fn on_die(
         }
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
+    begin_by_roll(list, ctx, object, info, out)
+}
+
+/// The applicable slow deaths rolled among by their probabilities, and
+/// the one picked begun. Picking one of the other kinds of slow death is
+/// not ported.
+pub(crate) fn begin_by_roll(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+    out: DamageOut,
+) -> io::Result<()> {
     let candidates: Vec<(usize, i32)> = (0..list.objects[object].modules.len())
         .filter_map(|m| {
             let data = module_data(list, ctx, object, m).and_then(slow_death)?;
@@ -342,6 +366,9 @@ pub(crate) fn on_die(
                 }
                 Some(ModuleData::HelicopterSlowDeath(picked)) => {
                     return begin_helicopter_slow_death(list, ctx, object, m, picked);
+                }
+                Some(ModuleData::BattleBusSlowDeath(picked)) => {
+                    return begin_battle_bus_slow_death(list, ctx, object, m, picked);
                 }
                 _ => {}
             }
@@ -507,4 +534,184 @@ pub(crate) fn update_helicopter(
         destroy_object(list, ctx, object)?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `GROUND_CHECK_DELAY` and `EMPTY_HULK_CHECK_DELAY`.
+const GROUND_CHECK_DELAY: u32 = 10;
+const EMPTY_HULK_CHECK_DELAY: u32 = 15;
+
+/// `BattleBusSlowDeathBehavior::onDie`: a real death, no longer the first,
+/// then the base's.
+pub(crate) fn on_die_battle_bus(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &BattleBusSlowDeathBehaviorModuleData,
+    info: &DamageInfo,
+    out: DamageOut,
+) -> io::Result<()> {
+    let bus = &mut state_mut(list, object, module).battle_bus;
+    bus.is_real_death = true;
+    bus.is_in_first_death = false;
+    on_die(list, ctx, object, &d.slow_death, info, out)
+}
+
+/// `BattleBusSlowDeathBehavior::beginSlowDeath`: a real death is the
+/// base's. Otherwise (its undead body's first death) it starts its first
+/// death: its start list runs, it idles, stops and is thrown up and
+/// spun, and its riders are hurt; it wakes at once. The effects are the
+/// client's.
+fn begin_battle_bus_slow_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &BattleBusSlowDeathBehaviorModuleData,
+) -> io::Result<()> {
+    if state_mut(list, object, module).battle_bus.is_real_death {
+        return begin_slow_death(list, ctx, object, module, &d.slow_death);
+    }
+    let bus = &mut state_mut(list, object, module).battle_bus;
+    bus.is_in_first_death = true;
+    bus.ground_check_frame = ctx.frame + GROUND_CHECK_DELAY;
+    crate::ocl::create(list, ctx, d.ocl_start_undeath, object, None, 0)?;
+    if crate::pathfind::ai_module(list, object).is_some() {
+        crate::ai_player::ai_idle(list, ctx, object)?;
+    }
+    if let Some(physics) = physics_module(list, ctx, object) {
+        stop_physically(list, object, physics);
+        // applyShock, then applyRandomRotation.
+        let Some(ModuleData::PhysicsBehavior(pd)) = module_data(list, ctx, object, physics) else {
+            unreachable!("a physics module");
+        };
+        let (resistance, yaw, pitch, roll) = (
+            pd.shock_resistance,
+            pd.shock_max_yaw,
+            pd.shock_max_pitch,
+            pd.shock_max_roll,
+        );
+        let scale = 1.0 - resistance.clamp(0.0, 1.0);
+        apply_force(
+            list,
+            ctx,
+            object,
+            physics,
+            [0.0, 0.0, d.throw_force * scale],
+        );
+        let ModuleState::Physics(p) = &list.objects[object].modules[physics].state else {
+            unreachable!("a physics module");
+        };
+        if p.flags & crate::physics::STICK_TO_GROUND == 0 {
+            let modifiers = [
+                ctx.random.inclusive_i32(-1, 1) as f32,
+                ctx.random.inclusive_i32(-1, 1) as f32,
+                ctx.random.inclusive_i32(-1, 1) as f32,
+            ];
+            let ModuleState::Physics(p) = &mut list.objects[object].modules[physics].state else {
+                unreachable!("a physics module");
+            };
+            p.flags |= ALLOW_BOUNCE;
+            p.yaw_rate += yaw * modifiers[0];
+            p.pitch_rate += pitch * modifiers[1];
+            p.roll_rate += roll * modifiers[2];
+            wake_module(list, ctx, object, physics, UPDATE_SLEEP_NONE);
+        }
+    }
+    crate::contain::process_damage_to_contained_of(
+        list,
+        ctx,
+        object,
+        d.percent_damage_to_passengers,
+    )?;
+    wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
+    Ok(())
+}
+
+/// `clearAcceleration` and `scrubVelocity2D(0)`.
+fn stop_physically(list: &mut ObjectList, object: usize, physics: usize) {
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[physics].state else {
+        unreachable!("a physics module");
+    };
+    p.accel = [0.0; 3];
+    crate::ai::locomotion::scrub_velocity_2d(p, 0.0);
+}
+
+/// `BattleBusSlowDeathBehavior::update`: in its first death, once past
+/// its ground check and on the ground, it lands: its landing list runs,
+/// it idles, stops and is held, sleeping for good unless it must watch for
+/// emptiness. A real death is the base's. Otherwise, a container left
+/// empty is killed (a penalty, `EXTRA_4`) once its delay passes without
+/// riders, checking every half second.
+pub(crate) fn update_battle_bus(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &BattleBusSlowDeathBehaviorModuleData,
+) -> io::Result<u32> {
+    let bus = state_mut(list, object, module).battle_bus;
+    let now = ctx.frame;
+    if bus.is_in_first_death {
+        let [x, y, z] = list.objects[object].position;
+        let layer = list.objects[object].layer;
+        let above = z - crate::ai::layer_height(list, ctx, x, y, layer)? > 0.0;
+        if bus.ground_check_frame < now && !above {
+            state_mut(list, object, module).battle_bus.is_in_first_death = false;
+            crate::ocl::create(list, ctx, d.ocl_hit_ground, object, None, 0)?;
+            list.objects[object].module_conditions |= crate::art::condition_bit("SECOND_LIFE");
+            if crate::pathfind::ai_module(list, object).is_some() {
+                crate::ai_player::ai_idle(list, ctx, object)?;
+            }
+            if let Some(physics) = physics_module(list, ctx, object) {
+                stop_physically(list, object, physics);
+            }
+            set_disabled(list, object, DISABLED_HELD, ctx);
+            return Ok(if d.empty_hulk_destruction_delay == 0 {
+                crate::update::UPDATE_SLEEP_FOREVER
+            } else {
+                UPDATE_SLEEP_NONE
+            });
+        }
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if bus.is_real_death {
+        return update(list, ctx, object, module, &d.slow_death);
+    }
+    if crate::contain::contain_module_data(list, ctx, object).is_none() {
+        return Ok(crate::update::UPDATE_SLEEP_FOREVER);
+    }
+    let count = crate::contain::contain_count(list, ctx, object);
+    if bus.penalty_death_frame != 0 {
+        if count > 0 {
+            state_mut(list, object, module)
+                .battle_bus
+                .penalty_death_frame = 0;
+            return Ok(EMPTY_HULK_CHECK_DELAY);
+        }
+        if now > bus.penalty_death_frame {
+            let info = DamageInfo {
+                damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+                    .iter()
+                    .position(|n| *n == "PENALTY")
+                    .expect("a damage type"),
+                death_type: iron_dunes_data::armor::DEATH_NAMES
+                    .iter()
+                    .position(|n| *n == "EXTRA_4")
+                    .expect("a death type"),
+                source: None,
+                amount: body::max_health(&list.objects[object]),
+                kill: true,
+            };
+            body::attempt_damage(list, ctx, object, &info)?;
+            return Ok(crate::update::UPDATE_SLEEP_FOREVER);
+        }
+        return Ok(EMPTY_HULK_CHECK_DELAY);
+    }
+    if count == 0 {
+        state_mut(list, object, module)
+            .battle_bus
+            .penalty_death_frame = now + d.empty_hulk_destruction_delay;
+    }
+    Ok(EMPTY_HULK_CHECK_DELAY)
 }

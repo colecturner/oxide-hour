@@ -349,6 +349,9 @@ pub(crate) fn on_die(
         if let Some(ModuleData::HelicopterSlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die(list, ctx, object, &d.slow_death, info, out)?;
         }
+        if let Some(ModuleData::BattleBusSlowDeath(d)) = module_data(list, ctx, object, module) {
+            crate::slow_death::on_die_battle_bus(list, ctx, object, module, d, info, out)?;
+        }
         // MinefieldBehavior::onDie.
         if name == b"MinefieldBehavior" {
             destroy_object(list, ctx, object)?;

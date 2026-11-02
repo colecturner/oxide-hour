@@ -1089,12 +1089,52 @@ fn process_damage_to_contained(
     module: usize,
     d: &TransportContainModuleData,
 ) -> io::Result<()> {
-    let percent = d.open.damage_percentage_to_units;
-    let death = if d.open.is_burned_death_to_units {
-        "BURNED"
-    } else {
-        "NORMAL"
-    };
+    process_damage_to_contained_by(
+        list,
+        ctx,
+        container,
+        module,
+        d.open.damage_percentage_to_units,
+        d.open.is_burned_death_to_units,
+    )
+}
+
+/// `processDamageToContained` of a share named by the caller, for a
+/// transport (or no container, or an empty one).
+pub(crate) fn process_damage_to_contained_of(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    percent: f32,
+) -> io::Result<()> {
+    let module = list.objects[container]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Transport(_)));
+    if let Some(module) = module {
+        if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, container, module) {
+            let burned = d.open.is_burned_death_to_units;
+            return process_damage_to_contained_by(list, ctx, container, module, percent, burned);
+        }
+    }
+    if contain_count(list, ctx, container) > 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "hurting the riders of this kind of container is not ported",
+        ));
+    }
+    Ok(())
+}
+
+fn process_damage_to_contained_by(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    percent: f32,
+    burned: bool,
+) -> io::Result<()> {
+    let death = if burned { "BURNED" } else { "NORMAL" };
     for rider in overlord(list, container, module).contained.clone() {
         let info = DamageInfo {
             damage_type: DAMAGE_TYPE_NAMES

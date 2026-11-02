@@ -452,6 +452,9 @@ fn update_module(
         Some(ModuleData::RebuildHoleBehavior(d)) => {
             crate::rebuild_hole::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::BattleBusSlowDeath(d)) => {
+            crate::slow_death::update_battle_bus(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::HelicopterSlowDeath(d)) => {
             crate::slow_death::update_helicopter(list, ctx, at.object, at.module, d)
         }

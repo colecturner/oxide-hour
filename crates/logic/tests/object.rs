@@ -1244,6 +1244,45 @@ Object ShackHole
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object BusRider
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object UndeadBus
+  KindOf = VEHICLE
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Body = UndeadBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+    SecondLifeMaxHealth = 50.0
+  End
+  Behavior = BattleBusSlowDeathBehavior ModuleTag_Death
+    ThrowForce = 100.0
+    PercentDamageToPassengers = 50%
+    EmptyHulkDestructionDelay = 1000
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 4
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = BusRider 1
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -15794,4 +15833,121 @@ fn a_dying_building_leaves_a_hole_that_heals_while_it_waits() {
         "{}",
         health(&list.objects[hole])
     );
+}
+
+#[test]
+fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
+    use iron_dunes_logic::body::{attempt_damage, health, max_health, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let _ = theirs;
+    let bus = data.things.find_index(b"UndeadBus").unwrap();
+    let rider = data.things.find_index(b"BusRider").unwrap();
+    let bus = new_object(&mut list, &mut ctx, bus, mine, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, bus, [105.0, 105.0, 0.0]).unwrap();
+    for _ in 0..3 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let rider = list
+        .objects
+        .iter()
+        .position(|o| o.template == rider)
+        .expect("a rider");
+    let blow = |amount| DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount,
+        kill: false,
+    };
+    // A killing blow leaves it alive on its second life, its rider hurt.
+    attempt_damage(&mut list, &mut ctx, bus, &blow(1000.0)).unwrap();
+    let b = &list.objects[bus];
+    assert!(!b.effectively_dead);
+    assert_eq!(max_health(b), 50.0);
+    assert_eq!(health(b), 50.0);
+    assert_eq!(health(&list.objects[rider]), 50.0);
+    // It is thrown up, then lands held.
+    let held = 1 << iron_dunes_data::module::DISABLED_HELD;
+    let mut highest: f32 = 0.0;
+    for _ in 0..60 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        highest = highest.max(list.objects[bus].position[2]);
+    }
+    assert!(highest > 1.0, "{highest}");
+    assert_ne!(list.objects[bus].disabled_mask & held, 0);
+    assert!(!list.objects[bus].effectively_dead);
+    // Left empty, it dies a while later.
+    attempt_damage(&mut list, &mut ctx, rider, &blow(1000.0)).unwrap();
+    let mut died = None;
+    for frame in 0..120 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if list.objects[bus].effectively_dead {
+            died = Some(frame);
+            break;
+        }
+    }
+    let died = died.expect("it died");
+    assert!(died >= 30, "{died}");
 }
