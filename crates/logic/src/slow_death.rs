@@ -105,8 +105,7 @@ fn calc_random_force(
 
 /// `beginSlowDeath`: once; its frames are drawn from the data, a flung
 /// object leaves the ground and takes its force at once, and the others
-/// sleep until the first of the frames. A held slave would be set free
-/// first, which is not ported.
+/// sleep until the first of the frames. A held slave is set free first.
 fn begin_slow_death(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -138,17 +137,9 @@ fn begin_slow_death(
     let now = ctx.frame;
     let mut flags = SLOW_DEATH_ACTIVATED;
     if d.fling_force > 0.0 {
-        let o = &list.objects[object];
-        let thing = &ctx.things.templates[o.template];
-        if o.disabled_mask & (1 << DISABLED_HELD) != 0
-            && o.modules.iter().any(|m| match m.kind {
-                ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"SlavedUpdate",
-                ModuleKind::Helper(_) => false,
-            })
-        {
-            return Err(unsupported(
-                "a held slave flung by its slow death is not ported".to_owned(),
-            ));
+        // A held one (a Stinger soldier, say) is set free to fly by itself.
+        if list.objects[object].disabled_mask & (1 << DISABLED_HELD) != 0 {
+            crate::spawn::slaved_update_on_slaver_die(list, ctx, object);
         }
         if let Some(physics) = physics_module(list, ctx, object) {
             const MIN_ALTITUDE: f32 = 1.0;

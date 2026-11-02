@@ -822,6 +822,22 @@ fn on_slaver_die(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, slave: u
     }
 }
 
+/// `SlavedUpdate::onSlaverDie` of the slave's SlavedUpdate alone, as
+/// `findUpdateModule` finds it by name: a held slave set free.
+pub(crate) fn slaved_update_on_slaver_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    slave: usize,
+) {
+    let found = list.objects[slave]
+        .modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::Slaved { .. }));
+    if found {
+        on_slaver_die(list, ctx, slave);
+    }
+}
+
 /// `SpawnBehavior::onDie`: the slaves hear, and forget their producer;
 /// those that need their spawner die.
 pub(crate) fn on_die(

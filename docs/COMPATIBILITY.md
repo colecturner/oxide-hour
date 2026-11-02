@@ -3210,6 +3210,11 @@ to a place a whole random 5 to 50 off on each axis, then updates as a
 plain AI; it never sleeps. Its machine is the plain AIStateMachine, so
 it moves as any unit does.
 
+A held slave flung by its slow death (a Stinger soldier, say) is set
+free first, as its SlavedUpdate hears of its slaver's death: it forgets
+the slaver and guard point, becomes selectable and is no longer held,
+so it flies with its own physics.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
