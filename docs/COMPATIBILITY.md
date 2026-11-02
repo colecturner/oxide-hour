@@ -3112,6 +3112,13 @@ and goes in. Entering a garrison, being set down beside a full building, a
 player's drop into a building and other units' drops stop by name. Units
 can now turn to face an object or a place.
 
+A passenger allowed to fire from a transport, overlord or other container now
+aims and shoots from inside it: only a garrison has fire points (still not
+ported for an enclosing garrison), so elsewhere a contact weapon is never in
+range from inside. Every kind of container now answers whether its passengers
+may fire, by `OpenContain`'s flag unless it has its own rule; the
+`PassengersFireUpgrade` that sets the flag is not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

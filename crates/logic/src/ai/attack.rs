@@ -621,8 +621,8 @@ fn turrets_linked(
 
 /// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place; its
 /// turret, or all linked ones, told of the victim; otherwise a contact
-/// weapon in range does not aim. Fire points within a container are not
-/// ported.
+/// weapon in range does not aim; a rider's range is its container's fire
+/// point, which only a garrison has (not ported).
 fn enter_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -640,8 +640,31 @@ fn enter_aim(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(Step::Failure);
     };
-    if list.objects[object].contained_by.is_some() {
-        return Err(unsupported("a rider's fire point is not ported"));
+    // A rider in an enclosing container asks it for the best fire point:
+    // only a garrison has any (not ported); the others answer no.
+    let mut in_range_override = None;
+    if let Some(container) = list.objects[object].contained_by {
+        in_range_override = match crate::contain::contain_module_data(list, ctx, container) {
+            Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container => {
+                return Err(unsupported("a garrisoned rider's fire point is not ported"));
+            }
+            Some(ModuleData::GarrisonContain(_) | ModuleData::ParachuteContain(_)) => None,
+            Some(ModuleData::OverlordContain(_)) => {
+                let first = crate::contain::contained_items(list, container)
+                    .and_then(|items| items.first().copied());
+                (first != Some(object)).then_some(false)
+            }
+            Some(ModuleData::HelixContain(_)) => {
+                let thing = &ctx.things.templates[list.objects[object].template];
+                if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+                    return Err(unsupported(
+                        "a helix's portable structure aiming is not ported",
+                    ));
+                }
+                Some(false)
+            }
+            _ => Some(false),
+        };
     }
     let victim = victim_of(list, object, module);
     if turrets_linked(list, ctx, object, module) {
@@ -651,7 +674,11 @@ fn enter_aim(
     } else if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
         set_turret_target(list, ctx, object, module, slot, victim);
     } else if let Some(victim) = victim {
-        if is_contact_weapon(weapon) && is_within_attack_range(list, ctx, object, victim, weapon)? {
+        let in_range = match in_range_override {
+            Some(in_range) => in_range,
+            None => is_within_attack_range(list, ctx, object, victim, weapon)?,
+        };
+        if is_contact_weapon(weapon) && in_range {
             return Ok(Step::Success);
         }
     }

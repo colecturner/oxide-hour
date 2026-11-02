@@ -188,8 +188,10 @@ pub(crate) fn contain_module_data<'a>(
 /// infantry, or asks an overlord-style container it rides on; an overlord
 /// also lets portable structures and voids it when it is nested, as a
 /// helix does, which lets only infantry (none carries a portable structure
-/// yet). Then the module's flag and, nested, the outer container. Only
-/// containers built on `TransportContain` hold passengers yet.
+/// yet). A garrison always does; the other containers ask only
+/// `OpenContain`'s flag and, nested, the outer container, as do these after
+/// their own tests. The `PassengersFireUpgrade` that sets the flag is not
+/// ported.
 pub(crate) fn is_passenger_allowed_to_fire(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -224,6 +226,13 @@ pub(crate) fn is_passenger_allowed_to_fire(
         }
         // A GarrisonContain always lets people shoot out.
         Some(ModuleData::GarrisonContain(_)) => return Ok(true),
+        // The rest keep OpenContain's.
+        Some(ModuleData::OpenContain(d)) => (d, false, false),
+        Some(ModuleData::HealContain(d)) => (&d.open, false, false),
+        Some(ModuleData::MobNexusContain(d)) => (&d.open, false, false),
+        Some(ModuleData::TunnelContain(d)) => (&d.open, false, false),
+        Some(ModuleData::ParachuteContain(d)) => (&d.open, false, false),
+        Some(ModuleData::CaveContain(d)) => (&d.open, false, false),
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,

@@ -9628,9 +9628,10 @@ fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
     assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"Picket", PlayerType::Computer, b"Outhouse", 40.0);
     assert_eq!(err(result), judged);
-    // A passenger looks as far as its weapon, if its transport lets it.
+    // A passenger looks as far as its weapon, if its transport lets it (and
+    // aims from inside; the bus itself never attacks).
     let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 55.0);
-    assert_eq!(err(result), "a rider's fire point is not ported");
+    assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"OpenBus", PlayerType::Human, b"Picket", 150.0);
     assert!(result.is_ok(), "{result:?}");
     let (.., result) = look_for_a_mood_target(b"ClosedBus", PlayerType::Human, b"Picket", 55.0);
@@ -13522,4 +13523,102 @@ fn a_chinook_told_to_combat_drop_flies_over_the_roof_and_a_rappeller_comes_down(
     assert_eq!(list.objects[unit].position[2], 0.0);
     assert!(frames > 2, "{frames}");
     assert_eq!(state(&list, unit), AiStateId::Idle);
+}
+
+#[test]
+fn a_passenger_of_an_open_transport_shoots_from_inside_it() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let bus = data.things.find_index(b"OpenBus").unwrap();
+    let bunker = data.things.find_index(b"DropBunker").unwrap();
+    let bus = new_object(&mut list, &mut ctx, bus, mine, 0).unwrap();
+    let neutral = ctx.players.players[0].default_team;
+    let target = new_object(&mut list, &mut ctx, bunker, neutral, 0).unwrap();
+    set_position(&mut list, &ctx, bus, [100.0, 200.0, 0.0]).unwrap();
+    // Straight ahead of where the rider sits, as it cannot turn.
+    set_position(&mut list, &ctx, target, [150.0, 205.0, 0.0]).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    // The payload comes on the transport's first update.
+    step(&mut list, &mut ctx);
+    step(&mut list, &mut ctx);
+    let rider = (0..list.objects.len())
+        .find(|&o| list.objects[o].contained_by == Some(bus))
+        .expect("a passenger");
+    let module = list.objects[rider]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        rider,
+        module,
+        target,
+        1,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..90 {
+        step(&mut list, &mut ctx);
+    }
+    assert_eq!(list.objects[rider].contained_by, Some(bus));
+    assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
 }
