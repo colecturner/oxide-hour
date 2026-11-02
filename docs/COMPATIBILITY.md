@@ -3234,6 +3234,13 @@ AI first resets it, forgetting its members (who keep their leave to
 chase) until its next update takes its riders on again. Its other
 orders (attack-moves, attacking an object, idling) are not ported.
 
+A HiveStructureBody passes damage of its propagated types, from a shooter
+still alive, to the slave of its spawner (or else the rider of its
+container; a tunnel's own list is empty) nearest the shooter in two
+dimensions, the first of equals. With none to pass it to, damage of its
+swallowed types does nothing; otherwise, and with no shooter, it takes
+the damage as a structure. Damaging an undead body is not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

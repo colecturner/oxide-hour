@@ -647,6 +647,62 @@ pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
         .any(|(bit, name)| name.starts_with("FS_") && thing.kind_of & (1 << bit) != 0)
 }
 
+/// `HiveStructureBody::attemptDamage`'s choice: with a known shooter,
+/// `Some` of the slave (of its spawner) or else the rider (of its
+/// container) closest to the shooter, in two dimensions, the first of
+/// equals; `None` with neither or no shooter.
+fn hive_taker(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    hive: usize,
+    info: &DamageInfo,
+) -> io::Result<Option<Option<usize>>> {
+    let o = &list.objects[hive];
+    let candidates: Vec<usize> = if let Some(spawn) =
+        o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::Spawn(spawn) => Some(spawn),
+            _ => None,
+        }) {
+        spawn
+            .spawn_ids
+            .iter()
+            .filter_map(|&id| list.find(id))
+            .collect()
+    } else if crate::contain::contain_module_data(list, ctx, hive).is_some() {
+        let riders = o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::Transport(c) | ModuleState::Overlord(c) => Some(c.contained.clone()),
+            ModuleState::Garrison(g) => Some(g.contain.contained.clone()),
+            _ => None,
+        });
+        match riders {
+            Some(riders) => riders,
+            None if list.objects.iter().any(|r| r.contained_by == Some(hive)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a hive's riders in this kind of container are not ported",
+                ));
+            }
+            // A tunnel's own list is empty.
+            None => Vec::new(),
+        }
+    } else {
+        return Ok(None);
+    };
+    let Some(shooter) = info.source.filter(|&s| list.is_live(s)) else {
+        return Ok(None);
+    };
+    let [x, y, _] = list.objects[shooter].position;
+    let mut closest: Option<(usize, f32)> = None;
+    for c in candidates {
+        let [cx, cy, _] = list.objects[c].position;
+        let distance = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+        if closest.is_none_or(|(_, d)| d > distance) {
+            closest = Some((c, distance));
+        }
+    }
+    Ok(Some(closest.map(|c| c.0)))
+}
+
 /// `Object::attemptDamage` with `ActiveBody::attemptDamage`: an inactive
 /// body has no health, and an indestructible or dead one takes none. The
 /// armor scales the amount; healing is passed on; subdual damage on a body
@@ -660,7 +716,7 @@ pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
 /// a human one with retaliation on, which a message from the client turns
 /// on after the game starts). If it dies, its killer scores it and its die
 /// modules run; a body that has none takes unresistable damage as that. A hive or undead body's
-/// own handling, killing a pilot or garrison, status damage and damage
+/// own handling (a hive's is ported), killing a pilot or garrison, status damage and damage
 /// modifiers from battle plans are not ported. Subdual damage, for a body
 /// with a cap, adds to its subdual damage instead of taking health (the
 /// rest goes on as for damage), and subdues it once that reaches its
@@ -682,8 +738,24 @@ pub fn attempt_damage(
         crate::module::ModuleKind::Behavior(i) => thing.behavior_modules[i].name.as_slice(),
         crate::module::ModuleKind::Helper(_) => b"",
     };
-    if name == b"HiveStructureBody" || name == b"UndeadBody" {
-        return Err(unsupported("damaging a hive or undead body is not ported"));
+    if name == b"UndeadBody" {
+        return Err(unsupported("damaging an undead body is not ported"));
+    }
+    if name == b"HiveStructureBody" {
+        if let Some(ModuleData::HiveStructureBody(d)) =
+            crate::upgrade::module_data(list, ctx, object, module)
+        {
+            let bit = 1u64 << info.damage_type;
+            if d.damage_types_to_propagate_to_slaves & bit != 0 {
+                match hive_taker(list, ctx, object, info)? {
+                    Some(Some(taker)) => return attempt_damage(list, ctx, taker, info),
+                    // Nothing to pass it to: swallowed, or taken as a
+                    // structure's.
+                    Some(None) if d.damage_types_to_swallow & bit != 0 => return Ok(()),
+                    _ => {}
+                }
+            }
+        }
     }
     let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
     let ModuleState::ActiveBody(state) = &o.modules[module].state else {

@@ -1188,6 +1188,33 @@ Object AssaultRoller
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object HiveSite
+  Behavior = DefaultProductionExitUpdate ModuleTag_Exit
+    UnitCreatePoint = X:0 Y:0 Z:0
+    NaturalRallyPoint = X:10 Y:0 Z:0
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnReplaceDelay = 100000
+    SpawnTemplateName = HiveDrone
+  End
+  Body = HiveStructureBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+    PropagateDamageTypesToSlavesWhenExisting = NONE +EXPLOSION
+    SwallowDamageTypesIfSlavesNotExisting = NONE +EXPLOSION
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object HiveDrone
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 50.0
+    InitialHealth = 50.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -15525,4 +15552,111 @@ fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
     assert_ne!(list.objects[rubble].orientation, start);
     let [x, y, _] = list.objects[rubble].position;
     assert!((x - 205.0).abs() + (y - 205.0).abs() > 1.0, "{x} {y}");
+}
+
+#[test]
+fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
+    use iron_dunes_logic::body::{attempt_damage, health, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let _ = theirs;
+    let hive = data.things.find_index(b"HiveSite").unwrap();
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let hive = new_object(&mut list, &mut ctx, hive, mine, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, hive, [105.0, 105.0, 0.0]).unwrap();
+    let shooter = new_object(&mut list, &mut ctx, walker, theirs, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, shooter, [205.0, 105.0, 0.0]).unwrap();
+    for _ in 0..3 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let drone = data.things.find_index(b"HiveDrone").unwrap();
+    let drone = list
+        .objects
+        .iter()
+        .position(|o| o.template == drone)
+        .expect("a slave");
+    let explosion = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == "EXPLOSION")
+        .unwrap();
+    let blow = |amount, source| DamageInfo {
+        damage_type: explosion,
+        death_type: 0,
+        source,
+        amount,
+        kill: false,
+    };
+    // With a slave, the slave takes it.
+    attempt_damage(&mut list, &mut ctx, hive, &blow(10.0, Some(shooter))).unwrap();
+    assert_eq!(health(&list.objects[hive]), 100.0);
+    assert_eq!(health(&list.objects[drone]), 40.0);
+    // With no shooter, the hive does.
+    attempt_damage(&mut list, &mut ctx, hive, &blow(10.0, None)).unwrap();
+    assert_eq!(health(&list.objects[hive]), 90.0);
+    // With no slave left, it is swallowed.
+    attempt_damage(&mut list, &mut ctx, hive, &blow(1000.0, Some(shooter))).unwrap();
+    assert!(list.objects[drone].effectively_dead);
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    attempt_damage(&mut list, &mut ctx, hive, &blow(10.0, Some(shooter))).unwrap();
+    assert_eq!(health(&list.objects[hive]), 90.0);
 }
