@@ -847,6 +847,10 @@ pub struct TemporaryState {
     pub is_move_to: bool,
     /// Whether it is `AI_BUSY`, which only holds the machine.
     pub busy: bool,
+    /// Whether it is updating now. An `AI_MOVE_OUT_OF_THE_WAY` is its own
+    /// state, so what the current state does meanwhile (entering after a
+    /// clear) is the current state's.
+    pub running: bool,
 }
 
 /// `DeployStateTypes`.

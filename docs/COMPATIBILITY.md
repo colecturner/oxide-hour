@@ -3141,6 +3141,12 @@ while the power is paused: the rocket lifts off. A disabled object does
 nothing. Other power modules stop by name, and so does such a button
 pushed by anyone other than a script.
 
+A unit given new orders while it moves out of someone's way keeps that
+move, as in retail. It updates in place of the new state until it ends,
+and its own move data stays apart from the new state's. When it ends it
+takes the unit's path with it, so a new move that has no path and is no
+longer waiting for one fails, as the original's does.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

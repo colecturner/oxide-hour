@@ -14032,3 +14032,145 @@ fn a_script_launches_the_rocket_and_the_pad_opens() {
     assert_ne!(list.objects[pad].module_conditions & opening, 0);
     assert_eq!(ready(&list), 40);
 }
+
+#[test]
+fn a_unit_told_to_move_while_out_of_the_way_finishes_that_first() {
+    use iron_dunes_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let player = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let walker = data.things.find_index(b"Walker").unwrap();
+    let mover = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    let ally = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
+    list.objects[mover].position = [55.0, 205.0, 0.0];
+    list.objects[ally].position = [205.0, 205.0, 0.0];
+    let module = pathfind::ai_module(&list, mover).unwrap();
+    let ai_of = |list: &ObjectList, at: usize| -> AiState {
+        match &list.objects[at].modules[module].state {
+            ModuleState::Ai(ai) => ai.as_ref().clone(),
+            _ => unreachable!(),
+        }
+    };
+
+    // The mover's path runs along a row of cells, past the ally.
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        mover,
+        module,
+        [355.0, 205.0, 0.0],
+        CommandSource::Ai,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+    }
+    assert!(ai_of(&list, mover).path.is_some());
+    let mover_id = list.objects[mover].id;
+
+    // Without a path, the unit only notes who it moved from.
+    let ally_id = list.objects[ally].id;
+    ai_move_away_from_unit(&mut list, &mut ctx, mover, module, ally).unwrap();
+    let state = ai_of(&list, mover);
+    assert_eq!(state.move_out_of_way[0], ally_id);
+    assert!(state.machine.unwrap().temporary.is_none());
+
+    // The ally moves out of the way, in the temporary state.
+    ai_move_away_from_unit(&mut list, &mut ctx, ally, module, mover).unwrap();
+    let state = ai_of(&list, ally);
+    let machine = state.machine.as_ref().unwrap();
+    let temporary = machine.temporary.as_ref().expect("a temporary state");
+    assert_eq!(temporary.frame_end, ctx.frame + 300);
+    assert!(temporary.move_to.waiting_for_path);
+    assert_eq!(state.move_out_of_way[0], mover_id);
+    assert!(state.is_idle() && !state.is_moving());
+    assert!(!state.waiting_for_path);
+    let path = state.path.as_ref().expect("a path");
+    let end = path.nodes[path.last().unwrap()].position;
+    let frame_end = temporary.frame_end;
+
+    // Told to move, its machine clears, but the move out of the way stays,
+    // as in the original, and updates in place of the new move until it
+    // runs out of time.
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        ally,
+        module,
+        [205.0, 355.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    let state = ai_of(&list, ally);
+    let machine = state.machine.as_ref().unwrap();
+    let temporary = machine.temporary.as_ref().expect("a temporary state");
+    assert_eq!(temporary.frame_end, frame_end);
+    assert_eq!(temporary.move_to.goal_position, end);
+    let AiStateId::MoveTo(move_to) = &machine.state else {
+        panic!("not moving: {:?}", machine.state);
+    };
+    assert_eq!(move_to.goal_position, [205.0, 355.0, 0.0]);
+    while ai_of(&list, ally).machine.unwrap().temporary.is_some() {
+        let err = update_objects(&mut list, &mut ctx);
+        assert!(err.is_ok(), "{err:?}");
+        assert!(ctx.frame <= frame_end + 2, "still moving out of the way");
+    }
+    // Its path goes as the move out of the way ends; the new move, with
+    // none and no longer waiting for one, fails as the original's does,
+    // and the unit idles.
+    let state = ai_of(&list, ally);
+    assert!(state.path.is_none());
+    assert_eq!(state.machine.unwrap().state, AiStateId::Idle);
+}

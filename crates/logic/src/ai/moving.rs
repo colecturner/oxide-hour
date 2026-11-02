@@ -1425,8 +1425,9 @@ pub(super) fn exit_move_to_idle(
 }
 
 /// The current state's `onExit` as `AIStateMachine::clear` calls it: a
-/// move ends. A dead unit's machine and a temporary move out of the way are
-/// not ported; a temporary move stays, as it does in the retail game.
+/// move ends. A dead unit's machine is not ported. A temporary move, or
+/// move out of the way, stays, as it does in the retail game, updating in
+/// place of the state that follows until it ends.
 pub(crate) fn exit_state_to_clear(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1439,11 +1440,6 @@ pub(crate) fn exit_state_to_clear(
         state.machine.as_mut().expect("a machine").temporary = None;
     }
     let machine = state.machine.as_ref().expect("a machine");
-    if machine.temporary.as_ref().is_some_and(|t| !t.is_move_to) {
-        return Err(unsupported(
-            "stopping a unit in a temporary state is not ported",
-        ));
-    }
     match machine.state {
         AiStateId::Idle | AiStateId::Busy => Ok(()),
         AiStateId::ChinookMoveToBuilding(_) => {
@@ -2176,7 +2172,11 @@ pub(super) fn end_follow_waypoint_path(list: &mut ObjectList, object: usize, mod
 /// move-to or follow-path state.
 fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToState {
     let m = machine(list, object, module);
-    if let Some(temporary) = m.temporary.as_mut().filter(|t| !t.busy) {
+    if let Some(temporary) = m
+        .temporary
+        .as_mut()
+        .filter(|t| !t.busy && (t.is_move_to || t.running))
+    {
         return &mut temporary.move_to;
     }
     match &mut m.state {
@@ -2268,7 +2268,10 @@ pub(super) fn internal_move_status(
         (node.position, node.layer)
     });
     let taxiing = matches!(machine(list, object, module).state, AiStateId::Taxi(_));
-    let temporary = machine(list, object, module).temporary.as_ref();
+    let temporary = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .filter(|t| !t.busy && (t.is_move_to || t.running));
     let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to) || taxiing;
     let temporary = temporary.is_some();
     let attacking = match &machine(list, object, module).state {
@@ -3148,6 +3151,10 @@ fn set_temporary_move_out_of_the_way(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    let running = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .is_some_and(|t| t.running);
     if machine(list, object, module).temporary.is_some() {
         exit_temporary_state(list, object, module);
     }
@@ -3161,6 +3168,7 @@ fn set_temporary_move_out_of_the_way(
         frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
         is_move_to: false,
         busy: false,
+        running,
     });
     Ok(())
 }
@@ -3204,6 +3212,10 @@ fn set_temporary_move_to(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    let running = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .is_some_and(|t| t.running);
     if machine(list, object, module).temporary.is_some() {
         exit_temporary_state(list, object, module);
     }
@@ -3213,6 +3225,7 @@ fn set_temporary_move_to(
         frame_end: ctx.frame + 20 * LOGICFRAMES_PER_SECOND,
         is_move_to: true,
         busy: false,
+        running,
     });
     Ok(())
 }
@@ -3262,6 +3275,10 @@ pub(super) fn set_busy_temporary_state(
     object: usize,
     module: usize,
 ) {
+    let running = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .is_some_and(|t| t.running);
     if machine(list, object, module).temporary.is_some() {
         exit_temporary_state(list, object, module);
     }
@@ -3271,6 +3288,7 @@ pub(super) fn set_busy_temporary_state(
         frame_end: ctx.frame + UPDATE_SLEEP_NONE,
         is_move_to: false,
         busy: true,
+        running,
     });
 }
 
@@ -3297,6 +3315,12 @@ pub(crate) fn update_temporary_state(
         exit_temporary_state(list, object, module);
         return Ok(true);
     }
+    let running = |list: &mut ObjectList, on: bool| {
+        if let Some(t) = &mut machine(list, object, module).temporary {
+            t.running = on;
+        }
+    };
+    running(list, true);
     let arrived = list.objects[object].effectively_dead
         || if is_move_to {
             update_move_to_goal(list, ctx, object, module);
@@ -3304,6 +3328,7 @@ pub(crate) fn update_temporary_state(
         } else {
             update_internal_move_to(list, ctx, object, module)?
         };
+    running(list, false);
     if !arrived && frame_end >= ctx.frame {
         return Ok(false);
     }
