@@ -1061,6 +1061,14 @@ pub(crate) fn model_condition(
     if loaded {
         c |= condition_bit("LOADED");
     }
+    // recalcApparentControllingPlayer: the local player's view of a garrison
+    // hidden by stealth is the client's.
+    if o.modules
+        .iter()
+        .any(|m| matches!(&m.state, ModuleState::Garrison(g) if !g.contain.contained.is_empty()))
+    {
+        c |= condition_bit("GARRISONED");
+    }
     Ok(c)
 }
 

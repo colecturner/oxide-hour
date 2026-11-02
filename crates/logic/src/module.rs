@@ -257,6 +257,8 @@ pub enum ModuleState {
     Overlord(Box<TransportContain>),
     /// `TransportContain`.
     Transport(Box<TransportContain>),
+    /// `GarrisonContain`.
+    Garrison(Box<crate::contain::GarrisonState>),
     GenerateMinefield(Box<GenerateMinefield>),
     Minefield(Box<Minefield>),
     DumbProjectile(Box<crate::projectile::DumbProjectile>),
@@ -628,6 +630,7 @@ pub enum AiCommand {
     AttackMove([f32; 3]),
     Hunt,
     AttackArea(usize),
+    Enter(crate::object::ObjectId),
     AttackObject {
         victim: crate::object::ObjectId,
         max_shots: Option<i32>,
@@ -1464,9 +1467,8 @@ impl Module {
             | ModuleData::RiderChangeContain(_)
             | ModuleData::InternetHackContain(_)
             | ModuleData::HelixContain(_) => ModuleState::Transport(Box::default()),
-            ModuleData::GarrisonContain(_)
-            | ModuleData::HealContain(_)
-            | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
+            ModuleData::GarrisonContain(_) => ModuleState::Garrison(Box::default()),
+            ModuleData::HealContain(_) | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
                 door_close_countdown: 0,
             },
             ModuleData::UndeadBody(d) => body(&d.body, changes),

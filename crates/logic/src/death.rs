@@ -296,9 +296,15 @@ pub(crate) fn on_die(
                 crate::minefield::place_mines(list, object, module, d, ctx)?;
             }
         }
-        // OpenContain::onDie of a GarrisonContain is a matter of its riders:
-        // nothing enters a garrison yet, and so nothing is inside to harm
-        // or to put out.
+        // OpenContain::onDie of a GarrisonContain is a matter of its riders.
+        if let Some(ModuleData::GarrisonContain(_)) = module_data(list, ctx, object, module) {
+            if crate::contain::contain_count(list, object) > 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a garrison dying with its riders is not ported",
+                ));
+            }
+        }
         if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
             // EjectPilotDie::onDie: the voices are the client's.
             if is_die_applicable(list, object, &d.die.die_mux, info) {

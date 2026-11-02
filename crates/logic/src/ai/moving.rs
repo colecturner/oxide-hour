@@ -967,7 +967,7 @@ pub fn ai_attack_move_to_position(
 /// goal's position without adjusting it.
 pub(crate) fn ai_get_healed(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     heal_pad: usize,
@@ -993,32 +993,76 @@ pub(crate) fn ai_get_healed(
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
         )));
     }
+    private_enter(list, ctx, object, module, heal_pad, source)
+}
+
+/// `aiEnter`, through `aiDoCommand`.
+pub fn ai_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    let id = list.objects[goal].id;
+    if intercept_command(list, ctx, object, module, AiCommand::Enter(id), source)? {
+        return Ok(());
+    }
+    private_enter(list, ctx, object, module, goal, source)
+}
+
+/// `privateEnter` and `AIEnterState::onEnter`.
+fn private_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+        return Err(unsupported(&format!(
+            "a unit with {} entering is not ported",
+            String::from_utf8_lossy(&thing.behavior_modules[i].name)
+        )));
+    }
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
-    if !can_enter_heal_contain(list, ctx, object, heal_pad)? {
+    if !can_enter_object(list, ctx, object, goal, false)? {
         return Ok(());
     }
+    exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
-    let (goal_id, goal) = (list.objects[heal_pad].id, list.objects[heal_pad].position);
+    let (goal_id, position) = (list.objects[goal].id, list.objects[goal].position);
     ai_mut(list, object, module).last_command_source = source;
     // setGoalObject: the machine's goal position follows it.
     let m = machine(list, object, module);
-    m.goal_position = goal;
+    m.goal_position = position;
     m.sleep_till = 0;
-    if !can_enter_heal_contain(list, ctx, object, heal_pad)? {
-        return Err(unsupported("a unit failing to enter is not ported"));
+    if !can_enter_object(list, ctx, object, goal, true)? {
+        enter_idle(list, ctx, object, module);
+        return Ok(());
     }
     let state = ai_mut(list, object, module);
     state.ignore_obstacle = goal_id;
     if let Some(current) = state.current_locomotor {
         state.locomotor_set.locomotors[current].flags |= ALLOW_INVALID_POSITION;
     }
-    let mut move_to = new_move_to(list, object, module, goal, false);
+    let mut move_to = new_move_to(list, object, module, position, false);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     machine(list, object, module).state = AiStateId::Enter(EnterState {
         move_to,
@@ -1028,19 +1072,24 @@ pub(crate) fn ai_get_healed(
     Ok(())
 }
 
-/// `ActionManager::canEnterObject` on a `HealContain`, from the AI: not
-/// the dead, nor what is under construction or sold; no mob, cargo plane,
-/// structure or immobile object, nor at what a microwave tank subdues.
-/// A unit with a crate's collide module may want to collide with the
-/// goal instead, which is not ported. A unit must be hurt, and at
-/// another player's pad, one empty of others and not a faction structure;
-/// then it must be transportable, and of a kind and a relationship
-/// (`OpenContain::isValidContainerFor`) the pad lets in.
-fn can_enter_heal_contain(
+/// `DISABLED_UNMANNED`, as a mask.
+const DISABLED_UNMANNED: u32 = 1 << 5;
+
+/// `ActionManager::canEnterObject`, from the AI or a script: not the dead,
+/// nor what is under construction or sold; no mob, cargo plane, structure or
+/// immobile object, nor at what a microwave tank subdues. Infantry may take
+/// over an unmanned vehicle. A unit with a crate's collide module may want to
+/// collide with the goal instead, and an aircraft looks for a place at an
+/// airfield, neither of which is ported. It must have a contain: a heal pad
+/// wants the hurt, another player's container must be empty of all but
+/// stealthed riders (whose capacity is not checked) and not a faction
+/// structure; then the unit must be transportable, and the container valid.
+fn can_enter_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     target: usize,
+    check_capacity: bool,
 ) -> io::Result<bool> {
     let (o, pad) = (&list.objects[object], &list.objects[target]);
     let (thing, pad_thing) = (
@@ -1060,6 +1109,17 @@ fn can_enter_heal_contain(
     {
         return Ok(false);
     }
+    if is_kind_of(thing, "INFANTRY")
+        && pad.disabled_mask & DISABLED_UNMANNED != 0
+        && !is_kind_of(thing, "REJECT_UNMANNED")
+    {
+        return Ok(true);
+    }
+    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
+        return Err(unsupported(
+            "an aircraft entering an airfield is not ported",
+        ));
+    }
     if thing
         .behavior_modules
         .iter()
@@ -1069,51 +1129,56 @@ fn can_enter_heal_contain(
             "a unit with a crate's collide module entering is not ported",
         ));
     }
-    let Some(open) = (0..pad.modules.len()).find_map(|m| match module_data(list, ctx, target, m) {
-        Some(ModuleData::HealContain(d)) => Some(&d.open),
-        _ => None,
-    }) else {
-        return Err(unsupported(
-            "entering anything but a heal pad is not ported",
-        ));
-    };
-    if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
-        ModuleState::ActiveBody(body) => Some(body),
-        _ => None,
-    }) {
-        if body.current_health == body.max_health {
-            return Ok(false);
-        }
-    }
-    let fs = FACTION_STRUCTURES.iter().any(|k| is_kind_of(pad_thing, k));
-    if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
-        let occupied = list.objects.iter().any(|x| {
-            x.contained_by == Some(target)
-                && !is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
-        });
-        if occupied || fs {
-            return Ok(false);
-        }
-    }
-    if thing.transport_slot_count == 0
-        || thing.kind_of & open.allow_inside_kind_of == 0
-        || thing.kind_of & open.forbid_inside_kind_of != 0
-    {
+    if !crate::contain::has_contain(list, ctx, target) {
         return Ok(false);
     }
-    Ok(match relationship(list, ctx, object, target) {
-        Relationship::Allies => open.allow_allies_inside,
-        Relationship::Enemies => open.allow_enemies_inside,
-        Relationship::Neutral => open.allow_neutral_inside,
-    })
+    let is_heal = (0..pad.modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, target, m),
+            Some(ModuleData::HealContain(_))
+        )
+    });
+    if is_heal {
+        if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body),
+            _ => None,
+        }) {
+            if body.current_health == body.max_health {
+                return Ok(false);
+            }
+        }
+    }
+    let mut check_capacity = check_capacity;
+    if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
+        let is_stealthed = |x: &crate::object::Object| {
+            is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
+        };
+        let riders = || {
+            list.objects
+                .iter()
+                .filter(|x| x.contained_by == Some(target))
+        };
+        if riders().any(|x| !is_stealthed(x))
+            || FACTION_STRUCTURES.iter().any(|k| is_kind_of(pad_thing, k))
+        {
+            return Ok(false);
+        }
+        if riders().next().is_some() {
+            check_capacity = false;
+        }
+    }
+    if check_capacity && thing.transport_slot_count == 0 {
+        return Ok(false);
+    }
+    crate::contain::is_valid_for_entering(list, ctx, target, object, check_capacity)
 }
 
 /// `AIEnterState::update`: without its goal, or when it may no longer
-/// enter (attacking an enemy that took the goal is not ported), it fails;
+/// enter, it fails, attacking instead an enemy that took the goal if it can;
 /// a goal carried in the air leaves it too. Held, it has entered. It heads
 /// for the goal, and arriving (a goal in the air is waited for) a unit
-/// close enough is put inside, which is not ported. Either way the state
-/// goes idle ([`exit_enter`]).
+/// close enough is put inside, as the border makes no collisions. Either way
+/// the state goes idle ([`exit_enter`]).
 pub(crate) fn update_enter(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1140,11 +1205,13 @@ pub(crate) fn update_enter(
     }
     let position = list.objects[goal].position;
     internal(list, object, module).goal_position = position;
-    if !can_enter_heal_contain(list, ctx, object, goal)? {
-        if relationship(list, ctx, object, goal) == Relationship::Enemies {
-            return Err(unsupported(
-                "attacking the enemy holding what a unit would enter is not ported",
-            ));
+    if !can_enter_object(list, ctx, object, goal, true)? {
+        let source = ai(list, object, module).last_command_source;
+        if relationship(list, ctx, object, goal) == Relationship::Enemies
+            && super::mood::is_able_to_attack(list, ctx, object)?
+            && super::mood::is_able_to_attack_specific_object(list, ctx, object, goal, source)?
+        {
+            return super::attack::attack_object_from(list, ctx, object, module, goal, source);
         }
         exit_enter(list, ctx, object, module);
         return Ok(());
@@ -1164,7 +1231,7 @@ pub(crate) fn update_enter(
         g.geometry.major_radius
     };
     if dx * dx + dy * dy < radius * radius {
-        return Err(unsupported("a unit entering a heal pad is not ported"));
+        crate::contain::add_entering(list, ctx, goal, object)?;
     }
     exit_enter(list, ctx, object, module);
     Ok(())

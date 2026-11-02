@@ -42,12 +42,16 @@ const ATTITUDE_AGGRESSIVE: i32 = 2;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
-    HelixContainModuleData, ModuleData, OverlordContainModuleData, RiderChangeContainModuleData,
-    RiderInfo, TransportContainModuleData, MODEL_CONDITION_NAMES,
+    GarrisonContainModuleData, HelixContainModuleData, ModuleData, OverlordContainModuleData,
+    RiderChangeContainModuleData, RiderInfo, TransportContainModuleData, MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
+
+/// `BODY_REALLYDAMAGED` and `WEAPONBONUSCONDITION_GARRISONED`.
+const BODY_REALLY_DAMAGED: u8 = 2;
+const WEAPONBONUSCONDITION_GARRISONED: u32 = 1 << 0;
 
 /// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
 /// `OBJECT_STATUS_STEALTHED`.
@@ -90,6 +94,22 @@ impl Default for TransportContain {
             condition_state: 0,
             frame_exit_not_busy: 0,
         }
+    }
+}
+
+/// `GarrisonContain`: its `OpenContain` state, of which a transport's own
+/// fields go unused, and `m_originalTeam`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GarrisonState {
+    pub contain: TransportContain,
+    pub door_close_countdown: u32,
+    pub original_team: Option<usize>,
+}
+
+fn garrison(list: &mut ObjectList, object: usize, module: usize) -> &mut GarrisonState {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Garrison(state) => state,
+        _ => unreachable!("a GarrisonContain module"),
     }
 }
 
@@ -192,6 +212,8 @@ pub(crate) fn is_passenger_allowed_to_fire(
             }
             (&d.transport.open, false, true)
         }
+        // A GarrisonContain always lets people shoot out.
+        Some(ModuleData::GarrisonContain(_)) => return Ok(true),
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -271,7 +293,16 @@ pub(crate) fn create_payload(
         let team = list.objects[container].team;
         let payload = new_object(list, ctx, template, Some(team), 0)?;
         let kind = Kind::Overlord(data);
-        if is_valid_container_for(list, container, module, payload, &data.transport, kind, ctx) {
+        if is_valid_container_for(
+            list,
+            container,
+            module,
+            payload,
+            &data.transport,
+            kind,
+            ctx,
+            true,
+        ) {
             add_to_contain(list, container, module, payload, &data.transport, kind, ctx)?;
         }
     }
@@ -290,6 +321,7 @@ pub(crate) fn create_payload(
 /// forbidden, of a relationship the container lets in, of the same
 /// controlling player, transportable, and fit in the free slots. A chute,
 /// a special zero-slot container, stands for its rider.
+#[allow(clippy::too_many_arguments)]
 fn is_valid_container_for(
     list: &ObjectList,
     container: usize,
@@ -298,6 +330,7 @@ fn is_valid_container_for(
     data: &TransportContainModuleData,
     kind: Kind<'_>,
     ctx: &NewObjectContext<'_>,
+    check_capacity: bool,
 ) -> bool {
     // A "fake" container is judged by what is inside it: a paratrooper, not
     // his chute.
@@ -315,6 +348,9 @@ fn is_valid_container_for(
     }
     if let Kind::RiderChange(d) = kind {
         return rider_info(ctx, d, rider_template).is_some();
+    }
+    if !check_capacity {
+        return true;
     }
     let (ModuleState::Overlord(contain) | ModuleState::Transport(contain)) =
         &list.objects[container].modules[module].state
@@ -491,8 +527,19 @@ pub(crate) fn add_to_contain(
         }
     }
 
-    // Object::onContainedBy: unselectable, and masked if enclosed; then
-    // its look and value are made again (no longer looking).
+    on_contained_by(list, ctx, container, rider, enclosing);
+    Ok(())
+}
+
+/// `Object::onContainedBy`: unselectable, and masked if enclosed; then
+/// its look and value are made again (no longer looking).
+fn on_contained_by(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    enclosing: bool,
+) {
     let frame = ctx.frame;
     let object = &mut list.objects[rider];
     object.status |= OBJECT_STATUS_UNSELECTABLE;
@@ -504,7 +551,15 @@ pub(crate) fn add_to_contain(
     object.contained_by = Some(container);
     object.contained_by_frame = frame;
     handle_partition_cell_maintenance(list, ctx, rider);
-    Ok(())
+}
+
+/// `Object::onRemovedFrom`.
+fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider: usize) {
+    let o = &mut list.objects[rider];
+    o.status &= !(OBJECT_STATUS_MASKED | OBJECT_STATUS_UNSELECTABLE);
+    o.contained_by = None;
+    o.contained_by_frame = 0;
+    handle_partition_cell_maintenance(list, ctx, rider);
 }
 
 /// `RiderChangeContain::onContaining`, before the transport's: for its
@@ -734,7 +789,7 @@ fn create_transport_payload(
     overlord(list, container, module).load_sounds_enabled = false;
     for _ in 0..payload.count {
         let rider = new_object(list, ctx, template, Some(team), 0)?;
-        if is_valid_container_for(list, container, module, rider, data, kind, ctx) {
+        if is_valid_container_for(list, container, module, rider, data, kind, ctx, true) {
             add_to_contain(list, container, module, rider, data, kind, ctx)?;
         }
     }
@@ -825,6 +880,7 @@ fn door_close_countdown(list: &mut ObjectList, object: usize, module: usize) -> 
         ModuleState::OpenContain {
             door_close_countdown,
         } => door_close_countdown,
+        ModuleState::Garrison(state) => &mut state.door_close_countdown,
         _ => unreachable!("a GarrisonContain, HealContain or TunnelContain module"),
     }
 }
@@ -1011,12 +1067,12 @@ pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[u
         .iter()
         .find_map(|m| match &m.state {
             ModuleState::Transport(contain) => Some(contain.contained.as_slice()),
+            ModuleState::Garrison(state) => Some(state.contain.contained.as_slice()),
             _ => None,
         })
 }
 
-/// `getContainCount`: garrisons, heal containers and tunnels cannot be
-/// entered yet.
+/// `getContainCount`: heal containers and tunnels cannot be entered yet.
 pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
     list.objects[object]
         .modules
@@ -1025,6 +1081,7 @@ pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
             ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
                 Some(contain.contained.len())
             }
+            ModuleState::Garrison(state) => Some(state.contain.contained.len()),
             _ => None,
         })
         .unwrap_or(0)
@@ -1055,6 +1112,7 @@ pub(crate) fn player_entered_mask(list: &ObjectList, object: usize) -> u32 {
             ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
                 Some(contain.player_entered_mask)
             }
+            ModuleState::Garrison(state) => Some(state.contain.player_entered_mask),
             _ => None,
         })
         .unwrap_or(0)
@@ -1127,10 +1185,344 @@ pub(crate) fn add_to_transport(
         return Ok(());
     };
     let kind = Kind::Transport;
-    if is_valid_container_for(list, container, module, rider, d, kind, ctx) {
+    if is_valid_container_for(list, container, module, rider, d, kind, ctx, true) {
         add_to_contain(list, container, module, rider, d, kind, ctx)?;
     }
     Ok(())
+}
+
+fn not_enterable(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("entering {what} is not ported"),
+    )
+}
+
+/// A container's contain module and whether it is a kind that may be entered,
+/// for the two questions a unit trying to enter asks of it.
+fn enterable<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    container: usize,
+) -> io::Result<Option<(usize, &'a ModuleData)>> {
+    let o = &list.objects[container];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    for (module, m) in o.modules.iter().enumerate() {
+        let ModuleKind::Behavior(i) = m.kind else {
+            continue;
+        };
+        if nuggets[i].name.ends_with(b"Contain") {
+            return Ok(module_data(list, ctx, container, module).map(|data| (module, data)));
+        }
+    }
+    Ok(None)
+}
+
+/// `isValidContainerFor`, with its overrides, by the kind of container; a
+/// heal pad is asked by itself ([`open_is_valid_for_rider`]), and those not
+/// entered yet are named.
+pub(crate) fn is_valid_for_entering(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    check_capacity: bool,
+) -> io::Result<bool> {
+    let Some((module, data)) = enterable(list, ctx, container)? else {
+        return Ok(false);
+    };
+    let transport = |d, kind| {
+        is_valid_container_for(list, container, module, rider, d, kind, ctx, check_capacity)
+    };
+    Ok(match data {
+        ModuleData::TransportContain(d) => transport(d, Kind::Transport),
+        ModuleData::InternetHackContain(d) => transport(&d.transport, Kind::InternetHack),
+        ModuleData::RiderChangeContain(d) => transport(&d.transport, Kind::RiderChange(d)),
+        ModuleData::GarrisonContain(d) => {
+            garrison_is_valid(list, ctx, container, rider, d, check_capacity)
+        }
+        ModuleData::HealContain(d) => open_is_valid_for_rider(list, ctx, container, rider, &d.open),
+        ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
+        ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
+        ModuleData::TunnelContain(_) => return Err(not_enterable("a tunnel")),
+        _ => return Err(not_enterable("this kind of container")),
+    })
+}
+
+/// `OpenContain::isValidContainerFor`: the kinds, and the relationship of the
+/// rider to the container.
+fn open_is_valid_for_rider(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    open: &iron_dunes_data::module::OpenContainModuleData,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[rider].template];
+    if thing.kind_of & open.allow_inside_kind_of == 0
+        || thing.kind_of & open.forbid_inside_kind_of != 0
+    {
+        return false;
+    }
+    match relationship(list, ctx, rider, container) {
+        Relationship::Allies => open.allow_allies_inside,
+        Relationship::Enemies => open.allow_enemies_inside,
+        Relationship::Neutral => open.allow_neutral_inside,
+    }
+}
+
+/// `GarrisonContain::isValidContainerFor`: nothing dead, nor really damaged
+/// unless it stands until destroyed; no one who may not garrison; and room.
+fn garrison_is_valid(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    d: &GarrisonContainModuleData,
+    check_capacity: bool,
+) -> bool {
+    if !open_is_valid_for_rider(list, ctx, container, rider, &d.open) {
+        return false;
+    }
+    let o = &list.objects[container];
+    let thing = &ctx.things.templates[o.template];
+    if crate::body::health(o) <= 0.0
+        || (crate::body::damage_state(list, container) == BODY_REALLY_DAMAGED
+            && !is_kind_of(thing, "GARRISONABLE_UNTIL_DESTROYED"))
+    {
+        return false;
+    }
+    if is_kind_of(
+        &ctx.things.templates[list.objects[rider].template],
+        "NO_GARRISON",
+    ) {
+        return false;
+    }
+    !check_capacity || contain_count(list, container) < d.open.contain_max as usize
+}
+
+/// `addToContain` of a unit entering, without asking: the kind of container
+/// decides how.
+pub(crate) fn add_entering(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let Some((module, data)) = enterable(list, ctx, container)? else {
+        return Ok(());
+    };
+    match data {
+        ModuleData::TransportContain(d) => {
+            add_to_contain(list, container, module, rider, d, Kind::Transport, ctx)
+        }
+        ModuleData::InternetHackContain(d) => add_to_contain(
+            list,
+            container,
+            module,
+            rider,
+            &d.transport,
+            Kind::InternetHack,
+            ctx,
+        ),
+        ModuleData::RiderChangeContain(d) => add_to_contain(
+            list,
+            container,
+            module,
+            rider,
+            &d.transport,
+            Kind::RiderChange(d),
+            ctx,
+        ),
+        ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
+        ModuleData::HealContain(_) => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a unit entering a heal pad is not ported",
+        )),
+        _ => Err(not_enterable("this kind of container")),
+    }
+}
+
+/// `OpenContain::onCollide`: only an AI object trying to enter this one, once
+/// riders of other players are put out (not ported), and with room.
+pub(crate) fn on_collide(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    other: usize,
+) -> io::Result<()> {
+    let Some(ai) = ai_module(list, other) else {
+        return Ok(());
+    };
+    let ModuleState::Ai(state) = &list.objects[other].modules[ai].state else {
+        unreachable!("an AI module");
+    };
+    let id = list.objects[container].id;
+    if !matches!(
+        state.machine.as_ref().map(|m| &m.state),
+        Some(crate::module::AiStateId::Enter(enter)) if enter.goal == id
+    ) {
+        return Ok(());
+    }
+    let them = controlling_player(list, ctx, other);
+    let riders = contained_items(list, container).unwrap_or_default();
+    if riders
+        .iter()
+        .any(|&r| controlling_player(list, ctx, r) != them)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "putting out the riders of another player is not ported",
+        ));
+    }
+    if is_valid_for_entering(list, ctx, container, other, true)? {
+        add_entering(list, ctx, container, other)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::addToContain` of a `GarrisonContain`, then its
+/// `onContaining`: held, with a garrisoned weapon, at the building's center;
+/// the building can attack and joins the rider's player. A booby trap is none
+/// as objects are made. A building's station points, for those not enclosing,
+/// are not ported.
+fn add_to_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    if list.objects[rider].contained_by.is_some() {
+        return Ok(());
+    }
+    if !d.is_enclosing_container {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a garrison's station points are not ported",
+        ));
+    }
+    let thing = &ctx.things.templates[list.objects[rider].template];
+    let player = controlling_player(list, ctx, rider);
+    let contain = &mut garrison(list, container, module).contain;
+    contain.contained.push(rider);
+    if is_kind_of(thing, "STEALTH_GARRISON") {
+        contain.stealth_units_contained += 1;
+    }
+    contain.player_entered_mask = 1 << player;
+    remove_obj_from_world(list, ctx, rider)?;
+    set_disabled(list, rider, DISABLED_HELD, ctx);
+    list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
+    list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
+    let position = list.objects[container].position;
+    set_position(list, ctx, rider, position)?;
+    recalc_apparent_controlling_player(list, ctx, container, module)?;
+    on_contained_by(list, ctx, container, rider, true);
+    Ok(())
+}
+
+/// `GarrisonContain::recalcApparentControllingPlayer`: the first time, the
+/// building's team is remembered; it then joins its first rider's player, or
+/// with no one inside goes back. The garrison points it would load are read
+/// when a rider has something to shoot at, which is not ported.
+fn recalc_apparent_controlling_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> io::Result<()> {
+    let own_team = list.objects[container].team;
+    let state = garrison(list, container, module);
+    let original = *state.original_team.get_or_insert(own_team);
+    let team = match state.contain.contained.first().copied() {
+        Some(rider) => {
+            let player = controlling_player(list, ctx, rider);
+            ctx.players.players[player].default_team
+        }
+        None => Some(original),
+    };
+    if let Some(team) = team {
+        crate::capture::set_team(list, ctx, container, team)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::removeFromContainViaIterator` of a `GarrisonContain`, then
+/// its `onRemoving`: no longer held or with its garrisoned weapon, and with
+/// the last gone the building goes back to its team and cannot attack. A
+/// stealthed rider is not exposed as it dies. Those at fire points are not
+/// ported, so none is at one.
+fn remove_from_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[rider].template];
+    let contain = &mut garrison(list, container, module).contain;
+    contain.contained.retain(|&r| r != rider);
+    if is_kind_of(thing, "STEALTH_GARRISON") {
+        contain.stealth_units_contained -= 1;
+    }
+    let empty = contain.contained.is_empty();
+    register_object(list, rider);
+    add_object_to_pathfind_map(list, ctx, rider);
+    let (position, layer) = (
+        list.objects[container].position,
+        list.objects[container].layer,
+    );
+    set_position(list, ctx, rider, position)?;
+    set_layer(list, ctx, rider, layer)?;
+    list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
+    clear_disabled(list, rider, DISABLED_HELD, ctx);
+    if empty {
+        if let Some(team) = garrison(list, container, module).original_team.take() {
+            crate::capture::set_team(list, ctx, container, team)?;
+        }
+        list.objects[container].status &= !crate::death::status_bit("CAN_ATTACK");
+    }
+    recalc_apparent_controlling_player(list, ctx, container, module)?;
+    on_removed_from(list, ctx, rider);
+    Ok(())
+}
+
+/// `GarrisonContain::update`, with `OpenContain`'s: the entered mask clears
+/// and the door closes, and the dead leave. Riders are matched to garrison
+/// points when they have targets, which stops in the attack ([`crate::ai`]).
+/// Healing them and a garrison on the move are not ported.
+pub(crate) fn update_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<u32> {
+    garrison(list, object, module).contain.player_entered_mask = 0;
+    update_door(list, object, module);
+    let riders = garrison(list, object, module).contain.contained.clone();
+    for &rider in &riders {
+        if list.objects[rider].effectively_dead {
+            remove_from_garrison(list, ctx, object, module, rider)?;
+        }
+    }
+    if !riders.is_empty() {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if d.heal_objects {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a garrison healing its riders is not ported",
+            ));
+        }
+        if d.mobile_garrison && !is_kind_of(thing, "IMMOBILE") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a garrison on the move is not ported",
+            ));
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says
@@ -1144,6 +1536,20 @@ pub(crate) fn remove_from_contain(
     if let Some((module, d)) = crate::parachute::parachute_module(list, ctx, container) {
         if crate::parachute::rider_of(list, container) == Some(rider) {
             crate::parachute::remove_from_contain(list, ctx, container, module, d, rider)?;
+        }
+        return Ok(());
+    }
+    if let Some(module) = list.objects[container]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Garrison(_)))
+    {
+        if garrison(list, container, module)
+            .contain
+            .contained
+            .contains(&rider)
+        {
+            remove_from_garrison(list, ctx, container, module, rider)?;
         }
         return Ok(());
     }
@@ -1261,12 +1667,7 @@ fn remove_from_contain_via_iterator(
         ));
     }
 
-    // Object::onRemovedFrom.
-    let o = &mut list.objects[rider];
-    o.status &= !(OBJECT_STATUS_MASKED | OBJECT_STATUS_UNSELECTABLE);
-    o.contained_by = None;
-    o.contained_by_frame = 0;
-    handle_partition_cell_maintenance(list, ctx, rider);
+    on_removed_from(list, ctx, rider);
     Ok(())
 }
 

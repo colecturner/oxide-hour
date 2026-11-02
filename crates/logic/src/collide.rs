@@ -500,12 +500,13 @@ pub(crate) fn on_collide(
             break;
         }
         // OpenContain::onCollide takes in only an AI object trying to
-        // enter, and no AI has an enter target as a game starts; a
+        // enter, and scripts send units only into what has a contain; a
         // parachute minds only the ground.
-        let open_contain = name.ends_with(b"Contain")
-            || name == b"PrisonBehavior"
-            || name == b"PropagandaCenterBehavior";
-        if open_contain {
+        if name.ends_with(b"Contain") {
+            crate::contain::on_collide(list, ctx, object, other)?;
+            continue;
+        }
+        if name == b"PrisonBehavior" || name == b"PropagandaCenterBehavior" {
             continue;
         }
         // ToppleUpdate::onCollide: a crusher above level 1 topples it,

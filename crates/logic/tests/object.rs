@@ -590,6 +590,44 @@ Object Rookie
   End
   Locomotor = SET_NORMAL Legs
 End
+Locomotor Stride
+  Surfaces = GROUND
+  Speed = 60
+  MinSpeed = 0
+  Acceleration = 200
+  Braking = 200
+  TurnRate = 360
+  Appearance = TWO_LEGS
+End
+Object Trooper
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+End
+Object CivilianHouse
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10.0
+  GeometryMinorRadius = 10.0
+  Behavior = GarrisonContain ModuleTag_Garrison
+    ContainMax = 1
+  End
+End
 Object Spotter
   ShroudClearingRange = 200.0
   KindOf = VEHICLE
@@ -4649,6 +4687,139 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
         state.machine.as_ref().unwrap().state,
         AiStateId::Idle
     ));
+}
+
+#[test]
+fn a_unit_enters_a_garrison_and_the_building_joins_its_player() {
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let trooper = data.things.find_index(b"Trooper").unwrap();
+    let house = data.things.find_index(b"CivilianHouse").unwrap();
+    let building = new_object(&mut list, &mut ctx, house, theirs, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let other = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, building, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, other, [100.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ai_of = |list: &ObjectList, object: usize| {
+        list.objects[object]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap()
+    };
+    let module = ai_of(&list, unit);
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        building,
+        CommandSource::Script,
+    )
+    .unwrap();
+    assert!(matches!(
+        last_ai(&list.objects[unit]).machine.as_ref().unwrap().state,
+        AiStateId::Enter(_)
+    ));
+    let original_team = list.objects[building].team;
+    for _ in 0..600 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    // Inside it is held at the center, and the building joins its player.
+    assert_eq!(list.objects[unit].contained_by, Some(building));
+    assert_eq!(list.objects[unit].position[0], 200.0);
+    assert_ne!(list.objects[unit].disabled_mask & (1 << 3), 0);
+    assert_eq!(list.objects[building].team, mine.unwrap());
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert!(matches!(
+        last_ai(&list.objects[unit]).machine.as_ref().unwrap().state,
+        AiStateId::Idle
+    ));
+    // With no room, another does not even set out.
+    let module = ai_of(&list, other);
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        other,
+        module,
+        building,
+        CommandSource::Script,
+    )
+    .unwrap();
+    assert!(matches!(
+        last_ai(&list.objects[other])
+            .machine
+            .as_ref()
+            .unwrap()
+            .state,
+        AiStateId::Idle
+    ));
+    // The last rider gone, the building goes back to its team.
+    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, unit).unwrap();
+    assert_eq!(list.objects[building].team, original_team);
 }
 
 #[test]

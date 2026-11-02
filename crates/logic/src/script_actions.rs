@@ -18,6 +18,7 @@ use crate::script_engine::{
     player_named, remove_all_object_sequential_scripts, set_sequential_timer, team_named,
     unit_named, SequentialScript,
 };
+use iron_dunes_data::module::ModuleData;
 use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
 use std::io;
@@ -262,6 +263,98 @@ fn change_object_panel_flag(
 
 /// `Player::transferAssetsFromThat`: every object but its beacons joins the
 /// default team, and the money follows.
+/// `aiEnter` of a named unit, whose locomotors go back to normal first.
+fn enter_with_normal_locomotors(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    unit: usize,
+    goal: usize,
+) -> io::Result<()> {
+    if let Some(module) = ai_module_of(list, unit) {
+        crate::spawn::choose_locomotor_set(list, ctx, unit, module, LOCOMOTORSET_NORMAL);
+        crate::ai::moving::ai_enter(list, ctx, unit, module, goal, CommandSource::Script)?;
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupEnter`: each member with an AI, its locomotors unchanged.
+fn group_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+    goal: usize,
+) -> io::Result<()> {
+    for member in crate::ai::group::team_group(list, ctx, team) {
+        if let Some(module) = ai_module_of(list, member) {
+            crate::ai::moving::ai_enter(list, ctx, member, module, goal, CommandSource::Script)?;
+        }
+    }
+    Ok(())
+}
+
+/// The check of `doTeamGarrisonSpecificBuilding` and
+/// `doUnitGarrisonSpecificBuilding`, which bind as written: a structure no one
+/// has just entered, or anything the player has just entered.
+fn may_garrison(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    building: usize,
+    player: usize,
+) -> bool {
+    if !crate::contain::has_contain(list, ctx, building) {
+        return false;
+    }
+    let thing = &ctx.things.templates[list.objects[building].template];
+    let entered = crate::contain::player_entered_mask(list, building);
+    (crate::game_logic::is_kind_of(thing, "STRUCTURE") && entered == 0) || entered == 1 << player
+}
+
+/// `ActionManager::canPlayerGarrison`.
+fn can_player_garrison(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    target: usize,
+) -> bool {
+    let o = &list.objects[target];
+    if o.effectively_dead
+        || !crate::game_logic::is_kind_of(&ctx.things.templates[o.template], "STRUCTURE")
+        || !matches!(
+            crate::contain::contain_module_data(list, ctx, target),
+            Some(ModuleData::GarrisonContain(_))
+        )
+    {
+        return false;
+    }
+    if player == crate::upgrade::controlling_player(list, ctx, target) {
+        return true;
+    }
+    let owner = crate::upgrade::controlling_player(list, ctx, target);
+    let players = &ctx.players.players[player];
+    let relation = players
+        .team_relations
+        .get(&o.team)
+        .or_else(|| players.relations.get(&owner));
+    matches!(relation, None | Some(crate::player::Relationship::Neutral))
+        && crate::contain::contain_count(list, target) == 0
+}
+
+/// `iterateObjectsInRange` to `REALLY_FAR` from the unit's center, nearest
+/// first, of what is on or off the map as it is, and passes the filter.
+fn buildings_near(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    unit: usize,
+    filter: impl Fn(&ObjectList, &NewObjectContext<'_>, usize) -> bool,
+) -> io::Result<Vec<usize>> {
+    const REALLY_FAR: f32 = 100000.0 * 10.0;
+    let off_map = list.objects[unit].off_map;
+    let position = list.objects[unit].position;
+    crate::partition::objects_in_range_of_position_3d(list, position, REALLY_FAR, |other| {
+        Ok(other != unit && filter(list, ctx, other) && list.objects[other].off_map == off_map)
+    })
+}
+
 fn transfer_assets(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -695,6 +788,132 @@ pub(crate) fn execute_action(
         }
         action::UNFREEZE_TIME => {
             engine(list).freeze_by_script = false;
+            Ok(())
+        }
+        action::NAMED_ENTER_NAMED => {
+            let unit = unit_named(list, &p[0].string);
+            let goal = unit_named(list, &p[1].string);
+            if let (Some(unit), Some(goal)) = (unit, goal) {
+                enter_with_normal_locomotors(list, ctx, unit, goal)?;
+            }
+            Ok(())
+        }
+        action::TEAM_ENTER_NAMED => {
+            let team = team_named(list, ctx, &p[0].string);
+            let goal = unit_named(list, &p[1].string);
+            if let (Some(team), Some(goal)) = (team, goal) {
+                group_enter(list, ctx, team, goal)?;
+            }
+            Ok(())
+        }
+        action::NAMED_GARRISON_SPECIFIC_BUILDING => {
+            let unit = unit_named(list, &p[0].string);
+            let building = unit_named(list, &p[1].string);
+            if let (Some(unit), Some(building)) = (unit, building) {
+                let player = crate::upgrade::controlling_player(list, ctx, unit);
+                if may_garrison(list, ctx, building, player) {
+                    enter_with_normal_locomotors(list, ctx, unit, building)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_GARRISON_SPECIFIC_BUILDING => {
+            let team = team_named(list, ctx, &p[0].string);
+            let building = unit_named(list, &p[1].string);
+            if let (Some(team), Some(building)) = (team, building) {
+                let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+                if may_garrison(list, ctx, building, player) {
+                    group_enter(list, ctx, team, building)?;
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_GARRISON_NEAREST_BUILDING => {
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            if ai_module_of(list, unit).is_none() {
+                return Ok(());
+            }
+            let hacker = crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[unit].template],
+                "MONEY_HACKER",
+            );
+            let player = crate::upgrade::controlling_player(list, ctx, unit);
+            let buildings = buildings_near(list, ctx, unit, |list, ctx, other| {
+                let thing = &ctx.things.templates[list.objects[other].template];
+                crate::game_logic::is_kind_of(thing, "STRUCTURE")
+                    && crate::game_logic::is_kind_of(thing, "FS_INTERNET_CENTER") == hacker
+            })?;
+            for building in buildings {
+                if !crate::contain::has_contain(list, ctx, building) {
+                    continue;
+                }
+                let entered = crate::contain::player_entered_mask(list, building);
+                if entered == 0 || entered == 1 << player {
+                    enter_with_normal_locomotors(list, ctx, unit, building)?;
+                    break;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_GARRISON_NEAREST_BUILDING => {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let members = ctx.teams.teams[team].members.clone();
+            let Some(&leader) = members.first() else {
+                return Ok(());
+            };
+            let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+            let hacker = crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[leader].template],
+                "MONEY_HACKER",
+            );
+            let buildings = buildings_near(list, ctx, leader, |list, ctx, other| {
+                if hacker {
+                    let thing = &ctx.things.templates[list.objects[other].template];
+                    crate::game_logic::is_kind_of(thing, "FS_INTERNET_CENTER")
+                } else {
+                    can_player_garrison(list, ctx, player, other)
+                }
+            })?;
+            let mut next = members.into_iter();
+            for building in buildings {
+                let open = crate::contain::contain_module_data(list, ctx, building);
+                let max = match open {
+                    Some(ModuleData::GarrisonContain(d)) => d.open.contain_max,
+                    None => continue,
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "a team garrisoning a transport or tunnel is not ported",
+                        ))
+                    }
+                };
+                let mut slots = max - crate::contain::contain_count(list, building) as i32;
+                while slots > 0 {
+                    let Some(member) = next.next() else {
+                        return Ok(());
+                    };
+                    let thing = &ctx.things.templates[list.objects[member].template];
+                    if crate::game_logic::is_kind_of(thing, "INFANTRY")
+                        && !crate::game_logic::is_kind_of(thing, "NO_GARRISON")
+                    {
+                        if let Some(module) = ai_module_of(list, member) {
+                            crate::ai::moving::ai_enter(
+                                list,
+                                ctx,
+                                member,
+                                module,
+                                building,
+                                CommandSource::Script,
+                            )?;
+                            slots -= 1;
+                        }
+                    }
+                }
+            }
             Ok(())
         }
         action::NAMED_HUNT => {

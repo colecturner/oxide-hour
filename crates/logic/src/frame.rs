@@ -177,12 +177,10 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
-        // GarrisonContain.cpp, HealContain.cpp and TunnelContain.cpp,
-        // with OpenContain's update: an empty container's door closes
-        // (contain::update_door) and no one waits to enter or exit; its
-        // model condition changes redeploy only occupants, and the
-        // station points they would take are read from the art (a
-        // drawable's bones). A tunnel's system heals no one either, and
+        // HealContain.cpp and TunnelContain.cpp, with OpenContain's update:
+        // an empty container's door closes (contain::update_door) and no
+        // one waits to enter or exit; its model condition changes redeploy
+        // only occupants. A tunnel's system heals no one either, and
         // no tunnel has been damaged to remember its attacker by. It
         // updates every frame.
         Some(ModuleData::SupplyWarehouseDockUpdate(_) | ModuleData::SupplyCenterDockUpdate(_)) => {
@@ -523,11 +521,10 @@ fn update_module(
             &d.transport,
             contain::Kind::Helix,
         ),
-        Some(
-            ModuleData::GarrisonContain(_)
-            | ModuleData::HealContain(_)
-            | ModuleData::TunnelContain(_),
-        ) => {
+        Some(ModuleData::GarrisonContain(d)) => {
+            contain::update_garrison(list, ctx, at.object, at.module, d)
+        }
+        Some(ModuleData::HealContain(_) | ModuleData::TunnelContain(_)) => {
             if list
                 .objects
                 .iter()

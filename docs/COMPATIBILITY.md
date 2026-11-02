@@ -2924,6 +2924,17 @@ trigger area) becomes the goal of a nested attack machine, teams with
 left, except for a player told to hunt. The easy difficulty's exception to
 common targets cannot arise while the game's difficulty is not ported.
 
+Units enter transports, garrisons and hackers' centers (`NAMED_ENTER_NAMED`,
+`TEAM_ENTER_NAMED`, `*_GARRISON_SPECIFIC_BUILDING`,
+`*_GARRISON_NEAREST_BUILDING`) through `ActionManager::canEnterObject`,
+`AIEnterState` and `OpenContain::onCollide`. Inside a `GarrisonContain` a unit is
+held at the center with its garrisoned weapon bonus, and the building joins the
+rider's player until the last rider leaves. These stop the map by name: a rider
+firing from a garrison point, leaving a garrison other than by being destroyed,
+the building dying or being really damaged with riders, station points of
+non-enclosing garrisons, healing garrisons, and entering overlords, helixes and
+tunnels.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

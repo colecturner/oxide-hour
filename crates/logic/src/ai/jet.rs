@@ -7,9 +7,9 @@
 use super::locomotion::{scrub_velocity_2d, std_angle_diff};
 use super::mood::current_weapons;
 use super::moving::{
-    ai_attack_move_to_position, ai_follow_path, ai_follow_waypoint_path, ai_move_away_from_unit,
-    ai_move_to_object, ai_move_to_position_even_if_sleeping, ending_move, enter_idle,
-    exit_follow_path, exit_out_of_the_way, exit_state_to_clear, follow_path_on_enter,
+    ai_attack_move_to_position, ai_enter, ai_follow_path, ai_follow_waypoint_path,
+    ai_move_away_from_unit, ai_move_to_object, ai_move_to_position_even_if_sleeping, ending_move,
+    enter_idle, exit_follow_path, exit_out_of_the_way, exit_state_to_clear, follow_path_on_enter,
     follow_path_status, internal_move_status, internal_on_enter, new_move_to,
     out_of_the_way_on_enter, MoveStatus,
 };
@@ -557,6 +557,10 @@ fn do_recent_command(
             ai_attack_move_to_position(list, ctx, object, module, pos, source)
         }
         AiCommand::Hunt => super::hunt::ai_hunt(list, ctx, object, module, source),
+        AiCommand::Enter(goal) => match list.find(goal) {
+            Some(goal) => ai_enter(list, ctx, object, module, goal, source),
+            None => Ok(()),
+        },
         AiCommand::AttackArea(area) => {
             super::hunt::ai_attack_area(list, ctx, object, module, area, source)
         }
