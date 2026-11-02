@@ -1600,7 +1600,7 @@ pub(crate) fn apply_motive_force(
 /// `AI::findClosestRepulsor` (repulsors are enabled): the closest object
 /// within range that `PartitionFilterRepulsor` allows (one with the
 /// repulsor status, or a living enemy: a structure or a unit that is not
-/// inert, either able to attack, which is not ported) and that is not
+/// inert, either able to attack) and that is not
 /// stealthed unless detected or disguised.
 pub(super) fn closest_repulsor(
     list: &ObjectList,
@@ -1621,9 +1621,7 @@ pub(super) fn closest_repulsor(
             if !is_kind_of(thing, "STRUCTURE") && is_kind_of(thing, "INERT") {
                 false
             } else {
-                return Err(unsupported(
-                    "whether a repulsing enemy is able to attack is not ported",
-                ));
+                mood::is_able_to_attack(list, ctx, other)?
             }
         };
         Ok(repulsor

@@ -2998,6 +2998,17 @@ A computer's alert unit on a waypoint path turns to attacking along it
 original; here only its move's update runs, not the rest, which works on the state
 just left and whose result is ignored.
 
+A team's units are shared among its transports (`PartitionSolver`, which only ever
+solves the fast way), walking in for `TEAM_LOAD_TRANSPORTS` and put straight in for a
+reinforcement team that starts full. The original's `std::sort` keeps equal sizes in
+order up to 16 items; this sort always does, so a larger team with equal sizes could
+differ. Overlords, helixes and tunnels stop by name as the transports here.
+
+`SUPPLY_SOURCE_SAFE` looks for the warehouse a campaign computer would use
+(`findSupplyCenter`) and for enemies near it; the enemy a skirmish computer finds stops
+by name. `BRIDGE_BROKEN` and `BRIDGE_REPAIRED` answer false, since a bridge's damage
+state changes only in `BridgeBehavior`, whose damage callbacks stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

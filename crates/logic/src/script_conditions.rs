@@ -1200,6 +1200,22 @@ pub(crate) fn evaluate_condition(
                 _ => false,
             }
         }
+        // TerrainLogic::anyBridgesDamageStatesChanged: a bridge's damage state
+        // changes only in BridgeBehavior::onBodyDamageStateChange, which stops
+        // by name, so none has.
+        condition::BRIDGE_BROKEN | condition::BRIDGE_REPAIRED => false,
+        condition::SUPPLY_SOURCE_SAFE => {
+            let frame = ctx.frame;
+            if let Some(answer) = cached_answer(list, c, |custom| frame > custom) {
+                return Ok(answer);
+            }
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let safe = crate::ai_player::is_supply_source_safe(list, ctx, player, p[1].int)?;
+            store_answer(list, c, safe, frame + 2 * 30);
+            safe
+        }
         _ => return Err(not_ported(c)),
     })
 }

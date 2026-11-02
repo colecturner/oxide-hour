@@ -110,6 +110,26 @@ End
 CommandSet BarracksSet
   1 = Command_Dozer
 End
+Object Stash
+  KindOf = STRUCTURE SUPPLY_SOURCE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Behavior = SupplyWarehouseDockUpdate ModuleTag_Dock
+    StartingBoxes = 2
+  End
+End
+Object Refinery
+  KindOf = STRUCTURE CASH_GENERATOR IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+End
+Object Raider
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+End
 ";
 
 fn build_entry(name: &[u8], location: [f32; 3], initially: bool) -> BuildListInfo {
@@ -1170,4 +1190,148 @@ fn a_computer_player_buys_the_sciences_of_its_skill_set_and_they_wake_its_powers
     update_objects(&mut list, &mut ctx).unwrap();
     assert_eq!(ctx.players.players[computer].sciences, [first, second]);
     assert_eq!(ctx.players.players[computer].science_purchase_points, 0);
+}
+
+#[test]
+fn a_supply_source_is_safe_unless_a_seen_enemy_that_counts_is_near() {
+    use iron_dunes_logic::ai_player::is_supply_source_safe;
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::partition;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    data.ai_data.supply_center_safe_radius = 100.0;
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let human = players
+        .players
+        .iter()
+        .position(|p| {
+            p.ai.is_none() && p.player_type == iron_dunes_logic::player::PlayerType::Human
+        })
+        .expect("a human player");
+    players.players[computer]
+        .relations
+        .insert(human, Relationship::Enemies);
+    let (own, theirs) = (
+        players.players[computer].default_team,
+        players.players[human].default_team,
+    );
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 61,
+        data: vec![0; 61 * 61],
+        boundaries: vec![(60, 60)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let template = |name: &[u8]| data.things.find_index(name).unwrap();
+
+    // A warehouse that does not exist is safe, even for a human.
+    assert!(is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
+    assert!(is_supply_source_safe(&list, &ctx, human, 200).unwrap());
+
+    // A far stash and a near one; a raider by the near one.
+    let near = new_object(&mut list, &mut ctx, template(b"Stash"), own, 0).unwrap();
+    let far = new_object(&mut list, &mut ctx, template(b"Stash"), own, 0).unwrap();
+    set_position(&mut list, &ctx, near, [50.0, 50.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, far, [500.0, 50.0, 0.0]).unwrap();
+    let raider = new_object(&mut list, &mut ctx, template(b"Raider"), theirs, 0).unwrap();
+    set_position(&mut list, &ctx, raider, [100.0, 50.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    assert!(!is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
+    // Asking for more halves down to what is there...
+    assert!(!is_supply_source_safe(&list, &ctx, computer, 1000).unwrap());
+    // ...but not past 100.
+    assert!(is_supply_source_safe(&list, &ctx, computer, 201).unwrap());
+    // A human has no AI to ask.
+    assert!(is_supply_source_safe(&list, &ctx, human, 200).unwrap());
+
+    // A raider further off leaves it safe, measured from its edge.
+    set_position(&mut list, &ctx, raider, [300.0, 50.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    assert!(is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
+
+    // A dozer does not count, wherever it is.
+    let dozer = new_object(&mut list, &mut ctx, template(b"Dozer"), theirs, 0).unwrap();
+    set_position(&mut list, &ctx, dozer, [100.0, 50.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    assert!(is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
+
+    // A refinery of the player's own by the near stash sends the question
+    // to the far one, with the raider now beside that.
+    let refinery = new_object(&mut list, &mut ctx, template(b"Refinery"), own, 0).unwrap();
+    set_position(&mut list, &ctx, refinery, [60.0, 50.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, raider, [550.0, 50.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    assert!(!is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
 }

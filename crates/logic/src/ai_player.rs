@@ -156,6 +156,144 @@ pub(crate) fn base_center(ctx: &NewObjectContext<'_>, player: usize) -> Option<[
     ai.base_center_set.then_some(ai.base_center)
 }
 
+/// `SUPPLY_CENTER_CLOSE_DIST`.
+const SUPPLY_CENTER_CLOSE_DIST: f32 = 20.0 * PATHFIND_CELL_SIZE_F;
+
+/// `AIPlayer::findSupplyCenter`: the friendly warehouse with the cash that is
+/// closest to the base and has no supply center of the player's near it,
+/// asking half as much until the cash wanted is 100 or less. A skirmish
+/// player's enemy, whose supplies it would rather not go near, is not ported.
+fn find_supply_center(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    mut minimum_cash: i32,
+) -> io::Result<Option<usize>> {
+    let ai = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a computer player");
+    if ai.kind == AiKind::Skirmish {
+        return Err(unsupported(
+            "the enemy a skirmish computer finds is not ported",
+        ));
+    }
+    let base = ai.base_center;
+    loop {
+        let mut best: Option<(usize, f32)> = None;
+        for object in (0..list.objects.len()).rev() {
+            let thing = &ctx.things.templates[list.objects[object].template];
+            if !is_kind_of(thing, "STRUCTURE") || !is_kind_of(thing, "SUPPLY_SOURCE") {
+                continue;
+            }
+            let boxes = list.objects[object]
+                .modules
+                .iter()
+                .find_map(|m| match &m.state {
+                    crate::module::ModuleState::Dock(dock) if dock.is_warehouse => {
+                        Some(dock.boxes_stored)
+                    }
+                    _ => None,
+                });
+            let Some(boxes) = boxes else {
+                continue;
+            };
+            if boxes * ctx.base_value_per_supply_box < minimum_cash {
+                continue;
+            }
+            let owner = controlling_player(list, ctx, object);
+            if ctx.players.players[player].relations.get(&owner) == Some(&Relationship::Enemies) {
+                continue;
+            }
+            let center = list.objects[object].position;
+            let radius =
+                SUPPLY_CENTER_CLOSE_DIST + bounding_circle_radius(&list.objects[object].geometry);
+            let near = crate::partition::closest_object_to_position_by_sphere(
+                list,
+                center,
+                radius,
+                |other| {
+                    Ok(is_kind_of(
+                        &ctx.things.templates[list.objects[other].template],
+                        "CASH_GENERATOR",
+                    ) && controlling_player(list, ctx, other) == player
+                        && !list.objects[other].off_map)
+                },
+            )?;
+            if near.is_some() {
+                continue;
+            }
+            let (dx, dy) = (center[0] - base[0], center[1] - base[1]);
+            let dist_sqr = dx * dx + dy * dy;
+            if best.is_none_or(|(_, closest)| closest > dist_sqr) {
+                best = Some((object, dist_sqr));
+            }
+        }
+        if let Some((object, _)) = best {
+            return Ok(Some(object));
+        }
+        minimum_cash /= 2;
+        if minimum_cash <= 100 {
+            return Ok(None);
+        }
+    }
+}
+
+/// `AIPlayer::isLocationSafe` for a thing of this size: no living enemy near
+/// that is seen and significant, other than harvesters and dozers.
+fn is_location_safe(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    position: [f32; 3],
+    geometry: &GeometryInfo,
+) -> io::Result<bool> {
+    let radius = ctx.ai_data.supply_center_safe_radius + bounding_circle_radius(geometry);
+    let enemy =
+        crate::partition::closest_object_to_position_by_sphere(list, position, radius, |other| {
+            let o = &list.objects[other];
+            let thing = &ctx.things.templates[o.template];
+            let owner = controlling_player(list, ctx, other);
+            Ok(
+                ctx.players.players[player].relations.get(&owner) == Some(&Relationship::Enemies)
+                    && !o.effectively_dead
+                    && !(o.status & crate::death::status_bit("STEALTHED") != 0
+                        && o.status
+                            & (crate::death::status_bit("DETECTED")
+                                | crate::death::status_bit("DISGUISED"))
+                            == 0)
+                    && !crate::ai::mood::is_insignificant_building(list, ctx, other)
+                    && !is_kind_of(thing, "HARVESTER")
+                    && !is_kind_of(thing, "DOZER"),
+            )
+        })?;
+    Ok(enemy.is_none())
+}
+
+/// `Player::isSupplySourceSafe`: only a computer player asks; a warehouse
+/// that does not exist is safe.
+pub fn is_supply_source_safe(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    min_supplies: i32,
+) -> io::Result<bool> {
+    if ctx.players.players[player].ai.is_none() {
+        return Ok(true);
+    }
+    let Some(warehouse) = find_supply_center(list, ctx, player, min_supplies)? else {
+        return Ok(true);
+    };
+    let o = &list.objects[warehouse];
+    is_location_safe(
+        list,
+        ctx,
+        player,
+        o.position,
+        &ctx.things.templates[o.template].geometry,
+    )
+}
+
 /// `ProductionUpdate`'s `getProductionUpdateInterface`.
 fn produces(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     production_module(list, ctx, object).is_some()

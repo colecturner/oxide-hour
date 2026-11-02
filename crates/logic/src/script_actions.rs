@@ -277,6 +277,36 @@ fn enter_with_normal_locomotors(
     Ok(())
 }
 
+/// `doLoadAllTransports`: the team's other members are shared out among its
+/// transports, largest first, and told to walk in.
+pub fn do_load_all_transports(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+) -> io::Result<()> {
+    let mut units = Vec::new();
+    let mut transports = Vec::new();
+    for &member in &ctx.teams.teams[team].members {
+        if crate::game_logic::is_kind_of(
+            &ctx.things.templates[list.objects[member].template],
+            "TRANSPORT",
+        ) {
+            if crate::contain::has_contain(list, ctx, member) {
+                transports.push((member, crate::contain::get_contain_max(list, ctx, member)?));
+            }
+        } else {
+            units.push((
+                member,
+                crate::contain::get_transport_slot_count(list, ctx, member),
+            ));
+        }
+    }
+    for (unit, transport) in crate::partition_solver::solve(&units, &transports) {
+        enter_with_normal_locomotors(list, ctx, unit, transport)?;
+    }
+    Ok(())
+}
+
 /// `AIGroup::groupEnter`: each member with an AI, its locomotors unchanged.
 fn group_enter(
     list: &mut ObjectList,
@@ -803,6 +833,12 @@ pub(crate) fn execute_action(
             let goal = unit_named(list, &p[1].string);
             if let (Some(team), Some(goal)) = (team, goal) {
                 group_enter(list, ctx, team, goal)?;
+            }
+            Ok(())
+        }
+        action::TEAM_LOAD_TRANSPORTS => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                do_load_all_transports(list, ctx, team)?;
             }
             Ok(())
         }

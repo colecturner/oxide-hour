@@ -776,7 +776,11 @@ fn is_clear_of_fog(list: &ObjectList, ctx: &NewObjectContext<'_>, me: usize, oth
 
 /// `PartitionFilterInsignificantBuildings(true, false)`, inverted: a
 /// structure of no faction, unless a garrison holds someone.
-fn is_insignificant_building(list: &ObjectList, ctx: &NewObjectContext<'_>, other: usize) -> bool {
+pub(crate) fn is_insignificant_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    other: usize,
+) -> bool {
     let thing = &ctx.things.templates[list.objects[other].template];
     if !is_kind_of(thing, "STRUCTURE")
         || FACTION_STRUCTURES

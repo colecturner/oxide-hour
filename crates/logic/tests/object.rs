@@ -4771,6 +4771,140 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
 }
 
 #[test]
+fn a_team_shares_its_units_among_its_own_transports() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::AiStateId;
+    use iron_dunes_logic::reinforce::do_create_reinforcements;
+    use iron_dunes_logic::script_actions::do_load_all_transports;
+    use iron_dunes_logic::team::CreateUnitsInfo;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoints = [Waypoint {
+        id: 1,
+        name: b"Rally".to_vec(),
+        location: [300.0, 300.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links: Vec::new(),
+    }];
+    let walking = players.players[1].default_team.unwrap();
+    let full = players.players[0].default_team.unwrap();
+    let full_name = teams.prototypes[teams.teams[full].prototype].name.clone();
+    let proto = teams.teams[full].prototype;
+    let info = &mut teams.prototypes[proto].template;
+    info.team_starts_full = true;
+    info.units_info = vec![
+        CreateUnitsInfo {
+            min_units: 3,
+            max_units: 3,
+            unit_thing_name: b"Trooper".to_vec(),
+        },
+        CreateUnitsInfo {
+            min_units: 1,
+            max_units: 1,
+            unit_thing_name: b"TroopTruck".to_vec(),
+        },
+    ];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let (trooper, truck) = (
+        data.things.find_index(b"Trooper").unwrap(),
+        data.things.find_index(b"TroopTruck").unwrap(),
+    );
+
+    // Five walk toward the two trucks, whose two slots each leave one out.
+    let trucks = [
+        new_object(&mut list, &mut ctx, truck, Some(walking), 0).unwrap(),
+        new_object(&mut list, &mut ctx, truck, Some(walking), 0).unwrap(),
+    ];
+    let mut troopers = Vec::new();
+    for i in 0..5 {
+        let made = new_object(&mut list, &mut ctx, trooper, Some(walking), 0).unwrap();
+        set_position(&mut list, &ctx, made, [100.0 + 20.0 * i as f32, 100.0, 0.0]).unwrap();
+        troopers.push(made);
+    }
+    set_position(&mut list, &ctx, trucks[0], [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, trucks[1], [200.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    do_load_all_transports(&mut list, &mut ctx, walking).unwrap();
+    let goal_of = |list: &ObjectList, unit: usize| match &last_ai(&list.objects[unit])
+        .machine
+        .as_ref()
+        .unwrap()
+        .state
+    {
+        AiStateId::Enter(enter) => Some(enter.goal),
+        _ => None,
+    };
+    let goals: Vec<_> = troopers.iter().map(|&t| goal_of(&list, t)).collect();
+    let bound_for = |truck: usize| {
+        let id = Some(list.objects[truck].id);
+        goals.iter().filter(|&&goal| goal == id).count()
+    };
+    assert_eq!((bound_for(trucks[0]), bound_for(trucks[1])), (2, 2));
+    assert_eq!(goals.iter().filter(|goal| goal.is_none()).count(), 1);
+
+    // A team that starts full is simply put in, as far as there is room.
+    do_create_reinforcements(&mut list, &mut ctx, &full_name, b"Rally").unwrap();
+    let members = ctx.teams.teams[full].members.clone();
+    let inside = members
+        .iter()
+        .filter(|&&m| list.objects[m].contained_by.is_some())
+        .count();
+    assert_eq!(members.len(), 4);
+    assert_eq!(inside, 2);
+}
+
+#[test]
 fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
     use iron_dunes_logic::ai::hunt::ai_attack_team;
     use iron_dunes_logic::frame::update_objects;

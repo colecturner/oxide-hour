@@ -463,7 +463,11 @@ fn remove_obj_from_world(
 }
 
 /// `Object::getTransportSlotCount`: a chute counts as what it holds.
-fn get_transport_slot_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> i32 {
+pub(crate) fn get_transport_slot_count(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> i32 {
     let o = &list.objects[object];
     if o.modules
         .iter()
@@ -1398,6 +1402,28 @@ fn garrison_is_valid(
         return false;
     }
     !check_capacity || contain_count(list, container) < d.open.contain_max as usize
+}
+
+/// `getContainMax`, by the kind of container; those not entered yet are named.
+pub(crate) fn get_contain_max(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<i32> {
+    let Some((_, data)) = enterable(list, ctx, container)? else {
+        return Ok(0);
+    };
+    Ok(match data {
+        ModuleData::TransportContain(d) => d.slot_capacity,
+        ModuleData::InternetHackContain(d) => d.transport.slot_capacity,
+        ModuleData::RiderChangeContain(d) => d.transport.slot_capacity,
+        ModuleData::GarrisonContain(d) => d.open.contain_max,
+        ModuleData::HealContain(d) => d.open.contain_max,
+        ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
+        ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
+        ModuleData::TunnelContain(_) => return Err(not_enterable("a tunnel")),
+        _ => return Err(not_enterable("this kind of container")),
+    })
 }
 
 /// `addToContain` of a unit entering, without asking: the kind of container

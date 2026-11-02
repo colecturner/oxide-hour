@@ -38,6 +38,7 @@ pub mod ocl;
 pub mod parachute;
 pub mod parking_place;
 pub mod partition;
+pub mod partition_solver;
 pub mod pathfind;
 pub mod physics;
 pub mod player;

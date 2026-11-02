@@ -10,7 +10,10 @@ use crate::ai::deliver::deliver_payload;
 use crate::ai::evacuate::ai_move_to_and_evacuate;
 use crate::ai::group::{group_move_to_position, team_group};
 use crate::ai::moving::ai_move_to_position;
-use crate::contain::{add_entering, has_contain, is_equivalent_to, is_valid_for_entering};
+use crate::contain::{
+    add_entering, get_contain_max, get_transport_slot_count, has_contain, is_equivalent_to,
+    is_valid_for_entering,
+};
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_orientation, set_position, NewObjectContext, ObjectList};
@@ -66,8 +69,8 @@ fn make_at(
 }
 
 /// `doCreateReinforcements`. With no such waypoint or prototype, nothing. The
-/// members stand in rows at the origin. A team that starts full, with
-/// transports of its own to load into, is not ported.
+/// members stand in rows at the origin. A team that starts full loads into
+/// the transports among them, not the one that brings them.
 pub fn do_create_reinforcements(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -123,17 +126,26 @@ pub fn do_create_reinforcements(
     }
     origin = destination;
     if info.team_starts_full {
-        let own_transport = ctx.teams.teams[team].members.iter().any(|&member| {
-            Some(member) != first_transport
-                && is_kind_of(
-                    &ctx.things.templates[list.objects[member].template],
-                    "TRANSPORT",
-                )
-        });
-        if own_transport {
-            return Err(not_ported(
-                "a reinforcement team loading into its own transports",
-            ));
+        // The team loads into its own transports, not the one just made.
+        let mut units = Vec::new();
+        let mut transports = Vec::new();
+        for &member in &ctx.teams.teams[team].members {
+            if Some(member) == first_transport {
+                continue;
+            }
+            let thing = &ctx.things.templates[list.objects[member].template];
+            if is_kind_of(thing, "TRANSPORT") {
+                if has_contain(list, ctx, member) {
+                    transports.push((member, get_contain_max(list, ctx, member)?));
+                }
+            } else {
+                // No slots means it fits nowhere: a size nothing has room for.
+                let slots = get_transport_slot_count(list, ctx, member);
+                units.push((member, if slots == 0 { 0x007f_ffff } else { slots }));
+            }
+        }
+        for (unit, carrier) in crate::partition_solver::solve(&units, &transports) {
+            add_entering(list, ctx, carrier, unit)?;
         }
     }
     let mut transport_count = 1.0f32;
