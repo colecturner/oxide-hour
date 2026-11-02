@@ -67,7 +67,7 @@ pub(crate) fn defect(
 }
 
 /// `Object::setTeam`.
-pub(crate) fn set_team(
+pub fn set_team(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -173,10 +173,19 @@ fn on_capture(
             }
             // HelixContain::onCapture only changes its portable structure's
             // team, of which there is none yet: its riders stay.
-            Some(ModuleData::OverlordContain(_))
-                if crate::contain::contain_count(list, ctx, object) > 0 =>
-            {
-                return Err(not_ported("capturing a carrier with its rider"));
+            // OverlordContain::onCapture: its first rider goes with it, and
+            // that rider's own capture kicks out those it carries.
+            Some(ModuleData::OverlordContain(_)) => {
+                let rider = match &list.objects[object].modules[module].state {
+                    ModuleState::Overlord(contain) => contain.contained.first().copied(),
+                    _ => None,
+                };
+                if let Some(rider) = rider {
+                    let team = ctx.players.players[new_owner].default_team.ok_or_else(|| {
+                        not_ported("capturing a carrier for a player with no team")
+                    })?;
+                    set_team(list, ctx, rider, team)?;
+                }
             }
             Some(ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_))
                 if old_owner != new_owner

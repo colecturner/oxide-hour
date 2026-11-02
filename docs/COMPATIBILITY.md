@@ -3045,7 +3045,8 @@ on, or stays on the ground by what cannot move, and goes with a dead target.
 place on a victim's perimeter. It goes off as an enemy enters a transport,
 garrison or tunnel, or as its victim dies, hurting those near by the size of what
 it was on. Its pings and FX are the client's. A shooter placing one is left to the
-special abilities that do so, which stop by name.
+special abilities that do so, which stop by name. Capturing an Overlord takes its
+first rider along.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

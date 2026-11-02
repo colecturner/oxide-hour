@@ -3772,6 +3772,56 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
 }
 
 #[test]
+fn capturing_an_overlord_takes_its_rider_along() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let carrier = data.things.find_index(b"Carrier").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 2,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    let index = new_object(&mut list, &mut ctx, carrier, Some(player), 0).unwrap();
+    let rider = 1;
+    assert_eq!(list.objects[rider].contained_by, Some(index));
+    let other = ctx.players.players[0].default_team.unwrap();
+    iron_dunes_logic::capture::set_team(&mut list, &mut ctx, index, other).unwrap();
+    assert_eq!(list.objects[index].team, other);
+    assert_eq!(list.objects[rider].team, other);
+}
+
+#[test]
 fn an_overlord_makes_its_payload_inside_its_constructor() {
     use iron_dunes_logic::contain::TransportContain;
     let Game {
@@ -6433,7 +6483,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
     let trooper = data.things.find_index(b"Trooper").unwrap();
     let truck_template = data.things.find_index(b"TroopTruck").unwrap();
     let set_position = iron_dunes_logic::object::set_position;
-    let enemy = ctx.players.players[2].default_team;
+    let enemy = ctx.players.players[0].default_team;
     let trapped_bit = iron_dunes_data::weapon::OBJECT_STATUS_NAMES
         .iter()
         .position(|&name| name == "BOOBY_TRAPPED")
@@ -6462,7 +6512,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
     let [x, y, z] = list.objects[truck].position;
     assert!(x > 205.0);
     assert_eq!(list.objects[bomb].position, [x, y, z + 5.0]);
-    // A friend does not set it off; an enemy does, hurting by distance.
+    // A friend does not set it off; anyone else does, hurting by distance.
     let health = |list: &ObjectList, o: usize| {
         list.objects[o]
             .modules
