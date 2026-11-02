@@ -14174,3 +14174,104 @@ fn a_unit_told_to_move_while_out_of_the_way_finishes_that_first() {
     assert!(state.path.is_none());
     assert_eq!(state.machine.unwrap().state, AiStateId::Idle);
 }
+
+#[test]
+fn a_group_told_to_attack_a_unit_attacks_it_but_the_held_do_not() {
+    use iron_dunes_logic::ai::group::group_attack_object;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let spotter = data.things.find_index(b"Spotter").unwrap();
+    let near = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let far = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let held = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, near, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, far, [60.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, held, [80.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    // DISABLED_HELD.
+    list.objects[held].disabled_mask |= 1 << 3;
+    group_attack_object(
+        &mut list,
+        &mut ctx,
+        &[far, held, near],
+        enemy,
+        -1,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let goal = |list: &ObjectList, at: usize| match &last_ai(&list.objects[at])
+        .machine
+        .as_ref()
+        .unwrap()
+        .state
+    {
+        AiStateId::Attack(attack) => Some(attack.goal),
+        _ => None,
+    };
+    let id = list.objects[enemy].id;
+    assert_eq!(goal(&list, near), Some(id));
+    assert_eq!(goal(&list, far), Some(id));
+    assert_eq!(goal(&list, held), None);
+}

@@ -3147,6 +3147,12 @@ and its own move data stays apart from the new state's. When it ends it
 takes the unit's path with it, so a new move that has no path and is no
 longer waiting for one fails, as the original's does.
 
+A script can tell a team to attack a named unit (TEAM_ATTACK_NAMED,
+`AIGroup::groupAttackObject`). Members that are not held attack, nearest
+the victim first. Riders of a container that lets them fire attack too,
+if they could. A spawner's slaves without free will are told to attack.
+Riders of a container whose list is not ported stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -1851,6 +1851,24 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::TEAM_ATTACK_NAMED => {
+            // doTeamAttackNamed: the team as a group attacks the unit.
+            let (Some(team), Some(victim)) = (
+                team_named(list, ctx, &p[0].string),
+                unit_named(list, &p[1].string),
+            ) else {
+                return Ok(());
+            };
+            let group = crate::ai::group::team_group(list, ctx, team);
+            crate::ai::group::group_attack_object(
+                list,
+                ctx,
+                &group,
+                victim,
+                NO_MAX_SHOTS_LIMIT,
+                CommandSource::Script,
+            )
+        }
         action::TEAM_ATTACK_TEAM => {
             let (Some(attackers), Some(victims)) = (
                 team_named(list, ctx, &p[0].string),

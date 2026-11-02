@@ -671,3 +671,94 @@ pub(crate) fn group_speed(list: &ObjectList, ctx: &NewObjectContext<'_>, group: 
     }
     speed
 }
+
+/// `AIGroup::groupAttackObject`, not forced: the members not held, nearest
+/// the victim first (a stable sort of the original's list, each insertion
+/// at its head). The riders of a container that lets them fire attack too,
+/// if they could; a spawner's slaves without free will are told to attack
+/// (`aiForceAttackObject`, whose force only reaches a turret's own choice of
+/// target, which is not ported); then the member itself, but not the victim.
+pub fn group_attack_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    victim: usize,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    use super::attack::ai_attack_object_with_max_shots;
+    let victim_pos = list.objects[victim].position;
+    let mut members: Vec<(f32, usize)> = group
+        .iter()
+        .copied()
+        .filter(|&m| list.objects[m].disabled_mask & DISABLED_HELD == 0)
+        .map(|m| {
+            let p = list.objects[m].position;
+            let (dx, dy) = (p[0] - victim_pos[0], p[1] - victim_pos[1]);
+            (dx * dx + dy * dy, m)
+        })
+        .collect();
+    members.reverse();
+    members.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, member) in members {
+        if crate::contain::has_contain(list, ctx, member)
+            && crate::contain::is_passenger_allowed_to_fire(list, ctx, member, None)?
+        {
+            let riders = match crate::contain::contained_items(list, member) {
+                Some(items) => items.to_vec(),
+                None if list.objects.iter().any(|o| o.contained_by == Some(member)) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "telling the riders of this container to attack is not ported",
+                    ));
+                }
+                None => Vec::new(),
+            };
+            for rider in riders {
+                if crate::ai::mood::is_able_to_attack_specific_object(
+                    list, ctx, rider, victim, source,
+                )? {
+                    if let Some(module) = ai_at(list, rider) {
+                        ai_attack_object_with_max_shots(
+                            list, ctx, rider, module, victim, max_shots, source,
+                        )?;
+                    }
+                }
+            }
+        }
+        let slaves = list.objects[member]
+            .modules
+            .iter()
+            .enumerate()
+            .find_map(|(at, m)| match &m.state {
+                ModuleState::Spawn(spawn) => Some((at, spawn.spawn_ids.clone())),
+                _ => None,
+            });
+        if let Some((at, slaves)) = slaves {
+            let free = matches!(
+                crate::upgrade::module_data(list, ctx, member, at),
+                Some(iron_dunes_data::module::ModuleData::SpawnBehavior(d)) if d.slaves_have_free_will
+            );
+            if !free {
+                for id in slaves {
+                    let Some(slave) = list.find(id) else {
+                        continue;
+                    };
+                    if let Some(module) = ai_at(list, slave) {
+                        ai_attack_object_with_max_shots(
+                            list, ctx, slave, module, victim, max_shots, source,
+                        )?;
+                    }
+                }
+            }
+        }
+        if member != victim {
+            if let Some(module) = ai_at(list, member) {
+                ai_attack_object_with_max_shots(
+                    list, ctx, member, module, victim, max_shots, source,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
