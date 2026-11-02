@@ -215,6 +215,9 @@ fn update_module(
             crate::destroy::destroy_object(list, ctx, at.object)?;
             Ok(UPDATE_SLEEP_FOREVER)
         }
+        Some(ModuleData::StickyBombUpdate(d)) => {
+            crate::sticky_bomb::update(list, ctx, at.object, at.module, d)
+        }
         // LifetimeUpdate.cpp: killed, not destroyed, as its time is up.
         Some(ModuleData::LifetimeUpdate(_)) => {
             crate::death::kill(list, ctx, at.object)?;

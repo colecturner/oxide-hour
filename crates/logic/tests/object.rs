@@ -34,6 +34,13 @@ Weapon Rifle
   AttackRange = 100.0
   PrimaryDamage = 10.0
 End
+Weapon TrapBlast
+  PrimaryDamage = 7.0
+  PrimaryDamageRadius = 10.0
+  SecondaryDamage = 3.0
+  SecondaryDamageRadius = 40.0
+  DamageType = EXPLOSION
+End
 Weapon Sweep
   AttackRange = 100.0
   PrimaryDamage = 1.0
@@ -679,6 +686,26 @@ Object Copter
   Locomotor = SET_NORMAL Stride
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
+End
+Object MineCharge
+  KindOf = BOOBY_TRAP
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1.0
+    InitialHealth = 1.0
+  End
+  Behavior = StickyBombUpdate ModuleTag_Bomb
+    OffsetZ = 5.0
+    GeometryBasedDamageWeapon = TrapBlast
+  End
+End
+Object StuckCharge
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1.0
+    InitialHealth = 1.0
+  End
+  Behavior = StickyBombUpdate ModuleTag_Bomb
+    OffsetZ = 5.0
+  End
 End
 Object TroopTruck
   ShroudClearingRange = 200.0
@@ -6342,6 +6369,147 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
     assert_eq!(
         last_ai(&list.objects[chinook]).chinook,
         Some(ChinookFlightStatus::Flying)
+    );
+}
+
+#[test]
+fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::sticky_bomb::{check_and_detonate, set_boobytrapped};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let trooper = data.things.find_index(b"Trooper").unwrap();
+    let truck_template = data.things.find_index(b"TroopTruck").unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    let enemy = ctx.players.players[2].default_team;
+    let trapped_bit = iron_dunes_data::weapon::OBJECT_STATUS_NAMES
+        .iter()
+        .position(|&name| name == "BOOBY_TRAPPED")
+        .unwrap();
+    let booby_trapped: u128 = 1 << trapped_bit;
+    let truck = new_object(&mut list, &mut ctx, truck_template, mine, 0).unwrap();
+    let friend = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let foe = new_object(&mut list, &mut ctx, trooper, enemy, 0).unwrap();
+    let far = new_object(&mut list, &mut ctx, trooper, enemy, 0).unwrap();
+    set_position(&mut list, &ctx, truck, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, friend, [205.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, foe, [195.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, far, [250.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let before = list.objects.len();
+    set_boobytrapped(&mut list, &mut ctx, b"MineCharge", truck).unwrap();
+    let bomb = before;
+    assert_eq!(list.objects[bomb].producer, list.objects[truck].id);
+    assert_ne!(list.objects[truck].status & booby_trapped, 0);
+    // It rides on what can move.
+    set_position(&mut list, &ctx, truck, [210.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    // Woken on this frame, it first runs on the next.
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let [x, y, z] = list.objects[truck].position;
+    assert!(x > 205.0);
+    assert_eq!(list.objects[bomb].position, [x, y, z + 5.0]);
+    // A friend does not set it off; an enemy does, hurting by distance.
+    let health = |list: &ObjectList, o: usize| {
+        list.objects[o]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                iron_dunes_logic::module::ModuleState::ActiveBody(b) => Some(b.current_health),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let full = health(&list, far);
+    assert!(!check_and_detonate(&mut list, &mut ctx, truck, Some(friend)).unwrap());
+    assert_eq!(health(&list, foe), full);
+    assert!(check_and_detonate(&mut list, &mut ctx, truck, Some(foe)).unwrap());
+    assert_eq!(list.objects[truck].status & booby_trapped, 0);
+    assert!(list.objects[bomb].effectively_dead);
+    assert!(health(&list, foe) < full);
+    assert_eq!(full - health(&list, foe), 7.0);
+    assert_eq!(full - health(&list, far), 3.0);
+    // Nothing is left to go off.
+    assert!(!check_and_detonate(&mut list, &mut ctx, truck, Some(foe)).unwrap());
+    // Another goes off as its victim dies.
+    let before = list.objects.len();
+    set_boobytrapped(&mut list, &mut ctx, b"MineCharge", truck).unwrap();
+    let second = before;
+    let other = new_object(&mut list, &mut ctx, truck_template, mine, 0).unwrap();
+    set_position(&mut list, &ctx, other, [340.0, 340.0, 0.0]).unwrap();
+    let stuck = list.objects.len();
+    set_boobytrapped(&mut list, &mut ctx, b"StuckCharge", other).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    };
+    attempt_damage(&mut list, &mut ctx, truck, &info).unwrap();
+    assert!(list.objects[second].effectively_dead);
+    // A charge that is no trap just goes with what it was on.
+    attempt_damage(&mut list, &mut ctx, other, &info).unwrap();
+    assert!(!list.objects[stuck].effectively_dead);
+    update_objects(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_ne!(
+        list.objects[stuck].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        0
     );
 }
 

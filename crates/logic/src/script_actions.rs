@@ -1417,6 +1417,20 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_SET_BOOBYTRAPPED => {
+            if let Some(unit) = unit_named(list, &p[1].string) {
+                crate::sticky_bomb::set_boobytrapped(list, ctx, &p[0].string, unit)?;
+            }
+            Ok(())
+        }
+        action::TEAM_SET_BOOBYTRAPPED => {
+            if let Some(team) = team_named(list, ctx, &p[1].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::sticky_bomb::set_boobytrapped(list, ctx, &p[0].string, member)?;
+                }
+            }
+            Ok(())
+        }
         action::NAMED_SET_ATTITUDE => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 set_attitude(list, unit, p[1].int);

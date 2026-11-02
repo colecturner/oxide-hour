@@ -225,9 +225,8 @@ fn fire_weapon_when_dead(
 /// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
 /// worker list are the client's, and `KeepObjectDie` does nothing; the
-/// slow deaths are `SlowDeathBehavior`'s. A
-/// booby trap going off, a team's script on the unit's death and a hole
-/// rebuilding what it had been are not ported.
+/// slow deaths are `SlowDeathBehavior`'s. A team's script on the unit's death
+/// and a hole rebuilding what it had been are not ported.
 pub(crate) fn on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -235,12 +234,9 @@ pub(crate) fn on_die(
     info: &DamageInfo,
     out: DamageOut,
 ) -> io::Result<()> {
+    // Already dying, so nothing more to do for the death it causes.
+    crate::sticky_bomb::check_and_detonate(list, ctx, object, None)?;
     let o = &list.objects[object];
-    if o.status & status_bit("BOOBY_TRAPPED") != 0 {
-        return Err(unsupported(
-            "a booby trap going off is not ported".to_owned(),
-        ));
-    }
     let thing = &ctx.things.templates[o.template];
     for module in 0..list.objects[object].modules.len() {
         let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {

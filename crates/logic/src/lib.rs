@@ -57,6 +57,7 @@ pub mod slow_death;
 pub mod spawn;
 pub mod special_power;
 pub mod stealth;
+pub mod sticky_bomb;
 pub mod team;
 pub mod terrain;
 pub mod topple;

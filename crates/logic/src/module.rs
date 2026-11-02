@@ -175,6 +175,13 @@ pub enum ModuleState {
     Lifetime {
         die_frame: u32,
     },
+    /// `StickyBombUpdate`: `m_targetID`, and the `m_dieFrame` and
+    /// `m_nextPingFrame` of a timer.
+    StickyBomb {
+        target: crate::object::ObjectId,
+        die_frame: u32,
+        next_ping_frame: u32,
+    },
     BoneFx(crate::bonefx::BoneFx),
     BattlePlan(crate::battle_plan::BattlePlan),
     Railroad(Box<crate::railroad::Railroad>),
@@ -368,7 +375,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 13] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 12] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
@@ -377,7 +384,6 @@ const SLEEP_FOREVER_MODULES: [&[u8]; 13] = [
     b"RadiusDecalUpdate",
     b"SpecialAbilityUpdate",
     b"SpyVisionUpdate",
-    b"StickyBombUpdate",
     b"StructureCollapseUpdate",
     b"StructureToppleUpdate",
     b"SupplyCenterProductionExitUpdate",
@@ -2109,6 +2115,15 @@ impl Module {
                         .expect("the poisoned death type"),
                     ..Default::default()
                 })
+            }
+            // StickyBombUpdate.cpp: asleep until it is put on something.
+            ModuleData::StickyBombUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::StickyBomb {
+                    target: crate::object::INVALID_ID,
+                    die_frame: 0,
+                    next_ping_frame: 0,
+                }
             }
             // CommandButtonHuntUpdate.cpp: asleep until a script sets its button.
             ModuleData::CommandButtonHuntUpdate(_) => {

@@ -483,9 +483,8 @@ pub(crate) fn get_transport_slot_count(
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
 /// the rider joins the list, leaves the world if the container encloses
 /// it, the riders are redeployed, then `onContaining` and the rider's
-/// `onContainedBy`. Not ported: a booby trap (none as objects are made),
-/// and the armed riders' weapon set and the combat bike's weapon timer,
-/// which need weapons. The drawable's `LOADED` follows the list; the
+/// `onContainedBy`. Not ported: the armed riders' weapon set and the combat
+/// bike's weapon timer, which need weapons. The drawable's `LOADED` follows the list; the
 /// load sounds are off.
 pub(crate) fn add_to_contain(
     list: &mut ObjectList,
@@ -496,6 +495,9 @@ pub(crate) fn add_to_contain(
     kind: Kind<'_>,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
+        return Ok(());
+    }
     if list.objects[rider].contained_by.is_some() {
         return Ok(());
     }
@@ -1829,14 +1831,16 @@ pub(crate) fn on_collide(
 /// `OpenContain::addToContain` of a `TunnelContain` or `CaveContain`, then its
 /// `onContaining`: on the shared list, out of the world and held. The first
 /// into a set of caves takes them all for its player
-/// (`recalcApparentControllingPlayer`). A booby trap is none as objects are
-/// made.
+/// (`recalcApparentControllingPlayer`).
 fn add_to_tunnel(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
     rider: usize,
 ) -> io::Result<()> {
+    if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
+        return Ok(());
+    }
     if list.objects[rider].contained_by.is_some() {
         return Ok(());
     }
@@ -2003,9 +2007,8 @@ pub(crate) fn update_tunnel(
 
 /// `OpenContain::addToContain` of a `GarrisonContain`, then its
 /// `onContaining`: held, with a garrisoned weapon, at the building's center;
-/// the building can attack and joins the rider's player. A booby trap is none
-/// as objects are made. A building's station points, for those not enclosing,
-/// are not ported.
+/// the building can attack and joins the rider's player. A building's station
+/// points, for those not enclosing, are not ported.
 fn add_to_garrison(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2014,6 +2017,9 @@ fn add_to_garrison(
     rider: usize,
     d: &GarrisonContainModuleData,
 ) -> io::Result<()> {
+    if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
+        return Ok(());
+    }
     if list.objects[rider].contained_by.is_some() {
         return Ok(());
     }

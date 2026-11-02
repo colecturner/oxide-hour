@@ -1696,6 +1696,31 @@ pub(crate) fn objects_in_range_of_position_2d(
     )
 }
 
+/// `iterateObjectsInRange` from a position, `FROM_CENTER_2D`,
+/// `ITER_SORTED_NEAR_TO_FAR`.
+pub(crate) fn objects_near_to_far_by_center(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    let mut found = closest_objects_from(
+        list,
+        None,
+        pos,
+        max_dist,
+        DistanceCalc::Center2d,
+        true,
+        allow,
+    )?;
+    let dist_sqr = |object: usize| {
+        let o = list.objects[object].position;
+        (o[0] - pos[0]).powi(2) + (o[1] - pos[1]).powi(2)
+    };
+    found.sort_by(|&a, &b| dist_sqr(a).total_cmp(&dist_sqr(b)));
+    Ok(found)
+}
+
 /// `getClosestObject` from a position, measured
 /// `FROM_BOUNDINGSPHERE_2D`.
 pub(crate) fn closest_object_to_position_2d(

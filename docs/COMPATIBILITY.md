@@ -1566,8 +1566,7 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     position, an overlord's first rider at its whole transform (whose
     orientation is its z rotation); without fire points, at the
     container's position. Riders in a turret are an error. Not ported:
-    the booby trap check (no object has one yet), stealth granted by a
-    stealthed container (none is yet) and the combat bike's weapon timer.
+    stealth granted by a stealthed container (none is yet) and the combat bike's weapon timer.
     A `TransportContain` makes its payload at its first update (below).
     A `HelixContain` counts its payload as made once created (so
     `TransportContain`'s initial payload never is); making one of its
@@ -3039,6 +3038,14 @@ A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays re
 A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). An order to move to evacuate stops by name. A healing airfield, its passengers joining its attacks and combat drops are not ported.
 
 Deleting or killing an Overlord follows `OverlordContain::onDelete` and `onDie`: a rider with no contain goes as a transport's riders do, and one with a contain is handled apart, in the order the original sets. A jet gives up its airfield's place when deleted (`JetAIUpdate::onDelete`); a flight deck's stops by name.
+
+Sticky bombs are ported as `StickyBombUpdate`: a charge rides on what it was put
+on, or stays on the ground by what cannot move, and goes with a dead target.
+`NAMED_SET_BOOBYTRAPPED` and `TEAM_SET_BOOBYTRAPPED` put a booby trap at a random
+place on a victim's perimeter. It goes off as an enemy enters a transport,
+garrison or tunnel, or as its victim dies, hurting those near by the size of what
+it was on. Its pings and FX are the client's. A shooter placing one is left to the
+special abilities that do so, which stop by name.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
