@@ -675,8 +675,7 @@ pub(super) fn exit_approach(
 /// circles), nine tenths of the weapon's range from the victim, at the
 /// victim's height; the unit's own place if it is right there. An
 /// aircraft that adjusts its destination then finds a free cell in range
-/// near it. Backing away from a victim within the weapon's minimum range
-/// is not ported.
+/// near it. Within the weapon's minimum range, it backs off instead.
 fn compute_approach_target(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -703,9 +702,46 @@ fn compute_approach_target(
     let dist = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
     let minimum = weapon.minimum_attack_range;
     if minimum > PATHFIND_CELL_SIZE_F && dist < minimum {
-        return Err(unsupported(
-            "an aircraft backing off to its weapon's minimum range is not ported",
-        ));
+        // Too close: out from the victim, halfway between the ranges (and
+        // both bounding circles) away. Aloft, it goes on ahead rather
+        // than turning back, then stays on the map.
+        let mut dir = [s.position[0] - v.position[0], s.position[1] - v.position[1]];
+        let length = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        if length != 0.0 {
+            dir = [dir[0] / length, dir[1] / length];
+        }
+        let [x, y, z] = s.position;
+        if z - ground_height(ctx.terrain, x, y) > 0.0 {
+            let angle = f64::from(-dir[1]).atan2(f64::from(-dir[0])) as f32;
+            let mut rel = s.orientation - angle;
+            let two_pi = 2.0 * std::f32::consts::PI;
+            if rel > two_pi {
+                rel -= two_pi;
+            }
+            if rel < -two_pi {
+                rel += two_pi;
+            }
+            if rel.abs() < std::f32::consts::PI / 2.0 {
+                dir = [-dir[0], -dir[1]];
+            }
+        }
+        let bonus = crate::weapon::compute_bonus(list, ctx, object, weapon)?;
+        let range = (attack_range(weapon, &bonus) + minimum) / 2.0
+            + bounding_circle_radius(&v.geometry)
+            + bounding_circle_radius(&s.geometry);
+        let mut approach = [
+            range * dir[0] + v.position[0],
+            range * dir[1] + v.position[1],
+            v.position[2],
+        ];
+        // clipToTerrainExtent.
+        let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        for axis in 0..2 {
+            approach[axis] = approach[axis]
+                .max(PATHFIND_CELL_SIZE_F)
+                .min(hi[axis] - PATHFIND_CELL_SIZE_F);
+        }
+        return Ok(approach);
     }
     if dist < 0.001 {
         return Ok(s.position);

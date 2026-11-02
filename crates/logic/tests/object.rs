@@ -1084,6 +1084,29 @@ Object Gunship
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Weapon LongGun
+  AttackRange = 100.0
+  MinimumAttackRange = 40.0
+  PrimaryDamage = 10.0
+End
+Object LongGunship
+  KindOf = VEHICLE
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  WeaponSet
+    Weapon = PRIMARY LongGun
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Locomotor = SET_NORMAL GunshipRotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -14710,4 +14733,121 @@ fn an_aircraft_heads_straight_for_a_place_in_range_of_its_victim() {
         update_objects(&mut list, &mut ctx).unwrap();
     }
     assert!(list.objects[flier].position[0] > start + 10.0);
+}
+
+#[test]
+fn an_aircraft_too_close_for_its_weapon_goes_on_past_its_victim() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let gunship = data.things.find_index(b"LongGunship").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let flier = new_object(&mut list, &mut ctx, gunship, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, flier, [55.0, 205.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [75.0, 205.0, 0.0]).unwrap();
+    // It lifts off first.
+    for _ in 0..10 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    assert!(list.objects[flier].position[2] > 1.0);
+    let module = list.objects[flier]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        flier,
+        module,
+        enemy,
+        1,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let mut path = None;
+    for _ in 0..10 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if let Some(p) = &last_ai(&list.objects[flier]).path {
+            path = Some(p.clone());
+            break;
+        }
+    }
+    // Inside the weapon's minimum range, ahead of it: it goes on past the
+    // victim, halfway between the ranges (and the bounding circles) out,
+    // the way it faces.
+    let path = path.expect("a path");
+    let first = path.first().unwrap();
+    let last = path.last().unwrap();
+    assert_eq!(path.nodes[first].next_optimized, Some(last));
+    let goal = path.nodes[last].position;
+    let enemy_at = list.objects[enemy].position;
+    // 68.75 between the ranges (the range a quarter cell short), 5 for
+    // its own circle, and the victim's.
+    let out = goal[0] - enemy_at[0];
+    assert!((73.75..80.0).contains(&out), "{goal:?}");
+    assert_eq!(goal[1], enemy_at[1]);
 }

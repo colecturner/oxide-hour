@@ -3183,6 +3183,12 @@ that place (`adjustTargetDestination`). A straight path already ending
 there stays. Still not ported: backing off from a victim inside the
 weapon's minimum range.
 
+An aircraft inside its weapon's minimum range of its victim backs off:
+- It heads out from the victim, halfway between the weapon's ranges plus
+  both bounding circles.
+- In the air, it goes the way it is facing rather than turning back.
+- The place is kept on the map, a cell inside its edges.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
