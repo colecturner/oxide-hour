@@ -13836,3 +13836,106 @@ fn a_garrisoned_rider_shoots_from_the_fire_point_nearest_its_victim() {
     assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
     assert_eq!(list.objects[unit].contained_by, Some(building));
 }
+
+#[test]
+fn a_unit_told_to_face_a_place_turns_to_it_and_goes_idle() {
+    use iron_dunes_logic::ai::face::ai_face_command;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let grenadier = data.things.find_index(b"Grenadier").unwrap();
+    let unit = new_object(&mut list, &mut ctx, grenadier, mine, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    step(&mut list, &mut ctx);
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    assert_eq!(list.objects[unit].orientation, 0.0);
+    ai_face_command(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        None,
+        [100.0, 200.0, 0.0],
+        CommandSource::Script,
+    )
+    .unwrap();
+    let state = |list: &ObjectList| {
+        last_ai(&list.objects[unit])
+            .machine
+            .as_ref()
+            .unwrap()
+            .state
+            .clone()
+    };
+    assert!(matches!(state(&list), AiStateId::Face { .. }));
+    for _ in 0..90 {
+        step(&mut list, &mut ctx);
+    }
+    // Facing up the map, within about two degrees, and done.
+    let angle = list.objects[unit].orientation;
+    assert!(
+        (angle - std::f32::consts::FRAC_PI_2).abs() < 0.035,
+        "{angle}"
+    );
+    assert_eq!(list.objects[unit].position[0], 100.0);
+    assert_eq!(state(&list), AiStateId::Idle);
+}

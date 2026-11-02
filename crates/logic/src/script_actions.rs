@@ -1226,6 +1226,56 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_FACE_NAMED
+        | action::NAMED_FACE_WAYPOINT
+        | action::TEAM_FACE_NAMED
+        | action::TEAM_FACE_WAYPOINT => {
+            // doNamedFaceNamed and the like; no waypoint queue is kept to
+            // clear, nor group to leave.
+            let units = match a.action_type {
+                action::NAMED_FACE_NAMED | action::NAMED_FACE_WAYPOINT => {
+                    unit_named(list, &p[0].string).into_iter().collect()
+                }
+                _ => team_named(list, ctx, &p[0].string)
+                    .map_or(Vec::new(), |team| ctx.teams.teams[team].members.clone()),
+            };
+            let faces_object = matches!(
+                a.action_type,
+                action::NAMED_FACE_NAMED | action::TEAM_FACE_NAMED
+            );
+            let (target, pos) = if faces_object {
+                match unit_named(list, &p[1].string) {
+                    Some(t) => (Some(t), [0.0; 3]),
+                    None => return Ok(()),
+                }
+            } else {
+                match waypoint_location(ctx, &p[1].string) {
+                    Some(pos) => (None, pos),
+                    None => return Ok(()),
+                }
+            };
+            for unit in units {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    crate::ai::face::ai_face_command(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        target,
+                        pos,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
         action::NAMED_ATTACK_NAMED => {
             // doNamedAttack: aiForceAttackObject. The force only reaches a
             // turret's own choice of target, which is not ported.

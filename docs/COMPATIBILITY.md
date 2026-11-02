@@ -3130,6 +3130,9 @@ container encloses launches its projectiles from where it stands. Redeploying
 riders as the building's model changes, attacking the ground from a garrison
 and the gun barrels shown at the points (client side) are not ported.
 
+Scripts can turn a named unit or a team to face a named unit or a waypoint;
+a jet or Chinook told to stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

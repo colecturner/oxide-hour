@@ -13,6 +13,32 @@ use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 use crate::physics::relative_angle_2d;
 use std::io;
 
+/// `aiFaceObject` and `aiFacePosition` through `aiDoCommand`: the dead
+/// ignore it; a jet or Chinook would take it to itself (not ported).
+pub fn ai_face_command(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: Option<usize>,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if !super::deliver::is_accepting_commands(list, object, module) {
+        return Ok(());
+    }
+    let state = ai(list, object, module);
+    if state.jet.is_some() || state.chinook.is_some() {
+        return Err(super::unsupported(
+            "a jet or Chinook told to face something is not ported",
+        ));
+    }
+    ai_face(list, ctx, object, module, target, pos, source)
+}
+
 /// `AIUpdateInterface::privateFaceObject` and `privateFacePosition`: only
 /// a mobile unit turns. The position is taken as given; clipping it to the
 /// map's edges matters only for a place off the map.
