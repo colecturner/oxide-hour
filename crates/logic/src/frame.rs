@@ -124,6 +124,29 @@ fn update_module(
         "AIUpdateInterface" | "TransportAIUpdate" => {
             return ai::update(list, ctx, at.object, at.module)
         }
+        // WanderAIUpdate::update: standing still, it sets off somewhere
+        // 5 to 50 off on each axis; it never sleeps.
+        "WanderAIUpdate" => {
+            let idle = match &list.objects[at.object].modules[at.module].state {
+                ModuleState::Ai(state) => state.is_idle(),
+                _ => false,
+            };
+            if idle {
+                let mut dest = list.objects[at.object].position;
+                dest[0] += ctx.random.inclusive_i32(5, 50) as f32;
+                dest[1] += ctx.random.inclusive_i32(5, 50) as f32;
+                ai::moving::ai_move_to_position(
+                    list,
+                    ctx,
+                    at.object,
+                    at.module,
+                    dest,
+                    crate::module::CommandSource::Ai,
+                )?;
+            }
+            ai::update(list, ctx, at.object, at.module)?;
+            return Ok(UPDATE_SLEEP_NONE);
+        }
         "PhysicsBehavior" => return physics::update(list, ctx, at.object, at.module),
         "ProjectileStreamUpdate" => {
             return crate::projectile::update_stream(list, ctx, at.object, at.module)

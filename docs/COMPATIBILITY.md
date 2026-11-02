@@ -3205,6 +3205,11 @@ the bonus weapon fires at the place from the source and the list empties.
 Otherwise this blow is added to the list. A bonus fired from nothing
 stops by name.
 
+A WanderAIUpdate works. Each frame, a wanderer standing still sets off
+to a place a whole random 5 to 50 off on each axis, then updates as a
+plain AI; it never sleeps. Its machine is the plain AIStateMachine, so
+it moves as any unit does.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

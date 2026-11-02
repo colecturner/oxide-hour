@@ -1135,6 +1135,11 @@ Object PounderTank
   End
   Locomotor = SET_NORMAL Legs
 End
+Object Wanderer
+  Behavior = WanderAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Feet
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -15165,4 +15170,95 @@ fn enough_blows_close_together_set_off_a_historic_bonus_weapon() {
     // Two blows, then the third within the bonus time and radius sets off
     // the firestorm.
     assert_eq!(seen, [98.0, 47.0]);
+}
+
+#[test]
+fn a_wanderer_standing_still_sets_off_somewhere_near() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::AiStateId;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let _ = theirs;
+    let wanderer = data.things.find_index(b"Wanderer").unwrap();
+    let made = new_object(&mut list, &mut ctx, wanderer, mine, 0).unwrap();
+    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [105.0, 105.0, 0.0]).unwrap();
+    let state = |list: &ObjectList| {
+        last_ai(&list.objects[made])
+            .machine
+            .as_ref()
+            .unwrap()
+            .state
+            .clone()
+    };
+    assert_eq!(state(&list), AiStateId::Idle);
+    for _ in 0..2 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // On its first update, it heads 5 to 50 off on each axis (its goal
+    // then adjusted to a cell).
+    let AiStateId::MoveTo(move_to) = state(&list) else {
+        panic!("not moving: {:?}", state(&list));
+    };
+    for axis in 0..2 {
+        let off = move_to.goal_position[axis] - 105.0;
+        assert!((0.0..=60.0).contains(&off), "{off}");
+    }
 }

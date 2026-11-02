@@ -104,7 +104,7 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 10] = [
+const MOVING_AI_MODULES: [&[u8]; 11] = [
     b"ChinookAIUpdate",
     b"DeliverPayloadAIUpdate",
     b"DeployStyleAIUpdate",
@@ -115,6 +115,8 @@ const MOVING_AI_MODULES: [&[u8]; 10] = [
     b"WorkerAIUpdate",
     b"SupplyTruckAIUpdate",
     b"TransportAIUpdate",
+    // Its machine is the plain AIStateMachine.
+    b"WanderAIUpdate",
 ];
 
 /// The machine of an AI module with one.
