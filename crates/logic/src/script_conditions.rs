@@ -706,6 +706,52 @@ pub(crate) fn evaluate_condition(
                 attacked
             }
         },
+        // TheVictoryConditions only look when TheRecorder says the game is
+        // multiplayer, which none is yet.
+        condition::MULTIPLAYER_ALLIED_VICTORY
+        | condition::MULTIPLAYER_ALLIED_DEFEAT
+        | condition::MULTIPLAYER_PLAYER_DEFEAT => false,
+        condition::PLAYER_ACQUIRED_SCIENCE => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let science = ctx.name_keys.name_to_key(&p[1].string);
+            let notes = &mut crate::script_engine::engine(list).acquired_sciences;
+            match notes.iter().position(|&note| note == (player, science)) {
+                Some(at) => {
+                    notes.remove(at);
+                    true
+                }
+                None => false,
+            }
+        }
+        condition::SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            // The first answer stands for good.
+            if let Some(answer) = cached_answer(list, c, |_| false) {
+                return Ok(answer);
+            }
+            let Some(trigger) = trigger_named(list, ctx, &p[2].string)
+                .and_then(|area| ctx.terrain?.polygon_triggers.get(area))
+            else {
+                return Ok(false);
+            };
+            let [x, y] = trigger.center();
+            let center = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
+            let radius = trigger.radius() + p[1].real;
+            let found = crate::partition::closest_object_to_position(list, center, radius, |o| {
+                let owner = crate::upgrade::controlling_player(list, ctx, o);
+                Ok(kind_of(list, ctx, o, "TECH_BUILDING")
+                    && owner != player
+                    && ctx.players.players[player].relations.get(&owner)
+                        == Some(&crate::player::Relationship::Allies)
+                    && !list.objects[o].off_map)
+            })?;
+            store_answer(list, c, found.is_some(), 0);
+            found.is_some()
+        }
         condition::BUILT_BY_PLAYER => {
             if let Some(answer) = cached_answer(list, c, |frame| count_frame != frame) {
                 return Ok(answer);

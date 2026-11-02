@@ -445,6 +445,10 @@ pub(crate) fn add_science(
         return Ok(());
     }
     ctx.players.players[player].sciences.push(science);
+    // notifyOfAcquiredScience.
+    if let Some(scripts) = list.scripts.as_mut() {
+        scripts.acquired_sciences.push((player, science));
+    }
     let store = ctx.special_powers;
     let teams = ctx.players.players[player].team_prototypes.clone();
     let members: Vec<usize> = ctx

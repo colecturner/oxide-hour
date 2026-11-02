@@ -7,9 +7,12 @@
 //! the closest enemy anywhere (within an area, when attacking one), and its
 //! own `AIAttackThenIdleStateMachine` attacks it. Its idle state looks for
 //! nothing and does nothing, the outer machine not being idle.
+//! `AIAttackSquadState` shares the machine: it attacks the closest of a team's
+//! members, and the next when that is done.
 
 use super::attack::{
-    attack, attack_step, exit_attack, is_immobile, is_out_of_ammo, on_enter, Step,
+    attack, attack_step, exit_attack, is_immobile, is_out_of_ammo, on_enter, update_weapon_set,
+    Step,
 };
 use super::jet::intercept_command;
 use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
@@ -130,6 +133,94 @@ pub(crate) fn ai_attack_area(
     enter(list, ctx, object, module, source, true)
 }
 
+/// `aiAttackTeam`, through `aiDoCommand`, then `privateAttackTeam`: the
+/// machine cleared, the victim team's members its squad.
+pub fn ai_attack_team(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    team: usize,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead
+        || intercept_command(
+            list,
+            ctx,
+            object,
+            module,
+            AiCommand::AttackTeam { team, max_shots },
+            source,
+        )?
+    {
+        return Ok(());
+    }
+    let squad: Vec<_> = ctx.teams.teams[team]
+        .members
+        .iter()
+        .map(|&member| list.objects[member].id)
+        .collect();
+    exit_state_to_clear(list, ctx, object, module)?;
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
+    wake_up_now(list, ctx, object, module);
+    ai_mut(list, object, module).last_command_source = source;
+    let m = machine(list, object, module);
+    m.sleep_till = 0;
+    m.state = AiStateId::Hunt(Box::new(HuntState {
+        is_area: false,
+        squad: Some(squad),
+        next_enemy_scan_time: 0,
+        goal: INVALID_ID,
+        attack: None,
+    }));
+    let goal = choose_victim(list, ctx, object, module)?
+        .map_or(INVALID_ID, |victim| list.objects[victim].id);
+    hunt(list, object, module).goal = goal;
+    enter_attack(list, ctx, object, module)?;
+    wake_up_now(list, ctx, object, module);
+    update_weapon_set(list, ctx, object);
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = max_shots;
+    }
+    Ok(())
+}
+
+/// `AIAttackSquadState::chooseVictim`, at the normal difficulty (the game's
+/// difficulty is not ported, and a player's order never comes here): a
+/// computer player's unit asleep attacks no one, one passive only its last
+/// attacker, any other the closest of the squad with its map status.
+fn choose_victim(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Option<usize>> {
+    let squad = hunt(list, object, module)
+        .squad
+        .clone()
+        .expect("a squad to attack");
+    let player = controlling_player(list, ctx, object);
+    if ctx.players.players[player].player_type != PlayerType::Human {
+        let attitude = ai(list, object, module).attitude;
+        if attitude == super::AI_SLEEP {
+            return Ok(None);
+        }
+        if attitude == super::AI_PASSIVE {
+            return Ok(list.find(crate::body::last_damage_source(&list.objects[object])));
+        }
+    }
+    let off_map = list.objects[object].off_map;
+    crate::partition::closest_object_by_center(list, object, crate::partition::HUGE_DIST, |other| {
+        let o = &list.objects[other];
+        Ok(squad.contains(&o.id) && o.off_map == off_map)
+    })
+}
+
 fn is_projectile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     is_kind_of(
         &ctx.things.templates[list.objects[object].template],
@@ -159,6 +250,7 @@ fn enter(
     m.sleep_till = 0;
     m.state = AiStateId::Hunt(Box::new(HuntState {
         is_area,
+        squad: None,
         next_enemy_scan_time,
         goal: INVALID_ID,
         attack: None,
@@ -210,7 +302,8 @@ pub(super) fn on_exit(
         exit_attack(list, ctx, object, module)?;
         hunt(list, object, module).attack = None;
     }
-    if !hunt(list, object, module).is_area {
+    let state = hunt(list, object, module);
+    if !state.is_area && state.squad.is_none() {
         let set = &mut list.objects[object].weapon_set;
         if set.lock == WeaponLock::Temporarily {
             set.lock = WeaponLock::NotLocked;
@@ -271,6 +364,9 @@ pub(super) fn update(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    if hunt(list, object, module).squad.is_some() {
+        return update_squad(list, ctx, object, module);
+    }
     let now = ctx.frame;
     if now >= hunt(list, object, module).next_enemy_scan_time {
         if is_out_of_ammo(list, ctx, object) && !is_projectile(list, ctx, object) {
@@ -316,6 +412,29 @@ pub(super) fn update(
         end_attack(list, ctx, object, module)?;
     }
     Ok(())
+}
+
+/// `AIAttackSquadState::update`: an attack going on carries on. Otherwise the
+/// next victim (a crate to pick up is never told of), or the state ends.
+fn update_squad(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if hunt(list, object, module).attack.is_some() {
+        if attack_step(list, ctx, object, module)? == Step::Continue {
+            return Ok(());
+        }
+        end_attack(list, ctx, object, module)?;
+        // The sub-machine's transition happened in this update, so its idle
+        // state is seen at once.
+    }
+    let Some(victim) = choose_victim(list, ctx, object, module)? else {
+        return leave(list, ctx, object, module);
+    };
+    hunt(list, object, module).goal = list.objects[victim].id;
+    enter_attack(list, ctx, object, module)
 }
 
 /// The state's success or failure: on to the outer machine's idle.

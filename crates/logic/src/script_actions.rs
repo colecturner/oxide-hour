@@ -1602,6 +1602,115 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_USE_COMMANDBUTTON_ABILITY_AT_WAYPOINT => {
+            let (Some(unit), Some(pos)) = (
+                unit_named(list, &p[0].string),
+                waypoint_location(ctx, &p[2].string),
+            ) else {
+                return Ok(());
+            };
+            for button in crate::command_button::command_buttons_of(list, ctx, unit) {
+                let name = &ctx.commands.buttons[button].name;
+                if !name.is_empty() && *name == p[1].string {
+                    crate::command_button::do_command_button_at_position(
+                        list,
+                        ctx,
+                        unit,
+                        button,
+                        pos,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_USE_COMMANDBUTTON_ABILITY_ON_NAMED => {
+            let (Some(team), Some(target), Some(button)) = (
+                team_named(list, ctx, &p[0].string),
+                unit_named(list, &p[2].string),
+                ctx.commands.find_button(&p[1].string),
+            ) else {
+                return Ok(());
+            };
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                crate::command_button::do_command_button_at_object(
+                    list,
+                    ctx,
+                    member,
+                    button,
+                    target,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
+        action::TEAM_USE_COMMANDBUTTON_ABILITY_AT_WAYPOINT => {
+            let (Some(team), Some(pos), Some(button)) = (
+                team_named(list, ctx, &p[0].string),
+                waypoint_location(ctx, &p[2].string),
+                ctx.commands.find_button(&p[1].string),
+            ) else {
+                return Ok(());
+            };
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                crate::command_button::do_command_button_at_position(
+                    list,
+                    ctx,
+                    member,
+                    button,
+                    pos,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
+        action::TEAM_PARTIAL_USE_COMMANDBUTTON => {
+            let (Some(team), Some(button)) = (
+                team_named(list, ctx, &p[1].string),
+                ctx.commands.find_button(&p[2].string),
+            ) else {
+                return Ok(());
+            };
+            let mut valid = Vec::new();
+            for member in ctx.teams.teams[team].members.clone() {
+                if crate::command_button::is_valid_to_use(list, ctx, member, button)? {
+                    valid.push(member);
+                }
+            }
+            let count = (p[0].real / 100.0 * valid.len() as f32) as usize;
+            for member in valid.into_iter().take(count) {
+                crate::command_button::do_command_button(
+                    list,
+                    ctx,
+                    member,
+                    button,
+                    CommandSource::Script,
+                )?;
+            }
+            Ok(())
+        }
+        action::TEAM_ATTACK_TEAM => {
+            let (Some(attackers), Some(victims)) = (
+                team_named(list, ctx, &p[0].string),
+                team_named(list, ctx, &p[1].string),
+            ) else {
+                return Ok(());
+            };
+            for member in crate::ai::group::team_group(list, ctx, attackers) {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::hunt::ai_attack_team(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        victims,
+                        NO_MAX_SHOTS_LIMIT,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
         action::AI_PLAYER_BUILD_UPGRADE => {
             if let Some(player) = player_named(list, ctx, &p[0].string) {
                 crate::ai_player::build_upgrade(list, ctx, player, &p[1].string)?;

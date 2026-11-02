@@ -160,6 +160,70 @@ pub fn do_command_button(
     Ok(())
 }
 
+/// `Object::doCommandButtonAtPosition`.
+pub fn do_command_button_at_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].disabled_mask != 0 {
+        return Ok(());
+    }
+    let commands = ctx.commands;
+    let b = &commands.buttons[button];
+    let ai = ai_module(list, object);
+    match (GUI_COMMAND_NAMES[b.command], ai) {
+        ("SPECIAL_POWER", _) if b.special_power.is_some() => {
+            return Err(not_ported(b, " at a position"))
+        }
+        ("ATTACK_MOVE", Some(ai)) => {
+            crate::ai::moving::ai_attack_move_to_position(list, ctx, object, ai, pos, source)?;
+        }
+        ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
+        ("DOZER_CONSTRUCT", _) => return Err(not_ported(b, " at a position")),
+        ("FIRE_WEAPON", Some(_)) if option(b, "NEED_TARGET_POS") => {
+            return Err(not_ported(b, " at a position"))
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// `CommandButton::isValidToUseOn` with no target, by script: for an
+/// upgrade, an object with a queue with no upgrade in it, that the upgrade
+/// would change and that does not have it. Whether a special power could be
+/// used stops the map by name; a button with neither cannot be.
+pub(crate) fn is_valid_to_use(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+) -> io::Result<bool> {
+    let commands = ctx.commands;
+    let b = &commands.buttons[button];
+    if let Some(upgrade) = button_upgrade(ctx, b) {
+        let Some(queue) = crate::production::production(list, ctx, object) else {
+            return Ok(false);
+        };
+        if queue.queue.iter().any(|entry| entry.upgrade.is_some()) {
+            return Ok(false);
+        }
+        let mask = template_mask(&ctx.upgrades.templates[upgrade]);
+        return Ok(affected_by_upgrade(list, ctx, object, upgrade)?
+            && list.objects[object].upgrades_completed & mask != mask);
+    }
+    let need_object = option(b, "NEED_TARGET_ENEMY_OBJECT")
+        || option(b, "NEED_TARGET_NEUTRAL_OBJECT")
+        || option(b, "NEED_TARGET_ALLY_OBJECT");
+    if need_object || option(b, "NEED_TARGET_POS") || b.special_power.is_none() {
+        return Ok(false);
+    }
+    Err(not_ported(b, " tested as valid to use"))
+}
+
 /// `Object::doCommandButtonAtObject`.
 pub fn do_command_button_at_object(
     list: &mut ObjectList,

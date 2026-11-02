@@ -649,6 +649,11 @@ pub enum AiCommand {
     },
     MoveAwayFromUnit(crate::object::ObjectId),
     Guard(GuardTarget, GuardMode),
+    /// `AICMD_ATTACK_TEAM`, an index among the teams.
+    AttackTeam {
+        team: usize,
+        max_shots: i32,
+    },
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger
@@ -828,7 +833,7 @@ pub enum AiStateId {
     AttackMoveTo(AttackMoveToState),
     /// `AI_ATTACK_OBJECT`.
     Attack(Box<AttackState>),
-    /// `AI_HUNT` and `AI_ATTACK_AREA`.
+    /// `AI_HUNT`, `AI_ATTACK_AREA` and `AI_ATTACK_SQUAD`.
     Hunt(Box<HuntState>),
     /// `AI_GUARD`.
     Guard(Box<GuardState>),
@@ -925,6 +930,9 @@ pub struct FollowExactState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HuntState {
     pub is_area: bool,
+    /// With `AI_ATTACK_SQUAD`, the machine's `m_goalSquad`: the victim team's
+    /// members when the order came.
+    pub squad: Option<Vec<crate::object::ObjectId>>,
     pub next_enemy_scan_time: u32,
     pub goal: crate::object::ObjectId,
     pub attack: Option<Box<AttackState>>,

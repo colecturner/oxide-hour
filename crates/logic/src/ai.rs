@@ -82,6 +82,8 @@ const DISABLED_STOPS_TARGETING: u32 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 1
 
 /// `AI_SLEEP`, the attitude that ignores everything while idle.
 const AI_SLEEP: i32 = -2;
+/// `AI_PASSIVE`.
+const AI_PASSIVE: i32 = -1;
 
 /// `AAS_Idle`.
 const AAS_IDLE: u32 = 0x01;

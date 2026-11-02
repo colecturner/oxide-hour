@@ -2983,6 +2983,16 @@ measured from the origin in its inner state, as in the original. Picking up a cr
 is not reached, since nothing tells a unit of one, and templates that guard by
 entering stop the map by name.
 
+A team attacks another team member by member (`AIAttackSquadState`), at the normal
+difficulty's choice of the closest, a computer player's asleep or passive units
+excepted. Buttons on a team at a named unit or a waypoint and `TEAM_PARTIAL_USE_COMMANDBUTTON`
+for upgrades work; testing whether a special power could be used stops the map by name.
+`PLAYER_ACQUIRED_SCIENCE` hears of sciences added once scripts run, not of those a
+player starts with, whose order against the script engine's start is unverified.
+`SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE` keeps its first answer. The multiplayer
+victory conditions answer false, since `TheVictoryConditions` only look in a game
+recorded as multiplayer, and none is yet.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
