@@ -104,7 +104,8 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 9] = [
+const MOVING_AI_MODULES: [&[u8]; 10] = [
+    b"ChinookAIUpdate",
     b"DeliverPayloadAIUpdate",
     b"DeployStyleAIUpdate",
     b"JetAIUpdate",
@@ -363,10 +364,7 @@ pub fn ai_follow_path(
         if source == CommandSource::Player {
             return Err(unsupported("a player's command to a worker is not ported"));
         }
-    } else if !MOVING_AI_MODULES.contains(&name) && name != b"ChinookAIUpdate" {
-        // ChinookAIUpdate::aiDoCommand: a healing airfield would be
-        // forgotten (none is set), and following an exit path passes
-        // through to the supply truck's whatever its flight status.
+    } else if !MOVING_AI_MODULES.contains(&name) {
         return Err(unsupported(&format!(
             "a unit with {} following a path is not ported",
             String::from_utf8_lossy(name)

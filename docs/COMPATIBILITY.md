@@ -3036,6 +3036,8 @@ Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack or a guard, with its busy state and turrets, stops by name.
 
+A Chinook in flight takes commands to move, as `ChinookAIUpdate::aiDoCommand` passes them through while flying. Its landing and take-off, for those wanting to enter or leave and for its pending commands, stop by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
