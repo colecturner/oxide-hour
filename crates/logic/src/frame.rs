@@ -180,9 +180,7 @@ fn update_module(
         // HealContain.cpp and TunnelContain.cpp, with OpenContain's update:
         // an empty container's door closes (contain::update_door) and no
         // one waits to enter or exit; its model condition changes redeploy
-        // only occupants. A tunnel's system heals no one either, and
-        // no tunnel has been damaged to remember its attacker by. It
-        // updates every frame.
+        // only occupants. It updates every frame.
         Some(ModuleData::SupplyWarehouseDockUpdate(_) | ModuleData::SupplyCenterDockUpdate(_)) => {
             Ok(crate::dock::update(list, at.object, at.module))
         }
@@ -527,7 +525,11 @@ fn update_module(
         Some(ModuleData::GarrisonContain(d)) => {
             contain::update_garrison(list, ctx, at.object, at.module, d)
         }
-        Some(ModuleData::HealContain(_) | ModuleData::TunnelContain(_)) => {
+        Some(ModuleData::TunnelContain(d)) => {
+            contain::update_tunnel(list, ctx, at.object, at.module, d)?;
+            Ok(UPDATE_SLEEP_NONE)
+        }
+        Some(ModuleData::HealContain(_)) => {
             if list
                 .objects
                 .iter()

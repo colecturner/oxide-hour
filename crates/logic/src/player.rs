@@ -44,6 +44,18 @@ pub enum PlayerType {
     Computer = 1,
 }
 
+/// `TunnelTracker`: what a player's tunnels, or a set of joined caves, share.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TunnelTracker {
+    /// `m_tunnelIDs`, in the order registered; its count is their number.
+    pub tunnel_ids: Vec<u32>,
+    /// `m_containList`.
+    pub contained: Vec<usize>,
+    /// `m_curNemesisID` and `m_nemesisTimestamp`.
+    pub cur_nemesis: u32,
+    pub nemesis_timestamp: u32,
+}
+
 /// The AI a computer player gets: `AIPlayer` or `AISkirmishPlayer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiKind {
@@ -157,10 +169,8 @@ pub struct Player {
     pub radar_disabled: bool,
     pub radar_count: i32,
     pub disable_proof_radar_count: i32,
-    /// `m_tunnelSystem`, which only `initFromDict` makes: its
-    /// `TunnelTracker`'s `m_tunnelIDs`, in the order registered (its
-    /// count is their number). Nothing is in its contain list yet.
-    pub tunnel_system: Option<Vec<u32>>,
+    /// `m_tunnelSystem`, which only `initFromDict` makes.
+    pub tunnel_system: Option<TunnelTracker>,
 }
 
 /// `KindOfPercentProductionChange`: a cost change for objects of any of
@@ -618,7 +628,7 @@ impl PlayerList {
         let template = found.map(|index| (index, store.templates[index].clone()));
         let player = &mut self.players[p];
         player.init(template.as_ref().map(|(i, t)| (*i, t)), ctx);
-        player.tunnel_system = Some(Vec::new());
+        player.tunnel_system = Some(TunnelTracker::default());
 
         player.display_name = unicode(dict, key(ctx, "playerDisplayName")).unwrap_or_default();
         let name = ascii(dict, key(ctx, "playerName")).unwrap_or_default();

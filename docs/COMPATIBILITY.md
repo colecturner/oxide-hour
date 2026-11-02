@@ -3019,6 +3019,12 @@ where the port had taken the destination's layer.
 with its weapon locked until someone other than the AI gives an order. A special power
 or a way of entering scans for a victim while idle, which stops by name.
 
+A player's tunnels share a `TunnelTracker`: units enter and leave any of them, heal
+inside, and die in the cave-in when the last one goes. A tunnel remembers an enemy that
+hits it as the nemesis, which nothing yet asks about. Capturing or selling a tunnel
+still stops by name, and a stealth check on an enemy tunnel's occupants does not yet see
+those inside.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

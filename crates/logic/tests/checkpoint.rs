@@ -63,6 +63,7 @@ fn a_gate_with_no_allies_near_widens_back_to_its_full_width() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,

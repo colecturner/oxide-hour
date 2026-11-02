@@ -128,12 +128,13 @@ fn on_capture(
                 return Err(not_ported("capturing a tunnel"));
             }
             Some(ModuleData::HelixContain(_) | ModuleData::OverlordContain(_))
-                if crate::contain::contain_count(list, object) > 0 =>
+                if crate::contain::contain_count(list, ctx, object) > 0 =>
             {
                 return Err(not_ported("capturing a carrier with its rider"));
             }
             Some(ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_))
-                if old_owner != new_owner && crate::contain::contain_count(list, object) > 0 =>
+                if old_owner != new_owner
+                    && crate::contain::contain_count(list, ctx, object) > 0 =>
             {
                 return Err(not_ported("capturing a transport with its passengers"));
             }

@@ -21,14 +21,13 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 13] = [
+const ON_DELETE_MODULES: [&[u8]; 12] = [
     b"BridgeBehavior",
     b"HelixContain",
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
     b"BattlePlanUpdate",
     b"NeutronMissileUpdate",
-    b"TunnelContain",
     b"OverlordContain",
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
@@ -73,6 +72,10 @@ pub fn destroy_object(
                 )));
             }
         }
+    }
+    // TunnelContain::onDelete.
+    if crate::contain::has_tunnel_contain(list, ctx, object) {
+        crate::contain::on_tunnel_destroyed(list, ctx, object)?;
     }
     list.objects[object].status |= OBJECT_STATUS_DESTROYED;
     for module in &mut list.objects[object].modules {

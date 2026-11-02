@@ -599,6 +599,18 @@ Locomotor Stride
   TurnRate = 360
   Appearance = TWO_LEGS
 End
+Object Warren
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = TunnelContain ModuleTag_Contain
+    TimeForFullHeal = 5000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+End
 Object Bystander
   ShroudClearingRange = 200.0
   KindOf = INFANTRY CAN_BE_REPULSED
@@ -2233,6 +2245,7 @@ fn new_object_follows_the_original() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2369,6 +2382,7 @@ fn build_variations_are_picked_with_the_logic_random_stream() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2424,6 +2438,7 @@ fn objects_of_an_inactive_player_are_neutral() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2473,6 +2488,7 @@ fn ported_constructors_draw_from_the_logic_random_stream_in_module_order() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2582,6 +2598,7 @@ fn registered_update_modules_form_the_sleepy_heap() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2652,6 +2669,7 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2769,6 +2787,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2854,6 +2873,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -2968,6 +2988,7 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 10,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3036,6 +3057,7 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3143,6 +3165,7 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3220,6 +3243,7 @@ fn map_properties_reach_the_body_and_the_script_status() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3356,6 +3380,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3423,6 +3448,7 @@ fn an_overlords_turret_rides_its_fire_point() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3488,6 +3514,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3582,6 +3609,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3655,6 +3683,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3763,6 +3792,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3864,6 +3894,7 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -3969,6 +4000,7 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4125,6 +4157,7 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4273,6 +4306,7 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4398,6 +4432,7 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4483,6 +4518,7 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4601,6 +4637,7 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4711,6 +4748,7 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4820,6 +4858,171 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
 }
 
 #[test]
+fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
+    use iron_dunes_logic::ai::deliver::ai_exit;
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::body::{health, max_health};
+    use iron_dunes_logic::destroy::destroy_object;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 0,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let (warren, trooper) = (
+        data.things.find_index(b"Warren").unwrap(),
+        data.things.find_index(b"Trooper").unwrap(),
+    );
+    let first = new_object(&mut list, &mut ctx, warren, team, 0).unwrap();
+    let second = new_object(&mut list, &mut ctx, warren, team, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, team, 0).unwrap();
+    let unit_id = list.objects[unit].id;
+    set_position(&mut list, &ctx, first, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, second, [400.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let run = |list: &mut ObjectList,
+               ctx: &mut NewObjectContext<'_>,
+               frames: u32,
+               done: &dyn Fn(&ObjectList) -> bool| {
+        for _ in 0..frames {
+            let frame = ctx.frame;
+            pathfind::process_pathfind_queue(list, ctx, frame).unwrap();
+            partition::update(list, ctx).unwrap();
+            update_objects(list, ctx).unwrap();
+            if done(list) {
+                return true;
+            }
+        }
+        false
+    };
+    run(&mut list, &mut ctx, 2, &|_| false);
+    let source = CommandSource::Script;
+
+    // No room at all: it stays where it was told nothing.
+    ai_enter(&mut list, &mut ctx, unit, module, first, source).unwrap();
+    assert!(!matches!(
+        last_ai(&list.objects[unit]).machine.as_ref().unwrap().state,
+        AiStateId::Enter(_)
+    ));
+
+    // With room, it walks in and is held, on the system's list.
+    ctx.max_tunnel_capacity = 10;
+    ai_enter(&mut list, &mut ctx, unit, module, first, source).unwrap();
+    assert!(run(&mut list, &mut ctx, 900, &|l| l.objects[unit]
+        .contained_by
+        .is_some()));
+    assert_eq!(list.objects[unit].contained_by, Some(first));
+    let inside = |ctx: &NewObjectContext<'_>| {
+        ctx.players.players[1]
+            .tunnel_system
+            .as_ref()
+            .unwrap()
+            .contained
+            .clone()
+    };
+    assert_eq!(inside(&ctx), [unit]);
+    assert_ne!(list.objects[unit].disabled_mask, 0);
+
+    // Inside, it heals at a share of its health each frame.
+    let hurt = max_health(&list.objects[unit]) / 2.0;
+    let info = iron_dunes_logic::body::DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: hurt,
+        kill: false,
+    };
+    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
+    assert_eq!(health(&list.objects[unit]), hurt);
+    run(&mut list, &mut ctx, 5, &|_| false);
+    assert!(health(&list.objects[unit]) > hurt);
+
+    // When the tunnel it came in by goes, it came in by the other.
+    destroy_object(&mut list, &mut ctx, first).unwrap();
+    assert_eq!(list.objects[unit].contained_by, Some(second));
+    assert_eq!(inside(&ctx), [unit]);
+
+    // It comes out of whichever it is told to.
+    ai_exit(&mut list, &mut ctx, unit, module).unwrap();
+    assert!(run(&mut list, &mut ctx, 30, &|l| l.objects[unit]
+        .contained_by
+        .is_none()));
+    assert!(inside(&ctx).is_empty());
+    assert_eq!(list.objects[unit].disabled_mask, 0);
+
+    // Back in; the last tunnel going takes everyone inside with it.
+    ai_enter(&mut list, &mut ctx, unit, module, second, source).unwrap();
+    assert!(run(&mut list, &mut ctx, 900, &|l| l.objects[unit]
+        .contained_by
+        .is_some()));
+    destroy_object(&mut list, &mut ctx, second).unwrap();
+    assert!(inside(&ctx).is_empty());
+    assert!(list.objects[unit].contained_by.is_none());
+    assert!(ctx.players.players[1]
+        .tunnel_system
+        .as_ref()
+        .unwrap()
+        .tunnel_ids
+        .is_empty());
+    run(&mut list, &mut ctx, 2, &|_| false);
+    assert_eq!(list.find(unit_id), None);
+}
+
+#[test]
 fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
     use iron_dunes_logic::ai::hunt::ai_hunt;
     use iron_dunes_logic::command_button::team_hunt_with_command_button;
@@ -4859,6 +5062,7 @@ fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -4972,6 +5176,7 @@ fn a_unit_that_can_be_repulsed_flees_a_threat_then_wanders_until_the_next() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5103,6 +5308,7 @@ fn a_team_shares_its_units_among_its_own_transports() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5217,6 +5423,7 @@ fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5327,6 +5534,7 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5431,6 +5639,7 @@ fn a_unit_enters_a_garrison_and_the_building_joins_its_player() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5559,6 +5768,7 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5707,6 +5917,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -5843,6 +6054,7 @@ fn gather_a_warehouse_dry_as(
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6069,6 +6281,7 @@ fn run_a_scored_mood_search(
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6189,6 +6402,7 @@ fn a_networked_shot_asks_its_kind_for_a_locked_burst() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6284,6 +6498,7 @@ fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6451,6 +6666,7 @@ fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6582,6 +6798,7 @@ fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -6697,6 +6914,7 @@ fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7082,6 +7300,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7192,6 +7411,7 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7357,6 +7577,7 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7456,6 +7677,7 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 40,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7528,6 +7750,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
         base_regen_health_percent_per_second: 0.02,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7638,6 +7861,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -7832,6 +8056,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
             base_regen_health_percent_per_second: 0.0,
             force_idle_frames: 0,
             base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
             upgrades: &data.upgrades,
             commands: &data.commands,
             ai_data: &data.ai_data,
@@ -7944,6 +8169,7 @@ fn run_frames_with_scripts(
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 1000,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -8111,6 +8337,7 @@ fn a_jet_lands_at_an_allied_airfield_parks_and_takes_off_when_told() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -8832,6 +9059,7 @@ fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9057,6 +9285,7 @@ fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9155,6 +9384,7 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9238,6 +9468,7 @@ fn tunnels_join_their_players_tunnel_system() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9262,7 +9493,13 @@ fn tunnels_join_their_players_tunnel_system() {
         .collect();
     new_object(&mut list, &mut ctx, template, neutral, 0).unwrap();
     // The neutral player, made by init alone, has no tunnel system.
-    assert_eq!(players.players[1].tunnel_system, Some(ids));
+    assert_eq!(
+        players.players[1]
+            .tunnel_system
+            .as_ref()
+            .map(|t| &t.tunnel_ids),
+        Some(&ids)
+    );
     assert_eq!(players.players[0].tunnel_system, None);
 }
 
@@ -9322,6 +9559,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9518,6 +9756,7 @@ fn a_radar_completes_its_extension_after_the_done_frame() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,
@@ -9795,6 +10034,7 @@ fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
         base_regen_health_percent_per_second: 0.0,
         force_idle_frames: 0,
         base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
         upgrades: &data.upgrades,
         commands: &data.commands,
         ai_data: &data.ai_data,

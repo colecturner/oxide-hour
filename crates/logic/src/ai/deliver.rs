@@ -588,7 +588,7 @@ fn update_delivering(
 /// `aiExit`, by the AI, with `privateExit`: the rider's own container
 /// unless subdued; what it was doing stops, and it waits in `AI_EXIT`.
 /// Listening to it has no conditions yet: nothing but a delivery asks.
-pub(crate) fn ai_exit(
+pub fn ai_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

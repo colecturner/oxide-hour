@@ -366,7 +366,7 @@ fn can_player_garrison(
         .get(&o.team)
         .or_else(|| players.relations.get(&owner));
     matches!(relation, None | Some(crate::player::Relationship::Neutral))
-        && crate::contain::contain_count(list, target) == 0
+        && crate::contain::contain_count(list, ctx, target) == 0
 }
 
 /// `iterateObjectsInRange` to `REALLY_FAR` from the unit's center, nearest
@@ -935,7 +935,7 @@ pub(crate) fn execute_action(
                         ))
                     }
                 };
-                let mut slots = max - crate::contain::contain_count(list, building) as i32;
+                let mut slots = max - crate::contain::contain_count(list, ctx, building) as i32;
                 while slots > 0 {
                     let Some(member) = next.next() else {
                         return Ok(());

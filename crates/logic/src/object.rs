@@ -299,6 +299,8 @@ pub struct NewObjectContext<'a> {
     pub force_idle_frames: u32,
     /// `GlobalData::m_baseValuePerSupplyBox`.
     pub base_value_per_supply_box: i32,
+    /// `GlobalData`'s `m_maxTunnelCapacity`.
+    pub max_tunnel_capacity: i32,
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
     /// The control bar's command buttons and sets.
@@ -624,7 +626,7 @@ pub fn new_object(
             let player = controlling_player(list, ctx, index);
             let id = list.objects[index].id;
             if let Some(tunnels) = &mut ctx.players.players[player].tunnel_system {
-                tunnels.push(id);
+                tunnels.tunnel_ids.push(id);
             }
             continue;
         }

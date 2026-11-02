@@ -32,7 +32,7 @@ use crate::pathfind::{
     PATHFIND_CELL_SIZE_F,
 };
 use crate::physics::{physics_module, set_pitch_yaw_roll_rates, ALLOW_TO_FALL};
-use crate::player::Relationship;
+use crate::player::{Relationship, TunnelTracker};
 use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
@@ -43,7 +43,8 @@ use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     GarrisonContainModuleData, HelixContainModuleData, ModuleData, OverlordContainModuleData,
-    RiderChangeContainModuleData, RiderInfo, TransportContainModuleData, MODEL_CONDITION_NAMES,
+    RiderChangeContainModuleData, RiderInfo, TransportContainModuleData, TunnelContainModuleData,
+    MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -1090,8 +1091,44 @@ pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[u
         })
 }
 
-/// `getContainCount`: heal containers and tunnels cannot be entered yet.
-pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
+/// The tunnel system a tunnel shares: its controlling player's.
+fn tunnel_system<'a>(
+    list: &ObjectList,
+    ctx: &'a NewObjectContext<'_>,
+    tunnel: usize,
+) -> Option<&'a TunnelTracker> {
+    let player = controlling_player(list, ctx, tunnel);
+    ctx.players.players[player].tunnel_system.as_ref()
+}
+
+fn tunnel_system_mut<'a>(
+    list: &ObjectList,
+    ctx: &'a mut NewObjectContext<'_>,
+    tunnel: usize,
+) -> Option<&'a mut TunnelTracker> {
+    let player = controlling_player(list, ctx, tunnel);
+    ctx.players.players[player].tunnel_system.as_mut()
+}
+
+pub(crate) fn has_tunnel_contain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::TunnelContain(_))
+        )
+    })
+}
+
+/// `getContainCount`: a tunnel's are its system's; heal containers cannot be
+/// entered yet.
+pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> usize {
+    if has_tunnel_contain(list, ctx, object) {
+        return tunnel_system(list, ctx, object).map_or(0, |t| t.contained.len());
+    }
     list.objects[object]
         .modules
         .iter()
@@ -1109,10 +1146,10 @@ pub(crate) fn contain_count(list: &ObjectList, object: usize) -> usize {
 /// yet for anything holding riders.
 pub(crate) fn evacuate_all(
     list: &mut ObjectList,
-    _ctx: &mut NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     objects: &[usize],
 ) -> io::Result<()> {
-    if objects.iter().any(|&o| contain_count(list, o) > 0) {
+    if objects.iter().any(|&o| contain_count(list, ctx, o) > 0) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "emptying a team's containers is not ported",
@@ -1153,6 +1190,9 @@ pub(crate) fn is_exit_busy(
     ctx: &NewObjectContext<'_>,
     container: usize,
 ) -> io::Result<bool> {
+    if has_tunnel_contain(list, ctx, container) {
+        return Ok(false);
+    }
     let Some((module, d)) = transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -1177,6 +1217,17 @@ pub(crate) fn exit_object_via_door(
     container: usize,
     rider: usize,
 ) -> io::Result<()> {
+    if has_tunnel_contain(list, ctx, container) {
+        let module = (0..list.objects[container].modules.len())
+            .find(|&module| {
+                matches!(
+                    module_data(list, ctx, container, module),
+                    Some(ModuleData::TunnelContain(_))
+                )
+            })
+            .expect("a tunnel's module");
+        return exit_tunnel(list, ctx, container, module, rider);
+    }
     let Some((module, d)) = transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -1347,7 +1398,15 @@ pub(crate) fn is_valid_for_entering(
         ModuleData::HealContain(d) => open_is_valid_for_rider(list, ctx, container, rider, &d.open),
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
         ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
-        ModuleData::TunnelContain(_) => return Err(not_enterable("a tunnel")),
+        // TunnelTracker::isValidContainerFor: all units but aircraft.
+        ModuleData::TunnelContain(_) => {
+            let thing = &ctx.things.templates[list.objects[rider].template];
+            let tunnels = tunnel_system(list, ctx, container);
+            tunnels.is_some_and(|t| {
+                !is_kind_of(thing, "AIRCRAFT")
+                    && (!check_capacity || (t.contained.len() as i32) < ctx.max_tunnel_capacity)
+            })
+        }
         _ => return Err(not_enterable("this kind of container")),
     })
 }
@@ -1401,7 +1460,7 @@ fn garrison_is_valid(
     ) {
         return false;
     }
-    !check_capacity || contain_count(list, container) < d.open.contain_max as usize
+    !check_capacity || contain_count(list, ctx, container) < d.open.contain_max as usize
 }
 
 /// `getContainMax`, by the kind of container; those not entered yet are named.
@@ -1421,7 +1480,7 @@ pub(crate) fn get_contain_max(
         ModuleData::HealContain(d) => d.open.contain_max,
         ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
         ModuleData::HelixContain(_) => return Err(not_enterable("a helix")),
-        ModuleData::TunnelContain(_) => return Err(not_enterable("a tunnel")),
+        ModuleData::TunnelContain(_) => ctx.max_tunnel_capacity,
         _ => return Err(not_enterable("this kind of container")),
     })
 }
@@ -1464,6 +1523,7 @@ pub(crate) fn add_entering(
             io::ErrorKind::Unsupported,
             "a unit entering a heal pad is not ported",
         )),
+        ModuleData::TunnelContain(_) => add_to_tunnel(list, ctx, container, rider),
         _ => Err(not_enterable("this kind of container")),
     }
 }
@@ -1502,6 +1562,160 @@ pub(crate) fn on_collide(
     }
     if is_valid_for_entering(list, ctx, container, other, true)? {
         add_entering(list, ctx, container, other)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::addToContain` of a `TunnelContain`, then its `onContaining`:
+/// on its system's list, out of the world and held. A booby trap is none as
+/// objects are made.
+fn add_to_tunnel(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    if list.objects[rider].contained_by.is_some() {
+        return Ok(());
+    }
+    if let Some(tunnels) = tunnel_system_mut(list, ctx, container) {
+        tunnels.contained.push(rider);
+    }
+    remove_obj_from_world(list, ctx, rider)?;
+    set_disabled(list, rider, DISABLED_HELD, ctx);
+    on_contained_by(list, ctx, container, rider, true);
+    Ok(())
+}
+
+/// `TunnelTracker::onTunnelDestroyed`, if the tunnel is registered, as it
+/// dies or is deleted: with no tunnels left, everyone inside dies in the
+/// cave-in; otherwise those who came in by this one have come in by the
+/// first left.
+pub(crate) fn on_tunnel_destroyed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    tunnel: usize,
+) -> io::Result<()> {
+    let id = list.objects[tunnel].id;
+    let Some(tunnels) = tunnel_system_mut(list, ctx, tunnel) else {
+        return Ok(());
+    };
+    if !tunnels.tunnel_ids.contains(&id) {
+        return Ok(());
+    }
+    tunnels.tunnel_ids.retain(|&other| other != id);
+    let Some(&first) = tunnels.tunnel_ids.first() else {
+        for rider in std::mem::take(&mut tunnels.contained) {
+            on_removed_from(list, ctx, rider);
+            crate::destroy::destroy_object(list, ctx, rider)?;
+        }
+        return Ok(());
+    };
+    let riders = tunnels.contained.clone();
+    if let Some(valid) = list.find(first) {
+        for rider in riders {
+            if list.objects[rider].contained_by == Some(tunnel) {
+                on_contained_by(list, ctx, valid, rider, true);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `TunnelTracker::updateNemesis`.
+fn update_tunnel_nemesis(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    tunnel: usize,
+    target: usize,
+) {
+    let now = ctx.frame;
+    let thing = &ctx.things.templates[list.objects[target].template];
+    let can_be = ["VEHICLE", "STRUCTURE", "INFANTRY", "AIRCRAFT"]
+        .iter()
+        .any(|kind| is_kind_of(thing, kind));
+    let target_id = list.objects[target].id;
+    let current = current_tunnel_nemesis(list, ctx, tunnel);
+    let Some(tunnels) = tunnel_system_mut(list, ctx, tunnel) else {
+        return;
+    };
+    match current {
+        None if can_be => {
+            tunnels.cur_nemesis = target_id;
+            tunnels.nemesis_timestamp = now;
+        }
+        Some(nemesis) if nemesis == target => tunnels.nemesis_timestamp = now,
+        _ => {}
+    }
+}
+
+/// `TunnelTracker::getCurNemesis`: one remembered for four seconds, while it
+/// can be seen and is alive.
+pub(crate) fn current_tunnel_nemesis(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    tunnel: usize,
+) -> Option<usize> {
+    let now = ctx.frame;
+    let tunnels = tunnel_system_mut(list, ctx, tunnel)?;
+    if tunnels.cur_nemesis == crate::object::INVALID_ID {
+        return None;
+    }
+    let mut target = None;
+    if tunnels.nemesis_timestamp + 4 * 30 >= now {
+        target = list.find(tunnels.cur_nemesis).filter(|&target| {
+            let o = &list.objects[target];
+            let hidden = o.status & crate::death::status_bit("STEALTHED") != 0
+                && o.status
+                    & (crate::death::status_bit("DETECTED")
+                        | crate::death::status_bit("DISGUISED"))
+                    == 0;
+            !hidden && !o.effectively_dead
+        });
+    }
+    if target.is_none() {
+        tunnels.cur_nemesis = crate::object::INVALID_ID;
+    }
+    target
+}
+
+/// `TunnelContain::update`, with `OpenContain`'s: the door, then healing all in
+/// the system (`healObjects`), and an enemy that hit this one lately is the
+/// system's nemesis.
+pub(crate) fn update_tunnel(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    tunnel: usize,
+    module: usize,
+    d: &TunnelContainModuleData,
+) -> io::Result<()> {
+    update_door(list, tunnel, module);
+    let Some(tunnels) = tunnel_system(list, ctx, tunnel) else {
+        return Ok(());
+    };
+    let frames = d.frames_for_full_heal as f32;
+    for rider in tunnels.contained.clone() {
+        let o = &list.objects[rider];
+        let max = crate::body::max_health(o);
+        let amount = if ctx.frame.wrapping_sub(o.contained_by_frame) as f32 >= frames {
+            max
+        } else {
+            max / frames
+        };
+        crate::body::attempt_healing(list, ctx, rider, amount, None)?;
+    }
+    let o = &list.objects[tunnel];
+    let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
+        return Ok(());
+    };
+    if body.last_damage_timestamp != 0xffff_ffff
+        && body.last_damage_timestamp.wrapping_add(30) > ctx.frame
+    {
+        if let Some(attacker) = list.find(crate::body::last_damage_source(o)) {
+            if relationship(list, ctx, tunnel, attacker) == Relationship::Enemies {
+                update_tunnel_nemesis(list, ctx, tunnel, attacker);
+            }
+        }
     }
     Ok(())
 }
@@ -1663,6 +1877,9 @@ pub(crate) fn remove_from_contain(
             crate::parachute::remove_from_contain(list, ctx, container, module, d, rider)?;
         }
         return Ok(());
+    }
+    if has_tunnel_contain(list, ctx, container) {
+        return tunnel_on_removing(list, ctx, container, rider);
     }
     if let Some(module) = list.objects[container]
         .modules
@@ -1902,25 +2119,22 @@ pub(crate) fn exit_tunnel(
 /// `TunnelContain::removeFromContain`'s events, which it sends before it
 /// checks that the tunnel system holds the object:
 /// `TunnelContain::onRemoving` (after `OpenContain`'s exit sounds) lets
-/// the object go from being held (being held is not ported), registers
+/// the object go from being held, registers
 /// it with the partition if it is not, puts it at the tunnel's position
 /// and sets its safe occlusion frame (the drawable is taken to exist);
 /// then `Object::onRemovedFrom` clears its masked and unselectable
 /// status and its container, and redoes its looks where it is. The
 /// controlling player must have a tunnel system (the original would
-/// crash), which holds no one yet.
+/// crash), and it drops the object if it holds it.
 fn tunnel_on_removing(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     container: usize,
     object: usize,
 ) -> io::Result<()> {
     // Object::clearDisabled acts on a type disabled at all (NEVER is 0).
     if list.objects[object].disabled_till_frame[DISABLED_HELD] != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "letting a held object go is not ported",
-        ));
+        clear_disabled(list, object, DISABLED_HELD, ctx);
     }
     register_object(list, object);
     let pos = list.objects[container].position;
@@ -1932,12 +2146,12 @@ fn tunnel_on_removing(
     o.contained_by = None;
     o.contained_by_frame = 0;
     handle_partition_cell_maintenance(list, ctx, object);
-    let player = controlling_player(list, ctx, container);
-    if ctx.players.players[player].tunnel_system.is_none() {
+    let Some(tunnels) = tunnel_system_mut(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a tunnel whose player has no tunnel system is not ported",
         ));
-    }
+    };
+    tunnels.contained.retain(|&rider| rider != object);
     Ok(())
 }

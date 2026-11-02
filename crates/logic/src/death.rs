@@ -54,10 +54,9 @@ const UNPORTED_DIE_MODULES: [&[u8]; 23] = [
 ];
 
 /// The other half of them.
-const UNPORTED_DIE_MODULES_2: [&[u8]; 4] = [
+const UNPORTED_DIE_MODULES_2: [&[u8]; 3] = [
     b"StructureToppleUpdate",
     b"TechBuildingBehavior",
-    b"TunnelContain",
     b"UpgradeDie",
 ];
 
@@ -257,6 +256,11 @@ pub(crate) fn on_die(
                 String::from_utf8_lossy(name)
             )));
         }
+        if let Some(ModuleData::TunnelContain(d)) = module_data(list, ctx, object, module) {
+            if is_die_applicable(list, object, &d.open.die_mux, info) {
+                crate::contain::on_tunnel_destroyed(list, ctx, object)?;
+            }
+        }
         if let Some(ModuleData::ParkingPlaceBehavior(_)) = module_data(list, ctx, object, module) {
             crate::parking_place::kill_all_parked_units(list, ctx, object, module)?;
         }
@@ -298,7 +302,7 @@ pub(crate) fn on_die(
         }
         // OpenContain::onDie of a GarrisonContain is a matter of its riders.
         if let Some(ModuleData::GarrisonContain(_)) = module_data(list, ctx, object, module) {
-            if crate::contain::contain_count(list, object) > 0 {
+            if crate::contain::contain_count(list, ctx, object) > 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "a garrison dying with its riders is not ported",

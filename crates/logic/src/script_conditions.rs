@@ -411,7 +411,7 @@ fn last_attacker_template(list: &ObjectList, object: usize) -> Option<usize> {
 /// has none. The count is not kept up to date on the frame it says so.
 fn unit_has_emptied(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let id = list.objects[object].id;
-    let count = crate::contain::contain_count(list, object);
+    let count = crate::contain::contain_count(list, ctx, object);
     let frame = ctx.frame;
     let engine = list.scripts.as_mut().expect("the script engine");
     let Some(stats) = engine.transport_statuses.get_mut(&id) else {
@@ -856,7 +856,7 @@ pub(crate) fn evaluate_condition(
         }
         condition::NAMED_BUILDING_IS_EMPTY => unit_named(list, &p[0].string).is_some_and(|unit| {
             crate::contain::has_contain(list, ctx, unit)
-                && crate::contain::contain_count(list, unit) == 0
+                && crate::contain::contain_count(list, ctx, unit) == 0
         }),
         condition::NAMED_OWNED_BY_PLAYER => {
             let player = player_from_param(list, ctx, &p[1]);
@@ -1174,7 +1174,7 @@ pub(crate) fn evaluate_condition(
                 .into_iter()
                 .filter(|&m| {
                     partition::is_garrisonable(list, ctx, m)
-                        && crate::contain::contain_count(list, m) > 0
+                        && crate::contain::contain_count(list, ctx, m) > 0
                 })
                 .count() as i32;
             compare(p[1].int, count, p[2].int)
