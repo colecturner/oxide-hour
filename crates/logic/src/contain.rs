@@ -1693,7 +1693,7 @@ pub(crate) fn update_tunnel(
     let Some(tunnels) = tunnel_system(list, ctx, tunnel) else {
         return Ok(());
     };
-    let frames = d.frames_for_full_heal as f32;
+    let frames = d.frames_for_full_heal;
     for rider in tunnels.contained.clone() {
         let o = &list.objects[rider];
         let max = crate::body::max_health(o);
