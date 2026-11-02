@@ -473,83 +473,151 @@ pub(crate) fn would_like_to_collide_with(
 ) -> bool {
     let me = &list.objects[object];
     let nuggets = &ctx.things.templates[me.template].behavior_modules;
-    let them = &list.objects[other];
-    let template = &ctx.things.templates[them.template];
-    let kind = |name: &str| is_kind_of(template, name);
-    let enemies = || relationship(list, ctx, object, other) == Relationship::Enemies;
-    let status = |name: &str| them.status & status_bit(name) != 0;
     me.modules.iter().any(|m| {
         let ModuleKind::Behavior(i) = m.kind else {
             return false;
         };
         let data = &ctx.things.module_data[nuggets[i].data].data;
-        let Some(d) = crate_data(data) else {
-            return false;
-        };
-        if !crate_is_valid_to_execute(list, ctx, object, other, d) || them.effectively_dead {
-            return false;
-        }
-        match nuggets[i].name.as_slice() {
-            b"ConvertToCarBombCrateCollide" => {
-                let car_bomb = 1u32
-                    << WEAPON_SET_NAMES
-                        .iter()
-                        .position(|&n| n == "CARBOMB")
-                        .expect("a weapon set");
-                !kind("AIRCRAFT")
-                    && !kind("BOAT")
-                    && !status("IS_CARBOMB")
-                    && find_weapon_template_set(template, car_bomb).is_some_and(|set| {
-                        template.weapon_sets[set].conditions & u128::from(car_bomb) != 0
-                    })
-                    && them.weapon_set_flags & car_bomb == 0
-            }
-            b"ConvertToHijackedVehicleCrateCollide" => {
-                !kind("IMMUNE_TO_CAPTURE")
-                    && !kind("AIRCRAFT")
-                    && !kind("BOAT")
-                    && !kind("DRONE")
-                    && !status("HIJACKED")
-                    && enemies()
-                    && (!kind("TRANSPORT") || crate::contain::contain_count(list, ctx, other) == 0)
-            }
-            b"SabotageCommandCenterCrateCollide" => kind("COMMANDCENTER") && enemies(),
-            b"SabotageFakeBuildingCrateCollide" => kind("FS_FAKE") && enemies(),
-            b"SabotageInternetCenterCrateCollide" => kind("FS_INTERNET_CENTER") && enemies(),
-            b"SabotageMilitaryFactoryCrateCollide" => {
-                !kind("AIRCRAFT_CARRIER")
-                    && (kind("FS_BARRACKS") || kind("FS_WARFACTORY") || kind("FS_AIRFIELD"))
-                    && enemies()
-            }
-            b"SabotagePowerPlantCrateCollide" => kind("FS_POWER") && enemies(),
-            b"SabotageSuperweaponCrateCollide" => {
-                (kind("FS_SUPERWEAPON") || kind("FS_STRATEGY_CENTER")) && enemies()
-            }
-            b"SabotageSupplyCenterCrateCollide" => kind("FS_SUPPLY_CENTER") && enemies(),
-            b"SabotageSupplyDropzoneCrateCollide" => kind("FS_SUPPLY_DROPZONE") && enemies(),
-            b"SalvageCrateCollide" => kind("SALVAGER"),
-            b"VeterancyCrateCollide" => {
-                let ModuleData::VeterancyCrateCollide(v) = data else {
-                    return false;
-                };
-                let levels = if v.adds_owner_veterancy {
-                    me.veterancy_level
-                } else {
-                    1
-                };
-                // ExperienceTracker::canGainExpForLevel: some of them, at least.
-                levels > 0
-                    && them.veterancy_level < LEVEL_LAST
-                    && template.is_trainable
-                    && !crate::ai::chase::is_significantly_above_terrain(list, ctx, other)
-                    && (!v.is_pilot
-                        || (controlling_player(list, ctx, other)
-                            == controlling_player(list, ctx, object)
-                            && !crate::ai::mood::is_using_airborne_locomotor(list, ctx, other)))
-            }
-            _ => true,
-        }
+        module_would_like_to_collide_with(list, ctx, object, other, &nuggets[i].name, data)
     })
+}
+
+/// One crate module's `isValidToExecute`.
+fn module_would_like_to_collide_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    name: &[u8],
+    data: &ModuleData,
+) -> bool {
+    let me = &list.objects[object];
+    let them = &list.objects[other];
+    let template = &ctx.things.templates[them.template];
+    let kind = |name: &str| is_kind_of(template, name);
+    let enemies = || relationship(list, ctx, object, other) == Relationship::Enemies;
+    let status = |name: &str| them.status & status_bit(name) != 0;
+    let Some(d) = crate_data(data) else {
+        return false;
+    };
+    if !crate_is_valid_to_execute(list, ctx, object, other, d) || them.effectively_dead {
+        return false;
+    }
+    match name {
+        b"ConvertToCarBombCrateCollide" => {
+            let car_bomb = 1u32
+                << WEAPON_SET_NAMES
+                    .iter()
+                    .position(|&n| n == "CARBOMB")
+                    .expect("a weapon set");
+            !kind("AIRCRAFT")
+                && !kind("BOAT")
+                && !status("IS_CARBOMB")
+                && find_weapon_template_set(template, car_bomb).is_some_and(|set| {
+                    template.weapon_sets[set].conditions & u128::from(car_bomb) != 0
+                })
+                && them.weapon_set_flags & car_bomb == 0
+        }
+        b"ConvertToHijackedVehicleCrateCollide" => {
+            !kind("IMMUNE_TO_CAPTURE")
+                && !kind("AIRCRAFT")
+                && !kind("BOAT")
+                && !kind("DRONE")
+                && !status("HIJACKED")
+                && enemies()
+                && (!kind("TRANSPORT") || crate::contain::contain_count(list, ctx, other) == 0)
+        }
+        b"SabotageCommandCenterCrateCollide" => kind("COMMANDCENTER") && enemies(),
+        b"SabotageFakeBuildingCrateCollide" => kind("FS_FAKE") && enemies(),
+        b"SabotageInternetCenterCrateCollide" => kind("FS_INTERNET_CENTER") && enemies(),
+        b"SabotageMilitaryFactoryCrateCollide" => {
+            !kind("AIRCRAFT_CARRIER")
+                && (kind("FS_BARRACKS") || kind("FS_WARFACTORY") || kind("FS_AIRFIELD"))
+                && enemies()
+        }
+        b"SabotagePowerPlantCrateCollide" => kind("FS_POWER") && enemies(),
+        b"SabotageSuperweaponCrateCollide" => {
+            (kind("FS_SUPERWEAPON") || kind("FS_STRATEGY_CENTER")) && enemies()
+        }
+        b"SabotageSupplyCenterCrateCollide" => kind("FS_SUPPLY_CENTER") && enemies(),
+        b"SabotageSupplyDropzoneCrateCollide" => kind("FS_SUPPLY_DROPZONE") && enemies(),
+        b"SalvageCrateCollide" => kind("SALVAGER"),
+        b"VeterancyCrateCollide" => {
+            let ModuleData::VeterancyCrateCollide(v) = data else {
+                return false;
+            };
+            let levels = veterancy_levels_to_gain(me, v);
+            // ExperienceTracker::canGainExpForLevel: some of them, at least.
+            levels > 0
+                && them.veterancy_level < LEVEL_LAST
+                && template.is_trainable
+                && !crate::ai::chase::is_significantly_above_terrain(list, ctx, other)
+                && (!v.is_pilot
+                    || (controlling_player(list, ctx, other)
+                        == controlling_player(list, ctx, object)
+                        && !crate::ai::mood::is_using_airborne_locomotor(list, ctx, other)))
+        }
+        _ => true,
+    }
+}
+
+/// `VeterancyCrateCollide::getLevelsToGain`.
+fn veterancy_levels_to_gain(
+    me: &crate::object::Object,
+    d: &iron_dunes_data::module::VeterancyCrateCollideModuleData,
+) -> usize {
+    if d.adds_owner_veterancy {
+        me.veterancy_level
+    } else {
+        1
+    }
+}
+
+/// `VeterancyCrateCollide::executeCrateBehavior`: only if it is really going for
+/// what it touched. That, or all of its player's near it, gain levels, a pilot's
+/// unscaled; and a pilot's name goes to the vehicle. Whether the crate is used up.
+fn execute_veterancy_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::VeterancyCrateCollideModuleData,
+) -> io::Result<bool> {
+    let goal = crate::pathfind::ai_module(list, object).and_then(|m| {
+        match &list.objects[object].modules[m].state {
+            ModuleState::Ai(ai) => ai.machine.as_ref().map(|m| match &m.state {
+                crate::module::AiStateId::Enter(enter) => enter.goal,
+                _ => m.goal_object,
+            }),
+            _ => None,
+        }
+    });
+    if goal != Some(list.objects[other].id) {
+        return Ok(false);
+    }
+    let levels = veterancy_levels_to_gain(&list.objects[object], d);
+    let range = d.range_of_effect as f32;
+    if range == 0.0 {
+        crate::object::gain_exp_for_level(list, other, levels, !d.is_pilot, ctx)?;
+    } else {
+        let player = controlling_player(list, ctx, other);
+        let off_map = list.objects[other].off_map;
+        let near = crate::partition::objects_in_range(
+            list,
+            other,
+            range,
+            crate::partition::DistanceCalc::Center2d,
+            |o| Ok(controlling_player(list, ctx, o) == player && list.objects[o].off_map == off_map),
+        )?;
+        for near in near {
+            crate::object::gain_exp_for_level(list, near, levels, !d.is_pilot, ctx)?;
+        }
+    }
+    if d.is_pilot {
+        let name = list.objects[object].name.clone();
+        crate::script_engine::transfer_object_name(list, &name, other);
+    }
+    Ok(true)
 }
 
 /// Whether a behavior module of this name has a collide interface: the
@@ -646,6 +714,21 @@ pub(crate) fn on_collide(
                     io::ErrorKind::Unsupported,
                     "converting a car bomb or hijacking without an AI is not ported",
                 ));
+            }
+            continue;
+        }
+        if let ModuleData::VeterancyCrateCollide(d) = &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_veterancy_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
             }
             continue;
         }

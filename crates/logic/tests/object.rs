@@ -723,6 +723,50 @@ Object Hijacker
   End
   Locomotor = SET_NORMAL Stride
 End
+Object Pilot
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Behavior = VeterancyCrateCollide ModuleTag_Veterancy
+    RequiredKindOf = VEHICLE
+    ForbiddenKindOf = DOZER
+    IsPilot = Yes
+  End
+  Behavior = PilotFindVehicleUpdate ModuleTag_Find
+    ScanRate = 100
+    ScanRange = 200
+    MinHealth = 0.5
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object PromotedTruck
+  KindOf = VEHICLE
+  IsTrainable = Yes
+  ExperienceValue = 5 5 5 5
+  ExperienceRequired = 0 5 10 20
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -6476,6 +6520,94 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
     assert_eq!(
         last_ai(&list.objects[chinook]).chinook,
         Some(ChinookFlightStatus::Flying)
+    );
+}
+
+#[test]
+fn a_computer_pilot_goes_for_a_vehicle_and_promotes_it() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::player::PlayerType;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let pilot = data.things.find_index(b"Pilot").unwrap();
+    let truck = data.things.find_index(b"PromotedTruck").unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    ctx.players.players[1].player_type = PlayerType::Computer;
+    let unit = new_object(&mut list, &mut ctx, pilot, mine, 0).unwrap();
+    let vehicle = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, vehicle, [280.0, 200.0, 0.0]).unwrap();
+    pathfind::new_map(&mut list, &ctx);
+    for _ in 0..600 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if list.objects[vehicle].veterancy_level == 1 {
+            break;
+        }
+    }
+    assert_eq!(list.objects[vehicle].veterancy_level, 1);
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_ne!(
+        list.objects[unit].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        0
     );
 }
 

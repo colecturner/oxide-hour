@@ -432,6 +432,21 @@ pub(crate) fn name_new_object(list: &mut ObjectList, object: usize) {
     }
 }
 
+/// `ScriptEngine::transferObjectName`: the name now means this object, which
+/// gives up any it had.
+pub(crate) fn transfer_object_name(list: &mut ObjectList, name: &[u8], object: usize) {
+    if name.is_empty() {
+        return;
+    }
+    let old = std::mem::replace(&mut list.objects[object].name, name.to_vec());
+    if let Some(e) = &mut list.scripts {
+        if !old.is_empty() {
+            e.named.remove(old.as_slice());
+        }
+        e.named.insert(name.to_vec(), Some(object));
+    }
+}
+
 /// `getUnitNamed`.
 pub(crate) fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");

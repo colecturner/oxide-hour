@@ -733,11 +733,45 @@ pub(crate) fn add_experience_points(
     gain: i32,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    add_experience(list, index, gain, true, ctx)
+}
+
+/// `ExperienceTracker::gainExpForLevel`: what the new level needs, as much of it
+/// as there are levels to gain.
+pub(crate) fn gain_exp_for_level(
+    list: &mut ObjectList,
+    index: usize,
+    levels: usize,
+    can_scale: bool,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
     let object = &list.objects[index];
-    let scalar = object.experience_scalar;
-    let scaled = (gain as f32 * scalar) as i32;
+    let thing = &ctx.things.templates[object.template];
+    let last = thing.experience_required.len().saturating_sub(1).min(3);
+    let level = (object.veterancy_level + levels).min(last);
+    if level <= object.veterancy_level {
+        return Ok(());
+    }
+    let needed = thing.experience_required[level] - object.experience;
+    add_experience(list, index, needed, can_scale, ctx)
+}
+
+/// `ExperienceTracker::addExperiencePoints`.
+fn add_experience(
+    list: &mut ObjectList,
+    index: usize,
+    gain: i32,
+    can_scale: bool,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let object = &list.objects[index];
+    let scaled = if can_scale {
+        (gain as f32 * object.experience_scalar) as i32
+    } else {
+        gain
+    };
     if let Some(sink) = list.find(object.experience_sink) {
-        return add_experience_points(list, sink, scaled, ctx);
+        return add_experience(list, sink, scaled, can_scale, ctx);
     }
     let thing = &ctx.things.templates[object.template];
     if !thing.is_trainable {

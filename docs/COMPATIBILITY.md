@@ -3067,6 +3067,11 @@ is still ported one by one. A jet destroyed on a flight deck gives up its space.
 disables a unit and gives it to the neutral team. A power
 plant without its upgrade has nothing to clean up as it is destroyed.
 
+Pilots are ported as `VeterancyCrateCollide`, with `PilotFindVehicleUpdate`: a computer
+player's pilot heads for its nearest healthy vehicle, promotes it on touching it, and
+its script name goes with it. Veterancy crates that promote all near follow the same
+path. Destroying a battle plan building before it has picked a plan needs nothing.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -10,7 +10,7 @@ use crate::body;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
-use crate::partition::{self, DistanceCalc};
+use crate::partition;
 use crate::player::PlayerType;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
@@ -19,10 +19,6 @@ use std::io;
 
 /// How far a gate's minor radius moves each frame.
 const GATE_STEP: f32 = 0.333;
-
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message)
-}
 
 /// `setMinorRadius` with `setGeometryInfo`: the object registers again
 /// with the partition manager, for its size.
@@ -78,8 +74,7 @@ pub fn update(
 
 /// `PilotFindVehicleUpdate::update`: only for players not human, and only
 /// with an AI, which idle looks for one of its player's vehicles healthy
-/// enough to enter, and otherwise goes once to its base's center. Entering
-/// one is not ported, nor asking whether its collide modules would.
+/// enough to enter, and otherwise goes once to its base's center.
 pub fn update_pilot(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -100,9 +95,13 @@ pub fn update_pilot(
     if !state.is_idle() {
         return Ok(data.scan_frames);
     }
+    // scanClosestTarget, near to far: healthy enough, and one it would enter.
     let off_map = list.objects[object].off_map;
-    let vehicles =
-        partition::objects_in_range(list, object, data.scan_range, DistanceCalc::Center2d, |o| {
+    let vehicles = partition::objects_near_to_far_by_center(
+        list,
+        list.objects[object].position,
+        data.scan_range,
+        |o| {
             let them = &list.objects[o];
             Ok(is_kind_of(&ctx.things.templates[them.template], "VEHICLE")
                 && !them.effectively_dead
@@ -110,9 +109,20 @@ pub fn update_pilot(
                 && them.off_map == off_map
                 && them.body.is_some()
                 && body::health(them) >= body::max_health(them) * data.min_health)
-        })?;
-    if !vehicles.is_empty() {
-        return Err(unsupported("a pilot entering a vehicle is not ported"));
+        },
+    )?;
+    let vehicle = vehicles
+        .into_iter()
+        .find(|&o| crate::collide::would_like_to_collide_with(list, ctx, object, o));
+    if let Some(vehicle) = vehicle {
+        ai::moving::ai_enter(list, ctx, object, ai_at, vehicle, CommandSource::Ai)?;
+        let ModuleState::PilotFindVehicle { did_move_to_base } =
+            &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a PilotFindVehicleUpdate");
+        };
+        *did_move_to_base = false;
+        return Ok(data.scan_frames);
     }
     let ModuleState::PilotFindVehicle { did_move_to_base } =
         list.objects[object].modules[module].state

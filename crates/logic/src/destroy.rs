@@ -67,6 +67,15 @@ pub fn destroy_object(
             if name == b"PowerPlantUpgrade" && !upgraded {
                 continue;
             }
+            // BattlePlanUpdate::onDelete: with no plan yet there is no vision
+            // object or bonus to take back.
+            if let ModuleState::BattlePlan(plan) = &module.state {
+                if plan.status == crate::battle_plan::TransitionStatus::Idle
+                    && plan.desired_plan.is_none()
+                {
+                    continue;
+                }
+            }
             if ON_DELETE_MODULES.contains(&name) {
                 return Err(unsupported(format!(
                     "destroying an object with {} is not ported",
