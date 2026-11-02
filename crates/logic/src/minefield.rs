@@ -59,6 +59,8 @@ pub struct MinefieldGlobals {
     pub supply_build_border: f32,
     /// `m_weaponBonusSet`.
     pub weapon_bonus_set: iron_dunes_data::weapon::WeaponBonusSet,
+    /// `m_historicDamageLimit`, in frames.
+    pub historic_damage_limit: u32,
 }
 
 impl MinefieldGlobals {
@@ -77,6 +79,7 @@ impl MinefieldGlobals {
             allowed_height_variation_for_building: global.allowed_height_variation_for_building,
             supply_build_border: global.supply_build_border,
             weapon_bonus_set: global.weapon_bonus_set,
+            historic_damage_limit: global.historic_damage_limit,
         }
     }
 }

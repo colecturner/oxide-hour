@@ -1208,7 +1208,8 @@ fn create_laser(
 /// source that is gone is free of those masks. A weapon that kills its
 /// firer gives it a huge amount of its damage: with a radius, as the firer
 /// comes up among the rest; without, instead of hurting the victim.
-/// Historic bonuses, directional damage and shock waves are not ported.
+/// A historic bonus is checked first ([`historic_bonus`]). Directional
+/// damage and shock waves are not ported.
 fn deal_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1220,9 +1221,7 @@ fn deal_damage(
 ) -> io::Result<()> {
     let source = list.find(source);
     let primary_victim = list.find(primary_victim);
-    if template.historic_bonus_count > 0 {
-        return Err(unsupported("a weapon's historic bonus is not ported"));
-    }
+    historic_bonus(list, ctx, source, template, pos)?;
     let affects = template.affects_mask;
     let primary_radius = template.primary_damage_radius * bonus[BONUS_RADIUS];
     let secondary_radius = template.secondary_damage_radius * bonus[BONUS_RADIUS];
@@ -1303,6 +1302,72 @@ fn deal_damage(
             continue;
         }
         deal(list, ctx, Some(source), template, victim, amount)?;
+    }
+    Ok(())
+}
+
+/// `trimOldHistoricDamage` and the historic bonus of
+/// `WeaponTemplate::dealDamageInternal`: the template's blows older than the
+/// global limit go (with unsigned frames, early on that is all of them).
+/// A weapon with a bonus (other than itself) counts its blows within its
+/// bonus time and radius (in two dimensions) of this place; with enough,
+/// counting this one, its bonus weapon fires here from the source and the
+/// list empties, else this blow joins it.
+fn historic_bonus(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: Option<usize>,
+    template: &WeaponTemplate,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let key = template.name_key;
+    let at = list.historic_damage.iter().position(|(k, _)| *k == key);
+    if let Some(at) = at {
+        let expiration = now.wrapping_sub(ctx.minefield.historic_damage_limit);
+        let blows = &mut list.historic_damage[at].1;
+        while blows.front().is_some_and(|&(frame, _)| frame <= expiration) {
+            blows.pop_front();
+        }
+    }
+    if template.historic_bonus_count <= 0 || template.historic_bonus_weapon == Some(key) {
+        return Ok(());
+    }
+    let at = match at {
+        Some(at) => at,
+        None => {
+            list.historic_damage
+                .push((key, std::collections::VecDeque::new()));
+            list.historic_damage.len() - 1
+        }
+    };
+    let rad_sqr = template.historic_bonus_radius * template.historic_bonus_radius;
+    let oldest = now.wrapping_sub(template.historic_bonus_time);
+    let count = list.historic_damage[at]
+        .1
+        .iter()
+        .filter(|&&(frame, p)| {
+            let (dx, dy) = (pos[0] - p[0], pos[1] - p[1]);
+            frame >= oldest && dx * dx + dy * dy < rad_sqr
+        })
+        .count() as i32;
+    if count < template.historic_bonus_count - 1 {
+        list.historic_damage[at].1.push_back((now, pos));
+        return Ok(());
+    }
+    let bonus = template
+        .historic_bonus_weapon
+        .and_then(|k| ctx.weapons.get(k));
+    if let Some(bonus) = bonus {
+        let Some(source) = source else {
+            return Err(unsupported(
+                "a historic bonus weapon fired from nothing is not ported",
+            ));
+        };
+        fire_temp_weapon_at_position(list, ctx, source, bonus, pos)?;
+    }
+    if let Some(entry) = list.historic_damage.iter_mut().find(|(k, _)| *k == key) {
+        entry.1.clear();
     }
     Ok(())
 }

@@ -1107,6 +1107,34 @@ Object LongGunship
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Weapon Firestorm
+  AttackRange = 100.0
+  PrimaryDamage = 50.0
+  PrimaryDamageRadius = 5.0
+End
+Weapon Pounder
+  AttackRange = 100.0
+  PrimaryDamage = 1.0
+  PrimaryDamageRadius = 5.0
+  DelayBetweenShots = 100
+  HistoricBonusTime = 1000
+  HistoricBonusRadius = 20
+  HistoricBonusCount = 3
+  HistoricBonusWeapon = Firestorm
+End
+Object PounderTank
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY Pounder
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -15029,4 +15057,112 @@ fn a_subdued_missile_is_jammed_and_loses_its_victim() {
     assert!((goal[0] - 185.0).abs() <= 75.0 && (goal[1] - 205.0).abs() <= 75.0);
     assert_eq!(goal[0].fract(), 0.0);
     assert_eq!(goal[1].fract(), 0.0);
+}
+
+#[test]
+fn enough_blows_close_together_set_off_a_historic_bonus_weapon() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::body::health;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.global_data.historic_damage_limit = 60;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let tank = data.things.find_index(b"PounderTank").unwrap();
+    let target = data.things.find_index(b"ShellTarget").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, tank, mine, 0).unwrap();
+    let victim = new_object(&mut list, &mut ctx, target, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [105.0, 205.0, 0.0]).unwrap();
+    // Straight ahead, as it cannot turn.
+    set_position(&mut list, &ctx, victim, [145.0, 205.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    // Before the limit's frames have passed, the unsigned expiry would
+    // forget every blow at once.
+    for _ in 0..100 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    let mut seen = Vec::new();
+    for shots in [2, 1] {
+        ai_attack_object_with_max_shots(
+            &mut list,
+            &mut ctx,
+            shooter,
+            module,
+            victim,
+            shots,
+            CommandSource::Script,
+        )
+        .unwrap();
+        for _ in 0..20 {
+            partition::update(&mut list, &mut ctx).unwrap();
+            update_objects(&mut list, &mut ctx).unwrap();
+        }
+        seen.push(health(&list.objects[victim]));
+    }
+    // Two blows, then the third within the bonus time and radius sets off
+    // the firestorm.
+    assert_eq!(seen, [98.0, 47.0]);
 }

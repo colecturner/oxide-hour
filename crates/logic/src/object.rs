@@ -20,7 +20,7 @@ use crate::upgrade::{
     controlling_player, give_upgrade, grant_upgrade, template_mask, update_upgrade_modules,
     UpgradeMask,
 };
-use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
 use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_BODY};
@@ -167,6 +167,10 @@ pub struct TriggerAreaInfo {
 /// `MAX_TRIGGER_AREA_INFOS`.
 const MAX_TRIGGER_AREA_INFOS: usize = 5;
 
+/// A weapon template's `m_historicDamage`: the frame and place of each
+/// blow, oldest first.
+pub type HistoricDamage = std::collections::VecDeque<(u32, [f32; 3])>;
+
 /// `GameLogic`'s object list: objects in creation order (the original
 /// prepends each to its list, so it walks them newest first), found by
 /// ID through its lookup table.
@@ -204,6 +208,9 @@ pub struct ObjectList {
     pub teams_entered_or_exited: std::collections::BTreeSet<usize>,
     /// `WeaponStore::m_weaponDDI`, oldest first.
     pub delayed_damage: Vec<crate::weapon::DelayedDamage>,
+    /// Each weapon template's `m_historicDamage`, by the template's name,
+    /// oldest first: the frame and place of each blow.
+    pub historic_damage: Vec<(NameKey, HistoricDamage)>,
     /// The terrain logic's bridges, in the order they were added: the
     /// original's list is this reversed, as each joins its front.
     pub bridges: Vec<crate::terrain::Bridge>,
@@ -245,6 +252,7 @@ impl Default for ObjectList {
             frame_objects_changed_trigger_areas: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
             delayed_damage: Vec::new(),
+            historic_damage: Vec::new(),
             bridges: Vec::new(),
             bridge_damage_states_changed: false,
             sleepy_updates: SleepyUpdates::default(),

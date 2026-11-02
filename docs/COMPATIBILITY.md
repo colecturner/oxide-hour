@@ -3195,6 +3195,16 @@ whole random number up to `DistanceScatterWhenJammed` on each axis, since
 the original passes reals where it takes integers. Other projectiles
 ignore being subdued.
 
+A weapon's historic bonus works. Each weapon template keeps its blows,
+oldest first. Blows older than the global `HistoricDamageLimit` drop off.
+The frames are unsigned, as in the original, so before that many frames
+have passed every blow drops off at once. A weapon whose bonus weapon is
+not itself counts its blows within the bonus time, and within the bonus
+radius (in two dimensions) of this one. With enough, counting this one,
+the bonus weapon fires at the place from the source and the list empties.
+Otherwise this blow is added to the list. A bonus fired from nothing
+stops by name.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
