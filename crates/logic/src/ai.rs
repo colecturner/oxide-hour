@@ -11,6 +11,7 @@
 pub mod attack;
 pub mod chase;
 pub mod chinook;
+pub mod combat_drop;
 pub mod deliver;
 pub mod deploy;
 pub mod docking;
@@ -971,6 +972,18 @@ fn update_state_machine(
             return Ok(None);
         }
         AiStateId::Busy => return Ok(None),
+        AiStateId::ChinookMoveToBuilding(_) => {
+            combat_drop::update_move_to_building(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::ChinookCombatDrop(_) => {
+            combat_drop::update_combat_drop(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::Rappel(_) => {
+            combat_drop::update_rappel(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::Face { .. } => {
             face::update(list, ctx, object, module)?;
             return Ok(None);

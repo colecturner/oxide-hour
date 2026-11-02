@@ -1,0 +1,599 @@
+// Based on EA's ChinookAIUpdate.cpp, AIStates.cpp and AIUpdate.cpp; see
+// reference/logic.json.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! A Chinook's combat drop: `MOVE_TO_COMBAT_DROP` (`ChinookMoveToBldgState`)
+//! flies over the target, high enough above a building; `DO_COMBAT_DROP`
+//! (`ChinookCombatDropState`) holds it there while its riders that can rappel
+//! go down its ropes; each rappeller's `AI_RAPPEL_INTO` (`AIRappelState`)
+//! lowers it to the ground or onto the building, where it clears out up to two
+//! enemies inside (dying itself if it takes two) and goes in, or is set down
+//! beside a building it cannot enter. The ropes themselves are drawables; only
+//! their lengths, which time the drops, are kept.
+
+use super::moving::{
+    enter_idle, exit_state_to_clear, internal_move_status, internal_on_enter, machine, new_move_to,
+    update_move_to_goal, wake_up_now, MoveStatus,
+};
+use super::{ai, ai_mut, highest_layer_for_destination, layer_height, unsupported};
+use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::collide::max_height_above_position;
+use crate::contain::contained_items;
+use crate::game_logic::is_kind_of;
+use crate::locomotor::ULTRA_ACCURATE;
+use crate::minefield::bounding_circle_radius;
+use crate::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState, FAST_AS_POSSIBLE};
+use crate::object::{set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::physics::physics_module;
+use crate::properties::DISABLED_HELD;
+use crate::terrain::ground_height;
+use crate::upgrade::module_data;
+use iron_dunes_data::module::{ChinookAiUpdateModuleData, ModuleData};
+use std::io;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// `ChinookMoveToBldgState`'s own: the preferred heights it changes between
+/// and the height it must reach.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveToBuildingState {
+    pub move_to: crate::module::MoveToState,
+    pub old_preferred_height: f32,
+    pub new_preferred_height: f32,
+    pub dest_z: f32,
+}
+
+/// `ChinookCombatDropState::RopeInfo`, without its drawable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rope {
+    pub drop_start: Matrix3D,
+    pub rope_speed: f32,
+    pub rope_len: f32,
+    pub rope_len_max: f32,
+    pub next_drop_time: u32,
+    pub rappellers: Vec<ObjectId>,
+}
+
+/// `AIRappelState`'s own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RappelState {
+    pub rappel_rate: f32,
+    pub dest_z: f32,
+    pub target_is_bldg: bool,
+}
+
+fn chinook_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    module: usize,
+) -> &'a ChinookAiUpdateModuleData {
+    match module_data(list, ctx, object, module) {
+        Some(ModuleData::ChinookAiUpdate(d)) => d,
+        _ => unreachable!("a Chinook's AI module"),
+    }
+}
+
+/// `ChinookAIUpdateModuleData::m_rappelSpeed`: as read, or half the gravity's
+/// pull over a second.
+fn rappel_speed(ctx: &NewObjectContext<'_>, d: &ChinookAiUpdateModuleData) -> f32 {
+    d.rappel_speed
+        .unwrap_or(ctx.minefield.gravity.abs() * LOGICFRAMES_PER_SECOND * 0.5)
+}
+
+/// `getPotentialRappeller`: the first rider that can rappel.
+fn potential_rappeller(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    contained_items(list, object)?
+        .iter()
+        .copied()
+        .find(|&rider| {
+            is_kind_of(
+                &ctx.things.templates[list.objects[rider].template],
+                "CAN_RAPPEL",
+            )
+        })
+}
+
+/// `aiCombatDrop` through `aiDoCommand`: only a Chinook's is ported (the
+/// default empties the container, which is never meant to be called).
+pub(crate) fn ai_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: Option<usize>,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    if ai(list, object, module).chinook.is_none() {
+        return Err(unsupported(
+            "a combat drop by other than a Chinook is not ported",
+        ));
+    }
+    let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
+    let command = crate::module::AiCommand::CombatDrop { target: id, pos };
+    if super::jet::intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    private_combat_drop(list, ctx, object, module, target, pos, source)
+}
+
+/// `ChinookAIUpdate::privateCombatDrop`: a player's order into a building
+/// must be one it could carry out (not ported); dropping at a place moves the
+/// place clear of structures. Then `setMyState(MOVE_TO_COMBAT_DROP)`.
+pub(crate) fn private_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: Option<usize>,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    if target.is_some() && source == CommandSource::Player {
+        return Err(unsupported(
+            "asking whether a player's combat drop can go into a building is not ported",
+        ));
+    }
+    let mut local = pos;
+    if target.is_none() {
+        let radius = bounding_circle_radius(&list.objects[object].geometry) * 100.0;
+        if let Some(found) = crate::build_assistant::find_position_around(
+            list,
+            ctx,
+            local,
+            radius,
+            crate::build_assistant::ANY_Z_DELTA,
+            None,
+        )? {
+            local = found;
+        }
+    }
+    exit_state_to_clear(list, ctx, object, module)?;
+    let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
+    let m = machine(list, object, module);
+    m.goal_object = id;
+    m.goal_position = local;
+    m.sleep_till = 0;
+    ai_mut(list, object, module).last_command_source = source;
+    enter_move_to_building(list, ctx, object, module)
+}
+
+/// `ChinookMoveToBldgState::onEnter`, then `AIMoveToState::onEnter`: over a
+/// living structure it flies at least the drop height above the roof.
+fn enter_move_to_building(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let d = chinook_data(list, ctx, object, module);
+    super::jet::set_locomotor_flags(list, object, module, ULTRA_ACCURATE, 0);
+    let state = ai(list, object, module);
+    let old = state
+        .current_locomotor
+        .map_or(0.0, |l| state.locomotor_set.locomotors[l].preferred_height);
+    let mut new = old;
+    let m = machine(list, object, module);
+    let (goal_object, goal_position) = (m.goal_object, m.goal_position);
+    let bldg = list.find(goal_object).filter(|&b| {
+        !list.objects[b].effectively_dead
+            && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
+    });
+    let dest = match bldg {
+        Some(b) => {
+            new = max_height_above_position(&list.objects[b].geometry) + d.min_drop_height;
+            if new < old {
+                new = old;
+            }
+            list.objects[b].position
+        }
+        None => goal_position,
+    };
+    set_preferred_height(list, object, module, new);
+    let dest_z = ground_height(ctx.terrain, dest[0], dest[1]) + new;
+    let target = list.find(goal_object);
+    let adjusts = !target.is_some_and(|_| ai(list, object, module).ignore_obstacle == goal_object);
+    let goal = target.map_or(goal_position, |t| list.objects[t].position);
+    let mut move_to = new_move_to(list, object, module, goal, adjusts);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    machine(list, object, module).state =
+        AiStateId::ChinookMoveToBuilding(Box::new(MoveToBuildingState {
+            move_to,
+            old_preferred_height: old,
+            new_preferred_height: new,
+            dest_z,
+        }));
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+fn set_preferred_height(list: &mut ObjectList, object: usize, module: usize, height: f32) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].preferred_height = height;
+    }
+}
+
+/// `ChinookMoveToBldgState::update`: the move, which also needs the height
+/// right. Arrived, the drop; failed, idle.
+pub(super) fn update_move_to_building(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    update_move_to_goal(list, ctx, object, module);
+    let mut status = internal_move_status(list, ctx, object, module)?;
+    let AiStateId::ChinookMoveToBuilding(state) = &machine(list, object, module).state else {
+        unreachable!("a Chinook moving to drop");
+    };
+    let dest_z = state.dest_z;
+    if status != MoveStatus::Continue && (list.objects[object].position[2] - dest_z).abs() > 3.0 {
+        status = MoveStatus::Continue;
+    }
+    match status {
+        MoveStatus::Continue => Ok(()),
+        MoveStatus::Arrived => {
+            exit_move_to_building(list, object, module);
+            enter_combat_drop(list, ctx, object, module)
+        }
+        MoveStatus::Failed => {
+            exit_move_to_building(list, object, module);
+            enter_idle(list, ctx, object, module);
+            Ok(())
+        }
+    }
+}
+
+/// `ChinookMoveToBldgState::onExit`: its height back, and the move ends.
+pub(super) fn exit_move_to_building(list: &mut ObjectList, object: usize, module: usize) {
+    let AiStateId::ChinookMoveToBuilding(state) = &machine(list, object, module).state else {
+        unreachable!("a Chinook moving to drop");
+    };
+    let old = state.old_preferred_height;
+    set_preferred_height(list, object, module, old);
+    super::jet::set_locomotor_flags(list, object, module, 0, ULTRA_ACCURATE);
+    super::moving::ending_move(ai_mut(list, object, module));
+    machine(list, object, module).state = AiStateId::Idle;
+}
+
+/// `ChinookCombatDropState::onEnter`: held, dropping, its boxes gone; a rope
+/// for each pair of `RopeStart` and `RopeEnd` bones up to its count, each
+/// with its first drop a while off. With no ropes, idle.
+fn enter_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let d = chinook_data(list, ctx, object, module);
+    crate::properties::set_disabled(list, object, DISABLED_HELD, ctx);
+    let state = ai_mut(list, object, module);
+    state.chinook = Some(ChinookFlightStatus::DoingCombatDrop);
+    state.number_boxes = 0;
+    let now = ctx.frame;
+    if ctx.things.find_index(&d.rope_name).is_none() {
+        return Err(unsupported("a combat drop with no rope is not ported"));
+    }
+    let starts = pristine_bone_transforms(list, ctx, object, b"RopeStart", 1, 32)?;
+    let ends = pristine_bone_transforms(list, ctx, object, b"RopeEnd", 1, 32)?;
+    let count = (d.num_ropes as usize).min(starts.len()).min(ends.len());
+    let transform = object_transform(list, object);
+    let mut ropes = Vec::with_capacity(count);
+    for i in 0..count {
+        let drop_start = Matrix3D::multiply(&transform, &ends[i]);
+        let rope_pos = transform.transform_vector(starts[i].translation());
+        let layer = highest_layer_for_destination(list, ctx, rope_pos)?;
+        let rope_len_max = rope_pos[2]
+            - layer_height(list, ctx, rope_pos[0], rope_pos[1], layer)?
+            - d.rope_final_height;
+        let delay = ctx
+            .random
+            .inclusive_i32(d.per_rope_delay_min as i32, d.per_rope_delay_max as i32);
+        ropes.push(Rope {
+            drop_start,
+            rope_speed: 0.0,
+            rope_len: 1.0,
+            rope_len_max,
+            next_drop_time: (now as i32 + delay - d.per_rope_delay_min as i32) as u32,
+            rappellers: Vec::new(),
+        });
+    }
+    if ropes.is_empty() {
+        machine(list, object, module).state = AiStateId::ChinookCombatDrop(Vec::new());
+        exit_combat_drop(list, ctx, object, module)?;
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    machine(list, object, module).state = AiStateId::ChinookCombatDrop(ropes);
+    Ok(())
+}
+
+fn ropes(list: &mut ObjectList, object: usize, module: usize) -> &mut Vec<Rope> {
+    match &mut machine(list, object, module).state {
+        AiStateId::ChinookCombatDrop(ropes) => ropes,
+        _ => unreachable!("a combat drop"),
+    }
+}
+
+/// `Thing::isAboveTerrain`, on its own layer.
+fn is_above_terrain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    let [x, y, z] = o.position;
+    Ok(z - layer_height(list, ctx, x, y, o.layer)? > 0.0)
+}
+
+/// `ChinookCombatDropState::update`: the rappellers down (or dead) are let
+/// go; each rope lengthens toward the ground (holding back its drops if it
+/// must wait for it), and when its time comes sends the next rappeller out
+/// of the door, to its end, down to the target. With every rope clear and no
+/// one left to go, idle.
+pub(super) fn update_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        exit_combat_drop(list, ctx, object, module)?;
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    let d = chinook_data(list, ctx, object, module);
+    let mut all = std::mem::take(ropes(list, object, module));
+    for rope in &mut all {
+        let mut kept = Vec::new();
+        for &id in &rope.rappellers {
+            if let Some(r) = list.find(id) {
+                if !list.objects[r].effectively_dead && is_above_terrain(list, ctx, r)? {
+                    kept.push(id);
+                }
+            }
+        }
+        rope.rappellers = kept;
+    }
+    let now = ctx.frame;
+    let (goal_object, goal_position) = {
+        let m = machine(list, object, module);
+        (m.goal_object, m.goal_position)
+    };
+    let mut in_use = 0;
+    for rope in &mut all {
+        if rope.rope_len < rope.rope_len_max {
+            rope.rope_speed =
+                (rope.rope_speed + ctx.minefield.gravity.abs()).min(d.rope_drop_speed);
+            rope.rope_len += rope.rope_speed;
+            if d.wait_for_ropes_to_drop {
+                rope.next_drop_time += 1;
+                continue;
+            }
+        }
+        if now >= rope.next_drop_time {
+            if let Some(rappeller) = potential_rappeller(list, ctx, object) {
+                if crate::contain::is_specific_rider_free_to_exit(list, ctx, object, rappeller)? {
+                    crate::contain::exit_object_via_door(list, ctx, object, rappeller)?;
+                }
+                crate::object::set_transform_matrix(list, ctx, rappeller, &rope.drop_start)?;
+                if let Some(rai) = crate::pathfind::ai_module(list, rappeller) {
+                    ai_mut(list, rappeller, rai).desired_speed = rappel_speed(ctx, d);
+                    ai_rappel_into(
+                        list,
+                        ctx,
+                        rappeller,
+                        rai,
+                        list.find(goal_object),
+                        goal_position,
+                        CommandSource::Ai,
+                    )?;
+                }
+                rope.rappellers.push(list.objects[rappeller].id);
+                rope.next_drop_time = now
+                    + ctx
+                        .random
+                        .inclusive_i32(d.per_rope_delay_min as i32, d.per_rope_delay_max as i32)
+                        as u32;
+            }
+        }
+        if !rope.rappellers.is_empty() {
+            in_use += 1;
+        }
+    }
+    *ropes(list, object, module) = all;
+    if in_use == 0 && potential_rappeller(list, ctx, object).is_none() {
+        exit_combat_drop(list, ctx, object, module)?;
+        enter_idle(list, ctx, object, module);
+    }
+    Ok(())
+}
+
+/// `ChinookCombatDropState::onExit`: no longer held, flying; if it died, its
+/// rappellers on the ropes stop. (The ropes fall away on the client.)
+pub(super) fn exit_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    crate::properties::clear_disabled(list, object, DISABLED_HELD, ctx);
+    ai_mut(list, object, module).chinook = Some(ChinookFlightStatus::Flying);
+    let all = std::mem::take(ropes(list, object, module));
+    machine(list, object, module).state = AiStateId::Idle;
+    if list.objects[object].effectively_dead {
+        for id in all.iter().flat_map(|r| r.rappellers.iter()) {
+            if let Some(r) = list.find(*id) {
+                if crate::pathfind::ai_module(list, r).is_some() {
+                    crate::ai_player::ai_idle_from(list, ctx, r, CommandSource::Ai)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `aiRappelInto` through `aiDoCommand`, `privateRappelInto` and
+/// `AIRappelState::onEnter`: only what can rappel does, roped and still, down
+/// to the highest layer below, or onto the roof of a living structure, as
+/// fast as it is told up to two and a half seconds' fall.
+pub fn ai_rappel_into(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: Option<usize>,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
+    exit_state_to_clear(list, ctx, object, module)?;
+    let m = machine(list, object, module);
+    m.goal_object = id;
+    m.goal_position = pos;
+    m.sleep_till = 0;
+    let state = ai_mut(list, object, module);
+    state.blocked_frames = 0;
+    state.is_blocked = false;
+    state.is_blocked_and_stuck = false;
+    state.last_command_source = source;
+    if !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "CAN_RAPPEL",
+    ) {
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    list.objects[object].module_conditions |= crate::art::condition_bit("RAPPELLING");
+    crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+    let bldg = target.filter(|&b| {
+        !list.objects[b].effectively_dead
+            && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
+    });
+    let at = list.objects[object].position;
+    let layer = highest_layer_for_destination(list, ctx, at)?;
+    let mut dest_z = layer_height(list, ctx, at[0], at[1], layer)?;
+    match bldg {
+        Some(b) => dest_z += max_height_above_position(&list.objects[b].geometry),
+        None => set_layer(list, ctx, object, layer)?,
+    }
+    let max_rate = ctx.minefield.gravity.abs() * LOGICFRAMES_PER_SECOND * 2.5;
+    let rate = -ai(list, object, module).desired_speed.min(max_rate);
+    machine(list, object, module).state = AiStateId::Rappel(RappelState {
+        rappel_rate: rate,
+        dest_z,
+        target_is_bldg: bldg.is_some(),
+    });
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `PhysicsBehavior::scrubVelocityZ`.
+fn scrub_velocity_z(physics: &mut crate::physics::Physics, desired: f32) {
+    if desired.abs() < 0.001 {
+        physics.vel[2] = 0.0;
+    } else if (desired < 0.0 && physics.vel[2] < desired)
+        || (desired > 0.0 && physics.vel[2] > desired)
+    {
+        physics.vel[2] = desired;
+    }
+    physics.vel_mag = crate::physics::INVALID_VEL_MAG;
+}
+
+/// `AIRappelState::update`: held to the rope's speed, down to the roof (or
+/// the ground, should the building go). There it clears out and enters the
+/// building, or is set beside it, or stands on the ground; then idle.
+pub(super) fn update_rappel(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let AiStateId::Rappel(mut state) = machine(list, object, module).state.clone() else {
+        unreachable!("a rappel");
+    };
+    let pos = list.objects[object].position;
+    let goal = machine(list, object, module).goal_object;
+    let bldg = list
+        .find(goal)
+        .filter(|&b| !list.objects[b].effectively_dead);
+    if state.target_is_bldg && bldg.is_none() {
+        state.target_is_bldg = false;
+        state.dest_z = ground_height(ctx.terrain, pos[0], pos[1]);
+    }
+    if let Some(p) = physics_module(list, ctx, object) {
+        if let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state {
+            super::locomotion::scrub_velocity_2d(physics, 0.0);
+            scrub_velocity_z(physics, state.rappel_rate);
+        }
+    }
+    if !state.target_is_bldg {
+        state.dest_z = layer_height(list, ctx, pos[0], pos[1], list.objects[object].layer)?;
+    }
+    machine(list, object, module).state = AiStateId::Rappel(state);
+    if pos[2] > state.dest_z {
+        return Ok(());
+    }
+    crate::object::set_position(list, ctx, object, [pos[0], pos[1], state.dest_z])?;
+    exit_rappel(list, object, module);
+    enter_idle(list, ctx, object, module);
+    if let Some(bldg) = bldg.filter(|_| state.target_is_bldg) {
+        land_on_building(list, ctx, object, bldg)?;
+    }
+    Ok(())
+}
+
+/// The end of `AIRappelState::update` on a roof (its idle comes before in
+/// this order, which nothing between can see): `killEnemiesInContainer` for
+/// up to two; with two, it dies too; otherwise in, or beside it.
+fn land_on_building(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    bldg: usize,
+) -> io::Result<()> {
+    const MAX_TO_KILL: usize = 2;
+    let mut killed = 0;
+    while killed < MAX_TO_KILL {
+        let enemy = contained_items(list, bldg).and_then(|items| {
+            items.iter().copied().find(|&e| {
+                !list.objects[e].effectively_dead
+                    && crate::contain::relationship(list, ctx, object, e)
+                        == crate::player::Relationship::Enemies
+            })
+        });
+        let Some(enemy) = enemy else {
+            break;
+        };
+        if let Some(container) = list.objects[enemy].contained_by {
+            crate::contain::remove_from_contain(list, ctx, container, enemy)?;
+        }
+        crate::death::score_the_kill(list, ctx, object, enemy)?;
+        crate::death::kill(list, ctx, enemy)?;
+        killed += 1;
+    }
+    if killed == MAX_TO_KILL {
+        return crate::death::kill(list, ctx, object);
+    }
+    if crate::contain::is_valid_for_entering(list, ctx, bldg, object, true)? {
+        return crate::contain::add_entering(list, ctx, bldg, object);
+    }
+    Err(unsupported(
+        "a rappeller set down beside a building it cannot enter is not ported",
+    ))
+}
+
+/// `AIRappelState::onExit`.
+pub(super) fn exit_rappel(list: &mut ObjectList, object: usize, module: usize) {
+    list.objects[object].module_conditions &= !crate::art::condition_bit("RAPPELLING");
+    ai_mut(list, object, module).desired_speed = FAST_AS_POSSIBLE;
+    machine(list, object, module).state = AiStateId::Idle;
+}

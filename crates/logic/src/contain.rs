@@ -1027,7 +1027,7 @@ fn process_damage_to_contained(
 
 /// `TransportContain::isSpecificRiderFreeToExit`: `getAiFreeToExit` stops
 /// anyone leaving a dead delivery craft, or one not over its target, or a
-/// Chinook in flight (the only status it has yet). Anyone may
+/// Chinook not landed, unless it drops riders that can rappel. Anyone may
 /// leave what flies; otherwise a rider needs an AI and a locomotor that
 /// can stand where the container is (an amphibious transport).
 pub(crate) fn is_specific_rider_free_to_exit(
@@ -1048,9 +1048,14 @@ pub(crate) fn is_specific_rider_free_to_exit(
             return Ok(false);
         }
         if let ModuleState::Ai(state) = &list.objects[container].modules[ai].state {
+            use crate::module::ChinookFlightStatus::{DoingCombatDrop, Landed};
+            let rappels = is_kind_of(
+                &ctx.things.templates[list.objects[rider].template],
+                "CAN_RAPPEL",
+            );
             if state
                 .chinook
-                .is_some_and(|status| status != crate::module::ChinookFlightStatus::Landed)
+                .is_some_and(|status| status != Landed && !(status == DoingCombatDrop && rappels))
             {
                 return Ok(false);
             }

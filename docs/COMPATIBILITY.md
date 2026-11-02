@@ -3103,6 +3103,15 @@ look off for good, as does coming within its reveal distance of what it attacks.
 It turns to face its target first, by the AI's facing state. Fleeing
 afterward, persistence and the other abilities stop by name.
 
+A Chinook told to combat drop into a building flies over it, high enough
+above its roof, and hovers there held while each rope (a pair of `RopeStart`
+and `RopeEnd` bones on its model) lowers, in turn, the next rider that can
+rappel. A rappeller slides down at its rope's pace onto the roof or the
+ground; on a roof it kills up to two enemies inside, dying if it kills two,
+and goes in. Entering a garrison, being set down beside a full building, a
+player's drop into a building and other units' drops stop by name. Units
+can now turn to face an object or a place.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

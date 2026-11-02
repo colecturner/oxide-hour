@@ -51,7 +51,7 @@ fn choose_set(
 }
 
 /// `aiDoCommand` before the supply truck's: whether the Chinook took the
-/// command to itself. Taking off or landing it waits. To idle or leave a
+/// command to itself. Taking off, landing or dropping it waits. To idle or leave a
 /// factory it passes through; anything else, on the ground, waits for it to
 /// take off. Forgetting an airfield for healing changes nothing, none being
 /// set. The caller has asked `isAllowedToRespondToAiCommands`.
@@ -69,7 +69,9 @@ pub(super) fn intercept_command(
     };
     if matches!(
         status,
-        ChinookFlightStatus::TakingOff | ChinookFlightStatus::Landing
+        ChinookFlightStatus::TakingOff
+            | ChinookFlightStatus::Landing
+            | ChinookFlightStatus::DoingCombatDrop
     ) {
         store(list, command);
         return Ok(true);

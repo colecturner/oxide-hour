@@ -588,6 +588,8 @@ pub enum ChinookFlightStatus {
     Flying,
     Landing,
     Landed,
+    /// `CHINOOK_DOING_COMBAT_DROP`.
+    DoingCombatDrop,
 }
 
 /// `ParkingPlaceBehavior`'s state.
@@ -694,6 +696,11 @@ pub enum AiCommand {
     AttackTeam {
         team: usize,
         max_shots: i32,
+    },
+    /// `AICMD_COMBATDROP`.
+    CombatDrop {
+        target: crate::object::ObjectId,
+        pos: [f32; 3],
     },
     /// `AICMD_ATTACKFOLLOW_WAYPOINT_PATH` and `_AS_TEAM`.
     AttackFollowWaypointPath {
@@ -859,6 +866,12 @@ pub enum AiStateId {
     Idle,
     /// `AI_BUSY`, `AIBusyState`: nothing, until told otherwise.
     Busy,
+    /// `MOVE_TO_COMBAT_DROP`, `ChinookMoveToBldgState`.
+    ChinookMoveToBuilding(Box<crate::ai::combat_drop::MoveToBuildingState>),
+    /// `DO_COMBAT_DROP`, `ChinookCombatDropState`: its ropes.
+    ChinookCombatDrop(Vec<crate::ai::combat_drop::Rope>),
+    /// `AI_RAPPEL_INTO`, `AIRappelState`.
+    Rappel(crate::ai::combat_drop::RappelState),
     /// `AI_FACE_OBJECT` or `AI_FACE_POSITION`, `AIFaceState`.
     Face {
         object: bool,

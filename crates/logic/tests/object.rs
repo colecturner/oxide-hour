@@ -251,6 +251,19 @@ ObjectCreationList OCL_CrateDrop
     DeliveryDistance = 60
   End
 End
+Locomotor Rotor
+  Surfaces = AIR
+  Appearance = HOVER
+  ZAxisBehavior = SURFACE_RELATIVE_HEIGHT
+  PreferredHeight = 10
+  PreferredHeightDamping = 0.5
+  Speed = 60
+  TurnRate = 360
+  Acceleration = 600
+  Lift = 1800
+  Braking = 600
+  SpeedLimitZ = 60
+End
 Locomotor CargoWing
   Surfaces = AIR
   Appearance = WINGS
@@ -907,6 +920,53 @@ Object BombTruck
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object GenericRope
+End
+Object Rappeller
+  KindOf = INFANTRY CAN_RAPPEL
+  TransportSlotCount = 1
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+  End
+  Locomotor = SET_NORMAL Stride
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 2.0
+End
+Object DropBunker
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 15.0
+  GeometryMinorRadius = 15.0
+  GeometryHeight = 20.0
+End
+Object DropLifter
+  KindOf = VEHICLE
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = ChinookAIUpdate ModuleTag_AI
+    MinDropHeight = 5
+    NumRopes = 2
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 2
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+  End
+  Locomotor = SET_NORMAL Rotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -1452,6 +1512,9 @@ CommandButton Command_HuntRifle
 End
 CommandButton Command_HuntStop
   Command = STOP
+End
+CommandButton Command_CombatDrop
+  Command = COMBATDROP
 End
 CommandSet HunterSet
   1 = Command_HuntRifle
@@ -13311,4 +13374,152 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
         step(&mut list, &mut ctx);
     }
     assert_eq!(look(&list), (None, false, false));
+}
+
+#[test]
+fn a_chinook_told_to_combat_drop_flies_over_the_roof_and_a_rappeller_comes_down() {
+    use iron_dunes_logic::ai::combat_drop::ai_rappel_into;
+    use iron_dunes_logic::command_button::do_command_button_at_object;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let lifter = data.things.find_index(b"DropLifter").unwrap();
+    let bunker = data.things.find_index(b"DropBunker").unwrap();
+    let rappeller = data.things.find_index(b"Rappeller").unwrap();
+    let chinook = new_object(&mut list, &mut ctx, lifter, mine, 0).unwrap();
+    let neutral = ctx.players.players[0].default_team;
+    let target = new_object(&mut list, &mut ctx, bunker, neutral, 0).unwrap();
+    set_position(&mut list, &ctx, chinook, [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, target, [300.0, 200.0, 0.0]).unwrap();
+    let frame = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        pathfind::process_pathfind_queue(list, ctx, 0).unwrap();
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    frame(&mut list, &mut ctx);
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
+    let button = data.commands.find_button(b"Command_CombatDrop").unwrap();
+    do_command_button_at_object(
+        &mut list,
+        &mut ctx,
+        chinook,
+        button,
+        target,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let state = |list: &ObjectList, o: usize| {
+        last_ai(&list.objects[o])
+            .machine
+            .as_ref()
+            .unwrap()
+            .state
+            .clone()
+    };
+    assert!(matches!(
+        state(&list, chinook),
+        AiStateId::ChinookMoveToBuilding(_)
+    ));
+    let mut highest: f32 = 0.0;
+    for _ in 0..600 {
+        frame(&mut list, &mut ctx);
+        highest = highest.max(list.objects[chinook].position[2]);
+        if !matches!(state(&list, chinook), AiStateId::ChinookMoveToBuilding(_)) {
+            break;
+        }
+    }
+    // Over the roof, near five above its twenty, rather than at its usual ten.
+    let [x, _, z] = list.objects[chinook].position;
+    assert!((x - 300.0).abs() < 20.0, "at {x}");
+    assert!(highest > 20.0 && z > 20.0, "at {z}");
+    // No art, no ropes: the drop ends at once, and it flies on.
+    assert_eq!(state(&list, chinook), AiStateId::Idle);
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
+    assert_eq!(list.objects[chinook].disabled_mask, 0);
+    // A rappeller let down on its own comes to the ground at its pace.
+    let unit = new_object(&mut list, &mut ctx, rappeller, mine, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 100.0, 60.0]).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_rappel_into(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        None,
+        [100.0, 100.0, 0.0],
+        CommandSource::Ai,
+    )
+    .unwrap();
+    assert!(matches!(state(&list, unit), AiStateId::Rappel(_)));
+    let mut frames = 0;
+    while list.objects[unit].position[2] > 0.0 && frames < 300 {
+        frame(&mut list, &mut ctx);
+        frames += 1;
+    }
+    frame(&mut list, &mut ctx);
+    assert_eq!(list.objects[unit].position[2], 0.0);
+    assert!(frames > 2, "{frames}");
+    assert_eq!(state(&list, unit), AiStateId::Idle);
 }

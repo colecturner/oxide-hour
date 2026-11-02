@@ -658,6 +658,15 @@ pub(super) fn do_command(
             Some(goal) => ai_enter(list, ctx, object, module, goal, source),
             None => Ok(()),
         },
+        AiCommand::CombatDrop { target, pos } => super::combat_drop::private_combat_drop(
+            list,
+            ctx,
+            object,
+            module,
+            list.find(target),
+            pos,
+            source,
+        ),
         AiCommand::AttackArea(area) => {
             super::hunt::ai_attack_area(list, ctx, object, module, area, source)
         }

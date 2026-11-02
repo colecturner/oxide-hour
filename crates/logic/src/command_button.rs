@@ -242,7 +242,18 @@ pub fn do_command_button_at_object(
     let b = &commands.buttons[button];
     let ai = ai_module(list, object);
     match (GUI_COMMAND_NAMES[b.command], ai) {
-        ("COMBATDROP", Some(_)) => return Err(not_ported(b, " at an object")),
+        ("COMBATDROP", Some(ai)) => {
+            let pos = list.objects[target].position;
+            crate::ai::combat_drop::ai_combat_drop(
+                list,
+                ctx,
+                object,
+                ai,
+                Some(target),
+                pos,
+                source,
+            )?;
+        }
         ("SPECIAL_POWER", _) if b.special_power.is_some() => {
             let power = b.special_power.as_deref().expect("a special power");
             crate::special_power::do_special_power_at_object(list, ctx, object, power, target)?;

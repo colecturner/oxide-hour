@@ -633,7 +633,7 @@ fn move_to_on_enter(
 /// middle, as far again above that as that is above the missile (so as to
 /// clear hills), and ahead of it if it moves and both have physics. A
 /// missile with no goal object does likewise with the goal position.
-fn update_move_to_goal(
+pub(super) fn update_move_to_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1446,6 +1446,17 @@ pub(crate) fn exit_state_to_clear(
     }
     match machine.state {
         AiStateId::Idle | AiStateId::Busy => Ok(()),
+        AiStateId::ChinookMoveToBuilding(_) => {
+            super::combat_drop::exit_move_to_building(list, object, module);
+            Ok(())
+        }
+        AiStateId::ChinookCombatDrop(_) => {
+            super::combat_drop::exit_combat_drop(list, ctx, object, module)
+        }
+        AiStateId::Rappel(_) => {
+            super::combat_drop::exit_rappel(list, object, module);
+            Ok(())
+        }
         AiStateId::Exit { .. } | AiStateId::Face { .. } => {
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -2183,6 +2194,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
             None => &mut state.move_to,
         },
         AiStateId::MoveAndEvacuate(state) => &mut state.move_to,
+        AiStateId::ChinookMoveToBuilding(state) => &mut state.move_to,
         AiStateId::MoveAndDelete(state) => &mut state.move_to,
         AiStateId::Wander(state) => &mut state.move_to,
         AiStateId::WanderInPlace(state) => &mut state.move_to,
