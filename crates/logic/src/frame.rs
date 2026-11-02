@@ -237,7 +237,9 @@ fn update_module(
             ai::update(list, ctx, at.object, at.module)?;
             Ok(UPDATE_SLEEP_NONE)
         }
-        Some(ModuleData::ChinookAiUpdate(_)) => ai::update_chinook(list, ctx, at.object, at.module),
+        Some(ModuleData::ChinookAiUpdate(_)) => {
+            ai::chinook::update(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthDetectorUpdate(d)) => {
             stealth::update_detector(list, ctx, at.object, d)

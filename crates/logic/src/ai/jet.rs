@@ -280,7 +280,13 @@ fn choose_set(
 }
 
 /// The current locomotor's flags, with those set and cleared.
-fn set_locomotor_flags(list: &mut ObjectList, object: usize, module: usize, set: u32, clear: u32) {
+pub(super) fn set_locomotor_flags(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    set: u32,
+    clear: u32,
+) {
     let state = ai_mut(list, object, module);
     if let Some(current) = state.current_locomotor {
         let flags = &mut state.locomotor_set.locomotors[current].flags;
@@ -288,7 +294,7 @@ fn set_locomotor_flags(list: &mut ObjectList, object: usize, module: usize, set:
     }
 }
 
-fn set_max_lift(list: &mut ObjectList, object: usize, module: usize, lift: f32) {
+pub(super) fn set_max_lift(list: &mut ObjectList, object: usize, module: usize, lift: f32) {
     let state = ai_mut(list, object, module);
     if let Some(current) = state.current_locomotor {
         state.locomotor_set.locomotors[current].max_lift = lift;
@@ -468,6 +474,9 @@ pub(crate) fn intercept_command(
     if !super::deliver::is_accepting_commands(list, object, module) {
         return Ok(true);
     }
+    if ai(list, object, module).chinook.is_some() {
+        return super::chinook::intercept_command(list, ctx, object, module, command, source);
+    }
     if ai(list, object, module).jet.is_none() {
         return Ok(false);
     }
@@ -527,6 +536,18 @@ fn do_recent_command(
     else {
         return Ok(());
     };
+    do_command(list, ctx, object, module, command, source)
+}
+
+/// `AICommandParms::reconstitute` and `aiDoCommand`.
+pub(super) fn do_command(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    command: AiCommand,
+    source: CommandSource,
+) -> io::Result<()> {
     match command {
         AiCommand::Idle => crate::ai_player::ai_idle(list, ctx, object),
         AiCommand::MoveTo(pos) => {

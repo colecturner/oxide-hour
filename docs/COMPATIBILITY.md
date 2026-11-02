@@ -3036,7 +3036,7 @@ Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack or a guard, with its busy state and turrets, stops by name.
 
-A Chinook in flight takes commands to move, as `ChinookAIUpdate::aiDoCommand` passes them through while flying. Its landing and take-off, for those wanting to enter or leave and for its pending commands, stop by name.
+A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). An order to move to evacuate stops by name. A healing airfield, its passengers joining its attacks and combat drops are not ported.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

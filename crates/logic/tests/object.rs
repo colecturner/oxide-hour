@@ -1404,6 +1404,29 @@ Object Lifter
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Airlifter
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = ChinookAIUpdate ModuleTag_AI
+    MaxBoxes = 2
+    SupplyWarehouseActionDelay = 3
+    SupplyWarehouseScanDistance = 300
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 2
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Launcher
   KindOf = VEHICLE
   Behavior = PhysicsBehavior ModuleTag_Physics
@@ -6118,6 +6141,204 @@ fn a_deploy_style_unit_moves_while_it_is_ready_to_move() {
         update_objects(&mut list, &mut ctx).unwrap();
     }
     assert!(list.objects[unit].position[0] > 100.0);
+}
+
+#[test]
+fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
+    use iron_dunes_logic::ai::deliver::ai_exit;
+    use iron_dunes_logic::ai::moving::{ai_enter, ai_move_to_position};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let trooper = data.things.find_index(b"Trooper").unwrap();
+    let airlifter = data.things.find_index(b"Airlifter").unwrap();
+    let chinook = new_object(&mut list, &mut ctx, airlifter, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [150.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let ai_of = |list: &ObjectList, object: usize| {
+        list.objects[object]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap()
+    };
+    let frame = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        pathfind::process_pathfind_queue(list, ctx, 0).unwrap();
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    frame(&mut list, &mut ctx);
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
+    // Someone wanting in has it land, on the first update after.
+    let module = ai_of(&list, unit);
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        chinook,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..120 {
+        frame(&mut list, &mut ctx);
+        if last_ai(&list.objects[chinook]).chinook == Some(ChinookFlightStatus::Landed) {
+            break;
+        }
+    }
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Landed)
+    );
+    assert!(!last_ai(&list.objects[chinook]).is_idle());
+    let mut landed_when_entered = false;
+    for _ in 0..600 {
+        frame(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_some() {
+            landed_when_entered = true;
+            break;
+        }
+    }
+    assert!(landed_when_entered);
+    // With nobody waiting, it takes off again.
+    for _ in 0..120 {
+        frame(&mut list, &mut ctx);
+        if last_ai(&list.objects[chinook]).chinook == Some(ChinookFlightStatus::Flying) {
+            break;
+        }
+    }
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
+    // Told to leave in the air, the rider has it land, and comes out on the
+    // ground; the Chinook then takes off.
+    let module = ai_of(&list, unit);
+    ai_exit(&mut list, &mut ctx, unit, module).unwrap();
+    for _ in 0..240 {
+        frame(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_none() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, None);
+    for _ in 0..120 {
+        frame(&mut list, &mut ctx);
+        if last_ai(&list.objects[chinook]).chinook == Some(ChinookFlightStatus::Flying) {
+            break;
+        }
+    }
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
+    // An order on the ground waits for it to take off.
+    let other = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
+    set_position(&mut list, &ctx, other, [50.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let module = ai_of(&list, other);
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        other,
+        module,
+        chinook,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..120 {
+        frame(&mut list, &mut ctx);
+        if last_ai(&list.objects[chinook]).chinook == Some(ChinookFlightStatus::Landed) {
+            break;
+        }
+    }
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Landed)
+    );
+    let module = ai_of(&list, chinook);
+    let goal = [260.0, 200.0, 0.0];
+    ai_move_to_position(
+        &mut list,
+        &mut ctx,
+        chinook,
+        module,
+        goal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    assert!(last_ai(&list.objects[chinook]).chinook_pending.is_some());
+    assert!(!last_ai(&list.objects[chinook]).is_idle());
+    for _ in 0..120 {
+        frame(&mut list, &mut ctx);
+        if last_ai(&list.objects[chinook]).chinook == Some(ChinookFlightStatus::Flying) {
+            break;
+        }
+    }
+    frame(&mut list, &mut ctx);
+    assert!(last_ai(&list.objects[chinook]).chinook_pending.is_none());
+    assert_eq!(
+        last_ai(&list.objects[chinook]).chinook,
+        Some(ChinookFlightStatus::Flying)
+    );
 }
 
 #[test]

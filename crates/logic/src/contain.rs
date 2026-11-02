@@ -1042,7 +1042,10 @@ pub(crate) fn is_specific_rider_free_to_exit(
             return Ok(false);
         }
         if let ModuleState::Ai(state) = &list.objects[container].modules[ai].state {
-            if state.chinook.is_some() {
+            if state
+                .chinook
+                .is_some_and(|status| status != crate::module::ChinookFlightStatus::Landed)
+            {
                 return Ok(false);
             }
         }

@@ -10,6 +10,7 @@
 //! move only as far as waiting for its path ([`moving`]).
 pub mod attack;
 pub mod chase;
+pub mod chinook;
 pub mod deliver;
 pub mod docking;
 pub mod dozer;
@@ -32,9 +33,9 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, AiStateId, AssaultMember, ChinookFlightStatus, CommandSource, LocomotorGoalType,
-    ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE,
-    IDLE_COUNTDOWN_DELAY, WEAPONSET_MINE_CLEARING_DETAIL,
+    AiState, AiStateId, AssaultMember, CommandSource, LocomotorGoalType, ModuleKind, ModuleState,
+    SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
     set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
@@ -922,6 +923,10 @@ fn update_state_machine(
             }
             return Ok(frames);
         }
+        AiStateId::ChinookFlight { .. } => {
+            chinook::update_flight(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::MoveAndEvacuate(_) => {
             evacuate::update_move_and_evacuate(list, ctx, object, module)?;
             return Ok(None);
@@ -1728,44 +1733,6 @@ pub(crate) fn update_supply_truck(
     supply::update_machine(list, ctx, object, module)?;
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
-}
-
-/// `ChinookAIUpdate::update` for a Chinook flying with no airfield for
-/// healing (setting none again changes nothing) and no pending command, so it
-/// does not take off, and no victim for its passengers on every tenth frame;
-/// its rotor wash (a client effect, drawing from the client random stream) is
-/// only near the ground. In flight, `aiDoCommand` passes any command through
-/// (forgetting an airfield that is not set). Its landing, for those waiting to
-/// enter or leave, is not ported. Then the supply truck update.
-pub(crate) fn update_chinook(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-) -> io::Result<u32> {
-    let state = ai(list, object, module);
-    debug_assert_eq!(state.chinook, Some(ChinookFlightStatus::Flying));
-    let id = list.objects[object].id;
-    let waiting = list.objects.iter().any(|o| {
-        o.modules.iter().any(|m| match &m.state {
-            ModuleState::Ai(ai) => {
-                ai.machine
-                    .as_ref()
-                    .is_some_and(|machine| match &machine.state {
-                        AiStateId::Enter(enter) => enter.goal == id,
-                        AiStateId::Exit { goal } => *goal == id,
-                        _ => false,
-                    })
-            }
-            _ => false,
-        })
-    });
-    if waiting {
-        return Err(unsupported(
-            "a Chinook landing for those entering or leaving is not ported",
-        ));
-    }
-    update_supply_truck(list, ctx, object, module)
 }
 
 /// `AssaultTransportAIUpdate::update`: a dead one tells its members (it

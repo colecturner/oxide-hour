@@ -35,6 +35,11 @@ pub(crate) fn ai_move_to_and_evacuate(
     if is_kind_of(thing, "IMMOBILE") || list.objects[object].disabled_mask != 0 {
         return Ok(());
     }
+    if super::ai(list, object, module).chinook.is_some() {
+        return Err(super::unsupported(
+            "a Chinook moving to land and evacuate is not ported",
+        ));
+    }
     clear_for_command(list, ctx, object, module, CommandSource::Script)?;
     let origin = list.objects[object].position;
     machine(list, object, module).goal_position = destination;

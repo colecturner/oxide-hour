@@ -1468,6 +1468,11 @@ pub(crate) fn exit_state_to_clear(
             exit_follow_waypoint_path(list, ctx, object, module);
             Ok(())
         }
+        AiStateId::ChinookFlight { .. } => {
+            super::chinook::exit_flight(list, ctx, object, module)?;
+            enter_idle(list, ctx, object, module);
+            Ok(())
+        }
         AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Err(unsupported(
             "an order to a transport locked into its reinforcement run is not ported",
         )),

@@ -519,6 +519,11 @@ pub struct AiState {
     /// as made, the only status ported; it has no pending command nor
     /// airfield for healing.
     pub chinook: Option<ChinookFlightStatus>,
+    /// `ChinookAIUpdate`'s `m_pendingCommand`, while `m_hasPendingCommand`.
+    pub chinook_pending: Option<(AiCommand, CommandSource)>,
+    /// `hasObjectsWantingToEnterOrExit`, of a Chinook's container, as of its
+    /// last update.
+    pub chinook_waiting: bool,
     /// `AssaultTransportAIUpdate`'s `m_newOccupantsAreNewMembers`, false
     /// as reset; it has no members, designated target or attack orders.
     pub assault_transport: Option<AssaultTransport>,
@@ -556,7 +561,10 @@ pub struct AssaultMember {
 /// `ChinookFlightStatus`, of those ported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChinookFlightStatus {
+    TakingOff,
     Flying,
+    Landing,
+    Landed,
 }
 
 /// `ParkingPlaceBehavior`'s state.
@@ -808,6 +816,11 @@ pub struct TemporaryState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiStateId {
     Idle,
+    /// `ChinookTakeoffOrLandingState`.
+    ChinookFlight {
+        dest: [f32; 3],
+        landing: bool,
+    },
     /// `AI_EXIT`, `AIExitState`: waiting to leave the goal.
     Exit {
         goal: crate::object::ObjectId,
@@ -1303,6 +1316,8 @@ impl AiState {
             number_boxes: 0,
             worker_as_supply_truck: false,
             chinook: None,
+            chinook_pending: None,
+            chinook_waiting: false,
             assault_transport: None,
             allowed_to_chase: false,
         };
@@ -1321,6 +1336,13 @@ impl AiState {
     /// a command waits, briefly idle though it may be between takeoff and
     /// landing.
     pub fn is_idle(&self) -> bool {
+        // ChinookAIUpdate::isIdle: scripts rely on it never claiming to be
+        // idle briefly between take-off or landing and what comes next.
+        if self.chinook_pending.is_some()
+            || (self.chinook == Some(ChinookFlightStatus::Landed) && self.chinook_waiting)
+        {
+            return false;
+        }
         !self.jet.as_ref().is_some_and(|j| j.has_pending_command) && self.is_idle_base()
     }
 
@@ -1358,6 +1380,8 @@ impl AiState {
             Some(j) if !j.allow_air_loco => LOCOMOTORSET_TAXIING,
             Some(j) if j.attack_loco_expire_frame != 0 => j.attacking_locomotor,
             Some(j) if j.use_special_return_loco => j.returning_locomotor,
+            // ChinookAIUpdate::chooseLocomotorSet.
+            _ if self.chinook == Some(ChinookFlightStatus::Landed) => LOCOMOTORSET_TAXIING,
             _ => set,
         };
         let set = if set == LOCOMOTORSET_NORMAL && self.upgraded_locomotors {

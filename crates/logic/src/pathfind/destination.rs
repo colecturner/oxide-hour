@@ -214,6 +214,111 @@ pub fn check_destination(
     Ok(true)
 }
 
+/// `Pathfinder::checkDestination` for no object: nobody's goal or position, and
+/// no obstacle or impassable cell, around the cell.
+fn check_destination_for_anyone(
+    list: &ObjectList,
+    cell: [i32; 2],
+    layer: u8,
+    radius: i32,
+    center: bool,
+) -> bool {
+    let above = radius + i32::from(center);
+    for i in cell[0] - radius..cell[0] + above {
+        for j in cell[1] - radius..cell[1] + above {
+            let Some(c) = list.pathfinder.cell_on(layer, i, j) else {
+                return false;
+            };
+            if c.kind == CellType::Obstacle {
+                if is_obstacle_present(c, INVALID_ID) {
+                    continue;
+                }
+                return false;
+            }
+            if is_impassable(c.kind) {
+                return false;
+            }
+            if c.flags != CellFlags::NoUnits && c.goal_unit() != INVALID_ID {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `Pathfinder::checkForLanding`: no cliff or water, and nobody there.
+fn check_for_landing(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    cell: [i32; 2],
+    layer: u8,
+    radius: i32,
+    center: bool,
+    dest: &mut [f32; 3],
+) -> io::Result<bool> {
+    let Some(c) = list.pathfinder.cell_on(layer, cell[0], cell[1]) else {
+        return Ok(false);
+    };
+    if matches!(
+        c.kind,
+        CellType::Cliff | CellType::Water | CellType::Impassable
+    ) {
+        return Ok(false);
+    }
+    if check_destination_for_anyone(list, cell, layer, radius, center) {
+        *dest = adjust_coord_to_cell(list, ctx, cell, center, layer)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// `Pathfinder::adjustToLandingDestination`: the nearest spot to land at,
+/// spiralling out over up to 400 cells. A unit off the map going off the map
+/// is a scripted setup, and goes there.
+pub(crate) fn adjust_to_landing_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    dest: &mut [f32; 3],
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    let (radius, center) = radius_and_center(&o.geometry);
+    let hi = crate::pathfind::maximum_pathfind_extent(ctx);
+    let inside = |p: [f32; 3]| p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= hi[0] && p[1] <= hi[1];
+    if !inside(*dest) && !inside(o.position) {
+        return Ok(true);
+    }
+    let mut adjust = *dest;
+    if !center {
+        adjust[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        adjust[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let (start, _) = world_to_cell(list, adjust);
+    let [mut i, mut j] = start;
+    let layer = layer_for_destination(list, ctx, *dest)?;
+    if check_for_landing(list, ctx, [i, j], layer, radius, center, dest)? {
+        return Ok(true);
+    }
+    let mut limit = 400;
+    let mut delta = 1;
+    while limit > 0 {
+        for (di, dj, grow) in [(1, 0, false), (0, 1, true), (-1, 0, false), (0, -1, true)] {
+            for _ in 0..delta {
+                i += di;
+                j += dj;
+                limit -= 1;
+                if check_for_landing(list, ctx, [i, j], layer, radius, center, dest)? {
+                    return Ok(true);
+                }
+            }
+            if grow {
+                delta += 1;
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// `PathfindCell::isObstaclePresent`: an obstacle cell of that object.
 pub(crate) fn is_obstacle_present(cell: &PathfindCell, id: ObjectId) -> bool {
     id != INVALID_ID

@@ -615,7 +615,7 @@ pub fn ai_exit(
 
 /// `AIExitState::update`, then its way back to idle: the goal gone or not
 /// letting it out, it fails; a busy exit waits; otherwise it leaves.
-/// Wanting to leave only matters to a Chinook, which holds nobody yet.
+/// Wanting to leave only matters to a Chinook, which lands first.
 pub(super) fn update_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -634,6 +634,15 @@ pub(super) fn update_exit(
         enter_idle(list, ctx, object, module);
         return Ok(());
     };
+    // ChinookAIUpdate::getAiFreeToExit answers WAIT_TO_EXIT until it has landed.
+    if let Some(goal_ai) = crate::pathfind::ai_module(list, goal) {
+        if ai(list, goal, goal_ai)
+            .chinook
+            .is_some_and(|status| status != crate::module::ChinookFlightStatus::Landed)
+        {
+            return Ok(());
+        }
+    }
     if is_exit_busy(list, ctx, goal)? {
         return Ok(());
     }
