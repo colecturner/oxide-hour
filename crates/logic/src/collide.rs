@@ -7,14 +7,19 @@
 //! original's tests of one geometry against another, which also give
 //! where they touch and the normal from the first to the second, and
 //! `Object::onCollide`, which hands the collision to each collide module.
+use crate::contain::relationship;
+use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
-use crate::object::{NewObjectContext, ObjectList};
-use crate::player::PlayerType;
+use crate::object::{find_weapon_template_set, NewObjectContext, ObjectList};
+use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{CrateCollideModuleData, ModuleData};
 use iron_dunes_data::science::SCIENCE_INVALID;
+use iron_dunes_data::thing::WEAPON_SET_NAMES;
+/// `LEVEL_LAST`, heroic.
+const LEVEL_LAST: usize = 3;
 use iron_dunes_data::thing::GeometryInfo;
 use std::io;
 
@@ -455,6 +460,96 @@ fn crate_is_valid_to_execute(
         return false;
     }
     !is_kind_of(template, "PARACHUTE")
+}
+
+/// `CollideModuleInterface::wouldLikeToCollideWith`, which only a crate's module
+/// answers, by its `isValidToExecute`: what `canEnterObject` asks of a unit that
+/// would convert, hijack, sabotage, salvage or promote what it is going for.
+pub(crate) fn would_like_to_collide_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    let me = &list.objects[object];
+    let nuggets = &ctx.things.templates[me.template].behavior_modules;
+    let them = &list.objects[other];
+    let template = &ctx.things.templates[them.template];
+    let kind = |name: &str| is_kind_of(template, name);
+    let enemies = || relationship(list, ctx, object, other) == Relationship::Enemies;
+    let status = |name: &str| them.status & status_bit(name) != 0;
+    me.modules.iter().any(|m| {
+        let ModuleKind::Behavior(i) = m.kind else {
+            return false;
+        };
+        let data = &ctx.things.module_data[nuggets[i].data].data;
+        let Some(d) = crate_data(data) else {
+            return false;
+        };
+        if !crate_is_valid_to_execute(list, ctx, object, other, d) || them.effectively_dead {
+            return false;
+        }
+        match nuggets[i].name.as_slice() {
+            b"ConvertToCarBombCrateCollide" => {
+                let car_bomb = 1u32
+                    << WEAPON_SET_NAMES
+                        .iter()
+                        .position(|&n| n == "CARBOMB")
+                        .expect("a weapon set");
+                !kind("AIRCRAFT")
+                    && !kind("BOAT")
+                    && !status("IS_CARBOMB")
+                    && find_weapon_template_set(template, car_bomb).is_some_and(|set| {
+                        template.weapon_sets[set].conditions & u128::from(car_bomb) != 0
+                    })
+                    && them.weapon_set_flags & car_bomb == 0
+            }
+            b"ConvertToHijackedVehicleCrateCollide" => {
+                !kind("IMMUNE_TO_CAPTURE")
+                    && !kind("AIRCRAFT")
+                    && !kind("BOAT")
+                    && !kind("DRONE")
+                    && !status("HIJACKED")
+                    && enemies()
+                    && (!kind("TRANSPORT") || crate::contain::contain_count(list, ctx, other) == 0)
+            }
+            b"SabotageCommandCenterCrateCollide" => kind("COMMANDCENTER") && enemies(),
+            b"SabotageFakeBuildingCrateCollide" => kind("FS_FAKE") && enemies(),
+            b"SabotageInternetCenterCrateCollide" => kind("FS_INTERNET_CENTER") && enemies(),
+            b"SabotageMilitaryFactoryCrateCollide" => {
+                !kind("AIRCRAFT_CARRIER")
+                    && (kind("FS_BARRACKS") || kind("FS_WARFACTORY") || kind("FS_AIRFIELD"))
+                    && enemies()
+            }
+            b"SabotagePowerPlantCrateCollide" => kind("FS_POWER") && enemies(),
+            b"SabotageSuperweaponCrateCollide" => {
+                (kind("FS_SUPERWEAPON") || kind("FS_STRATEGY_CENTER")) && enemies()
+            }
+            b"SabotageSupplyCenterCrateCollide" => kind("FS_SUPPLY_CENTER") && enemies(),
+            b"SabotageSupplyDropzoneCrateCollide" => kind("FS_SUPPLY_DROPZONE") && enemies(),
+            b"SalvageCrateCollide" => kind("SALVAGER"),
+            b"VeterancyCrateCollide" => {
+                let ModuleData::VeterancyCrateCollide(v) = data else {
+                    return false;
+                };
+                let levels = if v.adds_owner_veterancy {
+                    me.veterancy_level
+                } else {
+                    1
+                };
+                // ExperienceTracker::canGainExpForLevel: some of them, at least.
+                levels > 0
+                    && them.veterancy_level < LEVEL_LAST
+                    && template.is_trainable
+                    && !crate::ai::chase::is_significantly_above_terrain(list, ctx, other)
+                    && (!v.is_pilot
+                        || (controlling_player(list, ctx, other)
+                            == controlling_player(list, ctx, object)
+                            && !crate::ai::mood::is_using_airborne_locomotor(list, ctx, other)))
+            }
+            _ => true,
+        }
+    })
 }
 
 /// Whether a behavior module of this name has a collide interface: the

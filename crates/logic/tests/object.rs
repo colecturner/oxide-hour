@@ -705,6 +705,24 @@ Object TunnelRat
   End
   Locomotor = SET_NORMAL Stride
 End
+Object Hijacker
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Behavior = ConvertToHijackedVehicleCrateCollide ModuleTag_Hijack
+    RequiredKindOf = VEHICLE
+    ForbiddenKindOf = STRUCTURE
+  End
+  Locomotor = SET_NORMAL Stride
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -6459,6 +6477,102 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
         last_ai(&list.objects[chinook]).chinook,
         Some(ChinookFlightStatus::Flying)
     );
+}
+
+#[test]
+fn a_hijacker_may_enter_only_what_it_could_hijack() {
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let hijacker = data.things.find_index(b"Hijacker").unwrap();
+    let truck = data.things.find_index(b"TroopTruck").unwrap();
+    let theirs = ctx.players.players[0].default_team;
+    let unit = new_object(&mut list, &mut ctx, hijacker, theirs, 0).unwrap();
+    let target = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, target, [260.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let entering = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(ai) => matches!(ai.machine.as_ref().unwrap().state, AiStateId::Enter(_)),
+        _ => false,
+    };
+    // Not its enemy, it could not hijack the truck, and has no slot in it.
+    let source = CommandSource::Script;
+    ai_enter(&mut list, &mut ctx, unit, module, target, source).unwrap();
+    assert!(!entering(&list));
+    // As its enemy, it could, so it may head for it.
+    ctx.players.players[0]
+        .relations
+        .insert(1, Relationship::Enemies);
+    ai_enter(&mut list, &mut ctx, unit, module, target, source).unwrap();
+    assert!(entering(&list));
 }
 
 #[test]

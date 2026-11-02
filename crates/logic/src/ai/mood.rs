@@ -422,7 +422,7 @@ pub(super) fn find_guard_target(
 }
 
 /// `Object::isUsingAirborneLocomotor`.
-fn is_using_airborne_locomotor(
+pub(crate) fn is_using_airborne_locomotor(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

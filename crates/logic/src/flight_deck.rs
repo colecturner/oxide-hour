@@ -109,6 +109,30 @@ fn live(list: &ObjectList, id: crate::object::ObjectId) -> Option<usize> {
     list.find(id).filter(|&j| !list.objects[j].effectively_dead)
 }
 
+/// `FlightDeckBehavior::releaseSpace`, with `purgeDead`: the dead lose their
+/// spaces too, and the one released no longer stands at the deck's height.
+pub(crate) fn release_space(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) {
+    let spaces = std::mem::take(&mut deck(list, object, module).spaces);
+    let spaces = spaces
+        .into_iter()
+        .map(|mut space| {
+            if space.object_in_space == id || live(list, space.object_in_space).is_none() {
+                space.object_in_space = INVALID_ID;
+            }
+            space
+        })
+        .collect();
+    deck(list, object, module).spaces = spaces;
+    if let Some(jet) = list.find(id) {
+        list.objects[jet].status &= !crate::death::status_bit("DECK_HEIGHT_OFFSET");
+    }
+}
+
 /// `FlightDeckBehavior::isAbleToGiveUpParkingSpace`: a missing or
 /// airborne jet can; an idle one cannot. A busy jet on the deck (taxiing
 /// to its space, landing, or waiting to take off) is not ported.

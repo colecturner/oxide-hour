@@ -1171,14 +1171,8 @@ fn can_enter_object(
             "an aircraft entering an airfield is not ported",
         ));
     }
-    if thing
-        .behavior_modules
-        .iter()
-        .any(|m| m.name.ends_with(b"CrateCollide"))
-    {
-        return Err(unsupported(
-            "a unit with a crate's collide module entering is not ported",
-        ));
+    if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
+        return Ok(true);
     }
     if !crate::contain::has_contain(list, ctx, target) {
         return Ok(false);

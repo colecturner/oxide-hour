@@ -467,9 +467,10 @@ pub(crate) fn on_delete(
     let id = list.objects[object].id;
     match get_pp(list, ctx, list.objects[object].producer) {
         Some(ParkingPlace::Airfield(a, m)) => parking_place::release_space(list, ctx, a, m, id),
-        Some(ParkingPlace::FlightDeck(..)) => Err(unsupported(
-            "destroying a jet on a flight deck is not ported",
-        )),
+        Some(ParkingPlace::FlightDeck(deck, module)) => {
+            crate::flight_deck::release_space(list, deck, module, id);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
