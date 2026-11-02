@@ -3241,6 +3241,18 @@ dimensions, the first of equals. With none to pass it to, damage of its
 swallowed types does nothing; otherwise, and with no shooter, it takes
 the damage as a structure. Damaging an undead body is not ported.
 
+A RebuildHoleExposeDie leaves a hole. A building of an active player
+other than the neutral one, not under construction, leaves its hole on
+its team, where it stood and facing as it faced, re-registered as big as
+the building was, with its name, on the pathfinding map, and with the
+data's greatest health (its health kept, then clipped). The hole starts
+waiting for a worker, and those attacking the building attack the hole
+if the data says so. A RebuildHoleBehavior restarts the wait when its
+worker or reconstruction is gone, unmasking itself, and a hurt hole
+heals a fraction of its greatest health each frame. When it dies, its
+worker and it are destroyed. Making the worker when the wait runs out is
+not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -49,6 +49,7 @@ pub mod projectile;
 pub mod propaganda;
 pub mod properties;
 pub mod railroad;
+pub mod rebuild_hole;
 pub mod reinforce;
 pub mod script_actions;
 pub mod script_conditions;

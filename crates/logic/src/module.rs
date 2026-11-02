@@ -292,6 +292,8 @@ pub enum ModuleState {
     /// `GarrisonContain`.
     Garrison(Box<crate::contain::GarrisonState>),
     GenerateMinefield(Box<GenerateMinefield>),
+    /// `RebuildHoleBehavior`'s state.
+    RebuildHole(crate::rebuild_hole::RebuildHole),
     Minefield(Box<Minefield>),
     DumbProjectile(Box<crate::projectile::DumbProjectile>),
     Physics(Box<Physics>),
@@ -2174,6 +2176,8 @@ impl Module {
             ModuleData::GenerateMinefieldBehavior(_) => {
                 ModuleState::GenerateMinefield(Box::default())
             }
+            // RebuildHoleBehavior.cpp: no wake frame.
+            ModuleData::RebuildHoleBehavior(_) => ModuleState::RebuildHole(Default::default()),
             _ if WAKE_NEXT_FRAME_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Scheduled

@@ -27,7 +27,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 16] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 14] = [
     b"BunkerBusterBehavior",
     b"DamDie",
     b"EMPUpdate",
@@ -40,8 +40,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 16] = [
     b"NeutronMissileSlowDeathBehavior",
     b"NeutronMissileUpdate",
     b"OpenContain",
-    b"RebuildHoleBehavior",
-    b"RebuildHoleExposeDie",
     b"SpecialPowerCompletionDie",
     b"StructureCollapseUpdate",
 ];
@@ -341,6 +339,12 @@ pub(crate) fn on_die(
         }
         if let Some(ModuleData::SlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die(list, ctx, object, d, info, out)?;
+        }
+        if let Some(ModuleData::RebuildHoleExposeDie(d)) = module_data(list, ctx, object, module) {
+            crate::rebuild_hole::expose_on_die(list, ctx, object, d, info)?;
+        }
+        if let Some(ModuleData::RebuildHoleBehavior(_)) = module_data(list, ctx, object, module) {
+            crate::rebuild_hole::on_die(list, ctx, object, module)?;
         }
         if let Some(ModuleData::HelicopterSlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die(list, ctx, object, &d.slow_death, info, out)?;
