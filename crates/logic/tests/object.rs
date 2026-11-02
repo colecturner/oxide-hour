@@ -973,6 +973,21 @@ Object DropLifter
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
 End
+Object Grenadier
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  WeaponSet
+    Weapon = PRIMARY ShellGun
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -13687,4 +13702,137 @@ fn a_script_buys_a_science_its_player_can_afford() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn a_garrisoned_rider_shoots_from_the_fire_point_nearest_its_victim() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let house = data.things.find_index(b"CivilianHouse").unwrap();
+    let grenadier = data.things.find_index(b"Grenadier").unwrap();
+    let bunker = data.things.find_index(b"DropBunker").unwrap();
+    let neutral = ctx.players.players[0].default_team;
+    let building = new_object(&mut list, &mut ctx, house, neutral, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, grenadier, mine, 0).unwrap();
+    let target = new_object(&mut list, &mut ctx, bunker, neutral, 0).unwrap();
+    set_position(&mut list, &ctx, building, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, target, [270.0, 200.0, 0.0]).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    step(&mut list, &mut ctx);
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_enter(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        building,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..600 {
+        step(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, Some(building));
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        target,
+        1,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let at_point = |list: &ObjectList| {
+        list.objects[building]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Garrison(g) => g.points.as_ref().map(|p| {
+                    p.data
+                        .iter()
+                        .flatten()
+                        .any(|d| d.object == list.objects[unit].id)
+                }),
+                _ => None,
+            })
+    };
+    let mut seen_at_point = false;
+    for _ in 0..120 {
+        step(&mut list, &mut ctx);
+        seen_at_point |= at_point(&list) == Some(true);
+        if iron_dunes_logic::body::health(&list.objects[target]) < 100.0 {
+            break;
+        }
+    }
+    // It took a fire point to shoot from, and hit, without leaving.
+    assert!(seen_at_point);
+    assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
+    assert_eq!(list.objects[unit].contained_by, Some(building));
 }

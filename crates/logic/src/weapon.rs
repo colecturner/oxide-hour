@@ -1390,15 +1390,17 @@ pub(crate) fn should_projectile_collide_with(
 
 /// `Weapon::calcProjectileLaunchPosition`: the launch bone's transform (from
 /// the launcher itself if it has none), turned and pitched with its turret,
-/// in the world. A launcher in a container is not ported.
+/// in the world. A rider its container encloses launches from where it is.
 fn calc_projectile_launch_position(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     launcher: usize,
     shot: &Shot<'_>,
 ) -> io::Result<Matrix3D> {
-    if list.objects[launcher].contained_by.is_some() {
-        return Err(unsupported("a rider's projectile launch is not ported"));
+    if let Some(container) = list.objects[launcher].contained_by {
+        if crate::contain::encloses(list, ctx, container, launcher) {
+            return Ok(object_transform(list, launcher));
+        }
     }
     let turret = crate::ai::turret_for_weapon_slot(list, ctx, launcher, shot.wslot);
     let offset = crate::art::projectile_launch_offset(

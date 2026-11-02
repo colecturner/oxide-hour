@@ -114,6 +114,8 @@ pub struct GarrisonState {
     /// container whose riders stay in sight.
     pub stations: Vec<([f32; 3], crate::object::ObjectId)>,
     pub stations_loaded: bool,
+    /// An enclosing garrison's fire points, loaded once someone is inside.
+    pub points: Option<Box<GarrisonPoints>>,
 }
 
 fn garrison(list: &mut ObjectList, object: usize, module: usize) -> &mut GarrisonState {
@@ -418,6 +420,26 @@ pub(crate) fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -
             .build_variations
             .iter()
             .any(|v| v.eq_ignore_ascii_case(&ta.name))
+}
+
+/// `isEnclosingContainerFor` of whatever contains the rider: a garrison as
+/// its data says, never a parachute; an overlord's first rider rides on top;
+/// the rest enclose all. (A helix's portable structure rides on top too, but
+/// none is carried yet.)
+pub(crate) fn encloses(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> bool {
+    match contain_module_data(list, ctx, container) {
+        Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
+        Some(ModuleData::ParachuteContain(_)) => false,
+        Some(ModuleData::OverlordContain(_)) => {
+            contained_items(list, container).and_then(|items| items.first().copied()) != Some(rider)
+        }
+        _ => true,
+    }
 }
 
 /// `isEnclosingContainerFor`: an overlord's first rider rides on top,
@@ -2226,6 +2248,10 @@ fn remove_from_garrison(
         Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
         _ => true,
     };
+    // onRemoving: off its fire point.
+    if enclosing {
+        remove_from_point(list, ctx, container, module, rider, None)?;
+    }
     if enclosing {
         register_object(list, rider);
         add_object_to_pathfind_map(list, ctx, rider);
@@ -2264,8 +2290,10 @@ fn remove_from_garrison(
 }
 
 /// `GarrisonContain::update`, with `OpenContain`'s: the entered mask clears
-/// and the door closes, and the dead leave. Riders are matched to garrison
-/// points when they have targets, which stops in the attack ([`crate::ai`]).
+/// and the door closes, and the dead leave. Riders are matched to stations or
+/// fire points (whose positions are loaded on first need rather than as the
+/// first rider enters; they depend only on the building's art). Redeploying
+/// them as the model changes is not ported.
 /// Healing them and a garrison on the move are not ported.
 pub(crate) fn update_garrison(
     list: &mut ObjectList,
@@ -2285,6 +2313,8 @@ pub(crate) fn update_garrison(
     // matchObjectsToGarrisonPoints.
     if !d.is_enclosing_container {
         position_objects_at_stations(list, ctx, object, module, d)?;
+    } else {
+        match_objects_to_garrison_points(list, ctx, object, module)?;
     }
     if !riders.is_empty() {
         let thing = &ctx.things.templates[list.objects[object].template];
@@ -2604,6 +2634,331 @@ fn tunnel_on_removing(
         if let Some(cave) = cave_state(list, container) {
             let original = cave.original_team;
             change_team_on_all_connected_caves(list, ctx, container, original, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// `MAX_GARRISON_POINTS`.
+const MAX_GARRISON_POINTS: usize = 40;
+
+/// `GarrisonPointData`, without its gun barrel drawable: who stands at the
+/// point, at what it fires and since when.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GarrisonPoint {
+    pub object: crate::object::ObjectId,
+    pub target: crate::object::ObjectId,
+    pub place_frame: u32,
+}
+
+/// `m_garrisonPoint`, `m_garrisonPointData` and `m_garrisonPointsInUse`,
+/// once loaded: the points for pristine, damaged and really damaged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GarrisonPoints {
+    pub positions: [Vec<[f32; 3]>; 3],
+    pub data: Vec<Option<GarrisonPoint>>,
+    pub in_use: usize,
+}
+
+/// `GarrisonContain::loadGarrisonPoints`: every point at the building's
+/// position, then its `FIREPOINT` bones as the garrisoned building has them
+/// pristine, damaged and really damaged.
+fn load_garrison_points(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> io::Result<()> {
+    let center = list.objects[container].position;
+    let flags = list.objects[container].module_conditions;
+    let transform = object_transform(list, container);
+    let damage = ["REALLYDAMAGED", "RUBBLE", "SPECIAL_DAMAGED", "DAMAGED"];
+    let mut positions: [Vec<[f32; 3]>; 3] = Default::default();
+    for (index, set) in [None, Some("DAMAGED"), Some("REALLYDAMAGED")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut c = flags;
+        for name in damage {
+            c &= !condition_bit(name);
+        }
+        c |= set.map_or(condition_bit("GARRISONED"), condition_bit);
+        list.objects[container].module_conditions = c;
+        let bones =
+            pristine_bone_transforms(list, ctx, container, b"FIREPOINT", 1, MAX_GARRISON_POINTS);
+        list.objects[container].module_conditions = flags;
+        let mut points = vec![center; MAX_GARRISON_POINTS];
+        for (point, bone) in points.iter_mut().zip(bones?.iter()) {
+            *point = transform.transform_vector(bone.translation());
+        }
+        positions[index] = points;
+    }
+    garrison(list, container, module).points = Some(Box::new(GarrisonPoints {
+        positions,
+        data: vec![None; MAX_GARRISON_POINTS],
+        in_use: 0,
+    }));
+    Ok(())
+}
+
+fn points(list: &mut ObjectList, container: usize, module: usize) -> &mut GarrisonPoints {
+    garrison(list, container, module)
+        .points
+        .as_deref_mut()
+        .expect("loaded garrison points")
+}
+
+/// `findConditionIndex`: by the building's damage.
+fn find_condition_index(list: &ObjectList, container: usize) -> usize {
+    match crate::body::damage_state(list, container) {
+        0 => 0,
+        1 => 1,
+        _ => 2,
+    }
+}
+
+/// `findClosestFreeGarrisonPointIndex`.
+fn find_closest_free_point(
+    p: &GarrisonPoints,
+    condition: usize,
+    target: [f32; 3],
+) -> Option<usize> {
+    if p.in_use == MAX_GARRISON_POINTS {
+        return None;
+    }
+    let mut closest: Option<(usize, f32)> = None;
+    for i in 0..MAX_GARRISON_POINTS {
+        if p.data[i].is_none() {
+            let d = dist_sqr_3d(target, p.positions[condition][i]);
+            if closest.is_none_or(|(_, best)| d < best) {
+                closest = Some((i, d));
+            }
+        }
+    }
+    closest.map(|(i, _)| i)
+}
+
+fn dist_sqr_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+/// `getObjectGarrisonPointIndex`.
+fn point_index_of(
+    list: &mut ObjectList,
+    container: usize,
+    module: usize,
+    rider: usize,
+) -> Option<usize> {
+    let id = list.objects[rider].id;
+    points(list, container, module)
+        .data
+        .iter()
+        .position(|d| d.is_some_and(|d| d.object == id))
+}
+
+/// `putObjectAtGarrisonPoint`, without its gun barrel.
+#[allow(clippy::too_many_arguments)]
+fn put_at_point(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    target: crate::object::ObjectId,
+    condition: usize,
+    index: usize,
+) -> io::Result<()> {
+    let p = points(list, container, module);
+    if p.data[index].is_some() {
+        return Ok(());
+    }
+    let pos = p.positions[condition][index];
+    set_position(list, ctx, rider, pos)?;
+    let object = list.objects[rider].id;
+    let p = points(list, container, module);
+    p.data[index] = Some(GarrisonPoint {
+        object,
+        target,
+        place_frame: ctx.frame,
+    });
+    p.in_use += 1;
+    Ok(())
+}
+
+/// `putObjectAtBestGarrisonPoint`: unless already at one, at the free point
+/// nearest the target.
+fn put_at_best_point(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    target: Option<usize>,
+    target_pos: [f32; 3],
+) -> io::Result<()> {
+    let target_pos = target.map_or(target_pos, |t| list.objects[t].position);
+    if point_index_of(list, container, module, rider).is_some() {
+        return Ok(());
+    }
+    let condition = find_condition_index(list, container);
+    let Some(index) =
+        find_closest_free_point(points(list, container, module), condition, target_pos)
+    else {
+        return Ok(());
+    };
+    let id = target.map_or(crate::object::INVALID_ID, |t| list.objects[t].id);
+    put_at_point(list, ctx, container, module, rider, id, condition, index)
+}
+
+/// `removeObjectFromGarrisonPoint`, searching if no index is given: back to
+/// the building's center.
+fn remove_from_point(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    index: Option<usize>,
+) -> io::Result<()> {
+    if garrison(list, container, module).points.is_none() {
+        return Ok(());
+    }
+    let index = index.or_else(|| point_index_of(list, container, module, rider));
+    let Some(index) = index else {
+        return Ok(());
+    };
+    let p = points(list, container, module);
+    p.data[index] = None;
+    p.in_use -= 1;
+    let center = list.objects[container].position;
+    set_position(list, ctx, rider, center)
+}
+
+/// `GarrisonContain::attemptBestFirePointPosition` at a victim: off its point,
+/// to the best one for the victim, and kept there only if in range.
+pub(crate) fn attempt_best_fire_point_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    victim: usize,
+    in_range: impl Fn(&ObjectList) -> io::Result<bool>,
+) -> io::Result<bool> {
+    let Some((module, _)) = garrison_module(list, ctx, container) else {
+        return Ok(false);
+    };
+    if garrison(list, container, module).points.is_none() {
+        load_garrison_points(list, ctx, container, module)?;
+    }
+    remove_from_point(list, ctx, container, module, rider, None)?;
+    put_at_best_point(list, ctx, container, module, rider, Some(victim), [0.0; 3])?;
+    if in_range(list)? {
+        return Ok(true);
+    }
+    remove_from_point(list, ctx, container, module, rider, None)?;
+    Ok(false)
+}
+
+fn garrison_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    container: usize,
+) -> Option<(usize, &'a GarrisonContainModuleData)> {
+    (0..list.objects[container].modules.len()).find_map(|m| {
+        match module_data(list, ctx, container, m) {
+            Some(ModuleData::GarrisonContain(d)) => Some((m, d)),
+            _ => None,
+        }
+    })
+}
+
+/// `matchObjectsToGarrisonPoints` of an enclosing garrison: riders no longer
+/// attacking, or whose goal is out of range, leave their points; riders with
+/// victims take the best free ones; and those at points move to closer ones
+/// as they free up (`trackTargets`; the gun barrels are the client's).
+fn match_objects_to_garrison_points(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> io::Result<()> {
+    // The points are loaded once someone is inside; until then there is
+    // nothing to match.
+    if garrison(list, container, module).points.is_none() {
+        if garrison(list, container, module)
+            .contain
+            .contained
+            .is_empty()
+        {
+            return Ok(());
+        }
+        load_garrison_points(list, ctx, container, module)?;
+    }
+    // removeInvalidObjectsFromGarrisonPoints.
+    if points(list, container, module).in_use != 0 {
+        for i in 0..MAX_GARRISON_POINTS {
+            let Some(point) = points(list, container, module).data[i] else {
+                continue;
+            };
+            let Some(rider) = list.find(point.object) else {
+                continue;
+            };
+            let mut valid = true;
+            if let Some(ai) = crate::pathfind::ai_module(list, rider) {
+                let goal = crate::ai::ai(list, rider, ai)
+                    .machine
+                    .as_ref()
+                    .map_or(crate::object::INVALID_ID, |m| m.goal_object);
+                if let Some(goal) = list.find(goal) {
+                    valid = match crate::ai::attack::current_weapon_template(list, ctx, rider) {
+                        Some(weapon) => {
+                            crate::ai::mood::within_attack_range(list, ctx, rider, goal, weapon)?
+                        }
+                        None => false,
+                    };
+                }
+            }
+            let attacking =
+                list.objects[rider].status & crate::death::status_bit("IS_ATTACKING") != 0;
+            if !attacking || !valid {
+                remove_from_point(list, ctx, container, module, rider, Some(i))?;
+            }
+        }
+    }
+    // addValidObjectsToGarrisonPoints; a victim's position (attacking the
+    // ground) is not ported.
+    let riders = garrison(list, container, module).contain.contained.clone();
+    for &rider in &riders {
+        if let Some(ai) = crate::pathfind::ai_module(list, rider) {
+            if let Some(victim) = list.find(crate::ai::ai(list, rider, ai).current_victim) {
+                put_at_best_point(list, ctx, container, module, rider, Some(victim), [0.0; 3])?;
+            }
+        }
+    }
+    // trackTargets.
+    let condition = find_condition_index(list, container);
+    for &rider in &riders {
+        let Some(ours) = point_index_of(list, container, module, rider) else {
+            continue;
+        };
+        let Some(ai) = crate::pathfind::ai_module(list, rider) else {
+            continue;
+        };
+        let Some(victim) = list.find(crate::ai::ai(list, rider, ai).current_victim) else {
+            continue;
+        };
+        let victim_pos = list.objects[victim].position;
+        let our_pos = list.objects[rider].position;
+        let p = points(list, container, module);
+        if let Some(new) = find_closest_free_point(p, condition, victim_pos) {
+            if dist_sqr_3d(victim_pos, p.positions[condition][new])
+                < dist_sqr_3d(victim_pos, our_pos)
+            {
+                remove_from_point(list, ctx, container, module, rider, Some(ours))?;
+                let id = list.objects[victim].id;
+                put_at_point(list, ctx, container, module, rider, id, condition, new)?;
+            }
         }
     }
     Ok(())

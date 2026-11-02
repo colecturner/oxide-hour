@@ -205,6 +205,14 @@ pub(super) fn choose_best_weapon(
 /// `CMD_DEFAULT_SWITCH_WEAPON`, the bit in a weapon set's sources.
 const CMD_DEFAULT_SWITCH_WEAPON: u32 = 1 << 4;
 
+pub(crate) fn current_weapon_template<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<&'a WeaponTemplate> {
+    current_template(list, ctx, object)
+}
+
 pub(super) fn current_template<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
@@ -621,8 +629,8 @@ fn turrets_linked(
 
 /// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place; its
 /// turret, or all linked ones, told of the victim; otherwise a contact
-/// weapon in range does not aim; a rider's range is its container's fire
-/// point, which only a garrison has (not ported).
+/// weapon in range does not aim; a rider's range is from its container's
+/// best fire point, which only a garrison has.
 fn enter_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -646,7 +654,17 @@ fn enter_aim(
     if let Some(container) = list.objects[object].contained_by {
         in_range_override = match crate::contain::contain_module_data(list, ctx, container) {
             Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container => {
-                return Err(unsupported("a garrisoned rider's fire point is not ported"));
+                match victim_of(list, object, module) {
+                    Some(victim) => Some(crate::contain::attempt_best_fire_point_position(
+                        list,
+                        ctx,
+                        container,
+                        object,
+                        victim,
+                        |list| is_within_attack_range(list, ctx, object, victim, weapon),
+                    )?),
+                    None => Some(false),
+                }
             }
             Some(ModuleData::GarrisonContain(_) | ModuleData::ParachuteContain(_)) => None,
             Some(ModuleData::OverlordContain(_)) => {

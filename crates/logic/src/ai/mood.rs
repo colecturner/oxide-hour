@@ -502,6 +502,16 @@ pub(crate) fn has_line_of_sight(
     Ok(!is_view_blocked_by_obstacle(list, me, at, other, to)?)
 }
 
+pub(crate) fn within_attack_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    target: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    is_within_attack_range(list, ctx, source, target, weapon)
+}
+
 /// `Weapon::isWithinAttackRange` of an object, measured 2D between
 /// bounding spheres. A bridge's two attack points are not ported.
 pub(super) fn is_within_attack_range(

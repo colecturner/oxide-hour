@@ -3122,6 +3122,14 @@ may fire, by `OpenContain`'s flag unless it has its own rule; the
 A script can have a player buy a science, as the player could: with the
 points, the rank and the prerequisites it needs.
 
+A garrisoned rider now fires from the building's `FIREPOINT` bones (those of
+its current damage): taking the free point nearest its victim as it aims,
+keeping it only while in range and attacking, and moving to a nearer one as
+one frees up; it leaves its point when it leaves the building. A rider its
+container encloses launches its projectiles from where it stands. Redeploying
+riders as the building's model changes, attacking the ground from a garrison
+and the gun barrels shown at the points (client side) are not ported.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
