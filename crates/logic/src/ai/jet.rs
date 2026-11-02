@@ -557,6 +557,11 @@ fn do_recent_command(
             ai_attack_move_to_position(list, ctx, object, module, pos, source)
         }
         AiCommand::Hunt => super::hunt::ai_hunt(list, ctx, object, module, source),
+        AiCommand::AttackFollowWaypointPath { waypoint, as_team } => {
+            super::moving::ai_attack_follow_waypoint_path(
+                list, ctx, object, module, waypoint, as_team, source,
+            )
+        }
         AiCommand::AttackTeam { team, max_shots } => {
             super::hunt::ai_attack_team(list, ctx, object, module, team, max_shots, source)
         }

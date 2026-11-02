@@ -2993,6 +2993,11 @@ player starts with, whose order against the script engine's start is unverified.
 victory conditions answer false, since `TheVictoryConditions` only look in a game
 recorded as multiplayer, and none is yet.
 
+A computer's alert unit on a waypoint path turns to attacking along it
+(`AIAttackFollowWaypointPathState`). The old state's update goes on after that in the
+original; here only its move's update runs, not the rest, which works on the state
+just left and whose result is ignored.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

@@ -58,6 +58,7 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
         AiStateId::AttackMoveTo(state) => state.attack.as_mut().expect("an attack"),
         AiStateId::Hunt(state) => state.attack.as_mut().expect("an attack"),
         AiStateId::Guard(state) => state.attack.as_mut().expect("an attack"),
+        AiStateId::FollowWaypointPath(state) => state.attack.as_mut().expect("an attack"),
         _ => unreachable!("an attack"),
     }
 }
@@ -364,6 +365,7 @@ pub(super) fn on_enter(
         AiStateId::AttackMoveTo(state) => state.attack = Some(new_state),
         AiStateId::Hunt(state) => state.attack = Some(new_state),
         AiStateId::Guard(state) => state.attack = Some(new_state),
+        AiStateId::FollowWaypointPath(state) => state.attack = Some(new_state),
         state => *state = AiStateId::Attack(new_state),
     }
     if !mood_allows_attack(list, ctx, object, module) {
@@ -967,13 +969,15 @@ pub(super) fn exit_attack_of_attack_move(
     module: usize,
 ) -> io::Result<()> {
     exit_attack(list, ctx, object, module)?;
-    if let AiStateId::AttackMoveTo(state) = &mut ai_mut(list, object, module)
+    match &mut ai_mut(list, object, module)
         .machine
         .as_mut()
         .expect("a machine")
         .state
     {
-        state.attack = None;
+        AiStateId::AttackMoveTo(state) => state.attack = None,
+        AiStateId::FollowWaypointPath(state) => state.attack = None,
+        _ => {}
     }
     Ok(())
 }

@@ -654,6 +654,11 @@ pub enum AiCommand {
         team: usize,
         max_shots: i32,
     },
+    /// `AICMD_ATTACKFOLLOW_WAYPOINT_PATH` and `_AS_TEAM`.
+    AttackFollowWaypointPath {
+        waypoint: usize,
+        as_team: bool,
+    },
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger
@@ -1011,6 +1016,10 @@ pub struct FollowWaypointPathState {
     pub as_group: bool,
     pub group_offset: [f32; 2],
     pub append_goal_position: bool,
+    /// `AIAttackFollowWaypointPathState`: whether it is one.
+    pub attack_follow: bool,
+    /// And its `m_attackFollowMachine` when attacking.
+    pub attack: Option<Box<AttackState>>,
 }
 
 /// A `FlightDeckBehavior`'s space: where its jet parks (the bone's

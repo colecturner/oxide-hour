@@ -6124,6 +6124,130 @@ fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
 }
 
 #[test]
+fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
+    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1].player_type = iron_dunes_logic::player::PlayerType::Computer;
+    players.players[1]
+        .relations
+        .insert(0, iron_dunes_logic::player::Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.alert_range_modifier = 1.0;
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 200.0, vec![1]), waypoint(2, 300.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (team, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"Chaser").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let unit = new_object(&mut list, &mut ctx, thing, team, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [150.0, 180.0, 0.0]).unwrap();
+    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
+        unreachable!();
+    };
+    state.attitude = 1;
+    ai_follow_waypoint_path(&mut list, &mut ctx, unit, module, 0, CommandSource::Ai).unwrap();
+    let follow_of =
+        |list: &ObjectList| match last_ai(&list.objects[unit]).machine.clone().unwrap().state {
+            AiStateId::FollowWaypointPath(follow) => Some(follow),
+            _ => None,
+        };
+    assert!(!follow_of(&list).unwrap().attack_follow);
+    // Its first update turns it to attacking along the path, and it attacks.
+    let mut attacked = false;
+    for _ in 0..200 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if let Some(follow) = follow_of(&list) {
+            assert!(follow.attack_follow);
+            attacked |= follow.attack.is_some();
+        }
+        if attacked {
+            break;
+        }
+    }
+    assert!(attacked);
+    // With the enemy gone it goes on to the end of its path, then idles.
+    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
+    for _ in 0..3000 {
+        pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        if follow_of(&list).is_none() {
+            break;
+        }
+    }
+    assert!(follow_of(&list).is_none());
+    let at = list.objects[unit].position;
+    assert!((at[0] - 300.0).hypot(at[1] - 200.0) < 40.0, "{at:?}");
+}
+
+#[test]
 fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
     use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
     use iron_dunes_logic::frame::update_objects;

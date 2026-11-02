@@ -1429,7 +1429,14 @@ pub(crate) fn exit_state_to_clear(
                 .state = AiStateId::Idle;
             Ok(())
         }
-        AiStateId::FollowWaypointPath(_) | AiStateId::Wander(_) => {
+        AiStateId::FollowWaypointPath(ref follow) => {
+            if follow.attack.is_some() {
+                super::attack::exit_attack_of_attack_move(list, ctx, object, module)?;
+            }
+            exit_follow_waypoint_path(list, ctx, object, module);
+            Ok(())
+        }
+        AiStateId::Wander(_) => {
             exit_follow_waypoint_path(list, ctx, object, module);
             Ok(())
         }
@@ -1747,13 +1754,89 @@ fn enter_follow_waypoint_path(
         as_group,
         group_offset,
         append_goal_position,
+        attack_follow: false,
+        attack: None,
     });
     Ok(())
 }
 
+/// `aiAttackFollowWaypointPath` and `aiAttackFollowWaypointPathAsTeam`:
+/// as [`ai_follow_waypoint_path`], to the state that attacks along the way.
+pub fn ai_attack_follow_waypoint_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    waypoint: usize,
+    as_team: bool,
+    source: CommandSource,
+) -> io::Result<()> {
+    let command = AiCommand::AttackFollowWaypointPath { waypoint, as_team };
+    if !check_can_follow(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    clear_for_command(list, ctx, object, module, source)?;
+    enter_follow_waypoint_path(list, ctx, object, module, waypoint, as_team)?;
+    if let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state {
+        state.attack_follow = true;
+    }
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIAttackFollowWaypointPathState::update` up to its base's: an attack
+/// going on carries on, no longer moving; then a target found starts an
+/// attack from the next frame; and once an attack ends the goal and path
+/// are worked out anew. Whether the base's update goes on.
+fn update_attack_follow(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let mut retarget = false;
+    let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
+        unreachable!("a follow waypoint path state");
+    };
+    if state.attack.is_some() {
+        ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+        if !super::attack::update_attack_of_attack_move(list, ctx, object, module)? {
+            return Ok(false);
+        }
+        retarget = true;
+    }
+    if let Some(target) =
+        super::mood::next_mood_target(list, ctx, object, module, !retarget, false)?
+    {
+        super::attack::enter_attack_of_attack_move(list, ctx, object, module, target)?;
+        return Ok(false);
+    }
+    if retarget {
+        let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
+            unreachable!("a follow waypoint path state");
+        };
+        let current = state.current_waypoint.expect("a waypoint");
+        let (prior, offset) = (state.prior_waypoint, state.group_offset);
+        let (goal, adjusts, append) =
+            compute_waypoint_goal(list, ctx, object, module, current, prior, offset)?;
+        let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
+            unreachable!("a follow waypoint path state");
+        };
+        state.move_to.goal_position = goal;
+        state.move_to.adjusts_destination = adjusts;
+        state.move_to.waiting_for_path = true;
+        state.append_goal_position = append;
+        request_path(list, ctx, object, module, goal, adjusts)?;
+        starting_move(ai_mut(list, object, module));
+    }
+    Ok(true)
+}
+
 /// `AIFollowWaypointPathState::update`: asleep, it counts down. The
-/// machine's goal is its waypoint; a move that would become an attack
-/// move is not ported. Then the move updates ([`update_move_to`]'s
+/// machine's goal is its waypoint; a computer's alert unit turns to the
+/// attacking state, and its old state's move runs once more (the rest of
+/// that update's work, on what has just been left, is not done, nor does it
+/// count). Then the move updates ([`update_move_to`]'s
 /// internal part). A move that ends goes on to a random next waypoint,
 /// its goal computed as on entering, the last one to be adjusted to a
 /// place it can reach; with no next waypoint or none reachable, the unit
@@ -1768,6 +1851,13 @@ pub(crate) fn update_follow_waypoint_path(
     let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
         unreachable!("a follow waypoint path state");
     };
+    if state.attack_follow && !update_attack_follow(list, ctx, object, module)? {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
+        // An attack's end can end the path: it is over.
+        return Ok(UPDATE_SLEEP_NONE);
+    };
     if state.frames_sleeping > 0 {
         state.frames_sleeping -= 1;
         return Ok(UPDATE_SLEEP_NONE);
@@ -1780,10 +1870,32 @@ pub(crate) fn update_follow_waypoint_path(
     );
     let goal = state.move_to.goal_position;
     machine(list, object, module).goal_position = waypoints(ctx)[current].location;
-    if move_becomes_attack_move(list, ctx, object, module) {
-        return Err(unsupported(
-            "a waypoint path turned into an attack move is not ported",
-        ));
+    let attack_follow = matches!(
+        &machine(list, object, module).state,
+        AiStateId::FollowWaypointPath(state) if state.attack_follow
+    );
+    if !attack_follow && move_becomes_attack_move(list, ctx, object, module) {
+        let old = machine(list, object, module).state.clone();
+        ai_attack_follow_waypoint_path(
+            list,
+            ctx,
+            object,
+            module,
+            current,
+            as_group,
+            CommandSource::Ai,
+        )?;
+        let moved_on = !matches!(
+            &machine(list, object, module).state,
+            AiStateId::FollowWaypointPath(state) if !state.attack_follow
+        );
+        if moved_on {
+            let entered = std::mem::replace(&mut machine(list, object, module).state, old);
+            let result = update_internal_move_to(list, ctx, object, module);
+            machine(list, object, module).state = entered;
+            result?;
+            return Ok(UPDATE_SLEEP_NONE);
+        }
     }
     if append {
         let state = ai_mut(list, object, module);
@@ -1959,7 +2071,13 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::JetFlight(state) => &mut state.follow.move_to,
         AiStateId::Taxi(state) => &mut state.move_to,
         AiStateId::FollowPath(state) => &mut state.move_to,
-        AiStateId::FollowWaypointPath(state) => &mut state.move_to,
+        AiStateId::FollowWaypointPath(state) => match &mut state.attack {
+            Some(attack) => match attack.stage {
+                AttackStage::Pursue => &mut attack.pursue_move,
+                _ => &mut attack.approach_move,
+            },
+            None => &mut state.move_to,
+        },
         AiStateId::MoveAndEvacuate(state) => &mut state.move_to,
         AiStateId::MoveAndDelete(state) => &mut state.move_to,
         AiStateId::Wander(state) => &mut state.move_to,
@@ -2041,6 +2159,7 @@ pub(super) fn internal_move_status(
         AiStateId::AttackMoveTo(state) => state.attack.is_some(),
         AiStateId::Hunt(_) => true,
         AiStateId::Guard(state) => state.attack.is_some(),
+        AiStateId::FollowWaypointPath(state) => state.attack.is_some(),
         _ => false,
     };
     let state = internal(list, object, module);
