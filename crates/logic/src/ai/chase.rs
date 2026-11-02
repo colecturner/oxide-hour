@@ -510,6 +510,7 @@ fn request_attack_path(
     state.requested_destination = position;
     state.requested_victim = victim;
     state.is_attack_path = true;
+    state.is_safe_path = false;
     state.waiting_for_path = true;
     if state.path_timestamp > ctx.frame.wrapping_sub(3) {
         state.queue_for_path_frame = ctx.frame + 2 * LOGICFRAMES_PER_SECOND;

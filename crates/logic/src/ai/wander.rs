@@ -4,20 +4,22 @@
 // See LICENSE.md.
 //! `AIWanderState`, `AIPanicState`, `AIWanderInPlaceState` and
 //! `AIFollowWaypointPathExactState`: moves that go on from one goal to the
-//! next on their own. A repulsor found while wandering would send the unit
-//! `AI_MOVE_AWAY_FROM_REPULSORS`, which is not ported.
+//! next on their own, and `AIMoveAwayFromRepulsorsState`, which a repulsor
+//! found while wandering or idle sends a unit into.
 
 use super::moving::{
     calc_extra_path_distance, check_can_follow, clear_for_command, compute_waypoint_goal,
-    ending_move, enter_idle, exit_follow_waypoint_path, internal_move_status, internal_on_enter,
-    machine, new_move_to, next_waypoint, request_path, wake_up_now, waypoints, MoveStatus,
+    end_follow_waypoint_path, ending_move, enter_idle, exit_follow_waypoint_path,
+    internal_move_status, internal_on_enter, internal_on_enter_after_path,
+    internal_on_enter_before_path, machine, new_move_to, next_waypoint, request_path,
+    request_safe_path, wake_up_now, waypoints, MoveStatus,
 };
-use super::{ai, ai_mut, closest_repulsor, template, unsupported};
+use super::{ai, ai_mut, closest_repulsor, template};
 use crate::game_logic::is_kind_of;
 use crate::locomotor::ALLOW_INVALID_POSITION;
 use crate::module::{
-    AiCommand, AiStateId, CommandSource, FollowExactState, WanderInPlaceState, WanderState,
-    FAST_AS_POSSIBLE,
+    AiCommand, AiStateId, CommandSource, FollowExactState, MoveAwayFromRepulsorsState,
+    WanderInPlaceState, WanderState, FAST_AS_POSSIBLE,
 };
 use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND};
 use crate::pathfind::destination::snap_position;
@@ -51,24 +53,96 @@ fn wander_offset(
 }
 
 /// `m_timer` and `findClosestRepulsor`: a unit that can be repulsed looks
-/// every so often.
+/// every so often. Whether it found one, and fails its state.
 fn look_for_repulsor(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     timer: &mut i32,
     wait_frames: i32,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
     if !is_kind_of(thing, "CAN_BE_REPULSED") {
-        return Ok(());
+        return Ok(false);
     }
     *timer -= 1;
     if *timer < 0 {
         *timer = wait_frames;
-        if closest_repulsor(list, ctx, object, list.objects[object].vision_range)?.is_some() {
-            return Err(unsupported("moving away from repulsors is not ported"));
+        let range = list.objects[object].vision_range;
+        return Ok(closest_repulsor(list, ctx, object, range)?.is_some());
+    }
+    Ok(false)
+}
+
+/// `AIMoveAwayFromRepulsorsState::onEnter`: panicking, on the safe path it
+/// asks for, its goal becoming that path's end. With no repulsor left, the
+/// state fails to wandering in place, as it does at the end of the path.
+pub(super) fn enter_move_away_from_repulsors(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let range = list.objects[object].vision_range;
+    let Some(enemy) = closest_repulsor(list, ctx, object, range)? else {
+        return enter_wander_in_place(list, ctx, object, module);
+    };
+    crate::spawn::choose_locomotor_set(
+        list,
+        ctx,
+        object,
+        module,
+        crate::module::LOCOMOTORSET_PANIC,
+    );
+    crate::pathfind::remove_goal(list, ctx, object)?;
+    let enemy = list.objects[enemy].id;
+    request_safe_path(list, ctx, object, module, enemy);
+    let position = list.objects[object].position;
+    let mut move_to = new_move_to(list, object, module, position, false);
+    internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
+    internal_on_enter_after_path(list, object, module);
+    let m = machine(list, object, module);
+    m.sleep_till = 0;
+    // computePath, as the move began, took the one repath allowed.
+    m.state = AiStateId::MoveAwayFromRepulsors(Box::new(MoveAwayFromRepulsorsState {
+        move_to,
+        ok_to_repath_times: 0,
+        check_for_path: true,
+    }));
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIMoveAwayFromRepulsorsState::update`; however its move ends, the unit
+/// wanders in place.
+pub(super) fn update_move_away_from_repulsors(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = ai(list, object, module);
+    let last = (!state.waiting_for_path)
+        .then(|| {
+            state
+                .path
+                .as_ref()
+                .map(|path| path.nodes[path.last().expect("a node")].position)
+        })
+        .flatten();
+    let AiStateId::MoveAwayFromRepulsors(away) = &mut machine(list, object, module).state else {
+        unreachable!("a move away from repulsors");
+    };
+    if away.check_for_path {
+        if let Some(last) = last {
+            away.move_to.goal_position = last;
+            away.move_to.adjusts_destination = false;
+            away.check_for_path = false;
         }
+    }
+    if internal_move_status(list, ctx, object, module)? != MoveStatus::Continue {
+        ending_move(ai_mut(list, object, module));
+        enter_wander_in_place(list, ctx, object, module)?;
     }
     Ok(())
 }
@@ -130,9 +204,14 @@ pub(super) fn update_wander(
     let status = internal_move_status(list, ctx, object, module)?;
     let state = wander(list, object, module);
     let (mut timer, wait_frames) = (state.timer, state.wait_frames);
-    look_for_repulsor(list, ctx, object, &mut timer, wait_frames)?;
+    let repulsed = look_for_repulsor(list, ctx, object, &mut timer, wait_frames)?;
     let state = wander(list, object, module);
     state.timer = timer;
+    if repulsed {
+        end_follow_waypoint_path(list, object, module);
+        return enter_move_away_from_repulsors(list, ctx, object, module);
+    }
+    let state = wander(list, object, module);
     let done = if state.panic {
         status == MoveStatus::Arrived
     } else {
@@ -174,6 +253,16 @@ pub fn ai_wander_in_place(
         return Ok(());
     }
     clear_for_command(list, ctx, object, module, source)?;
+    enter_wander_in_place(list, ctx, object, module)
+}
+
+/// `AIWanderInPlaceState::onEnter`.
+fn enter_wander_in_place(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
     let origin = list.objects[object].position;
     crate::spawn::choose_locomotor_set(
         list,
@@ -231,11 +320,15 @@ pub(super) fn update_wander_in_place(
         unreachable!("a wander in place state");
     };
     let (mut timer, wait_frames, origin) = (state.timer, state.wait_frames, state.origin);
-    look_for_repulsor(list, ctx, object, &mut timer, wait_frames)?;
+    let repulsed = look_for_repulsor(list, ctx, object, &mut timer, wait_frames)?;
     let AiStateId::WanderInPlace(state) = &mut machine(list, object, module).state else {
         unreachable!("a wander in place state");
     };
     state.timer = timer;
+    if repulsed {
+        ending_move(ai_mut(list, object, module));
+        return enter_move_away_from_repulsors(list, ctx, object, module);
+    }
     if status == MoveStatus::Continue {
         return Ok(());
     }

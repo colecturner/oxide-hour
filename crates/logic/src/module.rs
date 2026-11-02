@@ -451,6 +451,10 @@ pub struct AiState {
     /// `m_isAttackPath` and `m_requestedVictimID`.
     pub is_attack_path: bool,
     pub requested_victim: crate::object::ObjectId,
+    /// `m_isSafePath`, and `m_repulsor1` and `m_repulsor2`, the path's latest
+    /// repulsor and the one before it.
+    pub is_safe_path: bool,
+    pub repulsors: [crate::object::ObjectId; 2],
     pub path_timestamp: u32,
     pub queue_for_path_frame: u32,
     /// `m_desiredSpeed` and `m_pathExtraDistance`.
@@ -850,6 +854,7 @@ pub enum AiStateId {
     Wander(Box<WanderState>),
     /// `AI_WANDER_IN_PLACE`.
     WanderInPlace(Box<WanderInPlaceState>),
+    MoveAwayFromRepulsors(Box<MoveAwayFromRepulsorsState>),
     /// `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT` and `_AS_TEAM_EXACT`.
     FollowWaypointExact(Box<FollowExactState>),
     /// `AI_ENTER`.
@@ -920,6 +925,14 @@ pub struct WanderInPlaceState {
     pub origin: [f32; 3],
     pub timer: i32,
     pub wait_frames: i32,
+}
+
+/// `AIMoveAwayFromRepulsorsState`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveAwayFromRepulsorsState {
+    pub move_to: MoveToState,
+    pub ok_to_repath_times: i32,
+    pub check_for_path: bool,
 }
 
 /// `AIFollowWaypointPathExactState`.
@@ -1256,6 +1269,8 @@ impl AiState {
             is_final_goal: false,
             is_attack_path: false,
             requested_victim: crate::object::INVALID_ID,
+            is_safe_path: false,
+            repulsors: [crate::object::INVALID_ID; 2],
             path_timestamp: 0,
             queue_for_path_frame: 0,
             desired_speed: FAST_AS_POSSIBLE,

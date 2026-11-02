@@ -2219,6 +2219,100 @@ pub(crate) fn get_move_away_from_path(
     Ok(None)
 }
 
+/// `Pathfinder::findSafePath`: the nearest cell it can stand in beyond the
+/// radius of both repulsors, or the farthest so far once the search is big,
+/// or the last when it runs out.
+pub(crate) fn find_safe_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    repulsor1: [f32; 3],
+    repulsor2: [f32; 3],
+    repulsor_radius: f32,
+) -> io::Result<Option<Path>> {
+    /// A rather expensive operation, so the search is limited.
+    const MAX_CELLS: i32 = 2000;
+    known_zones(list)?;
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let o = &list.objects[object];
+    let layer = o.layer;
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    let (radius, center) = radius_and_center(&o.geometry);
+    let from = o.position;
+    let (start, _) = world_to_cell(list, from);
+    let Some(module) = ai_module(list, object) else {
+        return Ok(None);
+    };
+    let crate::module::ModuleState::Ai(ai) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let (surfaces, downhill_only) = (
+        ai.locomotor_set.valid_surfaces,
+        ai.locomotor_set.downhill_only,
+    );
+    let s = Searcher {
+        object,
+        ignore: ignored_obstacle(list, object),
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human,
+        radius,
+        center,
+    };
+    let repulsor_dist_sqr = repulsor_radius * repulsor_radius;
+    let pf = &mut list.pathfinder;
+    pf.set_all_passable(true);
+    let first = pf.on(layer, start[0], start[1]).expect("a clipped cell");
+    if !pf.allocate(first) {
+        return Ok(None);
+    }
+    pf.start_pathfind(first, None);
+    pf.open_list = Some(first);
+    pf.closed_list = None;
+    let mut cell_count = 0;
+    let mut farthest_distance_sqr = 0.0;
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        let parent_xy = list.pathfinder.xy(parent);
+        let parent_layer = list.pathfinder.layer_of(parent);
+        let at = adjust_coord_to_cell(list, ctx, parent_xy, center, parent_layer)?;
+        let dist_sqr_to = |pos: [f32; 3]| {
+            let (dx, dy) = (at[0] - pos[0], at[1] - pos[1]);
+            dx * dx + dy * dy
+        };
+        let dist_sqr = dist_sqr_to(repulsor2).min(dist_sqr_to(repulsor1));
+        let mut ok = dist_sqr > repulsor_dist_sqr;
+        if list.pathfinder.open_list.is_none() && cell_count > 0 {
+            // The search space is exhausted: the last cell will do.
+            ok = true;
+        }
+        if dist_sqr > farthest_distance_sqr {
+            farthest_distance_sqr = dist_sqr;
+            if cell_count > MAX_CELLS {
+                ok = true;
+            }
+        }
+        if ok && check_destination(list, ctx, object, parent_xy, parent_layer, radius, center)? {
+            let path = build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
+            let pf = &mut list.pathfinder;
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        check_change_layers(&mut list.pathfinder, parent);
+        cell_count +=
+            examine_neighboring_cells(list, ctx, &s, downhill_only, parent, None, start, 0)?;
+    }
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
 /// `Pathfinder::examineNeighboringCells` toward a goal: first the cells
 /// in a straight line to the goal (`examineCellsCallback`), each opened
 /// as a step from the one before while the way is clear; then the eight

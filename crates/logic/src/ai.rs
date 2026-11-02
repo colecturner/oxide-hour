@@ -938,6 +938,10 @@ fn update_state_machine(
             wander::update_wander_in_place(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::MoveAwayFromRepulsors(_) => {
+            wander::update_move_away_from_repulsors(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::FollowWaypointExact(_) => {
             wander::update_follow_exact(list, ctx, object, module)?;
             return Ok(None);
@@ -994,10 +998,11 @@ fn idle_update(
     // The machine is never locked as a game starts.
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "CAN_BE_REPULSED") && ctx.enable_repulsors {
+    if is_kind_of(thing, "CAN_BE_REPULSED") {
         let range = o.vision_range;
         if closest_repulsor(list, ctx, object, range)?.is_some() {
-            return Err(unsupported("moving away from repulsors is not ported"));
+            wander::enter_move_away_from_repulsors(list, ctx, object, module)?;
+            return Ok(0);
         }
     }
     let o = &list.objects[object];
@@ -1597,7 +1602,7 @@ pub(crate) fn apply_motive_force(
     p.motive_force_expires = now + MOTIVE_FRAMES;
 }
 
-/// `AI::findClosestRepulsor` (repulsors are enabled): the closest object
+/// `AI::findClosestRepulsor`, if repulsors are enabled: the closest object
 /// within range that `PartitionFilterRepulsor` allows (one with the
 /// repulsor status, or a living enemy: a structure or a unit that is not
 /// inert, either able to attack) and that is not
@@ -1608,6 +1613,9 @@ pub(super) fn closest_repulsor(
     object: usize,
     range: f32,
 ) -> io::Result<Option<usize>> {
+    if !ctx.enable_repulsors {
+        return Ok(None);
+    }
     closest_object(list, object, range, |other| {
         let o = &list.objects[other];
         let repulsor = if o.status & OBJECT_STATUS_REPULSOR != 0 {

@@ -3009,6 +3009,12 @@ differ. Overlords, helixes and tunnels stop by name as the transports here.
 by name. `BRIDGE_BROKEN` and `BRIDGE_REPAIRED` answer false, since a bridge's damage
 state changes only in `BridgeBehavior`, whose damage callbacks stop by name.
 
+A unit that can be repulsed runs from what it sees (`AIMoveAwayFromRepulsorsState`,
+`findSafePath`), then wanders in place until the next threat. A waypoint on a wall gives
+a goal on the wall. The repulsor flight has a test; the wall goal does not, and
+`waypoint_goal_layer` now follows the original's `m_goalLayer` for a follow path's goal,
+where the port had taken the destination's layer.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only

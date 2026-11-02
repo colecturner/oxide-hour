@@ -599,6 +599,25 @@ Locomotor Stride
   TurnRate = 360
   Appearance = TWO_LEGS
 End
+Object Bystander
+  ShroudClearingRange = 200.0
+  KindOf = INFANTRY CAN_BE_REPULSED
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000.0
+    InitialHealth = 100000.0
+  End
+  VisionRange = 60.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL Stride
+  Locomotor = SET_PANIC Stride
+  Locomotor = SET_WANDER Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Trooper
   ShroudClearingRange = 200.0
   KindOf = INFANTRY
@@ -4771,6 +4790,115 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
 }
 
 #[test]
+fn a_unit_that_can_be_repulsed_flees_a_threat_then_wanders_until_the_next() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::AiStateId;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.repulsed_distance = 40.0;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 81,
+        height: 81,
+        data: vec![0; 81 * 81],
+        boundaries: vec![(80, 80)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: true,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let bystander = data.things.find_index(b"Bystander").unwrap();
+    let spotter = data.things.find_index(b"Spotter").unwrap();
+    let unit = new_object(&mut list, &mut ctx, bystander, mine, 0).unwrap();
+    let threat = new_object(&mut list, &mut ctx, spotter, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [400.0, 400.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, threat, [440.0, 400.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let run = |list: &mut ObjectList,
+               ctx: &mut NewObjectContext<'_>,
+               done: &dyn Fn(&ObjectList) -> bool| {
+        for _ in 0..600 {
+            let frame = ctx.frame;
+            pathfind::process_pathfind_queue(list, ctx, frame).unwrap();
+            partition::update(list, ctx).unwrap();
+            update_objects(list, ctx).unwrap();
+            if done(list) {
+                return true;
+            }
+        }
+        false
+    };
+    let state_is = |list: &ObjectList, f: fn(&AiStateId) -> bool| {
+        f(&last_ai(&list.objects[unit]).machine.as_ref().unwrap().state)
+    };
+    let fleeing = |s: &AiStateId| matches!(s, AiStateId::MoveAwayFromRepulsors(_));
+    let wandering = |s: &AiStateId| matches!(s, AiStateId::WanderInPlace(_));
+
+    // It sees the threat while idle and runs, away from it, past what it can
+    // see and the repulsed distance as near as the path's last cell allows.
+    assert!(run(&mut list, &mut ctx, &|l| state_is(l, fleeing)));
+    assert_eq!(
+        last_ai(&list.objects[unit]).repulsors[0],
+        list.objects[threat].id
+    );
+    assert!(last_ai(&list.objects[unit]).is_safe_path);
+    assert!(run(&mut list, &mut ctx, &|l| state_is(l, wandering)));
+    let at = list.objects[unit].position;
+    let (dx, dy) = (at[0] - 440.0, at[1] - 400.0);
+    assert!((dx * dx + dy * dy).sqrt() > 90.0, "still near, at {at:?}");
+
+    // Out of its sight it stays; brought near, it runs again.
+    let there = [at[0] + 30.0, at[1], 0.0];
+    set_position(&mut list, &ctx, threat, there).unwrap();
+    assert!(run(&mut list, &mut ctx, &|l| state_is(l, fleeing)));
+}
+
+#[test]
 fn a_team_shares_its_units_among_its_own_transports() {
     use iron_dunes_logic::frame::update_objects;
     use iron_dunes_logic::module::AiStateId;
@@ -7591,18 +7719,18 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
         list.objects[repulsor].position = repulsor_at;
         list.objects[repulsor].status |= 1 << 9;
         update_objects(&mut list, &mut ctx)?;
-        update_objects(&mut list, &mut ctx)
+        update_objects(&mut list, &mut ctx)?;
+        Ok::<bool, std::io::Error>(matches!(
+            last_ai(&list.objects[made]).machine.as_ref().unwrap().state,
+            iron_dunes_logic::module::AiStateId::MoveAwayFromRepulsors(_)
+        ))
     };
     // Measured between the bounding circles (radii 5 and 1), but only in
     // the cells within the range's 101 (1 unit) cells: 104.5 between
     // centers is within 100 of the circles, yet its cells are too far.
-    run([211.0, 105.0, 0.0]).unwrap();
-    run([209.5, 105.0, 0.0]).unwrap();
-    let error = run([205.0, 105.0, 0.0]).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "moving away from repulsors is not ported"
-    );
+    assert!(!run([211.0, 105.0, 0.0]).unwrap());
+    assert!(!run([209.5, 105.0, 0.0]).unwrap());
+    assert!(run([205.0, 105.0, 0.0]).unwrap());
 }
 
 /// Makes the named AI object for the player on frame 0, then runs the given

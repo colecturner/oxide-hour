@@ -780,6 +780,34 @@ fn starting_move(ai: &mut crate::module::AiState) {
     ai.is_blocked_and_stuck = false;
 }
 
+/// `AIUpdateInterface::requestSafePath`: away from this repulsor and the one
+/// before it, if another. One asking again within three frames of its last
+/// path waits two seconds to be queued.
+pub(super) fn request_safe_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    repulsor: crate::object::ObjectId,
+) {
+    let state = ai_mut(list, object, module);
+    if repulsor != state.repulsors[0] {
+        state.repulsors[1] = state.repulsors[0];
+    }
+    state.repulsors[0] = repulsor;
+    state.is_final_goal = false;
+    state.is_attack_path = false;
+    state.requested_victim = INVALID_ID;
+    state.is_safe_path = true;
+    state.waiting_for_path = true;
+    if state.path_timestamp > ctx.frame.wrapping_sub(3) {
+        state.queue_for_path_frame = ctx.frame + 2 * LOGICFRAMES_PER_SECOND;
+        return;
+    }
+    let id = list.objects[object].id;
+    queue_for_path(list, id);
+}
+
 /// `AIUpdateInterface::requestPath`: the destination is kept. A unit
 /// flying through the air takes its path at once ([`compute_quick_path`]);
 /// any other waits while the pathfinder queues it, and one asking again
@@ -797,6 +825,7 @@ pub(super) fn request_path(
     state.requested_destination = destination;
     state.is_final_goal = is_final_goal;
     state.is_attack_path = false;
+    state.is_safe_path = false;
     state.requested_victim = INVALID_ID;
     if can_compute_quick_path(list, ctx, object, module)? {
         return compute_quick_path(list, ctx, object, module, destination);
@@ -1443,7 +1472,7 @@ pub(crate) fn exit_state_to_clear(
         AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Err(unsupported(
             "an order to a transport locked into its reinforcement run is not ported",
         )),
-        AiStateId::WanderInPlace(_) => {
+        AiStateId::WanderInPlace(_) | AiStateId::MoveAwayFromRepulsors(_) => {
             exit_move_to_idle(list, ctx, object, module);
             Ok(())
         }
@@ -1658,9 +1687,11 @@ pub(super) fn compute_waypoint_goal(
     prior: Option<usize>,
     offset: [f32; 2],
 ) -> io::Result<([f32; 3], bool, bool)> {
-    let dest = waypoints(ctx)[current].location;
-    if list.pathfinder.is_point_on_wall(dest[0], dest[1]) {
-        return Err(unsupported("a waypoint on a wall is not ported"));
+    let mut dest = waypoints(ctx)[current].location;
+    // Waypoints are on the ground, except when they're on the wall.
+    let on_wall = list.pathfinder.is_point_on_wall(dest[0], dest[1]);
+    if on_wall {
+        dest[2] = list.pathfinder.wall_height;
     }
     ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, current);
     let mut adjusts = !has_next_waypoint(ctx, current, prior);
@@ -1670,8 +1701,12 @@ pub(super) fn compute_waypoint_goal(
             "a missile's precise height on its waypoint path is not ported",
         ));
     }
-    let mut goal = [dest[0] + offset[0], dest[1] + offset[1], 0.0];
-    goal[2] = ground_height(ctx.terrain, goal[0], goal[1]);
+    let mut goal = [dest[0] + offset[0], dest[1] + offset[1], dest[2]];
+    if !on_wall {
+        goal[2] = ground_height(ctx.terrain, goal[0], goal[1]);
+    } else if !list.pathfinder.is_point_on_wall(goal[0], goal[1]) {
+        goal = dest;
+    }
     let hi = maximum_pathfind_extent(ctx);
     let inside = |p: [f32; 3]| 0.0 < p[0] && p[0] < hi[0] && 0.0 < p[1] && p[1] < hi[1];
     if inside(dest) && !inside(goal) {
@@ -1690,6 +1725,16 @@ pub(super) fn compute_waypoint_goal(
         }
     }
     Ok((goal, adjusts, append))
+}
+
+/// `m_goalLayer`, as `computeGoal` sets it.
+fn waypoint_goal_layer(list: &ObjectList, ctx: &NewObjectContext<'_>, waypoint: usize) -> u8 {
+    let dest = waypoints(ctx)[waypoint].location;
+    if list.pathfinder.is_point_on_wall(dest[0], dest[1]) {
+        LAYER_WALL
+    } else {
+        LAYER_GROUND
+    }
 }
 
 /// `StateMachine::internalSetState` with
@@ -1742,7 +1787,7 @@ fn enter_follow_waypoint_path(
                 enter_idle(list, ctx, object, module);
                 return Ok(());
             }
-            let layer = layer_for_destination(list, ctx, move_to.goal_position)?;
+            let layer = waypoint_goal_layer(list, ctx, waypoint);
             update_goal(list, ctx, object, move_to.goal_position, layer)?;
         }
     }
@@ -2015,7 +2060,8 @@ fn set_next_goal(
     starting_move(ai_mut(list, object, module));
     request_path(list, ctx, object, module, goal, adjusts)?;
     if adjusts {
-        update_goal(list, ctx, object, goal, LAYER_GROUND)?;
+        let layer = waypoint_goal_layer(list, ctx, next);
+        update_goal(list, ctx, object, goal, layer)?;
     }
     Ok(true)
 }
@@ -2049,11 +2095,17 @@ pub(super) fn exit_follow_waypoint_path(
     object: usize,
     module: usize,
 ) {
+    end_follow_waypoint_path(list, object, module);
+    enter_idle(list, ctx, object, module);
+}
+
+/// `AIFollowWaypointPathState::onExit`, wherever the machine goes next.
+pub(super) fn end_follow_waypoint_path(list: &mut ObjectList, object: usize, module: usize) {
     let state = ai_mut(list, object, module);
     if let Some(current) = state.current_locomotor {
         state.locomotor_set.locomotors[current].flags &= !(PRECISE_Z_POS | ULTRA_ACCURATE);
     }
-    exit_move_to_idle(list, ctx, object, module);
+    ending_move(state);
 }
 
 /// The machine's `AIInternalMoveToState`: of the temporary state if it
@@ -2082,6 +2134,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::MoveAndDelete(state) => &mut state.move_to,
         AiStateId::Wander(state) => &mut state.move_to,
         AiStateId::WanderInPlace(state) => &mut state.move_to,
+        AiStateId::MoveAwayFromRepulsors(state) => &mut state.move_to,
         AiStateId::FollowWaypointExact(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => match &mut state.attack {
             Some(attack) => match attack.stage {
@@ -2221,8 +2274,28 @@ pub(super) fn internal_move_status(
             ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionOnPath;
             return arrival(list, ctx, object, module, pos);
         }
-        state.waiting_for_path = true;
-        if out_of_the_way {
+        // AIMoveAwayFromRepulsorsState::computePath: its one path was asked
+        // for as it began. After that, it stops moving.
+        let moving_away = (!temporary)
+            .then(|| match &mut machine(list, object, module).state {
+                AiStateId::MoveAwayFromRepulsors(away) => {
+                    let ok = away.ok_to_repath_times > 0;
+                    if ok {
+                        away.ok_to_repath_times -= 1;
+                    }
+                    Some(ok)
+                }
+                _ => None,
+            })
+            .flatten();
+        if moving_away == Some(false) {
+            return Ok(MoveStatus::Failed);
+        }
+        let state = internal(list, object, module);
+        if moving_away.is_some() {
+            // No request: what it asked for is on its way or here.
+        } else if out_of_the_way {
+            state.waiting_for_path = true;
             // AIMoveOutOfTheWayState::computePath: the path it has stays, a
             // stuck unit pathing through units from now on.
             let ai_state = ai_mut(list, object, module);
@@ -2231,6 +2304,7 @@ pub(super) fn internal_move_status(
             }
         } else {
             // computePath.
+            state.waiting_for_path = true;
             let (goal, adjusts) = (state.goal_position, state.adjusts_destination);
             let adjusts = adjusts && list.objects[object].status & OBJECT_STATUS_PARACHUTING == 0;
             request_path(list, ctx, object, module, goal, adjusts)?;
@@ -2593,6 +2667,22 @@ pub(crate) fn do_pathfind(
         return Ok(());
     }
     ai_mut(list, object, module).waiting_for_path = false;
+    if ai(list, object, module).is_safe_path {
+        destroy_path(ai_mut(list, object, module));
+        let [first, second] = ai(list, object, module).repulsors;
+        let mut pos1 = [-1000.0, -1000.0, 0.0];
+        if let Some(repulsor) = list.find(first) {
+            pos1 = list.objects[repulsor].position;
+        }
+        let mut pos2 = pos1;
+        if let Some(repulsor) = list.find(second) {
+            pos2 = list.objects[repulsor].position;
+        }
+        let radius = list.objects[object].vision_range + ctx.ai_data.repulsed_distance;
+        let path = crate::pathfind::search::find_safe_path(list, ctx, object, pos1, pos2, radius)?;
+        ai_mut(list, object, module).path = path;
+        return Ok(());
+    }
     let mut destination = ai(list, object, module).requested_destination;
     if ai(list, object, module).is_attack_path {
         let requested = ai(list, object, module).requested_victim;
