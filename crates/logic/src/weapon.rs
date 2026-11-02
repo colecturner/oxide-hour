@@ -1205,8 +1205,10 @@ fn create_laser(
 /// the secondary beyond. With no radius, only the primary victim is hit,
 /// at the primary damage. The primary victim's position replaces the one
 /// given, and the weapon's mask of what it affects does not apply to it. A
-/// source that is gone is free of those masks. Historic bonuses, killing
-/// itself, directional damage and shock waves are not ported.
+/// source that is gone is free of those masks. A weapon that kills its
+/// firer gives it a huge amount of its damage: with a radius, as the firer
+/// comes up among the rest; without, instead of hurting the victim.
+/// Historic bonuses, directional damage and shock waves are not ported.
 fn deal_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1222,9 +1224,6 @@ fn deal_damage(
         return Err(unsupported("a weapon's historic bonus is not ported"));
     }
     let affects = template.affects_mask;
-    if affects & WEAPON_KILLS_SELF != 0 {
-        return Err(unsupported("a weapon that kills its firer is not ported"));
-    }
     let primary_radius = template.primary_damage_radius * bonus[BONUS_RADIUS];
     let secondary_radius = template.secondary_damage_radius * bonus[BONUS_RADIUS];
     let primary = template.primary_damage * bonus[BONUS_DAMAGE];
@@ -1235,6 +1234,25 @@ fn deal_damage(
     let victims = if radius > 0.0 {
         partition::objects_in_range_of_position_3d(list, pos, radius, |_| Ok(true))?
     } else {
+        if affects & WEAPON_KILLS_SELF != 0 {
+            // Only the firer, blindly given a huge amount of the weapon's
+            // damage, from itself; the victim is spared.
+            if let Some(source) = source {
+                body::attempt_damage(
+                    list,
+                    ctx,
+                    source,
+                    &DamageInfo {
+                        damage_type: template.damage_type,
+                        death_type: template.death_type,
+                        kill: false,
+                        source: Some(source),
+                        amount: crate::collide::HUGE_DAMAGE_AMOUNT,
+                    },
+                )?;
+            }
+            return Ok(());
+        }
         primary_victim.into_iter().collect()
     };
     let significantly_above = -(3.0 * 3.0) * ctx.minefield.gravity;
@@ -1251,6 +1269,11 @@ fn deal_damage(
             deal(list, ctx, source, template, victim, amount)?;
             continue;
         };
+        if affects & WEAPON_KILLS_SELF != 0 && victim == source {
+            let huge = crate::collide::HUGE_DAMAGE_AMOUNT;
+            deal(list, ctx, Some(source), template, victim, huge)?;
+            continue;
+        }
         // Should objects ever damage themselves? Few weapons allow it.
         if affects & WEAPON_AFFECTS_SELF == 0
             && (victim == source || list.objects[source].producer == list.objects[victim].id)

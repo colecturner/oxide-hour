@@ -1006,6 +1006,43 @@ CommandButton Command_LaunchRocket
   Command = SPECIAL_POWER
   SpecialPower = LaunchRocket
 End
+Weapon SelfBlast
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+  PrimaryDamageRadius = 30.0
+  RadiusDamageAffects = ENEMIES SUICIDE
+End
+Weapon SelfShot
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+  RadiusDamageAffects = ENEMIES SUICIDE
+End
+Object Bomber
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY SelfBlast
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+End
+Object Shooter
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY SelfShot
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object MineCharge
   KindOf = BOOBY_TRAP
   Body = ActiveBody ModuleTag_Body
@@ -14274,4 +14311,114 @@ fn a_group_told_to_attack_a_unit_attacks_it_but_the_held_do_not() {
     assert_eq!(goal(&list, near), Some(id));
     assert_eq!(goal(&list, far), Some(id));
     assert_eq!(goal(&list, held), None);
+}
+
+#[test]
+fn a_weapon_that_kills_its_firer_kills_it() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    let health = iron_dunes_logic::body::health;
+    let mut pairs = Vec::new();
+    for (name, y) in [(&b"Bomber"[..], 105.0), (&b"Shooter"[..], 305.0)] {
+        let thing = data.things.find_index(name).unwrap();
+        let firer = new_object(&mut list, &mut ctx, thing, mine, 0).unwrap();
+        let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+        set_position(&mut list, &ctx, firer, [105.0, y, 0.0]).unwrap();
+        // Straight ahead, as it cannot turn, at the middle of a cell.
+        set_position(&mut list, &ctx, enemy, [125.0, y, 0.0]).unwrap();
+        pairs.push((firer, enemy));
+    }
+    partition::update(&mut list, &mut ctx).unwrap();
+    for &(firer, enemy) in &pairs {
+        let module = list.objects[firer]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap();
+        ai_attack_object_with_max_shots(
+            &mut list,
+            &mut ctx,
+            firer,
+            module,
+            enemy,
+            1,
+            CommandSource::Script,
+        )
+        .unwrap();
+    }
+    for _ in 0..30 {
+        partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // With a radius, the firer dies among those it hurts; without, it dies
+    // instead of hurting its victim.
+    let [(bomber, blasted), (shooter, spared)] = pairs[..] else {
+        unreachable!()
+    };
+    assert!(list.objects[bomber].effectively_dead);
+    assert_eq!(health(&list.objects[blasted]), 90.0);
+    assert!(list.objects[shooter].effectively_dead);
+    assert_eq!(health(&list.objects[spared]), 100.0);
 }

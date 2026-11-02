@@ -3153,6 +3153,11 @@ the victim first. Riders of a container that lets them fire attack too,
 if they could. A spawner's slaves without free will are told to attack.
 Riders of a container whose list is not ported stop by name.
 
+A weapon that kills its firer (`SUICIDE`) does so. With a damage radius,
+the firer is given a huge amount of the weapon's damage when it comes up
+among those in range, whatever the other masks say. Without a radius, the
+firer gets that damage, from itself, in place of the victim's.
+
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The
 none stop any more. Collisions only
