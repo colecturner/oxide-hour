@@ -52,15 +52,22 @@ unsigned wrapping arithmetic for the rebuild-delay comparison. The fixture now
 starts the building alive and destroys it through its normal death module.
 Regression tests cover adoption, duplicate matching holes and captured buildings.
 
-Supervisor validation: 381 tests pass in each of debug and release; formatting,
+AI completion now also reconnects a finished replacement to its build-list
+entry using equivalent templates and the hole's reconstructed-building ID.
+Four private unit tests cover matching, mismatches and direct-match precedence.
+
+Supervisor validation: 385 tests pass in each of debug and release; formatting,
 Clippy with warnings denied, and all four reference-fixture generators pass.
 The earlier cached binaries embed `/work/target/tmp`; use a fresh output
 directory such as `CARGO_TARGET_DIR=target/codex` when checking this host.
 
-Next: port the second lookup in `AIPlayer::onStructureProduced` so a finished
-replacement reconnects its build-list entry from the hole to the new building.
-Use `reference/ea-AIPlayer.cpp` and `reference/community-AIPlayer.cpp`, equivalent
-templates and `RebuildHole.reconstructing_id`. Test matching and nonmatching
-IDs/templates without claiming the still-unported worker-spawn path works.
-Keep the next implementation and its regression tests in one worker, then have
-the supervisor review the diff and run the broader checks once.
+Next: replace the unsupported hole-worker spawn branch with the original
+reconstruction lifecycle. Confirm construction is free for rebuilds, status
+changes preserve other flags, and masking does not unregister the object from
+the partition. Use the pinned RebuildHoleBehavior, WorkerAIUpdate, DozerAIUpdate
+and Object sources. Add timer, cost, ownership, masking and completion tests.
+
+The launcher uses `target/agent-toolchain` when available and shares
+`target/codex` build output. These paths are ignored by Git. The harness isolates
+its temporary directory, so a supervisor toolchain installed only under `/tmp`
+may not be visible to worker subprocesses.

@@ -1203,8 +1203,9 @@ pub(crate) fn new_build_task(
 /// `AIPlayer::onStructureProduced`, for a player with an AI: its delays
 /// end, and the building its build list was waiting for takes the list's
 /// name, health and sellability, stops being under construction and, as
-/// a supply center, wants gatherers. The object's script, and a rebuild
-/// hole's new building, are not ported.
+/// a supply center, wants gatherers. A completed building no entry names
+/// directly is instead matched to the first equivalent entry whose live
+/// rebuild hole reconstructed it.
 pub(crate) fn on_structure_produced(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1222,6 +1223,46 @@ pub(crate) fn on_structure_produced(
         .iter()
         .position(|info| info.object_id == id);
     let Some(index) = index else {
+        // Not a structure this list was building directly: it may be the
+        // replacement a live rebuild hole reconstructed for one of the
+        // entries. Find the first entry of the same kind whose hole names
+        // the completed building, and point that entry at it. The direct
+        // match's property, status and upgrade work does not run.
+        let template = list.objects[building].template;
+        let found =
+            ctx.players.players[player]
+                .build_list
+                .iter()
+                .position(|info| {
+                    if info.object_id == INVALID_ID {
+                        return false;
+                    }
+                    let Some(plan) = ctx.things.find_index(&info.template_name) else {
+                        return false;
+                    };
+                    if !is_equivalent_to(ctx, plan, template) {
+                        return false;
+                    }
+                    let Some(object) = list.find(info.object_id) else {
+                        return false;
+                    };
+                    if !is_kind_of(
+                        &ctx.things.templates[list.objects[object].template],
+                        "REBUILD_HOLE",
+                    ) {
+                        return false;
+                    }
+                    let reconstructing = list.objects[object].modules.iter().find_map(|m| match &m
+                        .state
+                    {
+                        ModuleState::RebuildHole(hole) => Some(hole.reconstructing_id),
+                        _ => None,
+                    });
+                    reconstructing == Some(id)
+                });
+        if let Some(index) = found {
+            ctx.players.players[player].build_list[index].object_id = id;
+        }
         return Ok(());
     };
     let info = &mut ctx.players.players[player].build_list[index];
@@ -1607,4 +1648,276 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
             })
             .sum::<usize>()
             < max
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::BodyGlobals;
+    use crate::minefield::MinefieldGlobals;
+    use crate::pathfind;
+    use crate::player::{NewGameContext, PlayerList};
+    use crate::team::TeamFactory;
+    use iron_dunes_core::dict::{Dict, DictValue};
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+    use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+    const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+AIData
+  SideInfo America
+    ResourceGatherersNormal = 3
+  End
+End
+Object Depot
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+  End
+  Behavior = SupplyCenterDockUpdate ModuleTag_Dock
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 20
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object DepotHole
+  KindOf = STRUCTURE IMMOBILE REBUILD_HOLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = RebuildHoleBehavior ModuleTag_Rebuild
+    WorkerObjectName = Dozer
+    WorkerRespawnDelay = 100000
+  End
+End
+Object Dozer
+  KindOf = DOZER
+  BuildCost = 300
+  BuildTime = 0.1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+End
+";
+
+    fn build_entry(name: &[u8], object_id: ObjectId) -> BuildListInfo {
+        BuildListInfo {
+            building_name: b"AiBuilding".to_vec(),
+            template_name: name.to_vec(),
+            location: [100.0, 0.0, 0.0],
+            num_rebuilds: 1,
+            health: 50,
+            object_id,
+            under_construction: true,
+            object_timestamp: 7,
+            ..BuildListInfo::default()
+        }
+    }
+
+    /// A three-player game with the AI's campaign player, no build list
+    /// entries of its own, and an empty map.
+    fn with_game<F>(f: F)
+    where
+        F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize),
+    {
+        let mut data = GameData::default();
+        data.init_upgrade_center();
+        data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut sides = SidesList::default();
+        for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+            let mut dict = Dict::default();
+            let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+            set(b"playerName", DictValue::AsciiString(name.into()));
+            set(b"playerIsHuman", DictValue::Bool(human));
+            set(
+                b"playerFaction",
+                DictValue::AsciiString("FactionAmerica".into()),
+            );
+            sides.sides.push(SidesInfo {
+                dict,
+                ..SidesInfo::default()
+            });
+        }
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+        let computer = players
+            .players
+            .iter()
+            .position(|p| p.ai.is_some())
+            .expect("a computer player");
+        let mut list = ObjectList::default();
+        let mut random = Random::new(1);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 1000,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: None,
+            art: None,
+        };
+        pathfind::new_map(&mut list, &ctx);
+        new_map(&mut list, &mut ctx).unwrap();
+        f(&mut list, &mut ctx, computer);
+    }
+
+    fn depot(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: Option<usize>) -> usize {
+        let template = ctx.things.find_index(b"Depot").unwrap();
+        new_object(list, ctx, template, team, 0).unwrap()
+    }
+
+    fn hole(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        team: Option<usize>,
+        reconstructing_id: ObjectId,
+    ) -> (usize, ObjectId) {
+        let template = ctx.things.find_index(b"DepotHole").unwrap();
+        let hole = new_object(list, ctx, template, team, 0).unwrap();
+        let module = list.objects[hole]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::RebuildHole(_)))
+            .expect("a RebuildHoleBehavior");
+        let ModuleState::RebuildHole(state) = &mut list.objects[hole].modules[module].state else {
+            unreachable!("a RebuildHoleBehavior");
+        };
+        state.reconstructing_id = reconstructing_id;
+        (hole, list.objects[hole].id)
+    }
+
+    fn player_team(ctx: &NewObjectContext<'_>, player: usize) -> Option<usize> {
+        ctx.players.players[player].default_team
+    }
+
+    #[test]
+    fn a_completed_rebuild_replaces_the_hole_in_its_build_list_entry() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let building = depot(list, ctx, team);
+            let building_id = list.objects[building].id;
+            list.objects[building].status |= OBJECT_STATUS_UNDER_CONSTRUCTION;
+            let (_, hole_id) = hole(list, ctx, team, building_id);
+            ctx.players.players[computer].build_list = vec![build_entry(b"Depot", hole_id)];
+
+            on_structure_produced(list, ctx, computer, building).unwrap();
+
+            let entry = &ctx.players.players[computer].build_list[0];
+            assert_eq!(entry.object_id, building_id);
+            // The fallback only reconnects the entry: it does not run the
+            // direct match's property, status or upgrade work.
+            assert!(entry.under_construction);
+            assert_eq!(entry.object_timestamp, 7);
+            assert_ne!(
+                list.objects[building].status & OBJECT_STATUS_UNDER_CONSTRUCTION,
+                0
+            );
+            assert!(list.find(hole_id).is_some());
+        });
+    }
+
+    #[test]
+    fn a_rebuild_of_another_template_keeps_the_hole_in_its_entry() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let building = depot(list, ctx, team);
+            let building_id = list.objects[building].id;
+            let (_, hole_id) = hole(list, ctx, team, building_id);
+            ctx.players.players[computer].build_list = vec![build_entry(b"Dozer", hole_id)];
+
+            on_structure_produced(list, ctx, computer, building).unwrap();
+
+            let entry = &ctx.players.players[computer].build_list[0];
+            assert_eq!(entry.object_id, hole_id);
+            assert!(entry.under_construction);
+        });
+    }
+
+    #[test]
+    fn a_rebuild_naming_another_building_keeps_the_hole_in_its_entry() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let building = depot(list, ctx, team);
+            let other = depot(list, ctx, team);
+            let other_id = list.objects[other].id;
+            let (_, hole_id) = hole(list, ctx, team, other_id);
+            ctx.players.players[computer].build_list = vec![build_entry(b"Depot", hole_id)];
+
+            on_structure_produced(list, ctx, computer, building).unwrap();
+
+            let entry = &ctx.players.players[computer].build_list[0];
+            assert_eq!(entry.object_id, hole_id);
+            assert!(entry.under_construction);
+        });
+    }
+
+    #[test]
+    fn a_direct_build_list_match_wins_over_a_rebuild_hole() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let building = depot(list, ctx, team);
+            let building_id = list.objects[building].id;
+            list.objects[building].status |= OBJECT_STATUS_UNDER_CONSTRUCTION;
+            let (_, hole_id) = hole(list, ctx, team, building_id);
+            ctx.players.players[computer].build_list = vec![
+                build_entry(b"Depot", hole_id),
+                build_entry(b"Depot", building_id),
+            ];
+
+            on_structure_produced(list, ctx, computer, building).unwrap();
+
+            let build_list = &ctx.players.players[computer].build_list;
+            // The hole entry is untouched; the direct match does the work.
+            assert_eq!(build_list[0].object_id, hole_id);
+            assert!(build_list[0].under_construction);
+            assert_eq!(build_list[1].object_id, building_id);
+            assert!(!build_list[1].under_construction);
+            assert_eq!(
+                list.objects[building].status & OBJECT_STATUS_UNDER_CONSTRUCTION,
+                0
+            );
+        });
+    }
 }

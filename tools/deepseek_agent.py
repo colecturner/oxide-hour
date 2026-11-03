@@ -63,6 +63,11 @@ def main():
         overlay.write(patch)
         overlay.flush()
         env = dict(os.environ, DSH_HOME=str(runtime), DSH_PERMISSION_MODE="workspace-write" if args.write else "read-only")
+        toolchain = ROOT / "target/agent-toolchain"
+        if (toolchain / "cargo/bin/cargo").is_file():
+            env.update(CARGO_HOME=str(toolchain / "cargo"), RUSTUP_HOME=str(toolchain / "rustup"))
+            env["PATH"] = str(toolchain / "cargo/bin") + os.pathsep + env.get("PATH", "")
+            env["CARGO_TARGET_DIR"] = str(ROOT / "target/codex")
         command = ["node", str(package / "lib/bin.js"), "--profile", "iron-dunes", "--patch", overlay.name]
         if args.check:
             command.append("--dump-config")

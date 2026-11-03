@@ -2835,7 +2835,7 @@ The mood target search (`getNextMoodTarget`) sets the next mood check at the uni
 
 `findClosestEnemy` now has its filters: weapon range (a human's units), line of sight (`isClearLineOfSightTerrain` and `isViewBlockedByObstacle`, by Bresenham over the height map and the pathfinder's cells; a view across layers is not ported), `getAbleToAttackSpecificObject` with `getAbleToUseWeaponAgainstTarget` (the anti masks, the current weapon's range, the damage estimate through the armor), fog (a human's units), insignificant buildings and stealth. Finding a target stops the map: attacking is not ported.
 
-A dozer's task machine now builds. `DozerActionPickActionPosState` to `DozerActionDoActionState` take it to its dock on the site, then every frame the structure gains its share of percent and health; finishing clears its status, remakes its footprint, counts its power, tells the AI (`onStructureProduced`) and runs the create and upgrade modules. The AI player resumes unfinished structures, rebuilds lost ones after their delay, and adopts a lost building's hole by matching the lost spawner ID, scanning newest-first and keeping the last match; a captured building skips hole matching, and no matching hole keeps the rebuild delay. Spawning the hole's worker is not ported. `Energy` keeps each player's production and consumption, browning out powered objects and the radar, and its shortage slows production, as in `calcTimeToBuild`.
+A dozer's task machine now builds. `DozerActionPickActionPosState` to `DozerActionDoActionState` take it to its dock on the site, then every frame the structure gains its share of percent and health; finishing clears its status, remakes its footprint, counts its power, tells the AI (`onStructureProduced`) and runs the create and upgrade modules. The AI player resumes unfinished structures, rebuilds lost ones after their delay, and adopts a lost building's hole by matching the lost spawner ID, scanning newest-first and keeping the last match; a captured building skips hole matching, and no matching hole keeps the rebuild delay. If a finished structure is not a direct build-list match, `onStructureProduced` instead finds the first entry of an equivalent template whose live rebuild hole's reconstructed building ID matches, and replaces that entry's object ID; this fallback does not run the direct match's property, status or upgrade work. Spawning the hole's worker is not ported. `Energy` keeps each player's production and consumption, browning out powered objects and the radar, and its shortage slows production, as in `calcTimeToBuild`.
 
 A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet allowed to fly goes back to its first position once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`), with `findSuitableAirfield` finding no airfield; landing at one is not ported.
 
@@ -3253,8 +3253,9 @@ heals a fraction of its greatest health each frame. When it dies, its
 worker and it are destroyed. An AI player adopts a hole left by its lost
 building by matching the lost spawner ID, scanning newest-first and
 keeping the last match; a captured building skips hole matching, and no
-matching hole keeps the rebuild delay. Making the worker when the wait
-runs out is not ported.
+matching hole keeps the rebuild delay. A finished replacement reattaches
+to its build-list entry by equivalent template and the hole's reconstructed
+building ID. Making the worker when the wait runs out is not ported.
 
 An UndeadBody gets a second life. On its first life, health-damaging
 damage (healing counts, as retail's check lets it) other than
