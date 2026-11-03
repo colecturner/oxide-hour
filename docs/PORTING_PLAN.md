@@ -168,7 +168,11 @@ search, physics for objects moving across the ground,
 then the other module updates in the order the maps need
 them (healing a transport's hurt riders,
 `FireWeaponUpdate`), and the rest of `startNewGame` and the
-frame around them, so a new game can run idle frames and be compared.
+frame around them, so a new game can run idle frames and be compared. The next small task is
+`onStructureProduced` reattaching a hole-created replacement to its build
+list entry by equivalent template and `reconstructing_id`
+(`reference/community-AIPlayer.cpp` lines 150-174), followed by worker
+reconstruction.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

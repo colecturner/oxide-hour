@@ -756,7 +756,8 @@ fn do_base_building(
 
 /// `AIPlayer::processBaseBuilding`, as ready to build: entries that are
 /// not on the map and have rebuilds left are built with a dozer, one per
-/// pass. An entry's object lost or captured is not ported.
+/// pass. An entry's building gone or captured is rebuilt after the
+/// delay, or a gone one from the hole it left.
 fn process_base_building(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -772,6 +773,7 @@ fn process_base_building(
         };
         let buildable = info.num_rebuilds > 0 || info.num_rebuilds == UNLIMITED_REBUILDS;
         let mut id = info.object_id;
+        let info_id = id;
         if id != INVALID_ID {
             let building = list.find(id);
             let ours = building.filter(|&b| controlling_player(list, ctx, b) == player);
@@ -790,32 +792,44 @@ fn process_base_building(
                     ai_resume_construction(list, ctx, builder, building)?;
                 }
             } else {
-                // Gone or captured: to be rebuilt after the delay, or from
-                // a hole (not ported).
-                if building.is_none()
-                    && (0..list.objects.len()).any(|o| {
-                        list.is_live(o)
-                            && is_kind_of(
-                                &ctx.things.templates[list.objects[o].template],
-                                "REBUILD_HOLE",
-                            )
-                    })
-                {
-                    return Err(unsupported(
-                        "an AI player rebuilding from a hole is not ported",
-                    ));
-                }
+                // Gone or captured: to be rebuilt after the delay.
                 let frame = ctx.frame;
                 let info = &mut ctx.players.players[player].build_list[index];
                 info.object_id = INVALID_ID;
                 info.object_timestamp = frame + 1;
                 id = INVALID_ID;
+                // A gone one is rebuilt from the hole it left, if any. The
+                // original scans its object list newest first, so the last
+                // hole whose spawner is the prior building wins.
+                if building.is_none() {
+                    for o in (0..list.objects.len()).rev() {
+                        if !list.is_live(o)
+                            || !is_kind_of(
+                                &ctx.things.templates[list.objects[o].template],
+                                "REBUILD_HOLE",
+                            )
+                        {
+                            continue;
+                        }
+                        let spawner = list.objects[o].modules.iter().find_map(|m| match &m.state {
+                            ModuleState::RebuildHole(hole) => Some(hole.spawner_id),
+                            _ => None,
+                        });
+                        if spawner == Some(info_id) {
+                            id = list.objects[o].id;
+                            ctx.players.players[player].build_list[index].object_id = id;
+                        }
+                    }
+                }
             }
         }
         let info = &mut ctx.players.players[player].build_list[index];
         if id == INVALID_ID && info.object_timestamp > 0 {
-            let delay = ctx.ai_data.rebuild_delay_seconds * LOGICFRAMES_PER_SECOND;
-            if (info.object_timestamp as i32) + delay > ctx.frame as i32 {
+            let delay = ctx
+                .ai_data
+                .rebuild_delay_seconds
+                .wrapping_mul(LOGICFRAMES_PER_SECOND) as u32;
+            if info.object_timestamp.wrapping_add(delay) > ctx.frame {
                 continue;
             }
             info.object_timestamp = 0;

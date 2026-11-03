@@ -9,7 +9,7 @@ use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{DozerAction, DozerPrimary, ModuleState};
 use iron_dunes_logic::object::{
-    new_object, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList};
@@ -37,6 +37,34 @@ Object Depot
   GeometryMajorRadius = 20
   GeometryMinorRadius = 10
   GeometryHeight = 10
+End
+Object HoleDepot
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = RebuildHoleExposeDie ModuleTag_Hole
+    HoleName = DepotHole
+    HoleMaxHealth = 50.0
+  End
+  Behavior = DestroyDie ModuleTag_Destroy
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 20
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object DepotHole
+  KindOf = STRUCTURE IMMOBILE REBUILD_HOLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = RebuildHoleBehavior ModuleTag_Rebuild
+    WorkerObjectName = Dozer
+    WorkerRespawnDelay = 100000
+  End
 End
 Object Barracks
   KindOf = STRUCTURE IMMOBILE
@@ -143,6 +171,89 @@ fn build_entry(name: &[u8], location: [f32; 3], initially: bool) -> BuildListInf
         health: 50,
         ..BuildListInfo::default()
     }
+}
+
+/// A three-player game with a computer build list, its initially built
+/// entries on the map, and nothing else.
+fn with_hole_ai_game<F>(build_list: Vec<BuildListInfo>, f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize),
+{
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.sides[2].build_list = build_list;
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    new_map(&mut list, &mut ctx).unwrap();
+    f(&mut list, &mut ctx, computer);
 }
 
 #[test]
@@ -1348,4 +1459,114 @@ fn a_supply_source_is_safe_unless_a_seen_enemy_that_counts_is_near() {
     set_position(&mut list, &ctx, raider, [550.0, 50.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     assert!(!is_supply_source_safe(&list, &ctx, computer, 200).unwrap());
+}
+
+#[test]
+fn a_computer_player_rebuilds_a_lost_structure_from_its_hole() {
+    with_hole_ai_game(
+        vec![build_entry(b"HoleDepot", [100.0, 0.0, 0.0], true)],
+        |list, ctx, computer| {
+            let ai = ctx.players.players[computer].ai.as_ref().unwrap();
+            assert_eq!(ai.kind, AiKind::Campaign);
+            assert_eq!((ai.team_timer, ai.structure_timer), (2, 2));
+            // A campaign AI's production starts off.
+            assert!(!ctx.players.players[computer].can_build_units);
+            let team = ctx.players.players[computer].default_team;
+
+            let entry = ctx.players.players[computer]
+                .build_list
+                .iter()
+                .position(|e| e.template_name == b"HoleDepot")
+                .unwrap();
+            let depot = list
+                .find(ctx.players.players[computer].build_list[entry].object_id)
+                .expect("the depot");
+            let depot_id = list.objects[depot].id;
+            let info = iron_dunes_logic::body::DamageInfo {
+                damage_type: 0,
+                death_type: 0,
+                source: None,
+                amount: 1000.0,
+                kill: false,
+            };
+            iron_dunes_logic::body::attempt_damage(list, ctx, depot, &info).unwrap();
+            let hole_template = ctx.things.find_index(b"DepotHole").unwrap();
+            let hole = list
+                .objects
+                .iter()
+                .position(|o| o.template == hole_template)
+                .expect("a hole");
+            let hole_id = list.objects[hole].id;
+            // The original scans its object list newest first and keeps the
+            // last hole whose spawner is the lost building, so older holes
+            // win. Put younger holes with the same spawner ahead of it.
+            for _ in 0..2 {
+                let decoy = new_object(list, ctx, hole_template, team, 0).unwrap();
+                let module = list.objects[decoy]
+                    .modules
+                    .iter()
+                    .position(|m| matches!(m.state, ModuleState::RebuildHole(_)))
+                    .unwrap();
+                let ModuleState::RebuildHole(state) =
+                    &mut list.objects[decoy].modules[module].state
+                else {
+                    unreachable!("a RebuildHoleBehavior");
+                };
+                state.spawner_id = depot_id;
+            }
+            for _ in 0..3 {
+                update_objects(list, ctx).unwrap();
+            }
+            // Once the depot is gone, the entry takes on its hole.
+            assert!(list.find(depot_id).is_none());
+            let e = &ctx.players.players[computer].build_list[entry];
+            assert_eq!(e.object_id, hole_id);
+            assert!(e.object_timestamp > 0);
+        },
+    );
+}
+
+#[test]
+fn a_computer_player_does_not_take_a_hole_for_a_captured_building() {
+    with_hole_ai_game(
+        vec![build_entry(b"HoleDepot", [100.0, 0.0, 0.0], true)],
+        |list, ctx, computer| {
+            let entry = ctx.players.players[computer]
+                .build_list
+                .iter()
+                .position(|e| e.template_name == b"HoleDepot")
+                .unwrap();
+            let depot = list
+                .find(ctx.players.players[computer].build_list[entry].object_id)
+                .expect("the depot");
+            let depot_id = list.objects[depot].id;
+            let hole_template = ctx.things.find_index(b"DepotHole").unwrap();
+            let team = ctx.players.players[computer].default_team;
+            let hole = new_object(list, ctx, hole_template, team, 0).unwrap();
+            let module = list.objects[hole]
+                .modules
+                .iter()
+                .position(|m| matches!(m.state, ModuleState::RebuildHole(_)))
+                .unwrap();
+            let ModuleState::RebuildHole(state) = &mut list.objects[hole].modules[module].state
+            else {
+                unreachable!("a RebuildHoleBehavior");
+            };
+            state.spawner_id = depot_id;
+            // Someone else captures the building rather than destroying it.
+            let human_team = ctx.players.players[1]
+                .default_team
+                .expect("the human's default team");
+            list.objects[depot].team = human_team;
+            for _ in 0..3 {
+                update_objects(list, ctx).unwrap();
+            }
+            // It is gone from the player's hands, but still on the map: the
+            // entry waits for the rebuild delay instead of taking the hole.
+            assert!(list.find(depot_id).is_some());
+            let e = &ctx.players.players[computer].build_list[entry];
+            assert_eq!(e.object_id, INVALID_ID);
+            assert!(e.object_timestamp > 0);
+        },
+    );
 }
