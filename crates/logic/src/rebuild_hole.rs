@@ -5,7 +5,11 @@
 // See LICENSE.md.
 //! `RebuildHoleExposeDie` and `RebuildHoleBehavior`: a dying building of
 //! an active player leaves a hole in its place, which waits for a worker
-//! to rebuild it and heals meanwhile. The worker itself is not ported.
+//! to rebuild it and heals meanwhile. The worker builds or resumes a free
+//! reconstruction on the hole's site; while it does, the hole is masked
+//! and the worker is unselectable. Finishing hands the hole's name to the
+//! reconstruction and removes both the hole and its worker.
+use crate::ai_player::construct;
 use crate::body::{self, MaxHealthChange};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
@@ -19,6 +23,8 @@ use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{RebuildHoleBehaviorModuleData, RebuildHoleExposeDieModuleData};
 use std::io;
 
+/// `OBJECT_STATUS_UNSELECTABLE`.
+const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 /// `OBJECT_STATUS_MASKED`.
 const OBJECT_STATUS_MASKED: u128 = 1 << 22;
 
@@ -31,16 +37,58 @@ pub struct RebuildHole {
     pub worker_wait_counter: u32,
     /// What it rebuilds, a template index.
     pub rebuild_template: Option<usize>,
-}
-
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+    /// `m_workerTemplate`, resolved when the first worker is spawned.
+    pub worker_template: Option<usize>,
 }
 
 fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut RebuildHole {
     match &mut list.objects[object].modules[module].state {
         ModuleState::RebuildHole(state) => state,
         _ => unreachable!("a RebuildHoleBehavior"),
+    }
+}
+
+/// `Object::maskObject`: only `OBJECT_STATUS_MASKED` changes. The original
+/// also deselects the object, but this headless core keeps no selection;
+/// masking does not unregister it from the partition.
+fn mask_object(list: &mut ObjectList, object: usize, mask: bool) {
+    if mask {
+        list.objects[object].status |= OBJECT_STATUS_MASKED;
+    } else {
+        list.objects[object].status &= !OBJECT_STATUS_MASKED;
+    }
+}
+
+/// `RebuildHoleBehavior::transferBombs`: every mine whose `StickyBombUpdate`
+/// targets the hole targets the reconstruction instead. The object scan is
+/// `getFirstObject`/`getNextObject`, the original's list order (newest
+/// first), and only the first sticky module of a mine is considered, as
+/// `findUpdateModule` does.
+fn transfer_bombs(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    hole: usize,
+    reconstruction: usize,
+) {
+    let hole_id = list.objects[hole].id;
+    let reconstruction_id = list.objects[reconstruction].id;
+    for bomb in (0..list.objects.len()).rev() {
+        if !list.is_live(bomb)
+            || !crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[bomb].template],
+                "MINE",
+            )
+        {
+            continue;
+        }
+        for module in &mut list.objects[bomb].modules {
+            if let ModuleState::StickyBomb { target, .. } = &mut module.state {
+                if *target == hole_id {
+                    *target = reconstruction_id;
+                }
+                break;
+            }
+        }
     }
 }
 
@@ -60,14 +108,121 @@ fn new_worker_respawn_process(
     let s = state(list, object, module);
     s.worker_id = INVALID_ID;
     s.worker_wait_counter = d.worker_respawn_delay as u32;
-    list.objects[object].status &= !OBJECT_STATUS_MASKED;
+    mask_object(list, object, false);
     Ok(())
 }
 
+/// `RebuildHoleBehavior::startRebuildProcess`: save what the hole rebuilds
+/// and the object that spawned it, then start the worker respawn process
+/// anew, killing any worker it still has. A hole without the behavior
+/// does nothing.
+pub(crate) fn start_rebuild_process(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    hole: usize,
+    rebuild_template: usize,
+    spawner_id: crate::object::ObjectId,
+) -> io::Result<()> {
+    let module = list.objects[hole]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::RebuildHole(_)));
+    let Some(module) = module else {
+        return Ok(());
+    };
+    let worker_id = {
+        let s = state(list, hole, module);
+        s.rebuild_template = Some(rebuild_template);
+        s.spawner_id = spawner_id;
+        s.worker_id
+    };
+    let worker = list.find(worker_id);
+    let Some(iron_dunes_data::module::ModuleData::RebuildHoleBehavior(d)) =
+        crate::upgrade::module_data(list, ctx, hole, module)
+    else {
+        unreachable!("a RebuildHoleBehavior");
+    };
+    new_worker_respawn_process(list, ctx, hole, module, d, worker)
+}
+
+/// The worker-spawning half of `update`: the hole makes a worker on its
+/// own team at its position, then tells its AI to build a free
+/// reconstruction, or to resume the one it already had. Attackers of the
+/// hole follow the reconstruction before the hole is masked; the worker
+/// becomes unselectable, the reconstruction's producer is the hole (so its
+/// death can give the attack back), and mines on the hole follow it. The
+/// worker template is resolved once and kept.
+fn spawn_worker(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &RebuildHoleBehaviorModuleData,
+    existing: Option<usize>,
+) -> io::Result<(usize, Option<usize>)> {
+    let s = *state(list, object, module);
+    let template = if let Some(template) = s.worker_template {
+        template
+    } else {
+        let Some(template) = ctx.things.find_index(&d.worker_template_name) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "no WorkerObjectName {}",
+                    String::from_utf8_lossy(&d.worker_template_name)
+                ),
+            ));
+        };
+        state(list, object, module).worker_template = Some(template);
+        template
+    };
+    let Some(rebuild) = s.rebuild_template else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a rebuild hole has no building to rebuild",
+        ));
+    };
+    let hole_team = list.objects[object].team;
+    let hole_id = list.objects[object].id;
+    let (pos, angle) = (
+        list.objects[object].position,
+        list.objects[object].orientation,
+    );
+    let worker = new_object(list, ctx, template, Some(hole_team), 0)?;
+    set_position(list, ctx, worker, pos)?;
+    let worker_id = list.objects[worker].id;
+    state(list, object, module).worker_id = worker_id;
+
+    if crate::pathfind::ai_module(list, worker).is_none() {
+        // The original leaves a worker with no `AIUpdateInterface` in place,
+        // without masking itself or forgetting a reconstruction it already
+        // had; that reconstruction can complete in this same update.
+        return Ok((worker, existing));
+    }
+    let reconstructing = if let Some(reconstructing) = existing {
+        crate::ai::dozer::ai_resume_construction(list, ctx, worker, reconstructing)?;
+        reconstructing
+    } else {
+        let player = controlling_player(list, ctx, object);
+        construct(list, ctx, player, worker, rebuild, pos, angle, true)?
+    };
+    let reconstruction_id = list.objects[reconstructing].id;
+    // Before masking, as in the original: the hole is still a target then.
+    crate::ai::transfer_attack(list, ctx, hole_id, reconstruction_id);
+    state(list, object, module).reconstructing_id = reconstruction_id;
+    list.objects[reconstructing].producer = hole_id;
+    list.objects[worker].status |= OBJECT_STATUS_UNSELECTABLE;
+    mask_object(list, object, true);
+    transfer_bombs(list, ctx, object, reconstructing);
+    Ok((worker, Some(reconstructing)))
+}
+
 /// `update`: a worker gone or a reconstruction gone starts the wait for a
-/// new worker anew; once the wait runs out, the worker is made (not
-/// ported). A hurt hole heals a fraction of its greatest health each
-/// frame, from itself. It never sleeps.
+/// new worker anew; once the wait runs out, a worker is made on the hole's
+/// team and either builds a new free reconstruction or resumes the old
+/// one. A hurt hole heals a fraction of its greatest health each frame,
+/// from itself. When the reconstruction completes, the hole's name goes to
+/// it and the worker and hole are destroyed. It never sleeps.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -92,11 +247,20 @@ pub(crate) fn update(
             state(list, object, module).reconstructing_id = INVALID_ID;
         }
     }
-    let s = state(list, object, module);
-    if worker.is_none() && s.worker_wait_counter > 0 {
-        s.worker_wait_counter -= 1;
-        if s.worker_wait_counter == 0 {
-            return Err(unsupported("a rebuild hole's worker is not ported"));
+    if worker.is_none() {
+        let spawn_due = {
+            let s = state(list, object, module);
+            if s.worker_wait_counter > 0 {
+                s.worker_wait_counter -= 1;
+                s.worker_wait_counter == 0
+            } else {
+                false
+            }
+        };
+        if spawn_due {
+            let (made, resumed) = spawn_worker(list, ctx, object, module, d, reconstructing)?;
+            worker = Some(made);
+            reconstructing = resumed;
         }
     }
     let o = &list.objects[object];
@@ -116,6 +280,36 @@ pub(crate) fn update(
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `RebuildHoleBehavior::~RebuildHoleBehavior`: deleting the hole instead
+/// of killing it still destroys the worker it tracks. The original runs
+/// this when the object actually leaves the list at the end of the frame,
+/// after its `onDelete` modules, so the worker joins the end of the destroy
+/// list and is deleted in the same pass. A death has already destroyed the
+/// worker and cleared the ID, and an already flagged worker is ignored.
+pub(crate) fn on_delete_instance(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let worker_ids: Vec<ObjectId> = list.objects[object]
+        .modules
+        .iter()
+        .filter_map(|m| match &m.state {
+            ModuleState::RebuildHole(s) => Some(s.worker_id),
+            _ => None,
+        })
+        .collect();
+    for id in worker_ids {
+        if id == INVALID_ID {
+            continue;
+        }
+        if let Some(worker) = list.find(id) {
+            destroy_object(list, ctx, worker)?;
+        }
+    }
+    Ok(())
 }
 
 /// `RebuildHoleBehavior::onDie`: its worker, if any, and it are destroyed,
@@ -190,25 +384,10 @@ pub(crate) fn expose_on_die(
         d.hole_max_health,
         MaxHealthChange::SameCurrentHealth,
     );
-    let module = list.objects[hole]
-        .modules
-        .iter()
-        .position(|m| matches!(m.state, ModuleState::RebuildHole(_)));
-    if let Some(module) = module {
-        // startRebuildProcess.
-        let (rebuild, spawner) = (list.objects[us].template, list.objects[us].id);
-        let s = state(list, hole, module);
-        s.rebuild_template = Some(rebuild);
-        s.spawner_id = spawner;
-        let worker_id = s.worker_id;
-        let worker = list.find(worker_id);
-        let Some(iron_dunes_data::module::ModuleData::RebuildHoleBehavior(rd)) =
-            crate::upgrade::module_data(list, ctx, hole, module)
-        else {
-            unreachable!("a RebuildHoleBehavior");
-        };
-        new_worker_respawn_process(list, ctx, hole, module, rd, worker)?;
-    }
+    // startRebuildProcess: the building it replaces and the object that
+    // spawned the hole.
+    let (rebuild, spawner) = (list.objects[us].template, list.objects[us].id);
+    start_rebuild_process(list, ctx, hole, rebuild, spawner)?;
     if d.transfer_attackers {
         let (from, to) = (list.objects[us].id, list.objects[hole].id);
         crate::ai::transfer_attack(list, ctx, from, to);

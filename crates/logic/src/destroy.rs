@@ -185,6 +185,10 @@ pub fn process_destroy_list(
                 list.frame_objects_changed_trigger_areas = ctx.frame;
             }
         }
+        // Module destructors run as the object is deleted, after its
+        // `onDelete` work and before the script engine hears of it: a
+        // rebuild hole takes its tracked worker with it.
+        crate::rebuild_hole::on_delete_instance(list, ctx, object)?;
         crate::script_engine::notify_of_object_destruction(list, object);
         let o = &mut list.objects[object];
         o.id = INVALID_ID;

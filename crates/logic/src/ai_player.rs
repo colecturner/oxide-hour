@@ -1005,7 +1005,7 @@ fn build_object_now_with_dozer(
         ));
     }
     ai_idle(list, ctx, dozer)?;
-    construct(list, ctx, player, dozer, plan, pos, angle).map(Some)
+    construct(list, ctx, player, dozer, plan, pos, angle, false).map(Some)
 }
 
 /// `aiIdle` from the AI: the dead do not listen, and a computer player's
@@ -1066,13 +1066,17 @@ pub(crate) fn ai_idle_from(
     Ok(())
 }
 
-/// `DozerAIUpdate::construct` and `WorkerAIUpdate::construct`, for a
-/// computer player, which cheats past their checks: the object is made
-/// under construction, its builder pays, the ground flattens beneath it
-/// and it rests on that, with its pathfinding footprint. It starts at no
-/// percent and one hit point, and the builder takes the task of it. Its
-/// model conditions are the client's.
-fn construct(
+/// `DozerAIUpdate::construct` and `WorkerAIUpdate::construct`: a computer
+/// player's normal construction cheats past their checks, and a rebuild
+/// from any player's hole skips the same checks. The object is made under
+/// construction, its builder pays unless this is a rebuild, the ground
+/// flattens beneath it and it rests on that, with its pathfinding
+/// footprint. It starts at no percent and one hit point, and the builder
+/// takes the task of it. A rebuild also carries
+/// `OBJECT_STATUS_RECONSTRUCTING` and costs nothing (`isRebuild` skips
+/// `Money::withdraw`). Its model conditions are the client's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn construct(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -1080,16 +1084,25 @@ fn construct(
     plan: usize,
     pos: [f32; 3],
     angle: f32,
+    is_rebuild: bool,
 ) -> io::Result<usize> {
     let team = ctx.players.players[player].default_team;
-    let made = new_object(list, ctx, plan, team, OBJECT_STATUS_UNDER_CONSTRUCTION)?;
+    let status = OBJECT_STATUS_UNDER_CONSTRUCTION
+        | if is_rebuild {
+            OBJECT_STATUS_RECONSTRUCTING
+        } else {
+            0
+        };
+    let made = new_object(list, ctx, plan, team, status)?;
     let dozer_id = list.objects[dozer].id;
     list.objects[made].producer = dozer_id;
     list.objects[made].builder = dozer_id;
-    // `Money::withdraw`: no more than there is.
-    let cost = calc_cost_to_build(ctx, player, plan);
-    let money = &mut ctx.players.players[player].money;
-    *money -= (cost.max(0) as u32).min(*money);
+    if !is_rebuild {
+        // `Money::withdraw`: no more than there is.
+        let cost = calc_cost_to_build(ctx, player, plan);
+        let money = &mut ctx.players.players[player].money;
+        *money -= (cost.max(0) as u32).min(*money);
+    }
     set_position(list, ctx, made, pos)?;
     set_orientation(list, ctx, made, angle)?;
     if let Some(terrain) = ctx.terrain {
