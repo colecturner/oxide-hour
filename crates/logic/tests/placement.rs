@@ -1046,6 +1046,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
     let (mut off_map, mut hordes) = (0, 0);
+    // IRON_DUNES_FRAMES=<n> looks further ahead.
+    let requested_frames: usize = std::env::var("IRON_DUNES_FRAMES")
+        .ok()
+        .and_then(|f| f.parse().ok())
+        .unwrap_or(FRAMES);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -1278,12 +1283,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let frames = partition::update(&mut list, &mut ctx)
                 .and_then(|()| new_map(&mut list, &mut ctx))
                 .and_then(|()| {
-                    // IRON_DUNES_FRAMES=<n> looks further ahead.
-                    let frames: usize = std::env::var("IRON_DUNES_FRAMES")
-                        .ok()
-                        .and_then(|f| f.parse().ok())
-                        .unwrap_or(FRAMES);
-                    (0..frames).try_for_each(|_| update_objects(&mut list, &mut ctx))
+                    (0..requested_frames).try_for_each(|_| update_objects(&mut list, &mut ctx))
                 });
             match frames {
                 Ok(()) => updated += 1,
@@ -1344,7 +1344,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         "{zoned} maps zoned, {zones} zones, at most {max_zones}; zones unknown on {unknown_zones:?}"
     );
     eprintln!("{off_map} objects off the map, {hordes} in a horde");
-    eprintln!("{updated} maps run {FRAMES} frames; the others stop at {blocked:?}");
+    eprintln!("{updated} maps run {requested_frames} frames; the others stop at {blocked:?}");
     assert_eq!(maps, 170);
     assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
     // The terrain's bridges, each with its object for the damage system.

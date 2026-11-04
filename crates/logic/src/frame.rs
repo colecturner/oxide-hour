@@ -742,7 +742,11 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     }
     // `TerrainLogic::update`: bridge damage states have not changed this frame now.
     list.bridge_damage_states_changed = false;
+    // `ObjectDefectionHelper::update`: a defection detection time that ended
+    // this frame no longer hides the defector. The helper is a Normal-phase
+    // module, so the Initial-phase AI of this frame has already seen it.
     update_sleepy_modules(list, ctx)?;
+    crate::capture::update_defections(list, ctx.frame);
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;
     partition::update(list, ctx)?;

@@ -81,6 +81,10 @@ pub struct Object {
     pub body: Option<usize>,
     /// The private `EFFECTIVELY_DEAD` status.
     pub effectively_dead: bool,
+    /// `ObjectDefectionHelper::m_defectionDetectionEnd`: the absolute frame
+    /// at which the private `UNDETECTED_DEFECTOR` status clears, or 0 when
+    /// there is no timer.
+    pub defection_detection_end: u32,
     /// `m_name`, the name scripts know the object by.
     pub name: Vec<u8>,
     /// `m_scriptStatus`, `ObjectScriptStatusBit`s.
@@ -465,37 +469,43 @@ pub fn new_object(
         ctx.name_keys.name_to_key(helper.tag());
         made.push(Module::helper(helper, now));
     }
-    let refs = BehaviorRefs {
-        locomotors: ctx.locomotors,
-        geometry: &thing.geometry,
-        now,
-        base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
-        thing,
-        body: ctx.body,
-        // The object is still at the origin.
-        origin_surfaces: list.pathfinder.valid_surfaces_at(0.0, 0.0),
-        special_powers: ctx.special_powers,
-        status,
-        weapons: ctx.weapons,
-    };
+    // The object is still at the origin.
+    let origin_surfaces = list.pathfinder.valid_surfaces_at(0.0, 0.0);
     let mut changes = ObjectChanges {
         hulk_lifetime: (list.hulk_max_lifetime_override != -1
             && is_kind_of(&things.templates[template], "HULK"))
         .then_some(list.hulk_max_lifetime_override as u32),
         ..ObjectChanges::default()
     };
-    for (i, nugget) in modules.iter().enumerate() {
-        let data = &things.module_data[nugget.data].data;
-        made.push(Module::behavior(
-            i,
-            nugget,
-            data,
-            &refs,
-            ctx.random,
-            &mut changes,
-        )?);
-        if i == 0 {
-            ctx.name_keys.name_to_key(b"PhysicsBehavior");
+    {
+        let mut refs = BehaviorRefs {
+            locomotors: ctx.locomotors,
+            geometry: &thing.geometry,
+            now,
+            base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
+            thing,
+            body: ctx.body,
+            origin_surfaces,
+            special_powers: ctx.special_powers,
+            status,
+            weapons: ctx.weapons,
+            // The constructor has the object's controlling player; once
+            // its modules are made, `onObjectCreated` may change them.
+            player: Some(&mut ctx.players.players[owner]),
+        };
+        for (i, nugget) in modules.iter().enumerate() {
+            let data = &things.module_data[nugget.data].data;
+            made.push(Module::behavior(
+                i,
+                nugget,
+                data,
+                &mut refs,
+                ctx.random,
+                &mut changes,
+            )?);
+            if i == 0 {
+                ctx.name_keys.name_to_key(b"PhysicsBehavior");
+            }
         }
     }
     // The object's body is the last one made.
@@ -529,6 +539,7 @@ pub fn new_object(
         modules: made,
         body,
         effectively_dead: changes.effectively_dead,
+        defection_detection_end: 0,
         name: Vec::new(),
         script_status: 0,
         contained_by: None,
@@ -595,6 +606,21 @@ pub fn new_object(
     let levels = &ctx.players.players[owner].production_veterancy_levels;
     let level = levels.get(&key).copied().unwrap_or(0);
     set_veterancy_level(list, index, level, ctx)?;
+
+    // onObjectCreated may change the players, so it borrows none.
+    let refs = BehaviorRefs {
+        locomotors: ctx.locomotors,
+        geometry: &thing.geometry,
+        now,
+        base_regen_health_percent_per_second: ctx.base_regen_health_percent_per_second,
+        thing,
+        body: ctx.body,
+        origin_surfaces,
+        special_powers: ctx.special_powers,
+        status,
+        weapons: ctx.weapons,
+        player: None,
+    };
 
     // onObjectCreated, in module order, once every module is made. An
     // overlord makes its payload, each a whole new object, then.

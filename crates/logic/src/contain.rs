@@ -132,16 +132,35 @@ fn overlord(list: &mut ObjectList, object: usize, module: usize) -> &mut Transpo
     }
 }
 
-/// `Object::getRelationship` of one object to another (an undetected
-/// defector is never one as objects are made): the controlling player's
+/// `OpenContain`'s contained list for any of its module kinds, including a
+/// garrison's own state.
+fn open_contain(list: &mut ObjectList, object: usize, module: usize) -> &mut TransportContain {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Overlord(contain) | ModuleState::Transport(contain) => contain,
+        ModuleState::Garrison(state) => &mut state.contain,
+        _ => unreachable!("a contain module"),
+    }
+}
+
+/// `Object::getRelationship` of one object to another: an undetected
+/// defector treats everyone as neutral, and everyone treats it as an ally,
+/// before any team or player override. Otherwise the controlling player's
 /// relationship to the other's player, neutral when it has none. The
 /// teams' own overrides come only from scripts.
-pub(crate) fn relationship(
+pub fn relationship(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     from: usize,
     to: usize,
 ) -> Relationship {
+    // `getIsUndetectedDefector` is checked on us first, then on them, and
+    // neither consults the teams.
+    if crate::capture::is_undetected_defector(list, from) {
+        return Relationship::Neutral;
+    }
+    if crate::capture::is_undetected_defector(list, to) {
+        return Relationship::Allies;
+    }
     let (from_team, to_team) = (list.objects[from].team, list.objects[to].team);
     let (from, to) = (
         controlling_player(list, ctx, from),
@@ -1018,6 +1037,40 @@ pub(crate) fn transport_on_die(
     Ok(())
 }
 
+/// `OpenContain::onDie` of a `GarrisonContain`: its riders take their share
+/// of damage, `killRidersWhoAreNotFreeToExit` is the base empty one, and
+/// `GarrisonContain::removeAllContained` empties it (without exposing
+/// stealth riders), each one leaving as `onRemoving` says. Validating its
+/// rally point is not modelled.
+pub(crate) fn garrison_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, container, &d.open.die_mux, info) {
+        return Ok(());
+    }
+    if d.open.damage_percentage_to_units > 0.0 {
+        process_damage_to_contained_by(
+            list,
+            ctx,
+            container,
+            module,
+            d.open.damage_percentage_to_units,
+            d.open.is_burned_death_to_units,
+        )?;
+    }
+    while let Some(&rider) = garrison(list, container, module).contain.contained.first() {
+        remove_from_contain(list, ctx, container, rider)?;
+    }
+    // GarrisonContain::removeAllContained recalcs after the base removal.
+    recalc_apparent_controlling_player(list, ctx, container, module)?;
+    Ok(())
+}
+
 /// `OpenContain::onDie` of a bike (`RiderChangeContain`): as a transport's
 /// (`killRidersWhoAreNotFreeToExit` is the transport's), but each rider
 /// coming off is destroyed by `RiderChangeContain::onRemoving`, as the bike
@@ -1135,7 +1188,7 @@ fn process_damage_to_contained_by(
     burned: bool,
 ) -> io::Result<()> {
     let death = if burned { "BURNED" } else { "NORMAL" };
-    for rider in overlord(list, container, module).contained.clone() {
+    for rider in open_contain(list, container, module).contained.clone() {
         let info = DamageInfo {
             damage_type: DAMAGE_TYPE_NAMES
                 .iter()

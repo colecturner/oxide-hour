@@ -13,6 +13,7 @@ use crate::minefield::{GenerateMinefield, Minefield};
 use crate::ocl::OclUpdate;
 use crate::pathfind::path::Path;
 use crate::physics::Physics;
+use crate::player::Player;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
@@ -1632,6 +1633,10 @@ pub(crate) struct BehaviorRefs<'a> {
     /// The status the object is made with.
     pub status: u128,
     pub weapons: &'a iron_dunes_data::weapon::WeaponStore,
+    /// `getControllingPlayer`, present while a new object's modules are
+    /// constructed and absent once they are, as `onObjectCreated` may
+    /// change the players.
+    pub player: Option<&'a mut Player>,
 }
 
 /// Behavior modules derived from `AIUpdateInterface`, which update in
@@ -1706,7 +1711,7 @@ impl Module {
         index: usize,
         nugget: &ModuleNugget,
         data: &ModuleData,
-        refs: &BehaviorRefs<'_>,
+        refs: &mut BehaviorRefs<'_>,
         random: &mut Random,
         changes: &mut ObjectChanges,
     ) -> io::Result<Self> {
@@ -1736,15 +1741,16 @@ impl Module {
                 update.set_wake_frame_unlisted(now, delay, phase);
             }
         };
-        let body = |data: &ActiveBodyModuleData, changes: &mut ObjectChanges| {
-            let immortal = nugget.name == b"ImmortalBody";
-            ModuleState::ActiveBody(ActiveBody::new(
-                data, immortal, refs.thing, &refs.body, changes,
-            ))
-        };
+        let body =
+            |data: &ActiveBodyModuleData, changes: &mut ObjectChanges, refs: &BehaviorRefs<'_>| {
+                let immortal = nugget.name == b"ImmortalBody";
+                ModuleState::ActiveBody(ActiveBody::new(
+                    data, immortal, refs.thing, &refs.body, changes,
+                ))
+            };
         let state = match data {
-            ModuleData::ActiveBody(d) => body(d, changes),
-            ModuleData::HiveStructureBody(d) => body(&d.body, changes),
+            ModuleData::ActiveBody(d) => body(d, changes, refs),
+            ModuleData::HiveStructureBody(d) => body(&d.body, changes, refs),
             ModuleData::ProductionUpdate(_) => ModuleState::Production(Box::default()),
             ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide { need_disable: true },
             ModuleData::BridgeBehavior(_) => ModuleState::Bridge {
@@ -1763,16 +1769,19 @@ impl Module {
             ModuleData::HealContain(_) | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
                 door_close_countdown: 0,
             },
-            ModuleData::UndeadBody(d) => body(&d.body, changes),
+            ModuleData::UndeadBody(d) => body(&d.body, changes, refs),
             _ if data.special_power_module().is_some() => {
                 let power = data
                     .special_power_module()
                     .expect("special power module data");
+                let store = refs.special_powers;
+                let status = refs.status;
+                let player = refs
+                    .player
+                    .as_deref_mut()
+                    .expect("a new object's controlling player");
                 ModuleState::SpecialPower(crate::special_power::SpecialPowerTimer::new(
-                    refs.special_powers,
-                    power,
-                    refs.status,
-                    now,
+                    store, power, status, now, player,
                 )?)
             }
             ModuleData::MissileLauncherBuildingUpdate(_) => {

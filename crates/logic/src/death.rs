@@ -220,7 +220,8 @@ fn fire_weapon_when_dead(
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
 /// worker list are the client's, and `KeepObjectDie` does nothing; the
 /// slow deaths are `SlowDeathBehavior`'s. A team's script on the unit's death
-/// and a hole rebuilding what it had been are not ported.
+/// is not ported. A lost reconstruction tells its surviving hole to rebuild
+/// and hands it the attackers, if the producer is still there.
 pub(crate) fn on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -308,14 +309,8 @@ pub(crate) fn on_die(
                 crate::minefield::place_mines(list, object, module, d, ctx)?;
             }
         }
-        // OpenContain::onDie of a GarrisonContain is a matter of its riders.
-        if let Some(ModuleData::GarrisonContain(_)) = module_data(list, ctx, object, module) {
-            if crate::contain::contain_count(list, ctx, object) > 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a garrison dying with its riders is not ported",
-                ));
-            }
+        if let Some(ModuleData::GarrisonContain(d)) = module_data(list, ctx, object, module) {
+            crate::contain::garrison_on_die(list, ctx, object, module, d, info)?;
         }
         if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
             // EjectPilotDie::onDie: the voices are the client's.
@@ -388,10 +383,26 @@ pub(crate) fn on_die(
             "a team's script on a unit's death is not ported".to_owned(),
         ));
     }
-    if o.status & status_bit("RECONSTRUCTING") != 0 {
-        return Err(unsupported(
-            "a reconstructing object's hole starting again is not ported".to_owned(),
-        ));
+    // When a GLA hole's reconstruction is lost, whoever was attacking it
+    // attacks the surviving hole again. The hole restarts its rebuild
+    // process first; a producer with no rebuild behavior still receives the
+    // attackers, while a producer no longer in the list does nothing.
+    let (status, producer, spawner_id, rebuild_template) = {
+        let o = &list.objects[object];
+        (o.status, o.producer, o.id, o.template)
+    };
+    if status & status_bit("RECONSTRUCTING") != 0 {
+        if let Some(hole) = list.find(producer) {
+            crate::rebuild_hole::start_rebuild_process(
+                list,
+                ctx,
+                hole,
+                rebuild_template,
+                spawner_id,
+            )?;
+            let hole_id = list.objects[hole].id;
+            crate::ai::transfer_attack(list, ctx, spawner_id, hole_id);
+        }
     }
     Ok(())
 }

@@ -4,14 +4,16 @@
 // See LICENSE.md.
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
-//! powers, only a bomb truck's disguise is ported; the rest stop by name when
-//! ordered, as does anything of the others' data the disguise does not use:
-//! fleeing afterward and persistence. Sounds are the client's.
+//! powers, a bomb truck's disguise and Black Lotus's capture of a building are
+//! ported; the rest stop by name when ordered, as does anything of the others'
+//! data that these do not use: fleeing afterward and persistence. Sounds and
+//! the capture's laser and flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
+use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use iron_dunes_data::module::{ModuleData, SpecialAbilityUpdateModuleData};
 use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
@@ -19,6 +21,20 @@ use std::io;
 
 /// `SPECIAL_ABILITY_HUGE_DISTANCE`.
 const HUGE_DISTANCE: f32 = 10_000_000.0;
+
+/// `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING`.
+const BLACKLOTUS_CAPTURE: &str = "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING";
+
+/// The powers `initiateIntentToDoSpecialPower` turns off on another module.
+const EXCLUSIVE_ABILITIES: [&str; 7] = [
+    "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK",
+    "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK",
+    BLACKLOTUS_CAPTURE,
+    "SPECIAL_REMOTE_CHARGES",
+    "SPECIAL_TIMED_CHARGES",
+    "SPECIAL_INFANTRY_CAPTURE_BUILDING",
+    "SPECIAL_BOOBY_TRAP",
+];
 
 fn unsupported(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, what)
@@ -63,7 +79,8 @@ fn calc_sleep_time(
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
 ) -> u32 {
-    if state(list, object, module).active || data.always_validate_special_objects {
+    let s = state(list, object, module);
+    if s.active || data.always_validate_special_objects {
         UPDATE_SLEEP_NONE
     } else {
         UPDATE_SLEEP_FOREVER
@@ -87,8 +104,9 @@ fn power_type(
 
 /// `SpecialAbilityUpdate::initiateIntentToDoSpecialPower`, if the module is
 /// for the power: the target is taken, and the unit goes idle, packed unless
-/// it has no unpacking to do, and wakes. (Abilities of other kinds on the
-/// same object are not ported, so none needs telling to stop.)
+/// it has no unpacking to do, and wakes. The original's other mutually
+/// exclusive abilities on the object are told to stop. (Only capture and
+/// disguise are ported, and the original's list leaves disguise alone.)
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -101,7 +119,7 @@ pub(crate) fn initiate_intent(
     let Some(kind) = power_type(ctx, data) else {
         return Ok(false);
     };
-    if kind != "SPECIAL_DISGUISE_AS_VEHICLE" {
+    if kind != "SPECIAL_DISGUISE_AS_VEHICLE" && kind != BLACKLOTUS_CAPTURE {
         return Err(unsupported(format!(
             "the special ability {kind} is not ported"
         )));
@@ -131,6 +149,27 @@ pub(crate) fn initiate_intent(
         s.packing = PackingState::Unpacked;
     }
     s.active = true;
+    // The original tells its listed mutually exclusive abilities on this
+    // object to exit after starting this one.
+    for other in 0..list.objects[object].modules.len() {
+        if other != module
+            && matches!(
+                list.objects[object].modules[other].state,
+                ModuleState::SpecialAbility(_)
+            )
+            && crate::upgrade::module_data(list, ctx, object, other)
+                .and_then(|d| match d {
+                    ModuleData::SpecialAbilityUpdate(d) => d.special_power.as_deref(),
+                    _ => None,
+                })
+                .and_then(|name| ctx.special_powers.find(name))
+                .is_some_and(|power| {
+                    EXCLUSIVE_ABILITIES.contains(&SPECIAL_POWER_NAMES[power.power_type])
+                })
+        {
+            on_exit(list, object, other);
+        }
+    }
     crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
     Ok(true)
 }
@@ -340,19 +379,30 @@ fn start_facing(
     Ok(())
 }
 
-/// `continuePreparation`: within its abort range, if it has one. (The
-/// powers' own tests are of powers not ported.)
+/// `continuePreparation`: within its abort range, if it has one, and a
+/// captured building is still an enemy's to take. (The other powers' own
+/// tests are of powers not ported.)
 fn continue_preparation(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
 ) -> bool {
-    if data.ability_abort_range >= HUGE_DISTANCE {
+    if data.ability_abort_range < HUGE_DISTANCE
+        && !dist_sqr_to_target(list, object, module)
+            .is_none_or(|d| d <= data.ability_abort_range * data.ability_abort_range)
+    {
+        return false;
+    }
+    if power_type(ctx, data) != Some(BLACKLOTUS_CAPTURE) {
         return true;
     }
-    dist_sqr_to_target(list, object, module)
-        .is_none_or(|d| d <= data.ability_abort_range * data.ability_abort_range)
+    let target = state(list, object, module).target;
+    let Some(target) = list.find(target) else {
+        return false;
+    };
+    crate::contain::relationship(list, ctx, object, target) != Relationship::Allies
 }
 
 /// `approachTarget`: toward its target, ignoring it as an obstacle, or its
@@ -386,7 +436,8 @@ fn approach_target(
 }
 
 /// `startPreparation`: the time starts, the power's timer with it, and the
-/// unit is idle and using the ability.
+/// unit is idle and using the ability. Black Lotus's capture gives up on a
+/// building that is already an ally's before it starts.
 fn start_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -395,6 +446,16 @@ fn start_preparation(
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
     state(list, object, module).prep_frames = data.preparation_frames;
+    if power_type(ctx, data) == Some(BLACKLOTUS_CAPTURE) {
+        let target = state(list, object, module).target;
+        if let Some(target) = list.find(target) {
+            if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
+                return Ok(());
+            }
+            clear_conditions(list, object, &["UNPACKING"]);
+            list.objects[object].module_conditions |= condition_bit("FIRING_A");
+        }
+    }
     if let Some(power) = data.special_power.as_deref() {
         crate::special_power::mark_triggered(list, ctx, object, power)?;
     }
@@ -405,8 +466,50 @@ fn start_preparation(
     Ok(())
 }
 
-/// `triggerAbilityEffect`: experience and skill points, then the disguise,
-/// and it may lose its stealth for it.
+/// `SpecialPowerModule::startPowerRecharge`: the timer starts again from
+/// this frame, or the player's shared one does. Unlike `mark_triggered` this
+/// is not a second triggering, so no scripts hear of it.
+fn start_power_recharge(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> io::Result<()> {
+    let Some(power) = data
+        .special_power
+        .as_deref()
+        .and_then(|name| ctx.special_powers.find(name))
+    else {
+        return Ok(());
+    };
+    let (name, reload, shared) = (
+        power.name.clone(),
+        power.reload_time,
+        power.shared_synced_timer,
+    );
+    let now = ctx.frame;
+    if shared {
+        let player = crate::upgrade::controlling_player(list, ctx, object);
+        ctx.players.players[player].reset_or_start_special_power_ready_frame(&name, reload, now);
+        return Ok(());
+    }
+    if let Some(timer) = list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::SpecialPower(timer) if timer.power.as_slice() == name.as_slice() => {
+                Some(timer)
+            }
+            _ => None,
+        })
+    {
+        timer.available_on_frame = now.wrapping_add(reload);
+    }
+    Ok(())
+}
+
+/// `SpecialAbilityUpdate::triggerAbilityEffect`: experience and skill points,
+/// then the capture or the disguise, and it may lose its stealth for it.
 fn trigger_ability_effect(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -429,8 +532,39 @@ fn trigger_ability_effect(
         let player = crate::upgrade::controlling_player(list, ctx, object);
         crate::special_power::add_skill_points(list, ctx, player, data.award_xp_for_triggering)?;
     }
+    let kind = power_type(ctx, data);
     let target = state(list, object, module).target;
-    if let Some(target) = list.find(target) {
+    if kind == Some(BLACKLOTUS_CAPTURE) {
+        let Some(target) = list.find(target) else {
+            return Ok(());
+        };
+        // A mined building can go off, and either death cancels the capture.
+        crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
+        if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
+            return Ok(());
+        }
+        if list.objects[target].team == list.objects[object].team {
+            // A colleague captured it first.
+            return Ok(());
+        }
+        if crate::partition::is_garrisonable(list, ctx, target) {
+            // Taking a garrison empties it instead: setting it to our team
+            // while we are not in it would be confusing. This is
+            // `removeAllContained(TRUE)`: the stealth garrison riders are
+            // exposed, and the garrison's own removal recalcs its apparent
+            // controlling player.
+            crate::capture::remove_all_contained(list, ctx, target, true)?;
+        } else {
+            // `Object::defect` to our team with one frame of defector flash
+            // (`detectionTime = 1`); the visual flash is the client's, but
+            // the private undetected-defector status is gameplay.
+            let player = crate::upgrade::controlling_player(list, ctx, object);
+            if let Some(team) = ctx.players.players[player].default_team {
+                crate::capture::defect_with_detection(list, ctx, target, team, 1)?;
+            }
+            start_power_recharge(list, ctx, object, data)?;
+        }
+    } else if let Some(target) = list.find(target) {
         crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
     }
     if data.lose_stealth_on_trigger {
@@ -501,6 +635,17 @@ pub(crate) fn update(
         on_exit(list, object, module);
         return Ok(calc_sleep_time(list, object, module, data));
     }
+    // Capture is broken by movement just as by a direct command. Facing the
+    // target counts as being in use but not yet started, so it may move.
+    let capture = power_type(ctx, data) == Some(BLACKLOTUS_CAPTURE);
+    if capture {
+        let s = state(list, object, module);
+        let in_use = s.packing != PackingState::None && s.within_start_ability_range;
+        if in_use && !s.facing_initiated && crate::ai::ai(list, object, ai).is_moving() {
+            on_exit(list, object, module);
+            return Ok(calc_sleep_time(list, object, module, data));
+        }
+    }
     if handle_packing_processing(list, ctx, object, module, data)? {
         return Ok(calc_sleep_time(list, object, module, data));
     }
@@ -509,6 +654,21 @@ pub(crate) fn update(
         && list
             .find(target)
             .is_some_and(|t| list.objects[t].effectively_dead);
+    let target_allied = capture
+        && target != INVALID_ID
+        && list
+            .find(target)
+            .is_some_and(|t| list.objects[t].team == list.objects[object].team);
+    // A hidden target slips away before the preparation completes; one still
+    // hidden once it has is caught.
+    let target_hidden = capture
+        && state(list, object, module).prep_frames != 0
+        && target != INVALID_ID
+        && list.find(target).is_some_and(|t| {
+            let o = &list.objects[t];
+            o.status & crate::death::status_bit("STEALTHED") != 0
+                && o.status & crate::death::status_bit("DETECTED") == 0
+        });
     let has_power = data.special_power.as_deref().is_some_and(|power| {
         (0..list.objects[object].modules.len()).any(|m| {
             crate::upgrade::module_data(list, ctx, object, m)
@@ -516,7 +676,7 @@ pub(crate) fn update(
                 .is_some_and(|d| d.special_power.as_deref() == Some(power))
         })
     });
-    if target_dead || !has_power {
+    if target_dead || target_allied || target_hidden || !has_power {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
         on_exit(list, object, module);
         return Ok(calc_sleep_time(list, object, module, data));
@@ -532,7 +692,7 @@ pub(crate) fn update(
             trigger_ability_effect(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
-        } else if !continue_preparation(list, object, module, data) {
+        } else if !continue_preparation(list, ctx, object, module, data) {
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
         }

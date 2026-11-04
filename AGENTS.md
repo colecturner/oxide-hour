@@ -7,31 +7,36 @@ changes, preserve observable ordering and arithmetic, and compare reference
 traces. Never weaken expected results to make a port pass. Keep proprietary game
 assets outside version control and never write into the game installation.
 
-Codex supervises DeepSeek-V4.1-Flash workers through
-`python3 tools/deepseek_agent.py`. See docs/DEEPSEEK_AGENTS.md. Delegate bounded
-tasks with explicit file ownership and acceptance checks. Review worker changes
-and run the appropriate checks before accepting them. Parallel writers must
-have disjoint files; otherwise work sequentially. Never assume a worker's report
-proves that its changes pass tests.
+GPT (Codex) owns milestone selection, compatibility decisions, task boundaries
+and review of final submissions; it does not need to poll every worker step.
+DeepSeek-V4.1-Flash workers run through `python3 tools/deepseek_agent.py` (see
+docs/DEEPSEEK_AGENTS.md). A pool of up to 10 workers may run at once, but only
+with disjoint file ownership: each file has one writer, source reviewers stay
+read-only, and exactly one final validator owns full workspace checks. Default
+to one implementation worker and one independent source reviewer; add workers
+only for independent work that shortens the critical path. Reuse worker sessions
+for follow-up corrections.
 
-Keep GPT on milestone selection, task boundaries, compatibility decisions and
-final review. Use DeepSeek Flash for bounded source comparison, implementation,
-regression tests and documentation. Default to one implementation worker and
-one independent source reviewer; add workers only for independent work that
-shortens the critical path. Reuse worker sessions for follow-up corrections.
-Give workers exact reference files, available toolchain commands and acceptance
-checks. Workers should report missing tooling to the supervisor instead of
-independently installing duplicate toolchains. Prefer the pinned files directly
-under reference/ over recursive searches through entire upstream checkouts.
-Workers run only their assigned focused checks; the supervisor owns full
-workspace validation to avoid duplicate debug/release builds. Research workers
-return source evidence without running tests unless explicitly assigned them.
+Give each worker the objective, exact reference files, owned files, available
+toolchain commands and acceptance checks. Workers run only their assigned
+focused checks; the final validator alone runs the full workspace suite to avoid
+duplicate debug/release builds. That validator needs `--write` for build output
+and logs under `.deepseek/` but must not edit source. Research workers return
+source evidence without editing or running tests unless explicitly assigned.
+Workers report missing tooling to the supervisor instead of installing duplicate
+toolchains. Prefer the pinned files directly under reference/ over recursive
+searches through entire upstream checkouts. Never assume a worker's report
+proves its changes pass; review the diff and reproduce the checks.
+
+Batch assignments, submissions and event logs live under the ignored
+`.deepseek/` directory and persist as the handoff record; they are evidence to
+review, not validation. A batch may combine planning, implementation,
+independent source reviews and one final-validation submission. Record missing
+prerequisites and baseline failures rather than hiding them.
 
 Inspect `git status` and `git diff` first. Preserve all pre-existing edits and
 do not reset, stash, commit, or push them without explicit instructions. The
-handoff began with edits in crates/logic/src/ai_player.rs,
-crates/logic/src/rebuild_hole.rs and crates/logic/tests/ai_player.rs; recheck the
-live status instead of treating this list as permanent.
+live status, not a remembered file list, says what is pending.
 
 Use focused regression tests for a subsystem, then the relevant CI checks in
 .github/workflows: formatting, Clippy, reference-fixture regeneration and debug

@@ -169,11 +169,34 @@ then the other module updates in the order the maps need
 them (healing a transport's hurt riders,
 `FireWeaponUpdate`), and the rest of `startNewGame` and the
 frame around them, so a new game can run idle frames and be compared.
-`onStructureProduced` now reattaches a hole-created replacement to its build
+`onStructureProduced` reattaches a hole-created replacement to its build
 list entry by equivalent template and `reconstructing_id`
 (`reference/community-AIPlayer.cpp` lines 150-174), as a fallback after a
-direct object-ID match. The next task is worker spawning: when a rebuild
-hole's wait runs out, make its worker and begin reconstruction.
+direct object-ID match. A rebuild hole now spawns its worker when its wait
+runs out: the worker is made on the hole's team at the hole, builds a free
+`UNDER_CONSTRUCTION | RECONSTRUCTING` replacement (or resumes the existing
+one), takes attackers and sticky bombs over before the hole is masked, and
+is removed with the hole when the replacement completes. A killed
+`RECONSTRUCTING` building now finds its producer hole, restarts that hole's
+rebuild process and transfers attackers back (`reference/ea-Object.cpp` lines
+4642-4670); a missing producer is a no-op and a producer without rebuild
+behavior still receives the attackers. Black Lotus's
+`SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` runs through `SpecialAbilityUpdate`'s
+preparation, abort and trigger paths, defecting the target to the controller's
+default team at the trigger (a garrisoned target ejects its riders instead),
+detonating a booby trap first and restarting the power's recharge; the defected
+object and its parked units carry `UNDETECTED_DEFECTOR` for the one-frame
+detection time, which `Object::getRelationship` reads and the object's
+`ObjectDefectionHelper` timer clears. A populated `GarrisonContain` now follows
+`OpenContain::onDie`: the configured share of each rider's greatest health,
+then `GarrisonContain::removeAllContained` (its kill override is the base's
+empty one), without exposing stealth riders. A special-power module created
+without a player now uses its own timer fields for shared powers, falling back
+exactly as `isReady`, `getPercentReady` and `getReadyFrame` do, and seeds a
+shared paused power's player frame at the frame it paused. The client's laser,
+flashing, EVA and audio remain unported. The next gaps are tunnel capture,
+passengers ordered out over time rather than removed at once, `RiderChangeContain`
+capture, and a garrison's rally point and healing.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

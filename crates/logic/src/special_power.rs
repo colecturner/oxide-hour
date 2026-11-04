@@ -53,21 +53,19 @@ fn template<'a>(
         })
 }
 
-fn shared_timer() -> io::Error {
-    unsupported("a player's shared special power timer is not ported")
-}
-
 impl SpecialPowerTimer {
     /// The constructor: a power of an object not under construction
     /// starts recharging (`startPowerRecharge`: ready after its reload
     /// time), unless its timer is the player's, shared, which only a
     /// science or its use starts. One that starts paused pauses its
-    /// countdown. The public timer is the UI's.
+    /// countdown. The public timer is the UI's. The constructor has the
+    /// object's controlling player, as the original `pauseCountdown` does.
     pub(crate) fn new(
         store: &SpecialPowerStore,
         data: &SpecialPowerModuleData,
         status: u128,
         now: u32,
+        player: &mut Player,
     ) -> io::Result<Self> {
         let power = template(store, data)?;
         let mut timer = Self {
@@ -78,9 +76,9 @@ impl SpecialPowerTimer {
             timer.available_on_frame = now.wrapping_add(power.reload_time);
         }
         if data.starts_paused {
-            // The player's timer, for a power that starts paused and
-            // shares it, is not at hand as a module is made.
-            timer.pause_countdown(power, None, now)?;
+            // `pauseCountdown(TRUE)` asks `getPercentReady`, which starts a
+            // shared power's player frame now.
+            timer.pause_countdown(power, Some(player), now)?;
         }
         Ok(timer)
     }
@@ -94,8 +92,9 @@ impl SpecialPowerTimer {
         now: u32,
     ) -> io::Result<bool> {
         if power.shared_synced_timer {
-            let player = player.ok_or_else(shared_timer)?;
-            return Ok(now >= player.get_or_start_special_power_ready_frame(&power.name, now));
+            if let Some(player) = player {
+                return Ok(now >= player.get_or_start_special_power_ready_frame(&power.name, now));
+            }
         }
         Ok(self.paused_count == 0 && now >= self.available_on_frame)
     }
@@ -116,9 +115,11 @@ impl SpecialPowerTimer {
         if self.paused_count > 0 {
             return Ok(self.paused_percent);
         }
-        let ready = match player.filter(|_| power.shared_synced_timer) {
-            Some(player) => player.get_or_start_special_power_ready_frame(&power.name, now),
-            None => self.available_on_frame,
+        let ready = match player {
+            Some(player) if power.shared_synced_timer => {
+                player.get_or_start_special_power_ready_frame(&power.name, now)
+            }
+            _ => self.available_on_frame,
         };
         let left = ready.wrapping_sub(now);
         Ok(1.0 - (left as f32 / power.reload_time as f32))
@@ -145,12 +146,14 @@ impl SpecialPowerTimer {
     fn ready_frame(
         &self,
         power: &SpecialPowerTemplate,
-        player: &mut Player,
+        player: Option<&mut Player>,
         disabled: bool,
         now: u32,
     ) -> u32 {
         if power.shared_synced_timer {
-            return player.get_or_start_special_power_ready_frame(&power.name, now);
+            if let Some(player) = player {
+                return player.get_or_start_special_power_ready_frame(&power.name, now);
+            }
         }
         if self.paused_count > 0 || disabled {
             let paused = now.wrapping_sub(self.paused_on_frame);
@@ -548,7 +551,7 @@ pub(crate) fn ready_for_script(
     }
     Ok(Some(Some(timer.ready_frame(
         power,
-        p,
+        Some(p),
         o.disabled_mask != 0,
         now,
     ))))
@@ -579,7 +582,12 @@ pub(crate) fn change_ready_frame_for_script(
         });
     if let Some(timer) = timer {
         let from = if add {
-            timer.ready_frame(template, &mut ctx.players.players[player], disabled, now)
+            timer.ready_frame(
+                template,
+                Some(&mut ctx.players.players[player]),
+                disabled,
+                now,
+            )
         } else {
             now
         };
@@ -758,10 +766,10 @@ pub(crate) fn update_uplink(
         .expect("a special power template");
     let now = ctx.frame;
     let player = &mut ctx.players.players[controlling];
-    let ready = if timer.is_ready(power, Some(player), now)? {
+    let ready = if timer.is_ready(power, Some(&mut *player), now)? {
         now
     } else {
-        timer.ready_frame(power, player, o.disabled_mask != 0, now)
+        timer.ready_frame(power, Some(player), o.disabled_mask != 0, now)
     };
     let almost_ready = ready.wrapping_sub(data.ready_delay_frames);
     let raise_antenna = almost_ready.wrapping_sub(data.raise_antenna_frames);
@@ -917,13 +925,13 @@ pub(crate) fn update_missile_launcher(
             .expect("a special power template");
         let now = ctx.frame;
         let player = &mut ctx.players.players[controlling];
-        let ready_frame = timer.ready_frame(power, player, o.disabled_mask != 0, now);
+        let ready_frame = timer.ready_frame(power, Some(&mut *player), o.disabled_mask != 0, now);
         let when_to_start_opening = ready_frame.saturating_sub(data.door_open_time);
         if state.timeout_frame != 0 && now > state.timeout_frame {
             let dst = state.timeout_state;
             switch_door(&mut state, dst, data, ready_frame, now);
         }
-        if state.door_state != DoorState::Open && timer.is_ready(power, Some(player), now)? {
+        if state.door_state != DoorState::Open && timer.is_ready(power, Some(&mut *player), now)? {
             switch_door(&mut state, DoorState::Open, data, ready_frame, now);
         } else if state.door_state == DoorState::Closed && now >= when_to_start_opening {
             switch_door(&mut state, DoorState::Opening, data, ready_frame, now);

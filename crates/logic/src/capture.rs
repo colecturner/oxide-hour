@@ -4,13 +4,17 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Object::setTeam`: an object leaves one team for another, its player's
-//! power and the modules that care following. The score keeper, the radar,
-//! the indicator color and the idle worker button are the client's. The
-//! original's retail form is taken where it differs (`RETAIL_COMPATIBLE_CRC`).
-use crate::body::wake_module;
+//! power and the modules that care following, and `Object::defect`, which
+//! does the same for a captured object after cancelling its production,
+//! ejecting what it carried, defecting what it parked and taking its mines.
+//! The score keeper, the radar, the indicator color, the selection flash and
+//! the idle worker button are the client's. The original's retail form is
+//! taken where it differs (`RETAIL_COMPATIBLE_CRC`).
 use crate::energy::adjust_power_for_player;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{
+    NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::properties::{set_script_status, OBJECT_STATUS_SCRIPT_UNSELLABLE};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -18,46 +22,125 @@ use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::ModuleData;
 use std::io;
 
+/// `Object::UNDETECTED_DEFECTOR`, one of the object's private status bits,
+/// which does not have an `OBJECT_STATUS_NAMES` entry. A defector is treated
+/// as neutral by its own AI and as an ally by everyone else until its
+/// detection time runs out or it fires, which gives it away.
+pub const UNDETECTED_DEFECTOR: u128 = 1 << 126;
+
 fn not_ported(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
 }
 
+/// Whether the object still carries the private `UNDETECTED_DEFECTOR` bit.
+pub fn is_undetected_defector(list: &ObjectList, object: usize) -> bool {
+    list.objects[object].status & UNDETECTED_DEFECTOR != 0
+}
+
+/// `Object::friend_setUndetectedDefector(FALSE)`: a defector that fires (or
+/// is about to) gives itself away without waiting for its timer. The timer
+/// itself keeps running and clears it again, as the helper's update would.
+pub(crate) fn clear_undetected_defector(list: &mut ObjectList, object: usize) {
+    list.objects[object].status &= !UNDETECTED_DEFECTOR;
+}
+
+/// `ObjectDefectionHelper::update`, for every object with a timer: at its
+/// end frame the private `UNDETECTED_DEFECTOR` status goes. The helper
+/// lives on the object, not on whatever made it defect, so this runs for
+/// as long as the object does. It is a Normal-phase module, so it runs
+/// after the Initial-phase AI of the same frame.
+pub(crate) fn update_defections(list: &mut ObjectList, now: u32) {
+    for object in &mut list.objects {
+        if object.defection_detection_end != 0 && now >= object.defection_detection_end {
+            object.status &= !UNDETECTED_DEFECTOR;
+            object.defection_detection_end = 0;
+        }
+    }
+}
+
 /// `Object::defect` with no detection time, for a cave: nothing contained,
 /// under construction or sold defects, nor to its own default team. It goes
-/// idle on its new team, with the mines it owns. Its production and parked
-/// units would go with it, which is not ported.
+/// idle on its new team, ejecting its riders, defecting what it parked and
+/// taking the mines it owns. Caves and tunnels keep their riders
+/// (`isKickOutOnCapture` is false for them).
 pub(crate) fn defect(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     team: usize,
 ) -> io::Result<()> {
-    let o = &list.objects[object];
-    if o.contained_by.is_some() {
+    defect_with_detection(list, ctx, object, team, 0)
+}
+
+/// `Object::defect`. The detection time is the `ObjectDefectionHelper`'s
+/// timer; while it runs the defector is `UNDETECTED_DEFECTOR`, and
+/// [`update_defections`] clears it when it ends, as the helper's update
+/// does. It does nothing when the object refuses to defect.
+pub(crate) fn defect_with_detection(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    team: usize,
+    detection_time: u32,
+) -> io::Result<()> {
+    if list.objects[object].contained_by.is_some() {
         return Ok(());
     }
     let player = controlling_player(list, ctx, object);
     if ctx.players.players[player].default_team == Some(team)
-        || o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | crate::death::status_bit("SOLD")) != 0
+        || list.objects[object].status
+            & (OBJECT_STATUS_UNDER_CONSTRUCTION | crate::death::status_bit("SOLD"))
+            != 0
     {
         return Ok(());
     }
-    for module in 0..o.modules.len() {
-        if matches!(
-            module_data(list, ctx, object, module),
-            Some(ModuleData::ProductionUpdate(_) | ModuleData::ParkingPlaceBehavior(_))
-        ) {
-            return Err(not_ported("defecting with production or parked units"));
-        }
+
+    // Before the switch: the original cancels and refunds everything this
+    // object was making, then puts it on the radar, which is the client's.
+    if let Some(module) = crate::production::production_module(list, ctx, object) {
+        crate::production::cancel_and_refund_all_production(list, ctx, object, module);
     }
+
+    // `friend_setUndetectedDefector(detectionTime > 0)` comes before setTeam,
+    // so the new owner sees the status from the moment the team changes.
+    let status = list.objects[object].status;
+    list.objects[object].status = if detection_time > 0 {
+        status | UNDETECTED_DEFECTOR
+    } else {
+        status & !UNDETECTED_DEFECTOR
+    };
+    // `ObjectDefectionHelper::startDefectionTimer`: an absolute end frame.
+    list.objects[object].defection_detection_end = if detection_time > 0 {
+        ctx.frame.wrapping_add(detection_time)
+    } else {
+        0
+    };
+
+    // Switch.
     set_team(list, ctx, object, team)?;
+
+    // After the switch: the AI is idled, the partition's shroud for the new
+    // owner is cleared, and `isKickOutOnCapture` containers put everyone out.
+    // TransportContain's own onCapture has already emptied it in setTeam.
     handle_partition_cell_maintenance(list, ctx, object);
     if crate::pathfind::ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, crate::module::CommandSource::Ai)?;
     }
-    // The mines this structure owns, the hard way.
+    kick_out_contained_on_capture(list, ctx, object)?;
+
     let id = list.objects[object].id;
-    for mine in 0..list.objects.len() {
+
+    // If it has parking places, defect anything parked there.
+    defect_all_parked_units(list, ctx, object, team, detection_time)?;
+
+    // Defect any mines that are owned by this structure, right now. The
+    // original's list is newest first, which is this list reversed.
+    for mine in (0..list.objects.len()).rev() {
+        // `TheGameLogic->getFirstObject()` walks live objects only. A
+        // destroyed slot keeps its old producer and team until reused.
+        if !list.is_live(mine) {
+            continue;
+        }
         let thing = &ctx.things.templates[list.objects[mine].template];
         if crate::game_logic::is_kind_of(thing, "MINE") && list.objects[mine].producer == id {
             set_team(list, ctx, mine, team)?;
@@ -128,6 +211,132 @@ fn becoming_team_member(
     }
 }
 
+/// `OpenContain::removeAllContained`: remove the first rider until none is
+/// left, so each removal sees the current list. `exposeStealthUnits` marks
+/// a `STEALTH_GARRISON` rider detected, as `removeFromContainViaIterator`
+/// does before `onRemoving` and `onRemovedFrom`. `GarrisonContain`'s own
+/// override validates its rally point (not modelled) and then recalcs its
+/// apparent controlling player, which `remove_from_contain` does when the
+/// last rider leaves.
+pub(crate) fn remove_all_contained(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    expose_stealth_units: bool,
+) -> io::Result<()> {
+    let riders: Vec<usize> = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) => Some(contain.contained.clone()),
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            ModuleState::Overlord(contain) => Some(contain.contained.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for rider in riders {
+        if expose_stealth_units {
+            let thing = &ctx.things.templates[list.objects[rider].template];
+            if crate::game_logic::is_kind_of(thing, "STEALTH_GARRISON") {
+                crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
+            }
+        }
+        crate::contain::remove_from_contain(list, ctx, object, rider)?;
+    }
+    Ok(())
+}
+
+/// The `ContainModuleInterface::isKickOutOnCapture` check: `OpenContain`
+/// says yes, `CaveContain` and `TunnelContain` say no. Only the module the
+/// original's `m_contain` would select is used, so this stops after the
+/// first.
+fn kick_out_contained_on_capture(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let kick = (0..list.objects[object].modules.len()).any(|module| {
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::CaveContain(_) | ModuleData::TunnelContain(_)) => false,
+            _ => matches!(
+                list.objects[object].modules[module].state,
+                ModuleState::Transport(_) | ModuleState::Garrison(_) | ModuleState::Overlord(_)
+            ),
+        }
+    });
+    if kick {
+        remove_all_contained(list, ctx, object, true)?;
+    }
+    Ok(())
+}
+
+/// `ParkingPlaceBehavior`'s module on the object, if it has one.
+fn parking_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&m| {
+        matches!(
+            module_data(list, ctx, object, m),
+            Some(ModuleData::ParkingPlaceBehavior(_))
+        )
+    })
+}
+
+/// `ParkingPlaceBehavior::defectAllParkedUnits`: a parked unit on the
+/// ground defects; one above the terrain and not taking off or landing
+/// instead loses its space, and its producer if this object was it, when
+/// the controlling player changes. The parked units keep this object's
+/// detection time.
+fn defect_all_parked_units(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    team: usize,
+    detection_time: u32,
+) -> io::Result<()> {
+    let Some(module) = parking_module(list, ctx, object) else {
+        return Ok(());
+    };
+    crate::parking_place::build_info(list, ctx, object, module)?;
+    crate::parking_place::purge_dead(list, ctx, object, module)?;
+    let parked: Vec<ObjectId> = match &list.objects[object].modules[module].state {
+        ModuleState::ParkingPlace(state) => state
+            .spaces
+            .iter()
+            .map(|space| space.object_in_space)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let new_owner = team_owner(ctx, team);
+    let id = list.objects[object].id;
+    for parked_id in parked {
+        let Some(jet) = list.find(parked_id) else {
+            continue;
+        };
+        if list.objects[jet].effectively_dead {
+            continue;
+        }
+        let takeoff_or_landing = crate::ai::jet::is_takeoff_or_landing_in_progress(list, jet);
+        let [x, y, z] = list.objects[jet].position;
+        let above_terrain = z - crate::terrain::ground_height(ctx.terrain, x, y) > 0.0;
+        if above_terrain && !takeoff_or_landing {
+            if new_owner != controlling_player(list, ctx, jet) {
+                crate::parking_place::release_space(list, ctx, object, module, parked_id)?;
+                if list.objects[jet].producer == id {
+                    list.objects[jet].producer = INVALID_ID;
+                }
+            }
+        } else {
+            defect_with_detection(list, ctx, jet, team, detection_time)?;
+        }
+    }
+    crate::parking_place::purge_dead(list, ctx, object, module)?;
+    Ok(())
+}
+
+/// The controlling player of a team.
+fn team_owner(ctx: &NewObjectContext<'_>, team: usize) -> usize {
+    ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner
+}
+
 /// `Object::onCapture`.
 fn on_capture(
     list: &mut ObjectList,
@@ -147,7 +356,7 @@ fn on_capture(
         let disabled = list.objects[object].disabled_mask != 0;
         match module_data(list, ctx, object, module) {
             Some(ModuleData::TechBuildingBehavior(_)) => {
-                wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
+                crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
             }
             Some(ModuleData::PropagandaTowerBehavior(d)) => {
                 crate::propaganda::on_capture(list, ctx, object, module, d, new_owner)?;
@@ -184,7 +393,16 @@ fn on_capture(
                     set_team(list, ctx, rider, team)?;
                 }
             }
-            Some(ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_))
+            // TransportContain::onCapture orders every passenger out; the
+            // order itself is not modelled, so each leaves at once. The
+            // defect that follows then finds the list empty.
+            Some(ModuleData::TransportContain(_))
+                if old_owner != new_owner
+                    && crate::contain::contain_count(list, ctx, object) > 0 =>
+            {
+                remove_all_contained(list, ctx, object, true)?;
+            }
+            Some(ModuleData::RiderChangeContain(_))
                 if old_owner != new_owner
                     && crate::contain::contain_count(list, ctx, object) > 0 =>
             {

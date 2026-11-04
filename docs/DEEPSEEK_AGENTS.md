@@ -27,45 +27,93 @@ The launcher locates the pinned npm-cached installation; if it moves, set
 Workers default to the harness's read-only sandbox. Add `--write` only for an
 assigned implementation task with explicit files and acceptance checks; this
 uses the harness's workspace-write policy and retains its approval behavior.
-The host environment must support the harness sandbox. A blocked operation or
-account refresh may need host approval; do not bypass sandbox failures.
+The one final validator also needs `--write` to build, run the full suite and
+write logs under `.deepseek/`, but must not edit source while doing so: send a
+source fix back to a focused implementation worker. The host environment must
+support the harness sandbox. A blocked operation or account refresh may need
+host approval; do not bypass sandbox failures.
 
-For each assignment, include the objective, relevant upstream symbols, owned
+## Batch workflow
+
+GPT sets each milestone, the compatibility decisions and the final review; it
+does not need to poll workers step by step. A batch may run up to 10
+DeepSeek-V4.1-Flash workers: bounded implementation tasks, independent source
+reviewers and exactly one final validator. Every concurrent writer owns a
+disjoint set of files; readers do not edit. Batch assignments and reports live
+under the ignored `.deepseek/batches/<batch>/` directory (`submissions.json`
+plus event logs) and persist as the handoff record, but a worker's report is not
+proof: GPT reviews the diff and the final validator runs the full checks.
+
+For each assignment include the objective, relevant upstream symbols, owned
 files, untouched existing edits, required tests and expected report. Ask for
-files changed, behavioral evidence, tests run and unresolved differences.
-Codex reviews the resulting diff and verifies tests. Use concurrent read-only
-workers for research; serialize edits sharing files. Do not launch open-ended
-implementation loops or automatically commit or push.
+files changed, behavioral evidence, tests run and unresolved differences. Use
+concurrent read-only workers for research; serialize edits sharing files. Do
+not launch open-ended implementation loops or automatically commit or push.
+Workers report missing tooling instead of installing their own.
 
 Start the continuation by reviewing the current dirty diff against the latest
-commits and porting plan. The existing AI-player and rebuild-hole edits must be
+commits and porting plan. The existing AI-player, rebuild-hole,
+reconstruction-death, special-ability and containment changes must be
 understood before another writer touches those files. The prior Claude chat is
 not automatically imported: repository history, source and project documents
 are the available handoff record.
 
 ## Current handoff
 
-The first supervised milestone completes AI adoption of a destroyed building's
-rebuild hole. It matches the prior building ID, preserves the original object
-scan order, leaves captured buildings on the delayed-rebuild path, and uses
-unsigned wrapping arithmetic for the rebuild-delay comparison. The fixture now
-starts the building alive and destroys it through its normal death module.
-Regression tests cover adoption, duplicate matching holes and captured buildings.
+The prior milestone's AI adoption of a lost building's hole and
+`onStructureProduced` reattachment are in history. The pending tree adds:
 
-AI completion now also reconnects a finished replacement to its build-list
-entry using equivalent templates and the hole's reconstructed-building ID.
-Four private unit tests cover matching, mismatches and direct-match precedence.
+- The rebuild-hole lifecycle: after `WorkerRespawnDelay` the hole spawns
+  `WorkerObjectName` on its team at its position; the worker builds a free
+  `UNDER_CONSTRUCTION | RECONSTRUCTING` replacement or resumes the existing one.
+  Attackers move to the reconstruction before masking, its producer is the
+  hole, mines' sticky bombs retarget, and completion transfers the name and
+  destroys the worker and hole. Masking only sets `MASKED` and does not
+  unregister the partition. Deleting a hole without a death destroys its
+  tracked worker when the hole leaves the list at the end of the frame.
+- The reconstruction-loss callback: a dying `RECONSTRUCTING` object finds its
+  producer, restarts the hole's rebuild process (killing a tracked worker,
+  resetting the wait and unmasking) and transfers attackers back. A missing
+  producer does nothing; a producer without rebuild behavior still receives
+  the attackers.
+- Black Lotus `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` and the `Object::defect`
+  it needs: production is cancelled and refunded, the target and its parked
+  units defect, `isKickOutOnCapture` riders leave (a garrisonable building is
+  emptied instead of changing team), and the private `UNDETECTED_DEFECTOR`
+  status is read by `Object::getRelationship` and cleared by firing
+  (`preFireCurrentWeapon`/`fireCurrentWeapon`) or by the object's absolute
+  `ObjectDefectionHelper` timer, which runs in the Normal phase after the
+  Initial-phase AI. Client laser, flashing, EVA and audio remain unported.
+- `GarrisonContain::onDie`: riders take the configured share of their greatest
+  health and are then removed through `GarrisonContain::removeAllContained`;
+  its kill override is the base's empty one and stealth riders are not exposed
+  on death.
+- Shared special-power timers: a starts-paused shared timer starts the
+  controlling player's ready frame during construction (`pauseCountdown(TRUE)`
+  → `getPercentReady` → `isReady` → `getOrStartSpecialPowerReadyFrame`), with
+  the player threaded through `BehaviorRefs`; a later query with no player at
+  hand falls back to the module's own fields.
+- The launcher's atomic shared profile files, `--timeout` process-group
+  cleanup and `--task-file` are already in HEAD (`31fd7eb`); no launcher diff is
+  pending.
 
-Supervisor validation: 385 tests pass in each of debug and release; formatting,
-Clippy with warnings denied, and all four reference-fixture generators pass.
-The earlier cached binaries embed `/work/target/tmp`; use a fresh output
-directory such as `CARGO_TARGET_DIR=target/codex` when checking this host.
+Focused tests are `crates/logic/tests/rebuild_hole.rs` (6),
+`reconstruction_death.rs` (4), `lotus_capture.rs` (3), `capture.rs` (7; the
+production refund, parked units, garrison death, defector relationships, dead
+mine and firing-defector cases) and `special_power.rs` (6). The final validator
+ran formatting, Clippy with warnings denied, and debug and release workspace
+tests: **411 passed, 0 failed in each**. It did not rerun the four fixture
+generators or the opt-in stock-map placement smoke, per the validator
+assignment; round-003 logs record no fixture diff and 170 maps running their
+default three frames (179.39 s). Logs for round 004 are under
+`.deepseek/batches/round-004/`.
 
-Next: replace the unsupported hole-worker spawn branch with the original
-reconstruction lifecycle. Confirm construction is free for rebuilds, status
-changes preserve other flags, and masking does not unregister the object from
-the partition. Use the pinned RebuildHoleBehavior, WorkerAIUpdate, DozerAIUpdate
-and Object sources. Add timer, cost, ownership, masking and completion tests.
+Remaining limitations: capturing a tunnel, passengers ordered out over time
+rather than removed at once, `RiderChangeContain` capture, a garrison's rally
+point and healing, and the client's capture/defector UI, laser, EVA and audio.
+`GarrisonContain`'s `onDamage` remains a no-op as in the original. The optional
+300-frame all-map blockers probe was not run: three frames already take about
+three minutes for all 170 maps.
 
 The launcher uses `target/agent-toolchain` when available and shares
 `target/codex` build output. These paths are ignored by Git. The harness isolates

@@ -803,21 +803,24 @@ pub(super) fn enter_fire_weapon(
     let Some(template) = current_template(list, ctx, object) else {
         return Ok(Step::Continue);
     };
-    if template.pre_attack_delay > 0 {
-        let now = ctx.frame;
-        let current = list.objects[object].weapon_set.current;
+    let now = ctx.frame;
+    let current = list.objects[object].weapon_set.current;
+    let fires_next_frame = list.objects[object].weapon_set.weapons[current]
+        .as_ref()
+        .is_some_and(|weapon| now + 1 >= weapon.when_we_can_fire_again);
+    // `Object::preFireCurrentWeapon`: a shot about to happen gives the
+    // defector away, before the pre-attack delay is set.
+    if fires_next_frame {
+        crate::capture::clear_undetected_defector(list, object);
+    }
+    if template.pre_attack_delay > 0 && fires_next_frame {
+        let bonus = compute_bonus(list, ctx, object, template)?;
+        let delay = template.pre_attack_delay as f32 * bonus[BONUS_PRE_ATTACK];
         let weapon = list.objects[object].weapon_set.weapons[current]
-            .as_ref()
+            .as_mut()
             .expect("a current weapon");
-        if now + 1 >= weapon.when_we_can_fire_again {
-            let bonus = compute_bonus(list, ctx, object, template)?;
-            let delay = template.pre_attack_delay as f32 * bonus[BONUS_PRE_ATTACK];
-            let weapon = list.objects[object].weapon_set.weapons[current]
-                .as_mut()
-                .expect("a current weapon");
-            if delay as i32 > 0 {
-                weapon.pre_attack_finished_frame = now + delay as u32;
-            }
+        if delay as i32 > 0 {
+            weapon.pre_attack_finished_frame = now + delay as u32;
         }
     }
     Ok(Step::Continue)
@@ -864,6 +867,8 @@ pub(super) fn fire_weapon(
     let continue_range =
         current_template(list, ctx, object).map_or(0.0, |w| w.continue_attack_range);
     fire_weapon_at_object(list, ctx, object, current, victim)?;
+    // `Object::fireCurrentWeapon`: firing gives the defector away.
+    crate::capture::clear_undetected_defector(list, object);
     // Object::fireCurrentWeapon: `reloaded` releases a temporary lock.
     let set = &mut list.objects[object].weapon_set;
     if set.weapons[current]
