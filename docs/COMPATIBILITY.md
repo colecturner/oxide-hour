@@ -2907,7 +2907,7 @@ The script engine's core runs when a game asks for it: each side's scripts and g
 
 Scripts ask about named objects, teams, players, polygon trigger areas and sightings. Objects now note the areas they enter and leave; a built object's script runs.
 
-Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; capturing tunnels, overcharges, spy visions and carriers with riders stops the map by name. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported).
+Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; a captured transport orders its riders out through their AI (or ejects them at once when sniped), a captured tunnel moves between tracker registrations, and capturing an overcharge behavior, a spy vision or a carrier with riders stops the map by name. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported).
 
 Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. Nothing notes a special power as triggered yet, as powers are not fired.
 
@@ -3023,8 +3023,12 @@ or a way of entering scans for a victim while idle, which stops by name.
 
 A player's tunnels share a `TunnelTracker`: units enter and leave any of them, heal
 inside, and die in the cave-in when the last one goes. A tunnel remembers an enemy that
-hits it as the nemesis, which nothing yet asks about. Capturing or selling a tunnel
-still stops by name, and a stealth check on an enemy tunnel's occupants does not yet see
+hits it as the nemesis, which nothing yet asks about. Capturing a tunnel follows
+`TunnelContain::onCapture`: it leaves the old owner's tracker (`onTunnelDestroyed`),
+caving in that system's riders if it was the last tunnel, otherwise retargeting those
+who entered by it to the first one left, then registers with the new owner's tracker
+(`onTunnelCreated`) even when it was the old owner's last. Selling a tunnel still
+stops by name, and a stealth check on an enemy tunnel's occupants does not yet see
 those inside.
 
 Caves of one index share a tracker the same way (`CaveContain`, `CaveSystem`). The
@@ -3184,7 +3188,12 @@ firer gets that damage, from itself, in place of the victim's.
 
 A bike (`RiderChangeContain`) that dies does what a transport does when it
 dies, except that each rider coming off is destroyed with the dead bike.
-A rider leaving a living bike stops by name.
+A rider leaving a living bike follows `RiderChangeContain::onRemoving`: the bike
+clears the entry's weapon-set flag and object status, gives the rider its
+veterancy level and returns to zero, then becomes unselectable and, if it was
+not moving, immobile; with no replacement rider it is killed with
+`DEATH_TOPPLED` after `ScuttleDelay`. A replacement rider after payload
+creation is not ported.
 
 Subdual damage works on a body with a `SubdualDamageCap`. It adds to the
 body's subdual damage, up to the cap, instead of taking health; the rest

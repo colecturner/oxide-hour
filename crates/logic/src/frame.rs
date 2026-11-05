@@ -158,6 +158,9 @@ fn update_module(
         // reads each weapon's status, which refreshes it once it can fire
         // again.
         "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
+        // ObjectDefectionHelper.cpp: the timer runs in the Normal phase
+        // among the other sleepy modules, not after them.
+        "Defection helper" => return crate::capture::update_helper(list, at.object, ctx.frame),
         "SubdualDamage helper" => {
             return crate::body::update_subdual_damage_helper(list, ctx, at.object, at.module)
         }
@@ -742,11 +745,9 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     }
     // `TerrainLogic::update`: bridge damage states have not changed this frame now.
     list.bridge_damage_states_changed = false;
-    // `ObjectDefectionHelper::update`: a defection detection time that ended
-    // this frame no longer hides the defector. The helper is a Normal-phase
-    // module, so the Initial-phase AI of this frame has already seen it.
+    // `ObjectDefectionHelper::update`: the helper is a Normal-phase sleepy
+    // module, so it updates in its own phase, not after the whole loop.
     update_sleepy_modules(list, ctx)?;
-    crate::capture::update_defections(list, ctx.frame);
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;
     partition::update(list, ctx)?;

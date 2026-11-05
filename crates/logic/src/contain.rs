@@ -31,7 +31,7 @@ use crate::pathfind::{
     add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, update_goal,
     PATHFIND_CELL_SIZE_F,
 };
-use crate::physics::{physics_module, set_pitch_yaw_roll_rates, ALLOW_TO_FALL};
+use crate::physics::{physics_module, set_pitch_yaw_roll_rates, ALLOW_TO_FALL, DISABLED_UNMANNED};
 use crate::player::{Relationship, TunnelTracker};
 use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
@@ -78,7 +78,8 @@ pub struct TransportContain {
     pub payload_created: bool,
     /// `m_conditionState`: the drawable's condition at the last check.
     pub condition_state: u128,
-    /// `TransportContain`'s `m_frameExitNotBusy`.
+    /// `TransportContain`'s `m_frameExitNotBusy`. A bike's `isExitBusy` is
+    /// always false, so its copy is free to hold `m_scuttledOnFrame`.
     pub frame_exit_not_busy: u32,
     /// `m_doorCloseCountdown` and `m_whichExitPath`.
     pub door_close_countdown: u32,
@@ -639,8 +640,8 @@ fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider:
 /// locomotor chosen for where it is), and the rider's veterancy level,
 /// whose experience is then 0. The entry's model condition is the one
 /// its weapon set flag implies (another is an error), and its command
-/// set is the control bar's. A new rider replacing an old one, a
-/// stealthed bike's detection and a veteran rider are not ported.
+/// set is the control bar's. A new rider replacing an old one and a
+/// stealthed bike's detection are not ported.
 fn rider_change_on_containing(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -687,12 +688,57 @@ fn rider_change_on_containing(
         return Err(unsupported("a stealthed bike's rider is not ported"));
     }
     let level = list.objects[rider].veterancy_level;
-    if level != 0 || list.objects[rider].experience_sink != 0 {
-        return Err(unsupported("a veteran bike rider is not ported"));
-    }
     set_veterancy_level(list, bike, level, ctx)?;
     if ctx.things.templates[list.objects[rider].template].is_trainable {
+        set_veterancy_level(list, rider, 0, ctx)?;
         list.objects[rider].experience = 0;
+    }
+    Ok(())
+}
+
+/// `RiderChangeContain::onRemoving` once `TransportContain::onRemoving` is
+/// done: the bike clears the rider entry's weapon set flag and object
+/// status, gives the rider its veterancy level and goes back to zero, and
+/// is scuttled when the rider is not being replaced. The model condition
+/// is the client's. The scuttle frame reuses the bike's unused exit-busy
+/// field, as its `isExitBusy` always answers false.
+fn rider_change_on_removing(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bike: usize,
+    module: usize,
+    rider: usize,
+    data: &RiderChangeContainModuleData,
+) -> io::Result<()> {
+    if list.objects[bike].effectively_dead {
+        destroy_object(list, ctx, rider)?;
+        return Ok(());
+    }
+    if let Some(info) = rider_info(ctx, data, list.objects[rider].template) {
+        let o = &mut list.objects[bike];
+        o.weapon_set_flags &= !(1 << info.weapon_set_flag);
+        o.status &= !(1 << info.object_status);
+        // Transfer experience from the bike to the rider; a null player is
+        // game teardown in the original and is not modelled.
+        let level = list.objects[bike].veterancy_level;
+        set_veterancy_level(list, rider, level, ctx)?;
+        if ctx.things.templates[list.objects[bike].template].is_trainable {
+            set_veterancy_level(list, bike, 0, ctx)?;
+            list.objects[bike].experience = 0;
+        }
+    }
+    // Not replacing a rider: the bike is scuttled, unselectable and
+    // immobile if it was not already moving. `m_containing` is false for
+    // every exit.
+    let now = ctx.frame;
+    let moving = ai_module(list, bike).is_some_and(
+        |m| matches!(&list.objects[bike].modules[m].state, ModuleState::Ai(ai) if ai.is_moving()),
+    );
+    overlord(list, bike, module).frame_exit_not_busy = now;
+    let o = &mut list.objects[bike];
+    o.status |= OBJECT_STATUS_UNSELECTABLE;
+    if !moving {
+        o.status |= crate::death::status_bit("IMMOBILE");
     }
     Ok(())
 }
@@ -868,6 +914,29 @@ fn create_transport_payload(
     Ok(())
 }
 
+/// `Object::kill(DAMAGE_UNRESISTABLE, DEATH_TOPPLED)`, as a scuttled bike
+/// goes: no destruction, it sinks.
+fn kill_toppled(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let info = DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|n| *n == "UNRESISTABLE")
+            .expect("a damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|n| *n == "TOPPLED")
+            .expect("a death type"),
+        source: None,
+        amount: crate::body::max_health(&list.objects[object]),
+        kill: true,
+    };
+    attempt_damage(list, ctx, object, &info)
+}
+
 /// `TransportContain::update`, for a transport, an overlord (whose
 /// payload is already made) and the containers built on a transport.
 /// The first update makes the initial payload (a hacker's is not
@@ -878,7 +947,9 @@ fn create_transport_payload(
 /// left alone. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
 /// the drawable's condition changed (`monitorConditionChanges`); no door
-/// closes and none wait to enter or exit. It updates every frame.
+/// closes and none wait to enter or exit. It updates every frame. A bike
+/// whose rider has left is killed with `DEATH_TOPPLED` once its scuttle
+/// delay passes.
 pub(crate) fn update_transport(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -898,6 +969,13 @@ pub(crate) fn update_transport(
             create_transport_payload(list, ctx, object, module, data, kind)?;
         }
         overlord(list, object, module).payload_created = true;
+    }
+    if let Kind::RiderChange(d) = kind {
+        let scuttled = overlord(list, object, module).frame_exit_not_busy;
+        if scuttled != 0 && scuttled.wrapping_add(d.scuttle_frames) <= ctx.frame {
+            overlord(list, object, module).frame_exit_not_busy = 0;
+            kill_toppled(list, ctx, object)?;
+        }
     }
     if data.health_regen != 0.0 {
         let riders = overlord(list, object, module).contained.clone();
@@ -1270,6 +1348,129 @@ pub(crate) fn is_specific_rider_free_to_exit(
     ))
 }
 
+/// `TransportContain::onCapture`, and `RiderChangeContain::onCapture`
+/// which extends it unchanged. A captured transport that was sniped
+/// (`DISABLED_UNMANNED`) puts everyone out at once, or the next one out
+/// would take it back; otherwise every passenger is told to leave
+/// through its AI, one update at a time. `capture::on_capture` calls this
+/// for both `TransportContain` and `RiderChangeContain`.
+pub fn transport_on_capture(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    old_owner: usize,
+    new_owner: usize,
+) -> io::Result<()> {
+    if old_owner == new_owner {
+        return Ok(());
+    }
+    if list.objects[container].disabled_mask & DISABLED_UNMANNED != 0 {
+        // `removeAllContained()` without exposing stealth units.
+        crate::capture::remove_all_contained(list, ctx, container, false)
+    } else {
+        order_all_passengers_to_exit(list, ctx, container, false)
+    }
+}
+
+/// `OpenContain::orderAllPassengersToExit`, with `TunnelContain`'s
+/// override that does nothing for a player with no tunnel system. Each
+/// rider with an AI is told to leave; the original takes the next rider
+/// before the AI can change the list, mirrored here by walking a copy.
+pub fn order_all_passengers_to_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    instantly: bool,
+) -> io::Result<()> {
+    if has_tunnel_contain(list, ctx, container) && tunnel_system(list, ctx, container).is_none() {
+        return Ok(());
+    }
+    let riders = if has_tunnel_contain(list, ctx, container) {
+        tunnel_system(list, ctx, container).map_or(Vec::new(), |tunnels| tunnels.contained.clone())
+    } else {
+        list.objects[container]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                    Some(contain.contained.clone())
+                }
+                ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    for rider in riders {
+        let Some(module) = ai_module(list, rider) else {
+            continue;
+        };
+        if instantly {
+            // `AIExitInstantlyState::onEnter` calls `exitObjectViaDoor`
+            // directly, bypassing `isExitBusy` and the door reservation.
+            exit_object_via_door(list, ctx, container, rider)?;
+        } else {
+            crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+        }
+    }
+    Ok(())
+}
+
+/// `TunnelContain::onCapture`: the tunnel changes which player's
+/// `TunnelTracker` it belongs to, as `onTunnelDestroyed`/`onTunnelCreated`
+/// would. The old tracker asserts that it holds nobody when its last
+/// tunnel leaves (the original destroys them in a cave-in regardless),
+/// and otherwise retargets those who came in by this one to the first
+/// tunnel left. `OpenContain::onCapture` itself does nothing. The new
+/// owner registers the tunnel even when it was the old owner's last one,
+/// after the cave-in, as `onTunnelCreated` follows `onTunnelDestroyed`.
+pub fn tunnel_on_capture(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    tunnel: usize,
+    old_owner: usize,
+    new_owner: usize,
+) -> io::Result<()> {
+    let id = list.objects[tunnel].id;
+    let mut registered = false;
+    let mut first = None;
+    let mut riders = Vec::new();
+    if let Some(tunnels) = ctx.players.players[old_owner].tunnel_system.as_mut() {
+        if tunnels.tunnel_ids.contains(&id) {
+            registered = true;
+            tunnels.tunnel_ids.retain(|&other| other != id);
+            first = tunnels.tunnel_ids.first().copied();
+            riders = if first.is_none() {
+                std::mem::take(&mut tunnels.contained)
+            } else {
+                tunnels.contained.clone()
+            };
+        }
+    }
+    if registered {
+        if let Some(first) = first {
+            if let Some(valid) = list.find(first) {
+                for rider in riders {
+                    if list.objects[rider].contained_by == Some(tunnel) {
+                        on_contained_by(list, ctx, valid, rider, true);
+                    }
+                }
+            }
+        } else {
+            // The old system's last tunnel: its riders cave in. The new
+            // owner still registers the captured tunnel below, as
+            // `onTunnelCreated` follows `onTunnelDestroyed` in the original.
+            for rider in riders {
+                on_removed_from(list, ctx, rider);
+                crate::destroy::destroy_object(list, ctx, rider)?;
+            }
+        }
+        if let Some(tunnels) = ctx.players.players[new_owner].tunnel_system.as_mut() {
+            tunnels.tunnel_ids.push(id);
+        }
+    }
+    Ok(())
+}
+
 /// The transport module of what holds riders.
 fn transport_module<'a>(
     list: &ObjectList,
@@ -1284,6 +1485,21 @@ fn transport_module<'a>(
             _ => None,
         }
     })
+}
+
+/// The transport module to leave by, which a bike overrides.
+fn exit_transport_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    container: usize,
+) -> Option<(usize, &'a TransportContainModuleData)> {
+    let bike = (0..list.objects[container].modules.len()).find_map(|module| {
+        match module_data(list, ctx, container, module) {
+            Some(ModuleData::RiderChangeContain(d)) => Some((module, &d.transport)),
+            _ => None,
+        }
+    });
+    bike.or_else(|| transport_module(list, ctx, container))
 }
 
 /// `OverlordContain::getRedirectedContain`, asked whether there is one: its
@@ -1627,6 +1843,15 @@ pub(crate) fn is_exit_busy(
     if has_tunnel_contain(list, ctx, container) {
         return Ok(false);
     }
+    // `RiderChangeContain::isExitBusy` always extends to FALSE.
+    if exit_transport_module(list, ctx, container).is_some_and(|(module, _)| {
+        matches!(
+            module_data(list, ctx, container, module),
+            Some(ModuleData::RiderChangeContain(_))
+        )
+    }) {
+        return Ok(false);
+    }
     let Some((module, d)) = transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -1662,7 +1887,7 @@ pub(crate) fn exit_object_via_door(
             .expect("a tunnel's module");
         return exit_tunnel(list, ctx, container, module, rider);
     }
-    let Some((module, d)) = transport_module(list, ctx, container) else {
+    let Some((module, d)) = exit_transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "leaving a container other than a transport is not ported",
@@ -2531,7 +2756,7 @@ pub(crate) fn remove_from_contain(
             return Ok(());
         }
     }
-    let Some((module, d)) = transport_module(list, ctx, container) else {
+    let Some((module, d)) = exit_transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a rider leaving other than a plain transport is not ported",
@@ -2646,6 +2871,11 @@ fn remove_from_contain_via_iterator(
             io::ErrorKind::Unsupported,
             "a hero's weapon timer leaving a combat bike is not ported",
         ));
+    }
+    if let Some(ModuleData::RiderChangeContain(rider_change)) =
+        module_data(list, ctx, container, module)
+    {
+        rider_change_on_removing(list, ctx, container, module, rider, rider_change)?;
     }
 
     on_removed_from(list, ctx, rider);

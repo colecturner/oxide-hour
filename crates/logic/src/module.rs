@@ -1686,7 +1686,8 @@ impl Module {
     /// forever in its constructor, in its (normal) phase; the weapon status
     /// helper then wakes next frame in its own final phase. The firing
     /// tracker, an `UpdateModule` itself, sleeps forever in its final
-    /// phase.
+    /// phase. The defection helper stays asleep in the normal phase until
+    /// `ObjectDefectionHelper::startDefectionTimer` wakes it.
     pub(crate) fn helper(helper: Helper, now: u32) -> Self {
         let mut update = UpdateSchedule::default();
         if helper == Helper::FiringTracker {

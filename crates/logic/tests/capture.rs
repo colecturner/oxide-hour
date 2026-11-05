@@ -6,7 +6,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::capture::{is_undetected_defector, UNDETECTED_DEFECTOR};
+use iron_dunes_logic::capture::{defect_with_detection, is_undetected_defector};
 use iron_dunes_logic::command_button::do_command_button;
 use iron_dunes_logic::contain::relationship;
 use iron_dunes_logic::death::status_bit;
@@ -490,7 +490,15 @@ fn an_undetected_defector_is_neutral_to_itself_and_an_ally_to_others() {
         let computer_team = ctx.players.players[computer].default_team.unwrap();
         let defector = spawn(list, ctx, b"Rifleman", computer_team, [100.0, 100.0, 0.0]);
         let viewer = spawn(list, ctx, b"Rifleman", human_team, [200.0, 100.0, 0.0]);
-        list.objects[defector].status |= UNDETECTED_DEFECTOR;
+        // `Object::defect` itself starts the timer, so the status and its
+        // helper schedule come from the real defection lifecycle.
+        defect_with_detection(list, ctx, defector, human_team, 2).unwrap();
+        assert_eq!(list.objects[defector].team, human_team);
+        assert!(is_undetected_defector(list, defector));
+        assert_eq!(
+            list.objects[defector].defection_detection_end,
+            ctx.frame + 2
+        );
         // `Object::getRelationship`: my own AI sees me as neutral, and
         // everyone else sees me as their own.
         assert_eq!(
@@ -502,7 +510,8 @@ fn an_undetected_defector_is_neutral_to_itself_and_an_ally_to_others() {
             Relationship::Allies
         );
         // The helper's timer clears it at its absolute end frame.
-        list.objects[defector].defection_detection_end = ctx.frame + 1;
+        update_objects(list, ctx).unwrap();
+        assert!(is_undetected_defector(list, defector));
         update_objects(list, ctx).unwrap();
         assert!(is_undetected_defector(list, defector));
         update_objects(list, ctx).unwrap();
@@ -542,15 +551,20 @@ fn firing_gives_a_defector_away() {
     with_game(|list, ctx, human, computer| {
         let human_team = ctx.players.players[human].default_team.unwrap();
         let computer_team = ctx.players.players[computer].default_team.unwrap();
-        let shooter = spawn(list, ctx, b"Shooter", human_team, [200.0, 200.0, 0.0]);
+        let shooter = spawn(list, ctx, b"Shooter", computer_team, [200.0, 200.0, 0.0]);
         let victim = spawn(list, ctx, b"Rifleman", computer_team, [220.0, 200.0, 0.0]);
         let module = list.objects[shooter]
             .modules
             .iter()
             .position(|m| matches!(m.state, ModuleState::Ai(_)))
             .expect("an AIUpdateInterface");
-        list.objects[shooter].status |= UNDETECTED_DEFECTOR;
-        list.objects[shooter].defection_detection_end = 0;
+        // Defect the shooter to the human side with a timer far beyond the
+        // frames this test runs, through the real `Object::defect` path.
+        defect_with_detection(list, ctx, shooter, human_team, 100).unwrap();
+        assert_eq!(
+            list.objects[shooter].defection_detection_end,
+            ctx.frame + 100
+        );
         ai_attack_object_with_max_shots(
             list,
             ctx,

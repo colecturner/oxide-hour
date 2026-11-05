@@ -82,12 +82,23 @@ The prior milestone's AI adoption of a lost building's hole and
   emptied instead of changing team), and the private `UNDETECTED_DEFECTOR`
   status is read by `Object::getRelationship` and cleared by firing
   (`preFireCurrentWeapon`/`fireCurrentWeapon`) or by the object's absolute
-  `ObjectDefectionHelper` timer, which runs in the Normal phase after the
-  Initial-phase AI. Client laser, flashing, EVA and audio remain unported.
+  `ObjectDefectionHelper` timer. That helper is a Normal-phase scheduled module,
+  so it updates after the Initial-phase AI rather than in a post-loop scan.
+  Client laser, flashing, EVA and audio remain unported.
 - `GarrisonContain::onDie`: riders take the configured share of their greatest
   health and are then removed through `GarrisonContain::removeAllContained`;
   its kill override is the base's empty one and stealth riders are not exposed
   on death.
+- Captured containers: `TransportContain::onCapture` (and
+  `RiderChangeContain::onCapture`, which extends it) ejects everyone at once
+  when the transport was sniped (`DISABLED_UNMANNED`), otherwise orders each
+  rider out through its AI over updates. `RiderChangeContain` transfers
+  veterancy, clears the rider entry's weapon set and object status, and
+  scuttles the riderless bike. `TunnelContain::onCapture` moves the tunnel
+  between `TunnelTracker` registrations, retargets or caves in the old system's
+  riders, and registers the tunnel with its new owner even when it was the old
+  owner's last one. The callbacks are wired through `capture::on_capture`, not
+  only exercised directly by tests.
 - Shared special-power timers: a starts-paused shared timer starts the
   controlling player's ready frame during construction (`pauseCountdown(TRUE)`
   → `getPercentReady` → `isReady` → `getOrStartSpecialPowerReadyFrame`), with
@@ -100,17 +111,19 @@ The prior milestone's AI adoption of a lost building's hole and
 Focused tests are `crates/logic/tests/rebuild_hole.rs` (6),
 `reconstruction_death.rs` (4), `lotus_capture.rs` (3), `capture.rs` (7; the
 production refund, parked units, garrison death, defector relationships, dead
-mine and firing-defector cases) and `special_power.rs` (6). The final validator
-ran formatting, Clippy with warnings denied, and debug and release workspace
-tests: **411 passed, 0 failed in each**. It did not rerun the four fixture
-generators or the opt-in stock-map placement smoke, per the validator
-assignment; round-003 logs record no fixture diff and 170 maps running their
-default three frames (179.39 s). Logs for round 004 are under
-`.deepseek/batches/round-004/`.
+mine and firing-defector cases), `special_power.rs` (6), `container_capture.rs`
+(5) and `defection_phase.rs` (3). The final validator ran formatting, Clippy
+with warnings denied, and debug and release workspace tests: **419 passed, 0
+failed in each**. It did not rerun the four fixture generators or the opt-in
+stock-map placement smoke, per the validator assignment; round-003 logs record
+no fixture diff and 170 maps running their default three frames (179.39 s).
+Logs for round 005 are under `.deepseek/batches/round-005/`.
 
-Remaining limitations: capturing a tunnel, passengers ordered out over time
-rather than removed at once, `RiderChangeContain` capture, a garrison's rally
-point and healing, and the client's capture/defector UI, laser, EVA and audio.
+Remaining limitations: selling a tunnel or checking an enemy tunnel's occupants
+for stealth still stops by name, a garrison's rally point and healing, the
+generic instant ordering path cannot exit garrisons, a bike's scuttle
+model-condition and selection visuals and rider replacement after payload
+creation, and the client's capture/defector UI, laser, flashing, EVA and audio.
 `GarrisonContain`'s `onDamage` remains a no-op as in the original. The optional
 300-frame all-map blockers probe was not run: three frames already take about
 three minutes for all 170 maps.

@@ -11,13 +11,13 @@
 //! the idle worker button are the client's. The original's retail form is
 //! taken where it differs (`RETAIL_COMPATIBLE_CRC`).
 use crate::energy::adjust_power_for_player;
-use crate::module::ModuleState;
+use crate::module::{Helper, ModuleKind, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::handle_partition_cell_maintenance;
 use crate::properties::{set_script_status, OBJECT_STATUS_SCRIPT_UNSELLABLE};
-use crate::update::UPDATE_SLEEP_NONE;
+use crate::update::{Phase, UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::ModuleData;
 use std::io;
@@ -38,24 +38,75 @@ pub fn is_undetected_defector(list: &ObjectList, object: usize) -> bool {
 }
 
 /// `Object::friend_setUndetectedDefector(FALSE)`: a defector that fires (or
-/// is about to) gives itself away without waiting for its timer. The timer
-/// itself keeps running and clears it again, as the helper's update would.
+/// is about to) gives itself away without waiting for its timer. The
+/// helper's next update sees the cleared status and sleeps forever. The
+/// original leaves its end frame behind; zeroing it keeps the Rust field's
+/// "no timer" meaning.
 pub(crate) fn clear_undetected_defector(list: &mut ObjectList, object: usize) {
-    list.objects[object].status &= !UNDETECTED_DEFECTOR;
+    let defector = &mut list.objects[object];
+    defector.status &= !UNDETECTED_DEFECTOR;
+    defector.defection_detection_end = 0;
 }
 
-/// `ObjectDefectionHelper::update`, for every object with a timer: at its
-/// end frame the private `UNDETECTED_DEFECTOR` status goes. The helper
-/// lives on the object, not on whatever made it defect, so this runs for
-/// as long as the object does. It is a Normal-phase module, so it runs
-/// after the Initial-phase AI of the same frame.
-pub(crate) fn update_defections(list: &mut ObjectList, now: u32) {
-    for object in &mut list.objects {
-        if object.defection_detection_end != 0 && now >= object.defection_detection_end {
-            object.status &= !UNDETECTED_DEFECTOR;
-            object.defection_detection_end = 0;
-        }
+/// The object's `ObjectDefectionHelper`, one of its helpers.
+fn defection_helper(list: &ObjectList, object: usize) -> Option<usize> {
+    list.objects[object]
+        .modules
+        .iter()
+        .position(|module| module.kind == ModuleKind::Helper(Helper::Defection))
+}
+
+/// `ObjectDefectionHelper::startDefectionTimer`: the helper runs every
+/// frame from the next one until its absolute end frame, in the Normal
+/// phase. Called with no undetected defector, it merely sleeps forever, as
+/// the original does. Its `m_defectionDetectionStart` and the flashing
+/// state drive only the client's laser and audio, which are not ported.
+fn start_defection_timer(list: &mut ObjectList, object: usize, now: u32, num_frames: u32) {
+    let Some(module) = defection_helper(list, object) else {
+        return;
+    };
+    let at = UpdateRef { object, module };
+    if !is_undetected_defector(list, object) {
+        list.objects[object].defection_detection_end = 0;
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            at,
+            now,
+            UPDATE_SLEEP_FOREVER,
+            Phase::Normal,
+        );
+        return;
     }
+    list.objects[object].defection_detection_end = now.wrapping_add(num_frames);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        at,
+        now,
+        UPDATE_SLEEP_NONE,
+        Phase::Normal,
+    );
+}
+
+/// `ObjectDefectionHelper::update`: with no undetected-defector status it
+/// sleeps forever; once its absolute end frame has come, or the object is
+/// effectively dead or firing a weapon, it clears the status and sleeps
+/// forever; otherwise it keeps the defector hidden and wakes next frame.
+/// The original's white flash, defector sounds and flash phase are the
+/// drawable's and the audio system's, so they are not ported. This runs as
+/// a Normal-phase sleepy module, not after the whole update loop.
+pub(crate) fn update_helper(list: &mut ObjectList, object: usize, now: u32) -> io::Result<u32> {
+    if !is_undetected_defector(list, object) {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let defector = &list.objects[object];
+    if now >= defector.defection_detection_end
+        || defector.effectively_dead
+        || defector.status & crate::death::status_bit("IS_FIRING_WEAPON") != 0
+    {
+        clear_undetected_defector(list, object);
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `Object::defect` with no detection time, for a cave: nothing contained,
@@ -73,10 +124,10 @@ pub(crate) fn defect(
 }
 
 /// `Object::defect`. The detection time is the `ObjectDefectionHelper`'s
-/// timer; while it runs the defector is `UNDETECTED_DEFECTOR`, and
-/// [`update_defections`] clears it when it ends, as the helper's update
-/// does. It does nothing when the object refuses to defect.
-pub(crate) fn defect_with_detection(
+/// timer; while it runs the defector is `UNDETECTED_DEFECTOR`, and the
+/// helper's Normal-phase update clears it when it ends. It does nothing
+/// when the object refuses to defect.
+pub fn defect_with_detection(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -109,12 +160,10 @@ pub(crate) fn defect_with_detection(
     } else {
         status & !UNDETECTED_DEFECTOR
     };
-    // `ObjectDefectionHelper::startDefectionTimer`: an absolute end frame.
-    list.objects[object].defection_detection_end = if detection_time > 0 {
-        ctx.frame.wrapping_add(detection_time)
-    } else {
-        0
-    };
+    // `ObjectDefectionHelper::startDefectionTimer`, whose wake frame is the
+    // next frame in the Normal phase. The helper lives on the object, so it
+    // keeps running after whatever made it defect is gone.
+    start_defection_timer(list, object, ctx.frame, detection_time);
 
     // Switch.
     set_team(list, ctx, object, team)?;
@@ -375,7 +424,7 @@ fn on_capture(
                 return Err(not_ported("capturing an overcharge behavior"));
             }
             Some(ModuleData::TunnelContain(_)) => {
-                return Err(not_ported("capturing a tunnel"));
+                crate::contain::tunnel_on_capture(list, ctx, object, old_owner, new_owner)?;
             }
             // HelixContain::onCapture only changes its portable structure's
             // team, of which there is none yet: its riders stay.
@@ -393,20 +442,13 @@ fn on_capture(
                     set_team(list, ctx, rider, team)?;
                 }
             }
-            // TransportContain::onCapture orders every passenger out; the
-            // order itself is not modelled, so each leaves at once. The
-            // defect that follows then finds the list empty.
-            Some(ModuleData::TransportContain(_))
-                if old_owner != new_owner
-                    && crate::contain::contain_count(list, ctx, object) > 0 =>
-            {
-                remove_all_contained(list, ctx, object, true)?;
-            }
-            Some(ModuleData::RiderChangeContain(_))
-                if old_owner != new_owner
-                    && crate::contain::contain_count(list, ctx, object) > 0 =>
-            {
-                return Err(not_ported("capturing a transport with its passengers"));
+            // TransportContain::onCapture, which RiderChangeContain
+            // extends unchanged: a sniped transport ejects everyone at
+            // once, otherwise each passenger is ordered out through its
+            // AI. `Object::defect`'s later isKickOutOnCapture check still
+            // empties a defecting transport immediately.
+            Some(ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_)) => {
+                crate::contain::transport_on_capture(list, ctx, object, old_owner, new_owner)?;
             }
             _ => {}
         }

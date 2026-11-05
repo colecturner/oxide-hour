@@ -190,13 +190,20 @@ detection time, which `Object::getRelationship` reads and the object's
 `ObjectDefectionHelper` timer clears. A populated `GarrisonContain` now follows
 `OpenContain::onDie`: the configured share of each rider's greatest health,
 then `GarrisonContain::removeAllContained` (its kill override is the base's
-empty one), without exposing stealth riders. A special-power module created
+empty one), without exposing stealth riders. Capturing a transport now follows
+`TransportContain::onCapture` (and `RiderChangeContain`'s extension): a sniped
+transport ejects everyone at once, otherwise each rider is ordered out through
+its AI over updates; a rider leaving a bike transfers veterancy, clears the
+entry's weapon set and status, and scuttles the riderless bike. Capturing a
+tunnel moves it between `TunnelTracker` registrations, retargeting or caving in
+the old system's riders and registering it with its new owner, even when it was
+the old owner's last tunnel. A special-power module created
 without a player now uses its own timer fields for shared powers, falling back
 exactly as `isReady`, `getPercentReady` and `getReadyFrame` do, and seeds a
 shared paused power's player frame at the frame it paused. The client's laser,
-flashing, EVA and audio remain unported. The next gaps are tunnel capture,
-passengers ordered out over time rather than removed at once, `RiderChangeContain`
-capture, and a garrison's rally point and healing.
+flashing, EVA and audio remain unported. The next gaps are a garrison's rally
+point and healing, selling a tunnel, and the client capture and defection
+visuals.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

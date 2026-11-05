@@ -10,7 +10,7 @@ assets outside version control and never write into the game installation.
 GPT (Codex) owns milestone selection, compatibility decisions, task boundaries
 and review of final submissions; it does not need to poll every worker step.
 DeepSeek-V4.1-Flash workers run through `python3 tools/deepseek_agent.py` (see
-docs/DEEPSEEK_AGENTS.md). A pool of up to 10 workers may run at once, but only
+docs/DEEPSEEK_AGENTS.md). A pool of up to 18 workers may run at once, but only
 with disjoint file ownership: each file has one writer, source reviewers stay
 read-only, and exactly one final validator owns full workspace checks. Default
 to one implementation worker and one independent source reviewer; add workers

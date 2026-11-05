@@ -83,7 +83,8 @@ pub struct Object {
     pub effectively_dead: bool,
     /// `ObjectDefectionHelper::m_defectionDetectionEnd`: the absolute frame
     /// at which the private `UNDETECTED_DEFECTOR` status clears, or 0 when
-    /// there is no timer.
+    /// there is no timer. The helper's own sleepy schedule, not this field,
+    /// drives the update; the field records when its timer ends.
     pub defection_detection_end: u32,
     /// `m_name`, the name scripts know the object by.
     pub name: Vec<u8>,
