@@ -826,9 +826,10 @@ fn is_railroad(r: &Railroad) -> bool {
 /// is as a game starts). The car's whistle is a sound. Anything else but
 /// infantry is shoved out of it, a quarter of the overlap of their
 /// major radii (plus 1) along the line between their positions; a
-/// waiting or slowly coasting car lets it be then. Otherwise it dies at
-/// the kill speed, or is hurt by the speed below it, and is lifted,
-/// flung and spun. The impact's sound is the client's. Nothing has an
+/// waiting or slowly coasting car, or any car that is not the
+/// locomotive, lets it be then. Otherwise the locomotive's impact kills
+/// at the kill speed, or hurts it by the speed below, and lifts, flings
+/// and spins it. The impact's sound is the client's. Nothing has an
 /// enter target yet, so none is spared for boarding a waiting train.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
@@ -894,9 +895,6 @@ pub(crate) fn on_collide(
     let Some(their_physics) = crate::physics::physics_module(list, ctx, other) else {
         return Ok(());
     };
-    their_physics_of(list, other, their_physics).flags |= crate::physics::ALLOW_TO_FALL
-        | crate::physics::ALLOW_BOUNCE
-        | crate::physics::APPLY_FRICTION2D_WHEN_AIRBORNE;
     let (kill_speed_min, running_garrison_speed_max) = {
         let d = data(list, ctx, object, module);
         (d.kill_speed_min, d.running_garrison_speed_max)
@@ -917,7 +915,7 @@ pub(crate) fn on_collide(
         set_position(list, ctx, other, new_pos)?;
     }
     let coasting = state == ConductorState::Coast && speed < running_garrison_speed_max;
-    if state == ConductorState::WaitAtStation || coasting {
+    if state == ConductorState::WaitAtStation || coasting || !is_locomotive {
         return Ok(());
     }
     // `theirLoc` points at the position just shoved.
@@ -980,6 +978,11 @@ pub(crate) fn on_collide(
     if !(infantry && p.vel_mag > 5.0) {
         p.vel = [0, 1, 2].map(|k| p.vel[k] + delta[k]);
     }
+    // EA sets these only after an actual impact and after the velocity is
+    // added; a waiting or non-locomotive car never gets here.
+    p.flags |= crate::physics::ALLOW_TO_FALL
+        | crate::physics::ALLOW_BOUNCE
+        | crate::physics::APPLY_FRICTION2D_WHEN_AIRBORNE;
     let cross = [my_dir[1], -my_dir[0]];
     let len = length(delta);
     let unit = if len != 0.0 {

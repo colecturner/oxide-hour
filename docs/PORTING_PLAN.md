@@ -204,6 +204,14 @@ shared paused power's player frame at the frame it paused. The client's laser,
 flashing, EVA and audio remain unported. The next gaps are a garrison's rally
 point and healing, selling a tunnel, and the client capture and defection
 visuals.
+Round 006 ports the demo trap's detonation (its temporary weapon fired at
+itself, then the kill and `detonated` flag), the jet's slow death (the
+ground/deck height death and the airborne roll, crash and final blow-up), the
+railroad's non-locomotive and waiting/coasting early exits with the impact
+flags set only after an actual hit, stealth's `TAKING_DAMAGE` condition, the
+parachute release and death physics wake, and flight-deck cleanup promotion
+with the promoted jet's `REASSIGN_PARKING` taxi path. No new milestone is
+claimed; the limitations above remain.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

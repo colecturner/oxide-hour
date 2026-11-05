@@ -18,7 +18,7 @@ use crate::object::{
     set_layer, set_orientation, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
 };
 use crate::pathfind::{ai_module, CellType, PATHFIND_CELL_SIZE_F};
-use crate::physics::{physics_module, ALLOW_TO_FALL, IS_IN_FREEFALL};
+use crate::physics::{apply_force, physics_module, ALLOW_TO_FALL, IS_IN_FREEFALL};
 use crate::player::Relationship;
 use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
@@ -265,6 +265,9 @@ pub(crate) fn remove_from_contain(
         if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
             physics.flags |= ALLOW_TO_FALL;
         }
+        // `applyForce` with a zero force, as the original forces the
+        // released rider's physics to wake up when `DISABLED_HELD` clears.
+        apply_force(list, ctx, rider, p, [0.0; 3]);
     }
     if ai_module(list, rider).is_some() {
         let player = controlling_player(list, ctx, rider);
@@ -536,6 +539,9 @@ pub(crate) fn on_die(
                 if let ModuleState::Physics(physics) = &mut list.objects[them].modules[p].state {
                     physics.flags |= ALLOW_TO_FALL | IS_IN_FREEFALL;
                 }
+                // `applyForce` with a zero force, as the original forces the
+                // falling rider's physics to wake up.
+                apply_force(list, ctx, them, p, [0.0; 3]);
             }
         }
     }

@@ -13,6 +13,7 @@ use crate::player::Relationship;
 use crate::properties::{FOREVER, OBJECT_STATUS_SCRIPT_UNSTEALTHED};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::{
     ModuleData, StealthDetectorUpdateModuleData, StealthUpdateModuleData,
 };
@@ -37,6 +38,7 @@ const STEALTH_NOT_WHILE_USING_ABILITY: u32 = 0x04;
 const STEALTH_NOT_WHILE_FIRING_PRIMARY: u32 = 0x08;
 const STEALTH_NOT_WHILE_FIRING_WEAPON: u32 = 0x08 | 0x10 | 0x20;
 const STEALTH_ONLY_WITH_BLACK_MARKET: u32 = 0x40;
+const STEALTH_NOT_WHILE_TAKING_DAMAGE: u32 = 0x80;
 const STEALTH_NOT_WHILE_RIDERS_ATTACKING: u32 = 0x100;
 
 /// `INVALID_VEL_MAG`.
@@ -359,9 +361,10 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
 /// (a rider's, if it has a stealth module) and its `CAN_STEALTH`
 /// status decide, the rest are the object's own. The black market check, when due, draws a delay from the logic
 /// random stream before looking for a living, finished, unsold black
-/// market of the controlling player. No object has taken damage yet,
-/// so the damage rule never applies, and none has fired, so the firing
-/// rules apply only as the status does.
+/// market of the controlling player. Damage taken in the last frame or
+/// two, other than healing, prevents stealth; the timestamp starts at
+/// `0xffff_ffff` so that first frame is ignored. None has fired yet, so the
+/// firing rules apply only as the status does.
 fn allowed_to_stealth(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -427,6 +430,18 @@ fn allowed_to_stealth(
     let o = &list.objects[object];
     if list.objects[owner].status & OBJECT_STATUS_CAN_STEALTH == 0 {
         return Ok(false);
+    }
+    // Just damaged: no stealth while the last damage is a frame old or
+    // newer, unless it healed. The timestamp starts at `0xffff_ffff`.
+    if flags & STEALTH_NOT_WHILE_TAKING_DAMAGE != 0 {
+        if let Some(body) = crate::body::active_body_data(o) {
+            if body.last_damage_timestamp >= now.wrapping_sub(1)
+                && body.last_damage_timestamp != 0xffff_ffff
+                && DAMAGE_TYPE_NAMES[body.last_damage_type] != "HEALING"
+            {
+                return Ok(false);
+            }
+        }
     }
     if data.required_status != 0 && status & data.required_status != data.required_status {
         return Ok(false);

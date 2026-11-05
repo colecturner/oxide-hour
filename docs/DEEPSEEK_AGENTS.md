@@ -104,6 +104,28 @@ The prior milestone's AI adoption of a lost building's hole and
   → `getPercentReady` → `isReady` → `getOrStartSpecialPowerReadyFrame`), with
   the player threaded through `BehaviorRefs`; a later query with no player at
   hand falls back to the module's own fields.
+- Demo trap detonation: dead with `DetonateWhenKilled`, in the detonation
+  weapon slot, or triggered by proximity, it fires its detonation weapon at
+  itself (unless under construction or sold), kills itself and sets
+  `detonated`. The former `Unsupported` path is gone.
+- Jet slow death: a jet on the ground or at deck height runs only its
+  ground-death OCL and is destroyed; an airborne one rolls, loses lift, runs
+  its hit-ground, secondary and final OCLs and is destroyed after the final
+  delay. `death.rs` and `frame.rs` dispatch it.
+- Flight-deck cleanup promotion: an idle jet behind a vacated front space is
+  swapped into it, marked `REASSIGN_PARKING` and sent straight to the front
+  prep; `JetAIUpdate` consumes and clears the status instead of taxiing
+  through the hangar creation points.
+- Railroad collision: carriages and waiting or coasting locomotives shove and
+  return; only a running locomotive kills over `KillSpeedMin` or deals CRUSH
+  damage below it, and only that actual impact sets the fall, bounce,
+  airborne-friction and yaw values.
+- Stealth's `STEALTH_NOT_WHILE_TAKING_DAMAGE` (bit `0x80`, the
+  `TAKING_DAMAGE` condition) blocks stealth for non-healing damage a frame
+  old or newer, except the `0xffff_ffff` sentinel.
+- Parachute release and airborne death apply the zero-force wake after
+  setting `ALLOW_TO_FALL` (and `IS_IN_FREEFALL` on death), so a sleeping
+  rider's physics starts falling at once.
 - The launcher's atomic shared profile files, `--timeout` process-group
   cleanup and `--task-file` are already in HEAD (`31fd7eb`); no launcher diff is
   pending.
@@ -112,12 +134,15 @@ Focused tests are `crates/logic/tests/rebuild_hole.rs` (6),
 `reconstruction_death.rs` (4), `lotus_capture.rs` (3), `capture.rs` (7; the
 production refund, parked units, garrison death, defector relationships, dead
 mine and firing-defector cases), `special_power.rs` (6), `container_capture.rs`
-(5) and `defection_phase.rs` (3). The final validator ran formatting, Clippy
-with warnings denied, and debug and release workspace tests: **419 passed, 0
-failed in each**. It did not rerun the four fixture generators or the opt-in
-stock-map placement smoke, per the validator assignment; round-003 logs record
-no fixture diff and 170 maps running their default three frames (179.39 s).
-Logs for round 005 are under `.deepseek/batches/round-005/`.
+(5), `defection_phase.rs` (3), `demo_trap_detonation.rs` (4),
+`flight_deck_promotion.rs` (4), `jet_slow_death.rs` (6), `parachute.rs` (2),
+`railroad_collision.rs` (5) and `stealth_damage.rs` (5). The final validator
+ran formatting, Clippy with warnings denied, and debug and release workspace
+tests: **445 passed, 0 failed in each**. It did not rerun the four fixture
+generators or the opt-in stock-map placement smoke, per the validator
+assignment; round-003 logs record no fixture diff and 170 maps running their
+default three frames (179.39 s). Logs for round-006 are under
+`.deepseek/batches/round-006/`.
 
 Remaining limitations: selling a tunnel or checking an enemy tunnel's occupants
 for stealth still stops by name, a garrison's rally point and healing, the

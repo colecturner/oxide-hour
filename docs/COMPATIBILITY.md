@@ -1363,7 +1363,9 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
    - `ParachuteContain`: pitch and roll rates of
      `GameLogicRandomValueReal(-max, max)` for `PitchRateMax` and
      `RollRateMax`, and the object becomes `PARACHUTING`. Its
-     `OpenContain` part is not ported.
+     container part is ported: it holds a rider, releases it with
+     `ALLOW_TO_FALL` and a zero-force wake, and on death drops it with
+     `IS_IN_FREEFALL`.
    - `EMPUpdate`: its die and fade frames are the current frame plus
      `Lifetime` and `StartFadeTime`, converted through a float
      (`REAL_TO_UNSIGNEDINT`: truncated, then rounded), so sums beyond
@@ -1878,7 +1880,9 @@ same order.
    once its allowed frame comes, and one not allowed waits its delay
    from now and unstealths. It is not allowed while firing if it may
    not stealth attacking, while using an ability if it may not then,
-   without `CAN_STEALTH`, its required status or with a forbidden one, inside
+   without `CAN_STEALTH`, its required status or with a forbidden one,
+   recently damaged by non-healing damage a frame old or newer (the
+   `0xffff_ffff` sentinel excepted), inside
    a container that is not a garrison, moving faster than its
    threshold (the physics' cached speed), or unstealthed by a script;
    a black market rule, when its check is due (from frame 1, then
@@ -2085,12 +2089,15 @@ same order.
    status, placed and turned to its space (`buildInfo`). Its dead jets
    leave their spaces (`purgeDead`). Each cleanup period, a space whose
    jet is gone or airborne takes the idle jet of its runway behind it,
-   which is not ported (nor is a busy jet on the deck). A carrier with
-   an empty space and a production queue would queue a replacement (not
-   ported); with no jets it may not attack. No order has designated a
-   launch, so no ramp is raised; the catapult's steam is a particle
-   effect. The runways, the healing of docked jets and orders are not
-   kept. `RailroadBehavior`
+   swaps their space IDs, marks the promoted jet `REASSIGN_PARKING` and
+   moves it along the exit path to the front prep, one promotion per
+   runway per pass and deferring the next cleanup by
+   `HumanFollowPeriod`; a busy jet on the deck blocks the row. A carrier
+   with an empty space and a production queue queues a replacement; with
+   no jets it may not attack. No order has designated
+   a launch, so no ramp is raised; the catapult's steam is a particle
+   effect. The runways and the healing of docked jets are kept; no
+   launch order is. `RailroadBehavior`
    (`RailroadGuideAIUpdate.cpp`), every frame, replaces its
    `PhysicsBehavior` part's update (a railroad is not the object's
    physics, which only a module named `PhysicsBehavior` is). A
@@ -2133,9 +2140,12 @@ same order.
    (boarding at a station is an error). Anything else but infantry is
    shoved out by a quarter of the overlap of their major radii plus 1,
    along the line between their positions; a carriage, or a locomotive
-   waiting or coasting below `RunningGarrisonSpeedMax`, then lets it be,
-   and running it over (damage, death, heft and spin) is an error. The
-   whistle and impacts are sounds. `SlavedUpdate`, every frame, acts every seventh
+   waiting or coasting below `RunningGarrisonSpeedMax`, then lets it be.
+   A running locomotive instead hits with the shove already applied: over
+   `KillSpeedMin` it kills, lifts and flings the victim with pitch and
+   roll, and below it deals `CRUSH` damage of speed times 10; the heft,
+   velocity, allow-fall/bounce/airborne-friction flags and yaw follow
+   only after the velocity is added. The whistle and impacts are sounds. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
    whose master is allied and alive takes its master's layer if it
    should and its guard point's height; a master gone, dead, unmanned
@@ -2211,12 +2221,14 @@ same order.
    primary, then locks its default mode's slot as current if that set
    has a weapon there (the object's weapons are not otherwise
    modelled). Its update, every frame: being built or sold it waits;
-   dead, or in its detonation slot, it detonates (an error); in manual
-   mode it counts down its scans; in proximity mode it scans every scan
-   rate everything within its range across the ground, itself included,
-   but the ignored kinds and the dead: a non-enemy ends the scan unless
-   it detonates with friends near, and an enemy on the ground detonates
-   it (an error). A weapon set changed since it was made is an error.
+   dead, or in its detonation slot, it detonates; in manual mode it
+   counts down its scans; in proximity mode it scans every scan rate
+   everything within its range across the ground, itself included, but
+   the ignored kinds and the dead: a non-enemy ends the scan unless it
+   detonates with friends near, and an enemy on the ground detonates it.
+   Detonating fires the detonation weapon at the trap itself when it has
+   one, kills it, and sets its `detonated` flag. A weapon set changed
+   since it was made is an error.
    `TunnelContain`'s `onObjectCreated` adds the
    tunnel to its controlling player's tunnel system, which only players
    made from the map's sides have (not the neutral player or the
@@ -2799,7 +2811,7 @@ Point defense lasers fire at their targets with the temporary weapon's range che
 
 A unit off the map going off it takes a straight path, as it cannot search.
 
-SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs each phase's weapon and destroys it; the level of detail's slow death scale is taken as 1, and object creation lists in a phase and the other slow death kinds are not ported.
+SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs each phase's weapon and destroys it; the level of detail's slow death scale is taken as 1, and object creation lists in a phase are not ported. The helicopter's, battle bus's and jet's variants are ported.
 
 Mines follow their health with detonations, drain once their creator dies and expire immunities; missile launchers open their doors by their power's timer; FireWeaponWhenDeadBehavior fires its weapon. Mines' creation lists and units clearing mines are not ported.
 
@@ -2887,7 +2899,7 @@ A factory finishing a unit reserves a door and opens it, makes the unit on its p
 
 A dying object's `EjectPilotDie` runs its air or ground list. A toppled object or its stump dies with `DEATH_TOPPLED`. A vehicle falling onto something immobile crashes, and whatever falls onto a building is destroyed. A stealthed supply center grants its dockers temporary stealth.
 
-An airfield now keeps real parking places: its spaces and runways come from the art's bones, jets reserve them, the dead are purged, it heals those parked, and it kills those on the ground as it dies. A jet (`JetAIUpdate`) runs its whole machine: returning for landing, awaiting a runway, landing down the runway, taxiing to its space, turning to it, reloading, and, when told to do anything parked, taking off first with the command kept for after. Helicopters land straight down and take off once healed. Jets out of ammo return to reload, circle a dead airfield taking damage, and attack on their attack locomotors. A flight deck's reservations, and jets leaving a factory by its parking place, are not ported.
+An airfield now keeps real parking places: its spaces and runways come from the art's bones, jets reserve them, the dead are purged, it heals those parked, and it kills those on the ground as it dies. A jet (`JetAIUpdate`) runs its whole machine: returning for landing, awaiting a runway, landing down the runway, taxiing to its space, turning to it, reloading, and, when told to do anything parked, taking off first with the command kept for after. Helicopters land straight down and take off once healed. Jets out of ammo return to reload, circle a dead airfield taking damage, and attack on their attack locomotors. A flight deck's space reservations, cleanup promotion and reassign-parking taxi path are ported; jets leaving a factory by its parking place are not.
 
 A unit moving to attack (`AIAttackMoveToState`) stops for what its mood finds, in its own attack machine, then finds its path anew and goes on, and one short of its goal sleeps and paths again.
 
@@ -3260,6 +3272,18 @@ lands on its highest layer's ground (or in a tree), is held and marked
 SPECIAL_DAMAGED, and after its delay runs its blow-up list, leaves its
 rubble with its transform and is destroyed. The sound and smoke are the
 client's.
+
+A JetSlowDeathBehavior works. A jet not significantly above the terrain,
+or held at deck height, runs only its ground-death creation list and is
+destroyed; the deck-height status is cleared either way. Airborne, it
+begins as a slow death does, records the death frame for its secondary
+list, runs its initial list, starts its roll rate and its locomotor's
+lift at less than gravity with no turn. Its update rolls (multiplying
+the rate), resolves its layer and height with slop for bridges, detects
+a tree or the ground and runs its hit-ground list once and starts its
+pitch, runs its secondary list once after its delay, then its final
+blow-up list and destroys it after the final delay. Its effects and
+audio are the client's.
 
 An assault transport follows waypoint paths. Its machine is the plain
 AIStateMachine; as its aiDoCommand does, any such order from outside the
