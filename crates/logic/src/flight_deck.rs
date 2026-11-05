@@ -439,10 +439,11 @@ pub(crate) fn set_healee(deck: &mut FlightDeck, id: crate::object::ObjectId, add
 /// is reserved yet, so their list stays empty), and those due a heal
 /// healed. Each cleanup period, a space whose
 /// jet is gone or can give it up takes the first jet of its runway
-/// behind it that can move forward (`isAbleToMoveForward`), which taxis
-/// there; moving a jet up is not ported. A carrier with an empty space
-/// and a production queue, not producing and past its delay, queues a
-/// replacement. With no jet it may not attack.
+/// behind it that can move forward (`isAbleToMoveForward`), swapping
+/// their assignments and taxiing it forward; one jet moves up per runway
+/// per cleanup, which then waits the human follow period. A carrier with
+/// an empty space and a production queue, not producing and past its
+/// delay, queues a replacement. With no jet it may not attack.
 /// No order to take off has been given (only a player's or script's
 /// command designates one), so no wave is launched and no ramp raised;
 /// the catapult's steam is a particle effect.
@@ -455,7 +456,7 @@ pub(crate) fn update(
 ) -> io::Result<u32> {
     build_info(list, ctx, object, module, data)?;
     purge_dead(list, object, module);
-    let spaces = deck(list, object, module).spaces.clone();
+    let mut spaces = deck(list, object, module).spaces.clone();
     let now = ctx.frame;
     let healing = deck(list, object, module).healing.clone();
     let alive: Vec<_> = healing
@@ -479,21 +480,63 @@ pub(crate) fn update(
     if now >= deck(list, object, module).next_cleanup_frame {
         deck(list, object, module).next_cleanup_frame = now + data.cleanup_frames;
         let cols = data.num_cols.max(0) as usize;
-        // No runway completes a move up (which is not ported), so none is
-        // skipped for having done so.
+        // One promotion per runway per cleanup: after a jet moves up, its
+        // runway is skipped until the next cleanup, which a promotion lags
+        // by the human follow period.
+        let mut complete = vec![false; cols];
         for i in 0..spaces.len() {
             let jet = live(list, spaces[i].object_in_space);
             if !is_able_to_give_up_parking_space(list, jet)? {
                 continue;
             }
-            if let Some(behind) = spaces.get(i + cols) {
-                if let Some(parked) = live(list, behind.object_in_space) {
-                    if is_able_to_move_forward(list, parked)? {
-                        return Err(unsupported("a jet moving up a flight deck is not ported"));
-                    }
-                }
+            let runway = spaces[i].runway;
+            // The spaces are row-major, so the first space behind this one
+            // on its runway is one row down.
+            let mut behind = i + cols;
+            while behind < spaces.len() && complete[runway] {
+                behind += 1;
             }
+            if behind >= spaces.len() {
+                continue;
+            }
+            let Some(parked) = live(list, spaces[behind].object_in_space) else {
+                continue;
+            };
+            if !is_able_to_move_forward(list, parked)? {
+                continue;
+            }
+            // Swap their assignments: the parked jet takes the front space,
+            // and the jet that gave it up (if any) takes the rear one.
+            let parked_id = list.objects[parked].id;
+            let front_id = jet.map_or(INVALID_ID, |j| list.objects[j].id);
+            spaces[i].object_in_space = parked_id;
+            spaces[behind].object_in_space = front_id;
+            let prep = spaces[i].prep;
+            {
+                let d = deck(list, object, module);
+                d.spaces[i].object_in_space = parked_id;
+                d.spaces[behind].object_in_space = front_id;
+            }
+            list.objects[parked].status |= crate::death::status_bit("REASSIGN_PARKING");
+            let carrier = list.objects[object].id;
+            if let Some(m) = ai_module(list, parked) {
+                crate::ai::moving::ai_follow_path(
+                    list,
+                    ctx,
+                    parked,
+                    m,
+                    vec![prep],
+                    carrier,
+                    crate::module::CommandSource::Ai,
+                    true,
+                )?;
+            }
+            complete[runway] = true;
+            deck(list, object, module).next_cleanup_frame = now + data.human_follow_frames;
         }
+        // `aiFollowExitProductionPath` may have reserved the front space
+        // again, so the deck's own spaces are the current ones.
+        spaces = deck(list, object, module).spaces.clone();
     }
     if deck(list, object, module).next_allowed_production_frame <= now {
         deck(list, object, module).started_production_frame = crate::update::UPDATE_SLEEP_FOREVER;

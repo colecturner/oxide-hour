@@ -1487,16 +1487,24 @@ fn enter_taxi(
             ));
         }
         // A carrier's jet comes up over its creation points but the first, to
-        // its space. (Being moved up to a better space is not ported.)
+        // its space. A promoted jet was reassigned a space under it, so it
+        // drives straight to the new front prep instead.
         TaxiMode::FromHangar if on_deck => {
             let ParkingPlace::FlightDeck(deck, m) = pp else {
                 return Err(unsupported(
                     "a jet at a flight deck's height from an airfield is not ported",
                 ));
             };
-            let creation = flight_deck::creation_locations(list, deck, m, id).unwrap_or_default();
-            points.extend(creation.into_iter().skip(1));
-            points.push(info.runway_prep);
+            let reassigned = crate::death::status_bit("REASSIGN_PARKING");
+            if list.objects[object].status & reassigned != 0 {
+                list.objects[object].status &= !reassigned;
+                points.push(info.runway_prep);
+            } else {
+                let creation =
+                    flight_deck::creation_locations(list, deck, m, id).unwrap_or_default();
+                points.extend(creation.into_iter().skip(1));
+                points.push(info.runway_prep);
+            }
         }
         TaxiMode::ToParking => {
             points.push(info.runway_prep);
