@@ -70,11 +70,11 @@ pub(crate) fn on_object_created(
 /// ground (itself too) but the ignored kinds and the dead: an idle dozer
 /// is never disarming it; a non-enemy stops the scan unless it
 /// detonates with friends near, and an enemy on the ground within the
-/// range detonates it. Detonating (its weapon and death) is not ported,
-/// nor is a weapon set that has changed since it was made.
+/// range detonates it. A weapon set that changed since it was made is
+/// not ported. Client effects are the client's.
 pub(crate) fn update(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &DemoTrapUpdateModuleData,
@@ -89,10 +89,9 @@ pub(crate) fn update(
     if o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0 {
         return Ok(UPDATE_SLEEP_NONE);
     }
-    let detonate = || Err(unsupported("detonating a demo trap is not ported"));
     if o.effectively_dead {
         if data.detonate_when_killed {
-            return detonate();
+            detonate(list, ctx, object, module, data)?;
         }
         return Ok(UPDATE_SLEEP_NONE);
     }
@@ -104,7 +103,8 @@ pub(crate) fn update(
     }
     let slot = trap.current_slot;
     if slot == data.detonation_weapon_slot {
-        return detonate();
+        detonate(list, ctx, object, module, data)?;
+        return Ok(UPDATE_SLEEP_NONE);
     }
     let ModuleState::DemoTrap(trap) = &mut list.objects[object].modules[module].state else {
         unreachable!("a DemoTrapUpdate");
@@ -149,7 +149,33 @@ pub(crate) fn update(
         shall_detonate = true;
     }
     if shall_detonate {
-        return detonate();
+        detonate(list, ctx, object, module, data)?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `DemoTrapUpdate::detonate`: not while being built or sold, its
+/// detonation weapon goes off where it stands, then it is killed and
+/// marked detonated.
+fn detonate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &DemoTrapUpdateModuleData,
+) -> io::Result<()> {
+    let status = list.objects[object].status;
+    if status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0 {
+        if let Some(key) = data.detonation_weapon {
+            let weapons = ctx.weapons;
+            let template = weapons.get(key).expect("a weapon's template");
+            crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;
+        }
+    }
+    crate::death::kill(list, ctx, object)?;
+    let ModuleState::DemoTrap(trap) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a DemoTrapUpdate");
+    };
+    trap.detonated = true;
+    Ok(())
 }

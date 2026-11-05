@@ -461,6 +461,9 @@ fn update_module(
         Some(ModuleData::HelicopterSlowDeath(d)) => {
             crate::slow_death::update_helicopter(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::JetSlowDeath(d)) => {
+            crate::slow_death::update_jet(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::PoisonedBehavior(d)) => {
             crate::poison::update(list, ctx, at.object, at.module, d)
         }

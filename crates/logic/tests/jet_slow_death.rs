@@ -1,0 +1,486 @@
+// `JetSlowDeathBehavior`: an airborne jet crashes through its OCL phases and
+// is destroyed, while one on the ground or at deck height only leaves debris.
+// Client FX and the looping audio are omitted.
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
+use iron_dunes_data::module::{JetSlowDeathBehaviorModuleData, ModuleData};
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use iron_dunes_logic::death::status_bit;
+use iron_dunes_logic::destroy::process_destroy_list;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::{AiState, ModuleState};
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
+};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Locomotor JetTaxi
+  Surfaces = GROUND
+  Appearance = TREADS
+  Speed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 180
+End
+Locomotor Wing
+  Surfaces = AIR
+  Appearance = WINGS
+  ZAxisBehavior = ABSOLUTE_HEIGHT
+  PreferredHeight = 10
+  Lift = 3600
+  Speed = 30
+  MinSpeed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 90
+End
+Object Debris
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+End
+Object InitialDebris
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+End
+Object SecondaryDebris
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+End
+Object HitGroundDebris
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+End
+Object FinalDebris
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+End
+ObjectCreationList OCL_Ground
+  CreateObject
+    ObjectNames = Debris
+  End
+End
+ObjectCreationList OCL_Initial
+  CreateObject
+    ObjectNames = InitialDebris
+  End
+End
+ObjectCreationList OCL_Secondary
+  CreateObject
+    ObjectNames = SecondaryDebris
+  End
+End
+ObjectCreationList OCL_HitGround
+  CreateObject
+    ObjectNames = HitGroundDebris
+  End
+End
+ObjectCreationList OCL_Final
+  CreateObject
+    ObjectNames = FinalDebris
+  End
+End
+Object Tree
+  KindOf = SHRUBBERY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 2.0
+End
+Object Jet
+  KindOf = AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+    AerodynamicFriction = 0.0
+  End
+  Behavior = JetAIUpdate ModuleTag_AI
+    ReturnToBaseIdleTime = 1000
+  End
+  Behavior = JetSlowDeathBehavior ModuleTag_Death
+    OCLOnGroundDeath = OCL_Ground
+    OCLInitialDeath = OCL_Initial
+    DelaySecondaryFromInitialDeath = 100
+    OCLSecondary = OCL_Secondary
+    OCLHitGround = OCL_HitGround
+    DelayFinalBlowUpFromHitGround = 100
+    OCLFinalBlowUp = OCL_Final
+    RollRate = 0.4
+    RollRateDelta = 50%
+    PitchRate = 0.2
+    FallHowFast = 25%
+    DestructionDelay = 9999999
+  End
+  Locomotor = SET_NORMAL Wing
+  Locomotor = SET_TAXIING JetTaxi
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+";
+
+fn with_game<F>(f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>),
+{
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    new_map(&mut list, &mut ctx).unwrap();
+    f(&mut list, &mut ctx);
+}
+
+fn template(ctx: &NewObjectContext<'_>, name: &[u8]) -> usize {
+    ctx.things.find_index(name).expect("a template")
+}
+
+fn some_team(ctx: &NewObjectContext<'_>) -> usize {
+    ctx.players
+        .players
+        .iter()
+        .find_map(|p| p.default_team)
+        .expect("a team")
+}
+
+fn spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    team: usize,
+    pos: [f32; 3],
+) -> usize {
+    let object = new_object(list, ctx, template(ctx, name), Some(team), 0).unwrap();
+    set_position(list, ctx, object, pos).unwrap();
+    object
+}
+
+fn jet_data(ctx: &NewObjectContext<'_>) -> JetSlowDeathBehaviorModuleData {
+    let template = template(ctx, b"Jet");
+    ctx.things.templates[template]
+        .behavior_modules
+        .iter()
+        .find_map(|n| match &ctx.things.module_data[n.data].data {
+            ModuleData::JetSlowDeath(d) => Some(d.clone()),
+            _ => None,
+        })
+        .expect("JetSlowDeathBehavior data")
+}
+
+fn jet_module(list: &ObjectList, jet: usize) -> usize {
+    list.objects[jet]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::SlowDeath(_)))
+        .expect("a JetSlowDeathBehavior")
+}
+
+fn jet_state(list: &ObjectList, jet: usize) -> &iron_dunes_logic::slow_death::JetState {
+    let module = jet_module(list, jet);
+    let ModuleState::SlowDeath(state) = &list.objects[jet].modules[module].state else {
+        unreachable!("a JetSlowDeathBehavior")
+    };
+    &state.jet
+}
+
+fn ai_state(list: &ObjectList, object: usize) -> &AiState {
+    let module = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Ai(_)))
+        .expect("an AI");
+    let ModuleState::Ai(state) = &list.objects[object].modules[module].state else {
+        unreachable!("an AI")
+    };
+    state
+}
+
+fn physics_module(list: &ObjectList, object: usize) -> usize {
+    list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Physics(_)))
+        .expect("a physics module")
+}
+
+fn count(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> usize {
+    let template = template(ctx, name);
+    list.objects
+        .iter()
+        .filter(|o| o.template == template)
+        .count()
+}
+
+fn lethal() -> DamageInfo {
+    DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    }
+}
+
+#[test]
+fn an_airborne_jet_rolls_and_loses_its_lift() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let d = jet_data(ctx);
+        let jet = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 500.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+
+        assert_eq!(count(list, ctx, b"InitialDebris"), 1);
+        assert!(ai_state(list, jet).is_ai_dead);
+        let ai = ai_state(list, jet);
+        let current = ai.current_locomotor.expect("a current locomotor");
+        let locomotor = &ai.locomotor_set.locomotors[current];
+        assert_eq!(
+            locomotor.max_lift,
+            -ctx.minefield.gravity * (1.0 - d.fall_how_fast)
+        );
+        assert_eq!(locomotor.max_turn_rate, 0.0);
+        assert_eq!(jet_state(list, jet).roll_rate, d.roll_rate);
+        assert_eq!(
+            list.objects[jet].status & status_bit("DECK_HEIGHT_OFFSET"),
+            0
+        );
+    });
+}
+
+#[test]
+fn successive_updates_multiply_the_roll_and_fire_the_secondary_once() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let d = jet_data(ctx);
+        let jet = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 500.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        let death_frame = ctx.frame;
+        let mut expected = d.roll_rate;
+
+        let secondary_due = death_frame + d.delay_secondary_from_initial_death;
+        for _ in 0..(d.delay_secondary_from_initial_death + 4) {
+            let now = ctx.frame;
+            update_objects(list, ctx).unwrap();
+            let physics = physics_module(list, jet);
+            let ModuleState::Physics(p) = &list.objects[jet].modules[physics].state else {
+                unreachable!("a physics module")
+            };
+            assert_eq!(p.roll_rate, expected, "frame {now}");
+            expected *= d.roll_rate_delta;
+            assert_eq!(jet_state(list, jet).roll_rate, expected, "frame {now}");
+            let due = if now < secondary_due { 0 } else { 1 };
+            assert_eq!(
+                count(list, ctx, b"SecondaryDebris"),
+                due,
+                "secondary at frame {now}"
+            );
+        }
+        assert!(ctx.frame > secondary_due);
+        assert_eq!(count(list, ctx, b"SecondaryDebris"), 1);
+    });
+}
+
+#[test]
+fn a_tree_hit_grounds_the_jet_once_and_starts_its_pitch() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let d = jet_data(ctx);
+        let jet = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 500.0]);
+        let tree = spawn(list, ctx, b"Tree", team, [100.0, 100.0, 0.0]);
+        let tree_id = list.objects[tree].id;
+        let physics = physics_module(list, jet);
+        let ModuleState::Physics(p) = &mut list.objects[jet].modules[physics].state else {
+            unreachable!("a physics module")
+        };
+        p.last_collidee = tree_id;
+
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert_eq!(count(list, ctx, b"HitGroundDebris"), 1);
+        assert_ne!(jet_state(list, jet).timer_on_ground_frame, 0);
+        let ModuleState::Physics(p) = &list.objects[jet].modules[physics].state else {
+            unreachable!("a physics module")
+        };
+        assert_eq!(p.pitch_rate, d.pitch_rate);
+
+        // Once on the ground, further updates never hit the tree again.
+        update_objects(list, ctx).unwrap();
+        assert_eq!(count(list, ctx, b"HitGroundDebris"), 1);
+    });
+}
+
+#[test]
+fn the_final_delay_runs_the_final_ocl_and_destroys_the_jet() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let d = jet_data(ctx);
+        let jet = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 500.0]);
+        let tree = spawn(list, ctx, b"Tree", team, [100.0, 100.0, 0.0]);
+        let tree_id = list.objects[tree].id;
+        let physics = physics_module(list, jet);
+        let ModuleState::Physics(p) = &mut list.objects[jet].modules[physics].state else {
+            unreachable!("a physics module")
+        };
+        p.last_collidee = tree_id;
+        let jet_id = list.objects[jet].id;
+
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        let on_ground = ctx.frame;
+        update_objects(list, ctx).unwrap();
+        assert_eq!(jet_state(list, jet).timer_on_ground_frame, on_ground);
+        for _ in 0..d.delay_final_blow_up_from_hit_ground {
+            update_objects(list, ctx).unwrap();
+        }
+        assert_eq!(count(list, ctx, b"FinalDebris"), 1);
+        assert!(list.find(jet_id).is_none());
+    });
+}
+
+#[test]
+fn a_ground_or_deck_height_death_only_scatters_debris() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        // On the ground: no slow death at all.
+        let grounded = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 0.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, grounded, &lethal()).unwrap();
+        assert_eq!(count(list, ctx, b"Debris"), 1);
+        assert_ne!(list.objects[grounded].status & OBJECT_STATUS_DESTROYED, 0);
+        assert_eq!(
+            list.objects[grounded].status & status_bit("DECK_HEIGHT_OFFSET"),
+            0
+        );
+        assert!(!ai_state(list, grounded).is_ai_dead);
+        process_destroy_list(list, ctx).unwrap();
+        assert!(!list.is_live(grounded));
+
+        // Significantly above the terrain but held at deck height.
+        let deck = spawn(list, ctx, b"Jet", team, [200.0, 100.0, 500.0]);
+        list.objects[deck].status |= status_bit("DECK_HEIGHT_OFFSET");
+        ctx.frame = 2;
+        attempt_damage(list, ctx, deck, &lethal()).unwrap();
+        assert_eq!(count(list, ctx, b"Debris"), 2);
+        assert_ne!(list.objects[deck].status & OBJECT_STATUS_DESTROYED, 0);
+        assert_eq!(
+            list.objects[deck].status & status_bit("DECK_HEIGHT_OFFSET"),
+            0
+        );
+        assert!(!ai_state(list, deck).is_ai_dead);
+    });
+}
+
+#[test]
+fn a_jet_death_does_not_report_unsupported() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let jet = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 500.0]);
+        ctx.frame = 1;
+        // Both the death and the following frame must run the ported path.
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert!(list.is_live(jet));
+        assert_eq!(count(list, ctx, b"InitialDebris"), 1);
+    });
+}

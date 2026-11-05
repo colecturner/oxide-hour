@@ -4822,11 +4822,19 @@ fn due_update_modules_run_in_heap_order_and_sleep() {
     assert_eq!(last(watching), Some((2, 2)));
 
     // Once the trap is no longer disabled, its update is reached: with
-    // every slot primary, it is in its detonation slot.
+    // every slot primary, it is in its detonation slot. This fixture has no
+    // body, so the kill is a no-op, but the trap records the detonation.
     list.objects[held_trap].disabled_mask = 0;
-    let error = update_objects(&mut list, &mut ctx).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-    assert_eq!(error.to_string(), "detonating a demo trap is not ported");
+    update_objects(&mut list, &mut ctx).expect("the trap detonates");
+    let trap = list.objects[held_trap]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::DemoTrap(trap) => Some(trap),
+            _ => None,
+        })
+        .expect("a demo trap");
+    assert!(trap.detonated);
 }
 
 #[test]

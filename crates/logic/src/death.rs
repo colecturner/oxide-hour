@@ -27,14 +27,13 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 14] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 13] = [
     b"BunkerBusterBehavior",
     b"DamDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
     b"HijackerUpdate",
     b"InternetHackContain",
-    b"JetSlowDeathBehavior",
     b"MobNexusContain",
     b"NeutronBlastBehavior",
     b"NeutronMissileSlowDeathBehavior",
@@ -346,6 +345,9 @@ pub(crate) fn on_die(
         }
         if let Some(ModuleData::BattleBusSlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die_battle_bus(list, ctx, object, module, d, info, out)?;
+        }
+        if let Some(ModuleData::JetSlowDeath(d)) = module_data(list, ctx, object, module) {
+            crate::slow_death::on_die_jet(list, ctx, object, d, info, out)?;
         }
         // MinefieldBehavior::onDie.
         if name == b"MinefieldBehavior" {

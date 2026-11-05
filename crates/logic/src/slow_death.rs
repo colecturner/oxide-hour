@@ -6,22 +6,25 @@
 //! their probabilities, sinks, runs each phase's effects, and is destroyed
 //! at the end. The level of detail's scale for slow deaths is taken as 1;
 //! the effects and model conditions are the client's. The helicopter's
-//! spiral down and the battle bus's are ported; the jet and neutron
-//! missile slow deaths are not.
+//! spiral down, the battle bus's and the jet's crash are ported; the
+//! neutron missile slow death is not.
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::module::{slow_death, ModuleKind, ModuleState};
-use crate::object::{set_orientation, set_position, NewObjectContext, ObjectList};
+use crate::object::{
+    layer_for_destination, set_orientation, set_position, NewObjectContext, ObjectList,
+    LAYER_GROUND,
+};
 use crate::physics::{apply_force, physics_module, ALLOW_BOUNCE, ALLOW_TO_FALL};
 use crate::properties::set_disabled;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{
-    BattleBusSlowDeathBehaviorModuleData, HelicopterSlowDeathBehaviorModuleData, ModuleData,
-    SlowDeathBehaviorModuleData, DISABLED_HELD,
+    BattleBusSlowDeathBehaviorModuleData, HelicopterSlowDeathBehaviorModuleData,
+    JetSlowDeathBehaviorModuleData, ModuleData, SlowDeathBehaviorModuleData, DISABLED_HELD,
 };
 use std::io;
 
@@ -59,6 +62,20 @@ pub struct SlowDeathState {
     pub helicopter: HelicopterState,
     /// `BattleBusSlowDeathBehavior`'s own.
     pub battle_bus: BattleBusState,
+    /// `JetSlowDeathBehavior`'s own.
+    pub jet: JetState,
+}
+
+/// `JetSlowDeathBehavior`'s state.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct JetState {
+    /// `m_timerDeathFrame`: the frame the secondary OCL is due from, or 0
+    /// once it has run (and, as in the original, for a death on frame 0).
+    pub timer_death_frame: u32,
+    /// `m_timerOnGroundFrame`: the frame it hit the ground, or 0 in the air.
+    pub timer_on_ground_frame: u32,
+    /// `m_rollRate`: radians a frame, multiplied after each update.
+    pub roll_rate: f32,
 }
 
 /// `BattleBusSlowDeathBehavior`'s state.
@@ -338,6 +355,31 @@ pub(crate) fn on_die(
     begin_by_roll(list, ctx, object, info, out)
 }
 
+/// `JetSlowDeathBehavior::onDie`: a jet not significantly above the
+/// terrain (or held at deck height) runs only its ground-death OCL and is
+/// destroyed at once; otherwise the base slow death's roll begins the
+/// crash. Either way the deck-height offset is cleared.
+pub(crate) fn on_die_jet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &JetSlowDeathBehaviorModuleData,
+    info: &DamageInfo,
+    out: DamageOut,
+) -> io::Result<()> {
+    let deck = crate::death::status_bit("DECK_HEIGHT_OFFSET");
+    let on_ground = !crate::ai::chase::is_significantly_above_terrain(list, ctx, object)
+        || list.objects[object].status & deck != 0;
+    let result = if on_ground {
+        crate::ocl::create(list, ctx, d.ocl_on_ground_death, object, None, 0)
+            .and_then(|_| destroy_object(list, ctx, object))
+    } else {
+        on_die(list, ctx, object, &d.slow_death, info, out)
+    };
+    list.objects[object].status &= !deck;
+    result
+}
+
 /// The applicable slow deaths rolled among by their probabilities, and
 /// the one picked begun. Picking one of the other kinds of slow death is
 /// not ported.
@@ -369,6 +411,9 @@ pub(crate) fn begin_by_roll(
                 }
                 Some(ModuleData::BattleBusSlowDeath(picked)) => {
                     return begin_battle_bus_slow_death(list, ctx, object, m, picked);
+                }
+                Some(ModuleData::JetSlowDeath(picked)) => {
+                    return begin_jet_slow_death(list, ctx, object, m, picked);
                 }
                 _ => {}
             }
@@ -533,6 +578,124 @@ pub(crate) fn update_helicopter(
         crate::object::set_transform_matrix(list, ctx, rubble, &transform)?;
         destroy_object(list, ctx, object)?;
     }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `setRollRate`: the physics' roll, and the flag that keeps it turning.
+fn set_roll_rate(list: &mut ObjectList, object: usize, physics: usize, roll: f32) {
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[physics].state else {
+        unreachable!("a physics module");
+    };
+    p.roll_rate = roll;
+    crate::physics::set_has_pitch_roll_yaw(p);
+}
+
+/// `setPitchRate`: the physics' pitch, and the flag that keeps it turning.
+fn set_pitch_rate(list: &mut ObjectList, object: usize, physics: usize, pitch: f32) {
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[physics].state else {
+        unreachable!("a physics module");
+    };
+    p.pitch_rate = pitch;
+    crate::physics::set_has_pitch_roll_yaw(p);
+}
+
+/// `JetSlowDeathBehavior::beginSlowDeath`: the base's; the frame the
+/// secondary OCL counts from is recorded, the initial OCL runs, the roll
+/// starts at its data rate, and the locomotor lifts less than gravity and
+/// stops turning. The sound is the client's.
+fn begin_jet_slow_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &JetSlowDeathBehaviorModuleData,
+) -> io::Result<()> {
+    begin_slow_death(list, ctx, object, module, &d.slow_death)?;
+    let now = ctx.frame;
+    state_mut(list, object, module).jet.timer_death_frame = now;
+    crate::ocl::create(list, ctx, d.ocl_initial_death, object, None, 0)?;
+    state_mut(list, object, module).jet.roll_rate = d.roll_rate;
+    let Some(ai) = crate::pathfind::ai_module(list, object) else {
+        return Ok(());
+    };
+    let lift = -ctx.minefield.gravity * (1.0 - d.fall_how_fast);
+    let state = crate::ai::ai_mut(list, object, ai);
+    if let Some(current) = state.current_locomotor {
+        let locomotor = &mut state.locomotor_set.locomotors[current];
+        locomotor.max_lift = lift;
+        locomotor.max_turn_rate = 0.0;
+    }
+    Ok(())
+}
+
+/// `JetSlowDeathBehavior::update`: the base's; then it rolls (the rate
+/// multiplied each frame), and while in the air finds its layer and the
+/// height above it (a bridge's slop folded to the ground), crashing into
+/// the hit-ground OCL once on the ground or in a tree and starting its
+/// pitch. The secondary OCL runs once after its delay from death; once on
+/// the ground, the final-blow-up OCL runs after its delay and the jet is
+/// destroyed. The effects and audio are the client's.
+pub(crate) fn update_jet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &JetSlowDeathBehaviorModuleData,
+) -> io::Result<u32> {
+    update(list, ctx, object, module, &d.slow_death)?;
+    let state = *state_mut(list, object, module);
+    if state.flags & SLOW_DEATH_ACTIVATED == 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let now = ctx.frame;
+    let mut jet = state.jet;
+    if let Some(physics) = physics_module(list, ctx, object) {
+        set_roll_rate(list, object, physics, jet.roll_rate);
+    }
+    jet.roll_rate *= d.roll_rate_delta;
+    if jet.timer_on_ground_frame == 0 {
+        let pos = list.objects[object].position;
+        let layer = layer_for_destination(list, ctx, pos)?;
+        crate::object::set_layer(list, ctx, object, layer)?;
+        let height = if layer == LAYER_GROUND {
+            pos[2] - ground_height(ctx.terrain, pos[0], pos[1])
+        } else {
+            let layer_height = crate::ai::layer_height(list, ctx, pos[0], pos[1], layer)?;
+            let height = pos[2] - layer_height;
+            // Slop a little for bridges: a jet tends to end up fractionally
+            // above one.
+            if (0.0..=1.0).contains(&height) {
+                0.0
+            } else {
+                height
+            }
+        };
+        let tree = physics_module(list, ctx, object)
+            .and_then(|p| match &list.objects[object].modules[p].state {
+                ModuleState::Physics(p) => list.find(p.last_collidee),
+                _ => None,
+            })
+            .is_some_and(|t| {
+                is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
+            });
+        if height <= 0.0 || tree {
+            crate::ocl::create(list, ctx, d.ocl_hit_ground, object, None, 0)?;
+            jet.timer_on_ground_frame = now;
+            if let Some(physics) = physics_module(list, ctx, object) {
+                set_pitch_rate(list, object, physics, d.pitch_rate);
+            }
+        }
+        if jet.timer_death_frame != 0
+            && now.wrapping_sub(jet.timer_death_frame) >= d.delay_secondary_from_initial_death
+        {
+            crate::ocl::create(list, ctx, d.ocl_secondary, object, None, 0)?;
+            jet.timer_death_frame = 0;
+        }
+    } else if now.wrapping_sub(jet.timer_on_ground_frame) >= d.delay_final_blow_up_from_hit_ground {
+        crate::ocl::create(list, ctx, d.ocl_final_blow_up, object, None, 0)?;
+        destroy_object(list, ctx, object)?;
+    }
+    state_mut(list, object, module).jet = jet;
     Ok(UPDATE_SLEEP_NONE)
 }
 
