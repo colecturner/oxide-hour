@@ -62,6 +62,7 @@ pub mod special_ability;
 pub mod special_power;
 pub mod stealth;
 pub mod sticky_bomb;
+pub mod structure_topple;
 pub mod team;
 pub mod terrain;
 pub mod topple;

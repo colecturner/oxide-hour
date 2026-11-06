@@ -251,13 +251,6 @@ fn name_parameter(parameter_type: i32, name: &[u8]) -> Parameter {
     }
 }
 
-fn int_parameter(value: i32) -> Parameter {
-    Parameter {
-        int: value,
-        ..parameter(parameter::INT)
-    }
-}
-
 fn then(action_type: i32, parameters: Vec<Parameter>) -> ScriptAction {
     ScriptAction {
         action_type,
@@ -519,18 +512,15 @@ fn empty_group_is_a_no_op() {
 #[test]
 fn unported_action_still_reaches_the_named_unsupported_error() {
     let scripts = script_list(vec![then(
-        action::PLAYER_ADD_SKILLPOINTS,
-        vec![
-            name_parameter(parameter::SIDE, b"Player_1"),
-            int_parameter(1),
-        ],
+        action::PLAYER_SELL_EVERYTHING,
+        vec![name_parameter(parameter::SIDE, b"Player_1")],
     )]);
     let mut game = Game::new();
     game.run(&scripts, |list, ctx| {
         let error = update_objects(list, ctx).expect_err("the action is not ported");
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert!(
-            error.to_string().contains("PLAYER_ADD_SKILLPOINTS"),
+            error.to_string().contains("PLAYER_SELL_EVERYTHING"),
             "{error}"
         );
     });

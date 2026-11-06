@@ -12,7 +12,7 @@ use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTI
 use crate::partition::{self, CellShroudStatus, DistanceCalc};
 use crate::pathfind::ai_module;
 use crate::script_engine::{compare, player_named, team_named, unit_named, ConditionCache};
-use crate::upgrade::controlling_player;
+use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, template_mask};
 use iron_dunes_map::script::{Condition, Parameter};
 use iron_dunes_map::script_templates::{condition, CONDITION_TEMPLATES};
 use std::collections::HashSet;
@@ -189,6 +189,132 @@ fn skirmish_special_power_ready(
         .power_ready_frames
         .insert(key, next);
     Ok(false)
+}
+
+/// `Object::hasSpecialPower`: one of its modules is for that power type.
+fn has_special_power(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power_type: usize,
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|module| {
+        module_data(list, ctx, object, module)
+            .and_then(|data| data.special_power_module())
+            .and_then(|data| data.special_power.as_deref())
+            .and_then(|name| ctx.special_powers.find(name))
+            .is_some_and(|power| power.power_type == power_type)
+    })
+}
+
+/// `SpecialPowerModule::getPercentReady() == 1.0f`: a paused power that
+/// was exactly ready reads as not quite, and otherwise the module's
+/// `isReady` decides.
+fn special_power_percent_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &iron_dunes_data::special_power::SpecialPowerTemplate,
+    player: usize,
+) -> bool {
+    let now = ctx.frame;
+    let Some(timer) = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            crate::module::ModuleState::SpecialPower(timer) if timer.power == power.name => {
+                Some(timer)
+            }
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    if timer.paused_count > 0 && timer.paused_percent == 1.0 {
+        return false;
+    }
+    if power.shared_synced_timer {
+        let ready =
+            ctx.players.players[player].get_or_start_special_power_ready_frame(&power.name, now);
+        return now >= ready;
+    }
+    timer.paused_count == 0 && now >= timer.available_on_frame
+}
+
+/// The upgrade a command button names, by the newest template with its key.
+fn command_button_upgrade(ctx: &NewObjectContext<'_>, button: usize) -> Option<usize> {
+    let key = ctx.commands.buttons[button].upgrade_template?;
+    ctx.upgrades
+        .templates
+        .iter()
+        .rposition(|upgrade| upgrade.name_key == key)
+}
+
+/// One member's part of `evaluateSkirmishCommandButtonIsReady`:
+/// `None` when the button cannot apply to it, else `CommandButton::isReady`.
+fn command_button_member_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    special_power: Option<&iron_dunes_data::special_power::SpecialPowerTemplate>,
+    upgrade: Option<usize>,
+) -> io::Result<Option<bool>> {
+    if let Some(power) = special_power {
+        if !has_special_power(list, ctx, object, power.power_type) {
+            return Ok(None);
+        }
+        let player = controlling_player(list, ctx, object);
+        if special_power_percent_ready(list, ctx, object, power, player) {
+            return Ok(Some(true));
+        }
+    } else if upgrade.is_none() {
+        return Ok(None);
+    }
+    if let Some(upgrade) = upgrade {
+        let has = template_mask(&ctx.upgrades.templates[upgrade])
+            & list.objects[object].upgrades_completed
+            != 0;
+        // `CommandButton::isReady` asks `affectedByUpgrade` before
+        // `hasUpgrade`; keep that order.
+        if affected_by_upgrade(list, ctx, object, upgrade)? && !has {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
+}
+
+/// `evaluateSkirmishCommandButtonIsReady`: every eligible member ready
+/// (`all_ready`), or at least one; the player parameter is unused.
+fn skirmish_command_button_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+    all_ready: bool,
+) -> io::Result<bool> {
+    let p = &c.parameters;
+    let Some(team) = team_named(list, ctx, &p[1].string) else {
+        return Ok(false);
+    };
+    let Some(button) = ctx.commands.find_button(&p[2].string) else {
+        return Ok(false);
+    };
+    let special_power = ctx.commands.buttons[button]
+        .special_power
+        .as_deref()
+        .and_then(|name| ctx.special_powers.find(name))
+        .cloned();
+    let upgrade = command_button_upgrade(ctx, button);
+    for member in ctx.teams.teams[team].members.clone() {
+        let Some(ready) =
+            command_button_member_ready(list, ctx, member, special_power.as_ref(), upgrade)?
+        else {
+            continue;
+        };
+        if ready != all_ready {
+            return Ok(ready);
+        }
+    }
+    Ok(all_ready)
 }
 
 /// `objectTypesFromParam`: the list by that name, else the name alone.
@@ -753,6 +879,17 @@ pub(crate) fn evaluate_condition(
                 None => false,
             }
         }
+        condition::PLAYER_HAS_SCIENCEPURCHASEPOINTS => player_from_param(list, ctx, &p[0])
+            .is_some_and(|player| ctx.players.players[player].science_purchase_points >= p[1].int),
+        condition::PLAYER_CAN_PURCHASE_SCIENCE => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let science = ctx.name_keys.name_to_key(&p[1].string);
+            ctx.sciences.find(science).is_some_and(|_| {
+                ctx.players.players[player].is_capable_of_purchasing_science(ctx.sciences, science)
+            })
+        }
         condition::SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE => {
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
                 return Ok(false);
@@ -1187,6 +1324,13 @@ pub(crate) fn evaluate_condition(
         }
         condition::SKIRMISH_PLAYER_FACTION => player_from_param(list, ctx, &p[0])
             .is_some_and(|player| ctx.players.players[player].side == p[1].string),
+        condition::SKIRMISH_NAMED_AREA_EXIST => trigger_named(list, ctx, &p[1].string).is_some(),
+        condition::SKIRMISH_COMMAND_BUTTON_READY_ALL => {
+            skirmish_command_button_ready(list, ctx, c, true)?
+        }
+        condition::SKIRMISH_COMMAND_BUTTON_READY_PARTIAL => {
+            skirmish_command_button_ready(list, ctx, c, false)?
+        }
         condition::SKIRMISH_UNOWNED_FACTION_UNIT_EXISTS => {
             let count = player_objects(ctx, 0)
                 .into_iter()

@@ -9,12 +9,14 @@
 //! AI, scores and the user interface are not ported yet.
 use crate::ai_player::AiPlayer;
 use crate::dict::{ascii, boolean, int, real, unicode};
+use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
 use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
 use iron_dunes_data::rank::RankStore;
 use iron_dunes_data::science::ScienceType;
+use iron_dunes_data::thing::{ThingFactory, KIND_OF_NAMES};
 use iron_dunes_map::sides::{BuildListInfo, SidesList};
 use iron_dunes_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
@@ -24,6 +26,9 @@ use std::io;
 pub const MAX_PLAYER_COUNT: usize = 16;
 /// `NEUTRAL_PLAYER_COLOR`.
 pub const NEUTRAL_PLAYER_COLOR: u32 = 0xffff_ffff;
+/// `VictoryConditions.h`'s `VICTORY_NOBUILDINGS` and `VICTORY_NOUNITS`.
+pub const VICTORY_NOBUILDINGS: i32 = 1;
+pub const VICTORY_NOUNITS: i32 = 2;
 /// `Handicap::HandicapType` names, as `readFromDict` keys them.
 pub const HANDICAP_TYPE_NAMES: [&str; 2] = ["BUILDCOST", "BUILDTIME"];
 /// `Handicap::ThingType` names.
@@ -180,6 +185,34 @@ pub struct KindOfProductionCostChange {
     pub kind_of: u128,
     pub percent: f32,
     pub ref_count: u32,
+}
+
+/// The mask bit of a `KindOf` name, as `MAKE_KINDOF_MASK` makes it.
+fn kind_of_mask(name: &str) -> u128 {
+    1 << KIND_OF_NAMES
+        .iter()
+        .position(|&kind| kind == name)
+        .expect("a KindOf name")
+}
+
+/// `ThingTemplate::isBuildFacility`, calculated once in
+/// `ThingTemplate::resolveNames`: what a prerequisite names, and command
+/// centers.
+fn build_facility_templates(things: &ThingFactory) -> Vec<bool> {
+    let mut facilities = vec![false; things.templates.len()];
+    for (index, thing) in things.templates.iter().enumerate() {
+        if crate::game_logic::is_kind_of(thing, "COMMANDCENTER") {
+            facilities[index] = true;
+        }
+        for prerequisite in &thing.prerequisites {
+            for unit in &prerequisite.units {
+                if let Some(facility) = things.find_index(unit) {
+                    facilities[facility] = true;
+                }
+            }
+        }
+    }
+    facilities
 }
 
 impl Player {
@@ -482,6 +515,220 @@ impl Player {
     pub fn set_player_relationship(&mut self, that: usize, relationship: Relationship) {
         self.relations.insert(that, relationship);
     }
+
+    /// The player's teams' members: prototypes in the player's list order,
+    /// each prototype's instances newest first, each team's members newest
+    /// first, as `Player::hasAny*` walks them.
+    fn team_members<'a>(&'a self, teams: &'a TeamFactory) -> impl Iterator<Item = usize> + 'a {
+        self.team_prototypes.iter().flat_map(move |&prototype| {
+            teams.prototypes[prototype]
+                .instances
+                .iter()
+                .flat_map(move |&team| teams.teams[team].members.iter().copied())
+        })
+    }
+
+    /// `Player::hasAnyBuildings`: a living, undestroyed member of kind
+    /// `STRUCTURE`.
+    pub fn has_any_buildings(
+        &self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+    ) -> bool {
+        self.team_members(teams).any(|member| {
+            let object = &list.objects[member];
+            !object.effectively_dead
+                && object.status & OBJECT_STATUS_DESTROYED == 0
+                && crate::game_logic::is_kind_of(&things.templates[object.template], "STRUCTURE")
+        })
+    }
+
+    /// `Player::hasAnyBuildings(kindOf)`: `kindOf` also requires
+    /// `KINDOF_STRUCTURE`, and every bit of the resulting mask must be set.
+    pub fn has_any_buildings_with(
+        &self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+        kind_of: u128,
+    ) -> bool {
+        let required = kind_of | kind_of_mask("STRUCTURE");
+        self.team_members(teams).any(|member| {
+            let object = &list.objects[member];
+            !object.effectively_dead
+                && object.status & OBJECT_STATUS_DESTROYED == 0
+                && things.templates[object.template].kind_of & required == required
+        })
+    }
+
+    /// `Player::hasAnyUnits`: a living, undestroyed member that is not a
+    /// structure, projectile or mine.
+    pub fn has_any_units(
+        &self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+    ) -> bool {
+        self.team_members(teams).any(|member| {
+            let object = &list.objects[member];
+            let thing = &things.templates[object.template];
+            !object.effectively_dead
+                && object.status & OBJECT_STATUS_DESTROYED == 0
+                && !crate::game_logic::is_kind_of(thing, "STRUCTURE")
+                && !crate::game_logic::is_kind_of(thing, "PROJECTILE")
+                && !crate::game_logic::is_kind_of(thing, "MINE")
+        })
+    }
+
+    /// `Player::hasAnyObjects`: a living, undestroyed member that is not a
+    /// projectile, inert or mine.
+    pub fn has_any_objects(
+        &self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+    ) -> bool {
+        self.team_members(teams).any(|member| {
+            let object = &list.objects[member];
+            let thing = &things.templates[object.template];
+            !object.effectively_dead
+                && object.status & OBJECT_STATUS_DESTROYED == 0
+                && !crate::game_logic::is_kind_of(thing, "PROJECTILE")
+                && !crate::game_logic::is_kind_of(thing, "INERT")
+                && !crate::game_logic::is_kind_of(thing, "MINE")
+        })
+    }
+
+    /// `Player::hasAnyBuildFacility`. `Team::hasAnyBuildFacility` does not
+    /// skip dead members: only the member's template is asked.
+    pub fn has_any_build_facility(
+        &self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+    ) -> bool {
+        let facilities = build_facility_templates(things);
+        self.team_members(teams)
+            .any(|member| facilities[list.objects[member].template])
+    }
+
+    /// `Player::killPlayer`: every team's containers empty first, the
+    /// player is dead so OCLs make nothing useful for it, then every
+    /// team's surviving members die, except tech buildings, which join the
+    /// neutral player's default team. The client's local-player branches
+    /// and the single-player computer-stays-alive exception are not
+    /// modelled; the money is withdrawn as the original does after them.
+    pub fn kill_player(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        player: usize,
+    ) -> io::Result<()> {
+        for prototype in ctx.players.players[player].team_prototypes.clone() {
+            for team in ctx.teams.prototypes[prototype].instances.clone() {
+                let members = ctx.teams.teams[team].members.clone();
+                crate::contain::evacuate_all(list, ctx, &members)?;
+            }
+        }
+        ctx.players.players[player].is_player_dead = true;
+        for prototype in ctx.players.players[player].team_prototypes.clone() {
+            for team in ctx.teams.prototypes[prototype].instances.clone() {
+                kill_team(list, ctx, team)?;
+            }
+        }
+        ctx.players.players[player].money = 0;
+        Ok(())
+    }
+}
+
+/// [`Player::has_any_buildings`] for a player index and context.
+pub fn has_any_buildings(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    ctx.players.players[player].has_any_buildings(list, ctx.teams, ctx.things)
+}
+
+/// [`Player::has_any_buildings_with`] for a player index and context.
+pub fn has_any_buildings_with(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    kind_of: u128,
+) -> bool {
+    ctx.players.players[player].has_any_buildings_with(list, ctx.teams, ctx.things, kind_of)
+}
+
+/// [`Player::has_any_units`] for a player index and context.
+pub fn has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    ctx.players.players[player].has_any_units(list, ctx.teams, ctx.things)
+}
+
+/// [`Player::has_any_objects`] for a player index and context.
+pub fn has_any_objects(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    ctx.players.players[player].has_any_objects(list, ctx.teams, ctx.things)
+}
+
+/// [`Player::has_any_build_facility`] for a player index and context.
+pub fn has_any_build_facility(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+) -> bool {
+    ctx.players.players[player].has_any_build_facility(list, ctx.teams, ctx.things)
+}
+
+/// [`Player::kill_player`] for a player index and context.
+pub fn kill_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<()> {
+    Player::kill_player(list, ctx, player)
+}
+
+/// The beacon template of the player controlling `team`, if any.
+fn beacon_template(ctx: &NewObjectContext<'_>, team: usize) -> Option<usize> {
+    let prototype = ctx.teams.teams[team].prototype;
+    let owner = ctx.teams.prototypes[prototype].owner;
+    let template = ctx.players.players[owner].template?;
+    let beacon = &ctx.player_templates.templates[template].beacon_template;
+    if beacon.is_empty() {
+        return None;
+    }
+    ctx.things.find_index(beacon)
+}
+
+/// `Team::killTeam`: containers empty again, then the surviving members
+/// that still belong to the team die; tech buildings go to the neutral
+/// player's default team instead. A destroyed member is skipped, and so is
+/// an effectively dead one unless it is the controlling player's beacon.
+fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize) -> io::Result<()> {
+    let members = ctx.teams.teams[team].members.clone();
+    crate::contain::evacuate_all(list, ctx, &members)?;
+    let beacon = beacon_template(ctx, team);
+    let objects: Vec<usize> = ctx.teams.teams[team]
+        .members
+        .iter()
+        .copied()
+        .filter(|&member| {
+            let object = &list.objects[member];
+            object.team == team
+                && object.status & OBJECT_STATUS_DESTROYED == 0
+                && (!object.effectively_dead
+                    || beacon.is_some_and(|beacon| {
+                        crate::contain::is_equivalent_to(ctx, object.template, beacon)
+                    }))
+        })
+        .collect();
+    for object in objects {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if crate::game_logic::is_kind_of(thing, "TECH_BUILDING") {
+            if let Some(neutral) = ctx.players.players[0].default_team {
+                crate::capture::set_team(list, ctx, object, neutral)?;
+            }
+        } else {
+            crate::death::kill(list, ctx, object)?;
+        }
+    }
+    Ok(())
 }
 
 /// `PlayerList`: all [`MAX_PLAYER_COUNT`] players, of which the first
@@ -492,6 +739,9 @@ pub struct PlayerList {
     pub player_count: usize,
     /// The local player's index.
     pub local: usize,
+    /// `VictoryConditions`' `m_victoryConditions`: `VICTORY_NOBUILDINGS`
+    /// and/or `VICTORY_NOUNITS`; 0 until a new game sets them.
+    pub victory_conditions: i32,
 }
 
 impl PlayerList {
@@ -502,6 +752,7 @@ impl PlayerList {
             players: (0..MAX_PLAYER_COUNT).map(Player::new).collect(),
             player_count: 1,
             local: 0,
+            victory_conditions: 0,
         };
         let empty = name_keys.name_to_key(b"");
         for player in &mut list.players {
@@ -511,6 +762,11 @@ impl PlayerList {
             player.relations.insert(player.index, Relationship::Allies);
         }
         list
+    }
+
+    /// `VictoryConditions::setVictoryConditions`.
+    pub fn set_victory_conditions(&mut self, victory_conditions: i32) {
+        self.victory_conditions = victory_conditions;
     }
 
     /// `findPlayerWithNameKey`: among the players in use.

@@ -20,11 +20,13 @@ use crate::ocl;
 use crate::partition;
 use crate::pathfind;
 use crate::physics;
+use crate::player::{VICTORY_NOBUILDINGS, VICTORY_NOUNITS};
 use crate::spawn;
 use crate::stealth;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{ModuleData, DISABLED_HELD};
+use iron_dunes_data::thing::KIND_OF_NAMES;
 use std::io;
 
 /// `DISABLED_UNDERPOWERED`, `DISABLED_EMP`, `DISABLED_HACKED` and
@@ -697,12 +699,85 @@ pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// The mask bit of a `KindOf` name, as `MAKE_KINDOF_MASK` makes it.
+fn kind_of_mask(name: &str) -> u128 {
+    1 << KIND_OF_NAMES
+        .iter()
+        .position(|&kind| kind == name)
+        .expect("a KindOf name")
+}
+
+/// `ThePlayerTemplateStore->findPlayerTemplate(NAMEKEY("FactionCivilian"))`,
+/// looked up once per frame as `cachePlayerPtrs` does.
+fn civilian_template(ctx: &NewObjectContext<'_>) -> Option<usize> {
+    ctx.player_templates.templates.iter().position(|template| {
+        ctx.name_keys.key_to_name(template.name_key) == Some(&b"FactionCivilian"[..])
+    })
+}
+
+/// `VictoryConditions::cachePlayerPtrs` leaves out the neutral player, a
+/// player without a template, observers and the civilian faction. The
+/// recorder's multiplayer gate and the cached pointer list are not
+/// modelled; this list is walked in the player index order instead.
+fn is_victory_player(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    civilian_template: Option<usize>,
+) -> bool {
+    if player == 0 {
+        return false;
+    }
+    let p = &ctx.players.players[player];
+    if p.observer || p.is_player_dead {
+        return false;
+    }
+    p.template.is_some() && p.template != civilian_template
+}
+
+/// `VictoryConditions::hasSinglePlayerBeenDefeated` under
+/// `VICTORY_NOBUILDINGS`: the player has no living undestroyed building
+/// of kind `MP_COUNT_FOR_VICTORY` (the mask also requires `STRUCTURE`).
+fn has_single_player_been_defeated(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+) -> bool {
+    let mask = kind_of_mask("STRUCTURE") | kind_of_mask("MP_COUNT_FOR_VICTORY");
+    !ctx.players.players[player].has_any_buildings_with(list, ctx.teams, ctx.things, mask)
+}
+
+/// `VictoryConditions::UPDATE`'s per-player elimination pass. Only the
+/// `VICTORY_NOBUILDINGS` rule is ported: the single-alliance end frame,
+/// the local-player and slot bookkeeping, the client's messages and sounds,
+/// and the recorder's multiplayer gate are not. A player already defeated
+/// is not defeated again.
+pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    if ctx.players.victory_conditions & VICTORY_NOUNITS != 0 {
+        return Err(unsupported(
+            "VICTORY_NOUNITS and combined victory conditions are not ported".to_owned(),
+        ));
+    }
+    if ctx.players.victory_conditions & VICTORY_NOBUILDINGS == 0 {
+        return Ok(());
+    }
+    let civilian = civilian_template(ctx);
+    for player in 1..ctx.players.player_count {
+        if !is_victory_player(ctx, player, civilian) {
+            continue;
+        }
+        if has_single_player_been_defeated(list, ctx, player) {
+            crate::player::Player::kill_player(list, ctx, player)?;
+        }
+    }
+    Ok(())
+}
+
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
 /// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
-/// partition manager, the disabledness check, the destroy list, and the
-/// next frame. The script engine, terrain, CRC, recorder, commands, build
-/// assistant, weapon and locomotor stores and victory conditions that
-/// run around them are not ported yet.
+/// partition manager, the disabledness check, the destroy list, the weapon
+/// store and the victory conditions, and the next frame. The script
+/// engine, terrain, CRC, recorder, commands, build assistant and locomotor
+/// store that run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     crate::script_engine::update(list, ctx)?;
     // Time frozen by a script: nothing else runs, and the frame stays.
@@ -720,6 +795,7 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     check_disabled_status(list, ctx.frame)?;
     crate::destroy::process_destroy_list(list, ctx)?;
     crate::weapon::update_delayed_damage(list, ctx)?;
+    update_victory(list, ctx)?;
     ctx.frame += 1;
     Ok(())
 }

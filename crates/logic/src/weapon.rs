@@ -1459,8 +1459,8 @@ fn create_laser(
 /// source that is gone is free of those masks. A weapon that kills its
 /// firer gives it a huge amount of its damage: with a radius, as the firer
 /// comes up among the rest; without, instead of hurting the victim.
-/// A historic bonus is checked first ([`historic_bonus`]). Directional
-/// damage is not ported.
+/// A historic bonus is checked first ([`historic_bonus`]). A directional
+/// weapon hits only what lies in its cone, its primary victim included.
 fn deal_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1515,6 +1515,12 @@ fn deal_damage(
         } else {
             secondary
         };
+        // `dealDamageInternal`'s directional damage, checked before the
+        // primary victim's affects-mask bypass (`deal`'s `None` source for
+        // it) and so applying to it too.
+        if !radius_damage_allows(list, template, source, victim) {
+            continue;
+        }
         let Some(source) = source.filter(|_| Some(victim) != primary_victim) else {
             deal(list, ctx, source, template, victim, amount)?;
             continue;
@@ -1555,6 +1561,56 @@ fn deal_damage(
         deal(list, ctx, Some(source), template, victim, amount)?;
     }
     Ok(())
+}
+
+/// `WeaponTemplate::dealDamageInternal`'s cone: a radius damage angle under
+/// PI lets only victims within that angle of the firer's X axis be hit. No
+/// source cannot give a direction, and `Vector3::Normalize` leaves a vector
+/// of no length zero, whose dot product with the source's is zero.
+fn radius_damage_allows(
+    list: &ObjectList,
+    template: &WeaponTemplate,
+    source: Option<usize>,
+    victim: usize,
+) -> bool {
+    if template.radius_damage_angle < PI {
+        let Some(source) = source else {
+            return false;
+        };
+        let transform = object_transform(list, source);
+        // `Matrix3D::Get_X_Vector`: the rotation's first column.
+        let source_vector = [transform.0[0][0], transform.0[1][0], transform.0[2][0]];
+        let victim_position = list.objects[victim].position;
+        let source_position = list.objects[source].position;
+        let damage_vector = [
+            victim_position[0] - source_position[0],
+            victim_position[1] - source_position[1],
+            victim_position[2] - source_position[2],
+        ];
+        let source_vector = normalize(source_vector);
+        let damage_vector = normalize(damage_vector);
+        let dot = source_vector[0] * damage_vector[0]
+            + source_vector[1] * damage_vector[1]
+            + source_vector[2] * damage_vector[2];
+        // The original skips on `dot < cos`; a NaN comparison is false and
+        // so does not skip.
+        let cos = template.radius_damage_angle.cos();
+        return dot
+            .partial_cmp(&cos)
+            .is_none_or(|order| order != std::cmp::Ordering::Less);
+    }
+    true
+}
+
+/// `Vector3::Normalize`: the retail `WWMath::Inv_Sqrt`, with a zero vector
+/// left as it is.
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if len2 == 0.0 {
+        return v;
+    }
+    let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+    v.map(|c| c * oolen)
 }
 
 /// `trimOldHistoricDamage` and the historic bonus of
@@ -1635,9 +1691,6 @@ fn deal(
     victim: usize,
     amount: f32,
 ) -> io::Result<()> {
-    if template.radius_damage_angle < PI {
-        return Err(unsupported("directional radius damage is not ported"));
-    }
     // `WeaponTemplate::dealDamageInternal` fills `m_shockWaveVector` from
     // the source object before replacing a projectile's `m_sourceID` with
     // its launcher, so the push is measured from the impact, not the firer.

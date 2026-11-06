@@ -542,7 +542,12 @@ fn sub_transitions(
             (Step::Failure, AttackStage::Aim) => return Ok(Step::Failure),
             (_, AttackStage::Fire) => {
                 exit_sub_state(list, ctx, object, module)?;
-                step = enter_aim(list, ctx, object, module)?;
+                let goal = attack(list, object, module).goal;
+                step = if goal == INVALID_ID {
+                    enter_position_aim(list, ctx, object, module)?
+                } else {
+                    enter_aim(list, ctx, object, module)?
+                };
             }
             (_, AttackStage::Pursue) => {
                 exit_sub_state(list, ctx, object, module)?;
@@ -551,7 +556,12 @@ fn sub_transitions(
             }
             (Step::Success, AttackStage::Approach) => {
                 exit_sub_state(list, ctx, object, module)?;
-                step = enter_aim(list, ctx, object, module)?;
+                let goal = attack(list, object, module).goal;
+                step = if goal == INVALID_ID {
+                    enter_position_aim(list, ctx, object, module)?
+                } else {
+                    enter_aim(list, ctx, object, module)?
+                };
             }
             (Step::Failure, AttackStage::Approach) => return Ok(Step::Failure),
         }
@@ -836,10 +846,10 @@ fn update_aim(
     Ok(Step::Continue)
 }
 
-/// `AIAttackAimAtTargetState::onEnter` with no victim object: a weapon on a
-/// turret has no aim at a position in the port, and an enclosing garrison's
-/// best fire point for a position is not ported; otherwise a contact weapon
-/// already in range succeeds, and the rest keep aiming.
+/// `AIAttackAimAtTargetState::onEnter` with no victim object: a rider in an
+/// enclosing garrison first takes its best fire point for the position, a
+/// weapon on a turret has no aim at a position in the port, and otherwise a
+/// contact weapon already in range succeeds while the rest keep aiming.
 fn enter_position_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -858,23 +868,33 @@ fn enter_position_aim(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(Step::Failure);
     };
-    if let Some(container) = list.objects[object].contained_by {
-        if matches!(
+    // A rider in an enclosing garrison asks it for the best fire point for
+    // the position; every other container uses the weapon's own range.
+    let contained_by = list.objects[object].contained_by;
+    let enclosing_garrison = contained_by.filter(|&container| {
+        matches!(
             crate::contain::contain_module_data(list, ctx, container),
             Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container
-        ) {
-            return Err(unsupported(
-                "a garrison's best fire point for a position is not ported",
-            ));
-        }
-    }
+        )
+    });
+    let in_firing_range = if let Some(container) = enclosing_garrison {
+        crate::contain::attempt_best_fire_point_position_at(
+            list,
+            ctx,
+            container,
+            object,
+            position,
+            |list| is_within_attack_range_at(list, ctx, object, position, weapon),
+        )?
+    } else {
+        is_within_attack_range_at(list, ctx, object, position, weapon)?
+    };
     if turrets_linked(list, ctx, object, module)
         || turret_for_current_weapon(list, ctx, object, module).is_some()
     {
         return Err(unsupported("a turret's aim at a position is not ported"));
     }
-    if is_contact_weapon(weapon) && is_within_attack_range_at(list, ctx, object, position, weapon)?
-    {
+    if is_contact_weapon(weapon) && in_firing_range {
         return Ok(Step::Success);
     }
     list.objects[object].status |= status_bit("IS_AIMING_WEAPON");

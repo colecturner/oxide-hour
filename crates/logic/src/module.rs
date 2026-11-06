@@ -200,6 +200,8 @@ pub enum ModuleState {
     Topple(crate::topple::Topple),
     /// `StructureCollapseUpdate`'s fall.
     StructureCollapse(Box<crate::death::StructureCollapse>),
+    /// `StructureToppleUpdate`'s fall.
+    StructureTopple(Box<crate::structure_topple::StructureTopple>),
     /// A special power module's timer.
     SpecialPower(crate::special_power::SpecialPowerTimer),
     /// `ParticleUplinkCannonUpdate`.
@@ -417,7 +419,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 10] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 9] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
@@ -425,7 +427,6 @@ const SLEEP_FOREVER_MODULES: [&[u8]; 10] = [
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
     b"SpyVisionUpdate",
-    b"StructureToppleUpdate",
     b"SupplyCenterProductionExitUpdate",
     b"SupplyWarehouseCripplingBehavior",
 ];
@@ -2272,6 +2273,17 @@ impl Module {
             ModuleData::StructureCollapseUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::StructureCollapse(Box::default())
+            }
+            // StructureToppleUpdate.cpp: standing, asleep until it dies.
+            // Its height is captured before death turns the geometry into
+            // rubble.
+            ModuleData::StructureToppleUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::StructureTopple(Box::new(
+                    crate::structure_topple::StructureTopple::new(
+                        crate::collide::max_height_above_position(refs.geometry),
+                    ),
+                ))
             }
             // FlammableUpdate.cpp: not aflame, asleep until it is.
             ModuleData::FlammableUpdate(d) => {

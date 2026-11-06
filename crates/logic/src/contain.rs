@@ -3609,6 +3609,33 @@ fn remove_from_point(
     set_position(list, ctx, rider, center)
 }
 
+/// `GarrisonContain::attemptBestFirePointPosition`: off its point, to the
+/// best one for the target (an object or a position), and kept there only
+/// if in range.
+fn attempt_best_fire_point(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    target: Option<usize>,
+    target_pos: [f32; 3],
+    in_range: impl Fn(&ObjectList) -> io::Result<bool>,
+) -> io::Result<bool> {
+    let Some((module, _)) = garrison_module(list, ctx, container) else {
+        return Ok(false);
+    };
+    if garrison(list, container, module).points.is_none() {
+        load_garrison_points(list, ctx, container, module)?;
+    }
+    remove_from_point(list, ctx, container, module, rider, None)?;
+    put_at_best_point(list, ctx, container, module, rider, target, target_pos)?;
+    if in_range(list)? {
+        return Ok(true);
+    }
+    remove_from_point(list, ctx, container, module, rider, None)?;
+    Ok(false)
+}
+
 /// `GarrisonContain::attemptBestFirePointPosition` at a victim: off its point,
 /// to the best one for the victim, and kept there only if in range.
 pub(crate) fn attempt_best_fire_point_position(
@@ -3619,19 +3646,28 @@ pub(crate) fn attempt_best_fire_point_position(
     victim: usize,
     in_range: impl Fn(&ObjectList) -> io::Result<bool>,
 ) -> io::Result<bool> {
-    let Some((module, _)) = garrison_module(list, ctx, container) else {
-        return Ok(false);
-    };
-    if garrison(list, container, module).points.is_none() {
-        load_garrison_points(list, ctx, container, module)?;
-    }
-    remove_from_point(list, ctx, container, module, rider, None)?;
-    put_at_best_point(list, ctx, container, module, rider, Some(victim), [0.0; 3])?;
-    if in_range(list)? {
-        return Ok(true);
-    }
-    remove_from_point(list, ctx, container, module, rider, None)?;
-    Ok(false)
+    attempt_best_fire_point(
+        list,
+        ctx,
+        container,
+        rider,
+        Some(victim),
+        [0.0; 3],
+        in_range,
+    )
+}
+
+/// `GarrisonContain::attemptBestFirePointPosition` at a position: off its
+/// point, to the best one for the position, and kept there only if in range.
+pub(crate) fn attempt_best_fire_point_position_at(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    target_pos: [f32; 3],
+    in_range: impl Fn(&ObjectList) -> io::Result<bool>,
+) -> io::Result<bool> {
+    attempt_best_fire_point(list, ctx, container, rider, None, target_pos, in_range)
 }
 
 fn garrison_module<'a>(

@@ -350,6 +350,15 @@ a stealthed slaver's grant, no-target command-button power validity, team
 priority and nearest-capture scripts, and a railroad's end of line and
 contain-agnostic disembark. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 030 ports team generic script hooks for computer players, a
+`VICTORY_NOBUILDINGS` elimination pass with the player presence queries and
+`Player::killPlayer`, queue-head cancellation of a disallowed production
+unit, the victimless fixed-position attack path, `StructureToppleUpdate`'s die
+side and `UpgradeDie`, parking-place exit accessors, the team status,
+skill-point and supply-truck script actions, the science and command-button
+script conditions, deploy-style position-attack range, garrison position fire
+points, directional radius damage, and the Helix napalm bomb with persistent
+preparation, again without claiming a new milestone.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

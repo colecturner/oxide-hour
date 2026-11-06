@@ -5,12 +5,13 @@
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
 //! powers, a bomb truck's disguise, Black Lotus's cash theft and capture of a
-//! building, the infantry's capture of a building and the mine-clearing
-//! charges (TNT, timed, booby trap and remote) are ported; the rest stop by
-//! name when ordered, as does persistent preparation. A targetless remote
-//! trigger blows the charges already placed without revealing a saboteur that
-//! loses stealth on triggering. Sounds, the laser drawables and the capture's
-//! flashing are the client's.
+//! building, the infantry's capture of a building, the mine-clearing charges
+//! (TNT, timed, booby trap and remote) and the Helix's napalm bomb are ported;
+//! the rest stop by name when ordered. Persistent preparation repeats its
+//! trigger, holding the countdown until the power recharges when the data asks
+//! it to. A targetless remote trigger blows the charges already placed without
+//! revealing a saboteur that loses stealth on triggering. Sounds, the laser
+//! drawables and the capture's flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -35,6 +36,9 @@ const BLACKLOTUS_STEAL_CASH: &str = "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK";
 
 /// `SPECIAL_INFANTRY_CAPTURE_BUILDING`.
 const INFANTRY_CAPTURE: &str = "SPECIAL_INFANTRY_CAPTURE_BUILDING";
+
+/// `SPECIAL_HELIX_NAPALM_BOMB`.
+const HELIX_NAPALM_BOMB: &str = "SPECIAL_HELIX_NAPALM_BOMB";
 
 /// The abilities that place a sticky-bomb special object on a target.
 const CHARGE_ABILITIES: [&str; 4] = [
@@ -220,8 +224,8 @@ fn power_type(
 /// it has no unpacking to do, and wakes. The original's other mutually
 /// exclusive abilities on the object are told to stop; its list leaves
 /// disguise alone. Disguise, Black Lotus's cash theft and building capture,
-/// the infantry's building capture and the charge abilities are the powers
-/// this module admits.
+/// the infantry's building capture, the charge abilities and the Helix's
+/// napalm bomb are the powers this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -238,6 +242,7 @@ pub(crate) fn initiate_intent(
         && kind != BLACKLOTUS_CAPTURE
         && kind != BLACKLOTUS_STEAL_CASH
         && kind != INFANTRY_CAPTURE
+        && kind != HELIX_NAPALM_BOMB
         && !CHARGE_ABILITIES.contains(&kind)
     {
         return Err(unsupported(format!(
@@ -690,6 +695,53 @@ fn start_power_recharge(
     Ok(())
 }
 
+/// `SpecialPowerModule::isReady` and `getReadyFrame`: a persistent ability
+/// that must recharge freezes its preparation until its power is ready and
+/// strictly past its ready frame. The original's strict comparison makes a
+/// power ready exactly at its frame wait one more.
+fn persistence_recharge_ready(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> bool {
+    let Some(name) = data.special_power.as_deref() else {
+        return true;
+    };
+    let Some(shared) = ctx
+        .special_powers
+        .find(name)
+        .map(|power| power.shared_synced_timer)
+    else {
+        return true;
+    };
+    let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(&m.state, ModuleState::SpecialPower(timer) if timer.power == name))
+    else {
+        return true;
+    };
+    let now = ctx.frame;
+    if shared {
+        let player = crate::upgrade::controlling_player(list, ctx, object);
+        let ready_frame =
+            ctx.players.players[player].get_or_start_special_power_ready_frame(name, now);
+        return now >= ready_frame && ready_frame < now;
+    }
+    let ModuleState::SpecialPower(timer) = &list.objects[object].modules[module].state else {
+        unreachable!("a special power timer");
+    };
+    let ready = timer.paused_count == 0 && now >= timer.available_on_frame;
+    let ready_frame = if timer.paused_count > 0 || list.objects[object].disabled_mask != 0 {
+        let paused = now.wrapping_sub(timer.paused_on_frame);
+        timer.available_on_frame.wrapping_add(paused)
+    } else {
+        timer.available_on_frame
+    };
+    ready && ready_frame < now
+}
+
 /// `SpecialAbilityUpdate::triggerAbilityEffect`: experience and skill points,
 /// then the capture or the disguise, and it may lose its stealth for it.
 fn trigger_ability_effect(
@@ -776,6 +828,11 @@ fn trigger_ability_effect(
             if let Some(target) = list.find(target) {
                 crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
             }
+        }
+        Some(HELIX_NAPALM_BOMB) => {
+            // The special object is the bomb; it falls at the owner's
+            // position, and `endPreparation` leaves it in the world.
+            let _ = create_special_object(list, ctx, object, module, data)?;
         }
         Some("SPECIAL_TANKHUNTER_TNT_ATTACK" | "SPECIAL_TIMED_CHARGES" | "SPECIAL_BOOBY_TRAP") => {
             let Some(target) = list.find(target) else {
@@ -1009,18 +1066,33 @@ pub(crate) fn update(
         on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
-    if data.persistent_prep_frames > 0 {
-        return Err(unsupported(
-            "a persistent special ability is not ported".to_owned(),
-        ));
-    }
+    // `isPersistentAbility` and `getDoesPersistenceRequireRecharge`: a
+    // persistent ability whose power must recharge freezes the preparation
+    // countdown until it is ready. `SPMReady` false still runs
+    // `continuePreparation`, as the original does after skipping the
+    // decrement.
+    let spm_ready = state(list, object, module).prep_frames == 0
+        || data.persistent_prep_frames == 0
+        || !data.persistence_requires_recharge
+        || persistence_recharge_ready(list, ctx, object, data);
     if state(list, object, module).prep_frames != 0 {
-        state(list, object, module).prep_frames -= 1;
+        if spm_ready {
+            state(list, object, module).prep_frames -= 1;
+        }
         if state(list, object, module).prep_frames == 0 {
             trigger_ability_effect(list, ctx, object, module, data)?;
-            end_preparation(list, ctx, object, module, data)?;
-            list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
-            after_trigger(list, ctx, object, module, data)?;
+            if data.persistent_prep_frames > 0 {
+                // `resetPreparation`: a persistent ability never ends; it
+                // waits its persistent time and triggers again.
+                state(list, object, module).prep_frames = data.persistent_prep_frames;
+                if data.persistence_requires_recharge {
+                    start_power_recharge(list, ctx, object, data)?;
+                }
+            } else {
+                end_preparation(list, ctx, object, module, data)?;
+                list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
+                after_trigger(list, ctx, object, module, data)?;
+            }
         } else if !continue_preparation(list, ctx, object, module, data)? {
             end_preparation(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
@@ -1040,6 +1112,14 @@ pub(crate) fn update(
             start_preparation(list, ctx, object, module, data)?;
             if state(list, object, module).prep_frames == 0 {
                 trigger_ability_effect(list, ctx, object, module, data)?;
+                // The original only repeats here when the persistent
+                // ability's power must recharge; otherwise it ends after
+                // this trigger even with a persistent preparation time.
+                if data.persistent_prep_frames > 0 && data.persistence_requires_recharge {
+                    state(list, object, module).prep_frames = data.persistent_prep_frames;
+                    start_power_recharge(list, ctx, object, data)?;
+                    return Ok(calc_sleep_time(list, object, module, data));
+                }
                 end_preparation(list, ctx, object, module, data)?;
                 list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
                 after_trigger(list, ctx, object, module, data)?;

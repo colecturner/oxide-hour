@@ -3,12 +3,12 @@
 //! `AIUpdateInterface::requestAttackPath`, `computeAttackPath` and
 //! `privateAttackPosition` (AIUpdate.cpp). A unit following its victim (a
 //! guard's) is not ported, as nothing asks for it yet. An aircraft's
-//! approach, a turret's aim at a position, and the pathfinder's attack cells
-//! around a fixed position are not ported; those keep an explicit
-//! `Unsupported`.
+//! approach and a turret's aim at a position are not ported; those keep an
+//! explicit `Unsupported`.
 
 use super::attack::{
-    attack, current_template, exit_attack, is_attack_view_blocked_at, is_contact_weapon, Step,
+    attack, current_template, exit_attack, goal_pos_within_attack_range_to_position,
+    is_attack_view_blocked_at, is_contact_weapon, Step,
 };
 use super::locomotion::{current_locomotor_speed, forward_speed_of};
 use super::mood::{self, attack_range, is_within_attack_range};
@@ -34,7 +34,7 @@ use crate::partition::{
 use crate::pathfind::destination::{
     adjust_destination, can_crush_or_squish, client_safe_quick_does_path_exist,
 };
-use crate::pathfind::search::{find_attack_path, find_closest_path};
+use crate::pathfind::search::{find_attack_path, find_attack_path_to_position, find_closest_path};
 use crate::pathfind::{queue_for_path, update_goal, PATHFIND_CELL_SIZE_F};
 use crate::physics::{is_doing_ground_movement, physics_module};
 use crate::player::PlayerType;
@@ -994,10 +994,11 @@ fn adjust_target_destination(
 /// air heads straight for a place in range of its victim
 /// ([`compute_approach_target`]). A contact weapon goes right to
 /// the victim, unless that is hardly a step. Otherwise the pathfinder finds a
-/// place to attack from; one short of that, near the unit, unstacks it. With
-/// no victim, `requested_victim` says which: a valid id that no longer
-/// resolves abandons the attack path, while `INVALID_ID` is an attack on the
-/// destination itself.
+/// place to attack from; without a victim it uses the position form
+/// ([`find_attack_path_to_position`]), and one short of that, near the unit,
+/// unstacks it. With no victim, `requested_victim` says which: a valid id
+/// that no longer resolves abandons the attack path, while `INVALID_ID` is an
+/// attack on the destination itself.
 pub(super) fn compute_attack_path(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1070,11 +1071,63 @@ pub(super) fn compute_attack_path(
         return Ok(true);
     }
     let Some(victim) = victim else {
-        // `findAttackPath` takes a victim object for its range and line of
-        // sight checks; the fixed-position form is not ported.
-        return Err(unsupported(
-            "a non-contact weapon's path to attack a position is not ported",
-        ));
+        // `localVictimPos = *victimPos`, at the ground layer's height.
+        let [x, y, _] = destination;
+        let height = super::layer_height(list, ctx, x, y, crate::object::LAYER_GROUND)?;
+        let local = [x, y, height];
+        let [ox, oy, oz] = list.objects[object].position;
+        if oz - ground_height(ctx.terrain, ox, oy) > 0.0 && !land_bound {
+            // EA builds a straight path from `Weapon::computeApproachTarget`
+            // with no victim object; that form is not ported.
+            return Err(unsupported(
+                "an airborne weapon's path to attack a position is not ported",
+            ));
+        }
+        destroy_path(ai_mut(list, object, module));
+        list.pathfinder.ignore_obstacle = ai(list, object, module).ignore_obstacle;
+        let from = list.objects[object].position;
+        let mut path =
+            find_attack_path_to_position(list, ctx, object, surfaces, from, local, weapon)?;
+        if let Some(found) = &path {
+            let goal = found.nodes[found.last().expect("a node")].position;
+            if !goal_pos_within_attack_range_to_position(list, ctx, object, goal, local, weapon)? {
+                let d = [goal[0] - from[0], goal[1] - from[1], goal[2] - from[2]];
+                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 3.0 * PATHFIND_CELL_SIZE_F {
+                    let mut to = from;
+                    adjust_destination(list, ctx, object, &mut to)?;
+                    let downhill = ai(list, object, module).locomotor_set.downhill_only;
+                    path = find_closest_path(
+                        list, ctx, object, surfaces, downhill, from, &mut to, false, 0.2,
+                    )?;
+                }
+                if path.is_none() {
+                    ai_mut(list, object, module).path = None;
+                    return Ok(false);
+                }
+            }
+        }
+        let mut blocked_by_ally = false;
+        if let Some(found) = &path {
+            let goal = found.nodes[found.last().expect("a node")].position;
+            let layer = crate::object::layer_for_destination(list, ctx, goal)?;
+            update_goal(list, ctx, object, goal, layer)?;
+            blocked_by_ally = found.blocked_by_ally;
+        }
+        ai_mut(list, object, module).path = path;
+        if blocked_by_ally
+            && !is_kind_of(
+                &ctx.things.templates[list.objects[object].template],
+                "NO_COLLIDE",
+            )
+        {
+            super::moving::move_allies(list, ctx, object, module)?;
+        }
+        list.pathfinder.ignore_obstacle = INVALID_ID;
+        let state = ai_mut(list, object, module);
+        state.path_timestamp = now;
+        state.blocked_frames = 0;
+        state.is_blocked_and_stuck = false;
+        return Ok(state.path.is_some());
     };
     let v = &list.objects[victim];
     let position = if is_kind_of(&ctx.things.templates[v.template], "BRIDGE") {
@@ -1194,13 +1247,10 @@ fn position_mood_allows_attack(
 /// pathable point at most 100 from it (`findPositionAround`'s default
 /// maximum), the machine's goal object is cleared, its goal position is the
 /// point, and the attack sub-machine starts in its position form. A
-/// continue-range weapon's retarget of a nearby object is not ported, nor is
-/// `findAttackPath`'s victimless ground path (so a non-contact weapon's path
-/// to a fixed position still stops). The ordinary update dispatch also
-/// leaves an attack with no goal object before it reaches the position
-/// states, because the position aim and fire states in `attack.rs` are not
-/// ported. A turreted unit's position attack stops in `enter_approach`,
-/// where EA would call `setTurretTargetPosition`.
+/// continue-range weapon's retarget of a nearby object is not ported. The
+/// ordinary update dispatch drives the position aim and fire states. A
+/// turreted unit's position attack stops in `enter_approach`, where EA would
+/// call `setTurretTargetPosition`.
 pub fn ai_attack_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

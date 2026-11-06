@@ -2,7 +2,8 @@
 // state: `NeutronBlastBehavior`, `FlightDeckBehavior`, and the names that
 // never implemented `DieModuleInterface` (the Hijacker's and EMP's update
 // modules) or have no logic in their die callback (the neutron missile's,
-// which only clears a decal). The other die names stay explicit errors.
+// which only clears a decal). The names without a ported die callback stay
+// explicit errors.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::DEATH_NAMES;
@@ -18,6 +19,7 @@ use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
+use iron_dunes_logic::structure_topple::StructureToppleState;
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::WorldHeightMap;
@@ -904,7 +906,7 @@ fn a_flight_deck_builds_its_spaces_and_kills_the_payload_on_death() {
 }
 
 #[test]
-fn a_neutron_missile_dies_quietly_while_the_unported_die_names_still_stop() {
+fn a_neutron_missile_dies_quietly_while_the_ported_die_modules_run() {
     with_game(|list, ctx, human_team, _| {
         let missile = spawn(
             list,
@@ -925,13 +927,18 @@ fn a_neutron_missile_dies_quietly_while_the_unported_die_names_still_stop() {
         let collapse = spawn(list, ctx, b"TestCollapse", human_team, [40.0, 40.0, 0.0]);
         attempt_damage(list, ctx, collapse, &lethal("NORMAL")).unwrap();
 
+        // StructureToppleUpdate's die side is ported
+        // (tests/structure_topple_die.rs): it starts its dramatic pause.
         let topple = spawn(list, ctx, b"TestTopple", human_team, [40.0, 40.0, 0.0]);
-        let error = attempt_damage(list, ctx, topple, &lethal("NORMAL"))
-            .expect_err("an unported die module");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert!(
-            error.to_string().contains("StructureToppleUpdate"),
-            "StructureToppleUpdate's onDie keeps its explicit error, got {error}"
-        );
+        attempt_damage(list, ctx, topple, &lethal("NORMAL")).unwrap();
+        let state = list.objects[topple]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::StructureTopple(state) => Some(state),
+                _ => None,
+            })
+            .expect("a StructureToppleUpdate");
+        assert_eq!(state.state, StructureToppleState::WaitingForToppleStart);
     });
 }

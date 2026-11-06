@@ -1,7 +1,8 @@
 //! `ParkingPlaceBehavior` (ParkingPlaceBehavior.cpp), an airfield's spaces
-//! and runways: which jet holds which, kept clear of the dead, and the
-//! jets it heals. Leaving a factory by its doors and defecting with the
-//! airfield are not ported.
+//! and runways: which jet holds which, kept clear of the dead, the jets it
+//! heals, and the door its production exit reserves. Leaving a factory by
+//! those doors is not wired here; defecting with the airfield is in
+//! `capture`.
 
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::game_logic::is_kind_of;
@@ -22,6 +23,16 @@ const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 const HEAL_RATE_FRAMES: u32 = 6;
 /// `APPROACH_DIST`, in runway lengths past its end.
 const APPROACH_DIST: f32 = 0.75;
+
+/// `ExitDoorType`'s values for this behavior: a space's door, or that the
+/// exit needs no door (`DOOR_NONE_NEEDED`) or found none free
+/// (`DOOR_NONE_AVAILABLE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParkingExitDoor {
+    Door(usize),
+    NoneNeeded,
+    NoneAvailable,
+}
 
 /// `ParkingPlaceBehaviorInterface::PPInfo`, so far as it is read.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -239,6 +250,96 @@ pub(crate) fn purge_dead(
         reset_wake_frame(state, ctx.frame);
     }
     Ok(())
+}
+
+/// `reserveDoorForExit`: the dead go first, a unit produced at a helipad
+/// needs no space, and otherwise the first empty, unreserved space is held
+/// for the exit (not for the unit, which is `exitObjectViaDoor`'s job) and
+/// its door returned. No free space is `DOOR_NONE_AVAILABLE`.
+pub fn reserve_door_for_exit(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    unit: usize,
+) -> io::Result<ParkingExitDoor> {
+    build_info(list, ctx, object, module)?;
+    purge_dead(list, ctx, object, module)?;
+    if is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
+        return Ok(ParkingExitDoor::NoneNeeded);
+    }
+    let state = state(list, object, module);
+    if !state.got_info {
+        return Ok(ParkingExitDoor::NoneAvailable);
+    }
+    let Some(space) = state
+        .spaces
+        .iter_mut()
+        .find(|s| s.object_in_space == INVALID_ID && !s.reserved_for_exit)
+    else {
+        return Ok(ParkingExitDoor::NoneAvailable);
+    };
+    space.object_in_space = INVALID_ID;
+    space.reserved_for_exit = true;
+    Ok(ParkingExitDoor::Door(space.door))
+}
+
+/// `unreserveDoorForExit`: the space with that door is empty and
+/// unreserved again. `DOOR_NONE_NEEDED` was never reserved. A door no
+/// space has, as the original notes with a debug crash, does nothing.
+pub fn unreserve_door_for_exit(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    door: ParkingExitDoor,
+) {
+    let ParkingExitDoor::Door(door) = door else {
+        return;
+    };
+    if let Some(space) = state(list, object, module)
+        .spaces
+        .iter_mut()
+        .find(|space| space.door == door)
+    {
+        space.object_in_space = INVALID_ID;
+        space.reserved_for_exit = false;
+    }
+}
+
+/// `getSingleLogicalBonePosition`'s world position for `HeliPark01`, or
+/// none when the art has no such bone (the original returns false, having
+/// left the caller's position at the object's).
+fn helipark_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    let bones = pristine_bone_transforms(list, ctx, object, b"HeliPark01", 0, 1)?;
+    Ok(bones
+        .first()
+        .map(|bone| object_transform(list, object).transform_vector(bone.translation())))
+}
+
+/// `getExitPosition`: the helipad's creation point, `HeliPark01` in the
+/// world. The behavior has no state to read here.
+pub fn get_exit_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    _module: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    helipark_position(list, ctx, object)
+}
+
+/// `getNaturalRallyPoint`: the same bone; the original ignores `offset`.
+pub fn get_natural_rally_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    _module: usize,
+    _offset: bool,
+) -> io::Result<Option<[f32; 3]>> {
+    helipark_position(list, ctx, object)
 }
 
 /// `hasReservedSpace`.

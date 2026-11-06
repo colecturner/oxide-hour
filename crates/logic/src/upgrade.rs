@@ -5,7 +5,7 @@
 // See LICENSE.md.
 //! Upgrades: their masks, the upgrade mux of each upgrade module, and how
 //! completed upgrades reach an object's modules.
-use crate::body::{self, MaxHealthChange};
+use crate::body::{self, DamageInfo, MaxHealthChange};
 use crate::minefield;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
@@ -13,7 +13,7 @@ use crate::object::{
 };
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
 use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::module::{ModuleData, UpgradeMuxData};
+use iron_dunes_data::module::{ModuleData, UpgradeDieModuleData, UpgradeMuxData};
 use iron_dunes_data::upgrade::{UpgradeCenter, UpgradeTemplate, UPGRADE_TYPE_OBJECT};
 use std::io;
 
@@ -367,7 +367,7 @@ fn upgrade_implementation(
 /// `Object::removeUpgrade`: the object loses the upgrade, and each of its
 /// upgrade modules the upgrade triggers may run again (its effects are not
 /// undone).
-fn remove_upgrade(
+pub(crate) fn remove_upgrade(
     list: &mut ObjectList,
     object: usize,
     mask: UpgradeMask,
@@ -387,6 +387,34 @@ fn remove_upgrade(
         mux.reset_upgrade(mux_data, mask, ctx.upgrades, ctx.name_keys)?;
     }
     Ok(())
+}
+
+/// `UpgradeDie::onDie`: with an applicable die mux, the object that
+/// produced this one loses the named upgrade, if it is still there. The
+/// upgrade's effects are not undone; its modules may run again.
+pub fn upgrade_die_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &UpgradeDieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !crate::death::is_die_applicable(list, object, &d.die.die_mux, info) {
+        return Ok(());
+    }
+    let Some(producer) = list.find(list.objects[object].producer) else {
+        return Ok(());
+    };
+    let Some(upgrade) = ctx.upgrades.find(&d.upgrade_name, ctx.name_keys) else {
+        return Ok(());
+    };
+    let mask = template_mask(upgrade);
+    // The original's mismatch is a debug assertion, which retail does not
+    // compile in: a producer without the upgrade just keeps everything.
+    if list.objects[producer].upgrades_completed & mask != mask {
+        return Ok(());
+    }
+    remove_upgrade(list, producer, mask, ctx)
 }
 
 /// `Object::giveUpgrade`.

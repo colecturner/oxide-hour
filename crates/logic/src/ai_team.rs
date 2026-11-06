@@ -26,9 +26,12 @@ use crate::script_engine::{
     notify_of_team_destruction,
 };
 use crate::spawn::choose_locomotor_set;
+use crate::team::MAX_GENERIC_SCRIPTS;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::ModuleData;
+use iron_dunes_map::script::Script;
 use std::io;
+use std::rc::Rc;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: i32 = 30;
@@ -899,6 +902,86 @@ fn queue_supply_truck(
     Ok(())
 }
 
+/// `Player::update`'s pass over one player's teams: `Team::updateGenericScripts`
+/// for each of the player's prototypes and each of their instances, newest
+/// first, and each hook from 0. A prototype's hooks are resolved together on
+/// its first attempt; an empty name or one no script has stays off, as does a
+/// one-shot hook once its conditions have succeeded.
+pub(crate) fn update_generic_scripts(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<()> {
+    if list.scripts.is_none() {
+        return Ok(());
+    }
+    for proto in ctx.players.players[player].team_prototypes.clone() {
+        for team in ctx.teams.prototypes[proto].instances.clone() {
+            for slot in 0..MAX_GENERIC_SCRIPTS {
+                let attempted = list
+                    .team_generic_script_attempted
+                    .get(&team)
+                    .copied()
+                    .unwrap_or([true; MAX_GENERIC_SCRIPTS]);
+                if !attempted[slot] {
+                    continue;
+                }
+                let Some(script) = generic_script_for(list, ctx, proto, slot) else {
+                    set_generic_script_attempted(list, team, slot, false);
+                    continue;
+                };
+                let owner = ctx.teams.prototypes[proto].owner;
+                // `evaluateConditions(script, team)` makes the team the
+                // calling team. The player-condition entry point latches the
+                // player instead, so the condition team carries the same team
+                // for `<This Team>` while its conditions run.
+                let saved_condition_team = engine(list).condition_team;
+                engine(list).condition_team = Some(team);
+                let success = evaluate_conditions_for_player(list, ctx, &script, owner);
+                engine(list).condition_team = saved_condition_team;
+                if !success? {
+                    continue;
+                }
+                if script.is_one_shot {
+                    set_generic_script_attempted(list, team, slot, false);
+                }
+                friend_execute_action(list, ctx, &script.actions, team)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `TeamPrototype::getGenericScript`: the first attempt on any of a
+/// prototype's teams resolves every hook name at once and keeps the
+/// results, empty and missing names included, so later attempts never look
+/// the names up again.
+fn generic_script_for(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    proto: usize,
+    slot: usize,
+) -> Option<Rc<Script>> {
+    if let Some(scripts) = list.team_generic_scripts.get(&proto) {
+        return scripts[slot].clone();
+    }
+    let mut scripts: [Option<Rc<Script>>; MAX_GENERIC_SCRIPTS] = std::array::from_fn(|_| None);
+    for (slot, script) in scripts.iter_mut().enumerate() {
+        let name = ctx.teams.prototypes[proto].template.team_generic_scripts[slot].clone();
+        if !name.is_empty() {
+            *script = find_script_by_name(list, &name);
+        }
+    }
+    let scripts = list.team_generic_scripts.entry(proto).or_insert(scripts);
+    scripts[slot].clone()
+}
+
+fn set_generic_script_attempted(list: &mut ObjectList, team: usize, slot: usize, value: bool) {
+    list.team_generic_script_attempted
+        .entry(team)
+        .or_insert([true; MAX_GENERIC_SCRIPTS])[slot] = value;
+}
+
 /// `AIPlayer::doTeamBuilding`, or `AISkirmishPlayer`'s, which never waits more
 /// than three seconds and checks every two instead of five.
 pub(crate) fn do_team_building(
@@ -907,7 +990,7 @@ pub(crate) fn do_team_building(
     player: usize,
 ) -> io::Result<()> {
     if !ctx.players.players[player].can_build_units {
-        return Ok(());
+        return update_generic_scripts(list, ctx, player);
     }
     let skirmish = is_skirmish(ctx, player);
     let ai = ai_of(ctx, player);
@@ -930,7 +1013,7 @@ pub(crate) fn do_team_building(
         let seconds = if skirmish { 2 } else { 5 };
         ai_of(ctx, player).team_delay = seconds * LOGICFRAMES_PER_SECOND;
     }
-    Ok(())
+    update_generic_scripts(list, ctx, player)
 }
 
 impl TeamInQueue {

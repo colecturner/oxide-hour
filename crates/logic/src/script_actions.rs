@@ -1354,6 +1354,38 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::RESUME_SUPPLY_TRUCKING => {
+            // doResumeSupplyTruckingForIdleUnits is dispatched with an empty
+            // player name, so every human player's teams are visited:
+            // `Player::setUnitsShouldIdleOrResume(false)`.
+            for player in 0..ctx.players.player_count {
+                if ctx.players.players[player].player_type != PlayerType::Human {
+                    continue;
+                }
+                for proto in ctx.players.players[player].team_prototypes.clone() {
+                    for team in ctx.teams.prototypes[proto].instances.clone() {
+                        for member in ctx.teams.teams[team].members.clone() {
+                            let thing = &ctx.things.templates[list.objects[member].template];
+                            if crate::game_logic::is_kind_of(thing, "STRUCTURE") {
+                                continue;
+                            }
+                            let Some(module) = ai_module_of(list, member) else {
+                                continue;
+                            };
+                            let ModuleState::Ai(ai) =
+                                &mut list.objects[member].modules[module].state
+                            else {
+                                unreachable!("an AI module");
+                            };
+                            if ai.is_idle() && ai.supply_truck.is_some() {
+                                ai.force_wanting = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
         action::VICTORY | action::DEFEAT => {
             // doVictory and doDefeat: the windows are the client's.
             let e = engine(list);
@@ -2024,6 +2056,25 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::TEAM_COLLECT_NEARBY_FOR_TEAM => {
+            // `doCollectNearbyForTeam` is only a DEBUG_CRASH in the
+            // original; in release it does nothing.
+            Ok(())
+        }
+        action::TEAM_INCREASE_PRIORITY | action::TEAM_DECREASE_PRIORITY => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                let proto = ctx.teams.teams[team].prototype;
+                let template = &mut ctx.teams.prototypes[proto].template;
+                if a.action_type == action::TEAM_INCREASE_PRIORITY {
+                    template.production_priority +=
+                        template.production_priority_success_increase;
+                } else {
+                    template.production_priority -=
+                        template.production_priority_failure_decrease;
+                }
+            }
+            Ok(())
+        }
         action::NAMED_TRANSFER_OWNERSHIP_PLAYER => {
             let unit = unit_named(list, &p[0].string);
             let player = player_named(list, ctx, &p[1].string);
@@ -2223,6 +2274,12 @@ pub(crate) fn execute_action(
                 for member in ctx.teams.teams[team].members.clone() {
                     crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
                 }
+                set_sequential_timer(list, None, Some(team), p[1].int);
+            }
+            Ok(())
+        }
+        action::TEAM_SPIN_FOR_FRAMECOUNT => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
                 set_sequential_timer(list, None, Some(team), p[1].int);
             }
             Ok(())
@@ -2965,6 +3022,17 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::PLAYER_ADD_SKILLPOINTS => {
+            if let Some(player) = player_named(list, ctx, &p[0].string) {
+                crate::special_power::add_skill_points(list, ctx, player, p[1].int)?;
+            }
+            Ok(())
+        }
+        action::PLAYER_CREATE_TEAM_FROM_CAPTURED_UNITS => {
+            // `doCreateTeamFromCapturedUnits` finds the team, then has an
+            // empty body.
+            Ok(())
+        }
         action::PLAYER_SELECT_SKILLSET => {
             if let Some(player) = player_named(list, ctx, &p[0].string) {
                 if let Some(ai) = ctx.players.players[player].ai.as_mut() {
@@ -2996,6 +3064,21 @@ pub(crate) fn execute_action(
                     p[1].int == 0,
                     ctx,
                 );
+            }
+            Ok(())
+        }
+        action::TEAM_SET_STEALTH_ENABLED => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                let unstealthed = p[1].int == 0;
+                for member in ctx.teams.teams[team].members.clone() {
+                    crate::properties::set_script_status(
+                        list,
+                        member,
+                        crate::properties::OBJECT_STATUS_SCRIPT_UNSTEALTHED,
+                        unstealthed,
+                        ctx,
+                    );
+                }
             }
             Ok(())
         }

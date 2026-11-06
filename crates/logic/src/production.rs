@@ -16,6 +16,7 @@ use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
 use crate::parking_place::{has_available_space_for, should_reserve_door_when_queued};
+use crate::player::Player;
 use crate::properties::{OBJECT_STATUS_SCRIPT_DISABLED, OBJECT_STATUS_SCRIPT_UNPOWERED};
 use crate::spawn::{exit_object_via_door, reserve_door_for_exit};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -24,7 +25,7 @@ use crate::upgrade::{
     on_build_complete, remove_upgrade_in_production, template_mask, UpgradeStatus,
 };
 use iron_dunes_data::module::{ModuleData, ProductionUpdateModuleData};
-use iron_dunes_data::thing::BUILD_COMPLETION_NAMES;
+use iron_dunes_data::thing::{ThingTemplate, BUILD_COMPLETION_NAMES};
 use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
@@ -554,13 +555,27 @@ fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut Production
     }
 }
 
+/// `Player::allowedToBuild`: a structure needs the player's base-building
+/// switch and anything else its unit-building switch. This is not
+/// `Player::canBuild`: a template's buildable status, its prerequisites and
+/// its limits are checked when the unit is queued, not here.
+pub fn allowed_to_build(player: &Player, thing: &ThingTemplate) -> bool {
+    let structure = is_kind_of(thing, "STRUCTURE");
+    if !player.can_build_base && structure {
+        return false;
+    }
+    if !player.can_build_units && !structure {
+        return false;
+    }
+    true
+}
+
 /// `ProductionUpdate::update`, with a unit or upgrade at the head: its
 /// doors, the construction complete condition's time and the model
 /// conditions due; then a frame's work on the head of the queue, unless
-/// the factory is being sold. (A dozer in the queue is never cancelled,
-/// though the player may not be allowed to build it, and no script yet
-/// disallows anything else.) A unit that is done keeps being overbuilt
-/// until it can get out.
+/// the factory is being sold. A unit the player is no longer allowed to
+/// build is cancelled and refunded, unless it is a dozer. A unit that is
+/// done keeps being overbuilt until it can get out.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -596,10 +611,21 @@ pub(crate) fn update(
     {
         return Ok(UPDATE_SLEEP_NONE);
     }
+    let player = controlling_player(list, ctx, object);
+    let (unit, production_id, is_unit) = {
+        let entry = &state(list, object, module).queue[0];
+        (entry.unit, entry.production_id, entry.upgrade.is_none())
+    };
+    if is_unit
+        && !allowed_to_build(&ctx.players.players[player], &ctx.things.templates[unit])
+        && !is_kind_of(&ctx.things.templates[unit], "DOZER")
+    {
+        cancel_unit_create(list, ctx, object, module, production_id);
+        return Ok(UPDATE_SLEEP_NONE);
+    }
     let entry = &mut state(list, object, module).queue[0];
     entry.frames_under_construction += 1;
-    let (frames, unit, upgrade) = (entry.frames_under_construction, entry.unit, entry.upgrade);
-    let player = controlling_player(list, ctx, object);
+    let (frames, upgrade) = (entry.frames_under_construction, entry.upgrade);
     let total = match upgrade {
         // UpgradeTemplate::calcTimeToBuild.
         Some(upgrade) => (ctx.upgrades.templates[upgrade].build_time * 30.0) as i32,
@@ -697,6 +723,42 @@ fn finish_unit(
         state(list, object, module).queue.remove(0);
     }
     Ok(())
+}
+
+/// `ProductionUpdate::cancelUnitCreate`: the unit entry with the matching
+/// production id is refunded at its template's current cost, released from
+/// the parking space it reserved (`removeFromProductionQueue`) and removed
+/// from the queue. An id no unit entry has does nothing. Upgrade entries
+/// hold `PRODUCTIONID_INVALID` and are never matched.
+pub fn cancel_unit_create(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    factory: usize,
+    module: usize,
+    production_id: u32,
+) {
+    let index = {
+        let ModuleState::Production(production) = &list.objects[factory].modules[module].state
+        else {
+            unreachable!("a production module");
+        };
+        production
+            .queue
+            .iter()
+            .position(|e| e.upgrade.is_none() && e.production_id == production_id)
+    };
+    let Some(index) = index else {
+        return;
+    };
+    let entry = state(list, factory, module).queue[index];
+    let player = controlling_player(list, ctx, factory);
+    let cost = crate::ai_player::calc_cost_to_build(ctx, player, entry.unit);
+    let p = &mut ctx.players.players[player];
+    p.money = p.money.wrapping_add(cost as u32);
+    if let (true, Some(door)) = (entry.parking_space_reserved, entry.exit_door) {
+        unreserve_parking_door(list, factory, door);
+    }
+    state(list, factory, module).queue.remove(index);
 }
 
 /// `cancelAndRefundAllProduction`: the cost of each unit and upgrade in the

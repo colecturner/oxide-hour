@@ -40,9 +40,6 @@ const UNPORTED_DIE_MODULES: [&[u8]; 5] = [
     b"SpecialPowerCompletionDie",
 ];
 
-/// The other half of them.
-const UNPORTED_DIE_MODULES_2: [&[u8]; 2] = [b"StructureToppleUpdate", b"UpgradeDie"];
-
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
 const DISABLED_DEFAULT: usize = 0;
 
@@ -729,7 +726,7 @@ pub(crate) fn on_die(
             continue;
         };
         let name = thing.behavior_modules[i].name.as_slice();
-        if UNPORTED_DIE_MODULES.contains(&name) || UNPORTED_DIE_MODULES_2.contains(&name) {
+        if UNPORTED_DIE_MODULES.contains(&name) {
             return Err(unsupported(format!(
                 "{}'s onDie is not ported",
                 String::from_utf8_lossy(name)
@@ -879,6 +876,13 @@ pub(crate) fn on_die(
         {
             structure_collapse_on_die(list, ctx, object, module, info)?;
         }
+        // StructureToppleUpdate.cpp: the die side of the fall.
+        if let Some(ModuleData::StructureToppleUpdate(_)) = module_data(list, ctx, object, module) {
+            crate::structure_topple::on_die(list, ctx, object, module, info)?;
+        }
+        if let Some(ModuleData::UpgradeDie(d)) = module_data(list, ctx, object, module) {
+            crate::upgrade::upgrade_die_on_die(list, ctx, object, d, info)?;
+        }
         if name == b"DestroyDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {
                 if is_die_applicable(list, object, &d.die_mux, info) {
@@ -1027,7 +1031,7 @@ fn structure_collapse_delay(ctx: &mut NewObjectContext<'_>, min: u32, max: u32) 
 /// `buildNonDupRandomIndexList`: `count` distinct indices below `range`,
 /// each from the logic random stream. The original requires
 /// `count <= range`.
-fn build_non_dup_random_index_list(
+pub(crate) fn build_non_dup_random_index_list(
     ctx: &mut NewObjectContext<'_>,
     range: usize,
     count: usize,

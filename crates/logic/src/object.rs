@@ -13,7 +13,7 @@ use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::partition::{self, real_to_int, PartitionManager, Sightings};
 use crate::pathfind::Pathfinder;
 use crate::player::PlayerList;
-use crate::team::TeamFactory;
+use crate::team::{TeamFactory, MAX_GENERIC_SCRIPTS};
 use crate::terrain::{ground_height, ground_normal, normalize, Terrain};
 use crate::update::{SleepyUpdates, UpdateRef};
 use crate::upgrade::{
@@ -31,8 +31,10 @@ use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemp
 use iron_dunes_data::upgrade::UpgradeCenter;
 use iron_dunes_data::weapon::WeaponStore;
 use iron_dunes_map::map_object::normalize_angle;
+use iron_dunes_map::script::Script;
 use std::collections::BTreeMap;
 use std::io;
+use std::rc::Rc;
 
 /// `ObjectID`.
 pub type ObjectId = u32;
@@ -215,6 +217,15 @@ pub struct ObjectList {
     pub frame_objects_changed_trigger_areas: u32,
     /// The teams with `m_enteredOrExited` set, by index.
     pub teams_entered_or_exited: std::collections::BTreeSet<usize>,
+    /// `Team::m_shouldAttemptGenericScript` by team index, each slot first
+    /// true as `Team::Team` sets it. Empty until a team first runs its
+    /// generic scripts; a slot set false is never attempted again.
+    pub team_generic_script_attempted: BTreeMap<usize, [bool; MAX_GENERIC_SCRIPTS]>,
+    /// `TeamPrototype::m_genericScriptsToRun` by prototype index: every
+    /// hook resolved together the first time one of the prototype's teams
+    /// attempts a hook, as `TeamPrototype::getGenericScript` does. An empty
+    /// or missing name is `None`.
+    pub team_generic_scripts: BTreeMap<usize, [Option<Rc<Script>>; MAX_GENERIC_SCRIPTS]>,
     /// `WeaponStore::m_weaponDDI`, oldest first.
     pub delayed_damage: Vec<crate::weapon::DelayedDamage>,
     /// Each weapon template's `m_historicDamage`, by the template's name,
@@ -260,6 +271,8 @@ impl Default for ObjectList {
             frame_object_count_changed: 0,
             frame_objects_changed_trigger_areas: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
+            team_generic_script_attempted: BTreeMap::new(),
+            team_generic_scripts: BTreeMap::new(),
             delayed_damage: Vec::new(),
             historic_damage: Vec::new(),
             bridges: Vec::new(),

@@ -6,16 +6,17 @@
 //! deploys with a victim in range or while idly guarding, and packs up to move,
 //! its turrets recentered first if they must be. Packing and unpacking hold its
 //! other states in a busy temporary state. Manual animation frames and sounds are
-//! the client's. Attacking a position is not ported, so has no range to ask for.
+//! the client's. An attack on a position measures its range from the machine's
+//! goal position.
 
-use super::attack::{current_template, turret_for_current_weapon};
+use super::attack::{current_template, is_within_attack_range_at, turret_for_current_weapon};
 use super::mood::is_within_attack_range;
 use super::moving::{machine, set_busy_temporary_state};
 use super::{ai, ai_mut, turret, turret_data, turret_enter, turret_exit, update};
 use crate::art::condition_bit;
 use crate::death::status_bit;
 use crate::module::{AiStateId, DeployStage, GuardStage, LocomotorGoalType, TurretState};
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::update::UPDATE_SLEEP_NONE;
 use iron_dunes_data::module::DeployStyleAiUpdateModuleData;
 use std::io;
@@ -163,13 +164,29 @@ pub(crate) fn update_deploy_style(
 ) -> io::Result<u32> {
     let now = ctx.frame;
     let state = ai(list, object, module);
+    let current_victim = state.current_victim;
     let is_trying_to_move = state.waiting_for_path || state.path.is_some();
-    let victim = list.find(state.current_victim);
+    let victim = list.find(current_victim);
     let is_trying_to_attack = is_in_attack_state(list, object, module);
     let mut is_in_range = false;
     if is_trying_to_attack {
-        if let (Some(weapon), Some(victim)) = (current_template(list, ctx, object), victim) {
-            is_in_range = is_within_attack_range(list, ctx, object, victim, weapon)?;
+        if let Some(weapon) = current_template(list, ctx, object) {
+            if let Some(victim) = victim {
+                is_in_range = is_within_attack_range(list, ctx, object, victim, weapon)?;
+            } else if current_victim == INVALID_ID
+                && list.objects[object].status & status_bit("IS_ATTACKING") != 0
+            {
+                // `AIUpdateInterface::getCurrentVictimPos` in an attack on a
+                // position: only an invalid victim id means there is no
+                // victim object, and the range is then measured to the
+                // machine's fixed goal position. An id whose object has
+                // already left the lookup is not a position attack.
+                let pos = ai(list, object, module)
+                    .machine
+                    .as_ref()
+                    .map_or([0.0; 3], |m| m.goal_position);
+                is_in_range = is_within_attack_range_at(list, ctx, object, pos, weapon)?;
+            }
         }
     }
     let guard_idle = is_in_guard_idle_state(list, object, module);

@@ -1,0 +1,408 @@
+// The parking place's half of the production exit: reserving and
+// unreserving a space's door for a unit leaving, and the helipad's
+// `HeliPark01` exit and natural rally point. See
+// reference/ea-ParkingPlaceBehavior.cpp:719-739 and :843-893.
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::art::ArtLibrary;
+use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::object::{
+    new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
+use iron_dunes_logic::parking_place::{
+    get_exit_position, get_natural_rally_point, reserve_door_for_exit, unreserve_door_for_exit,
+    ParkingExitDoor,
+};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+use std::cell::RefCell;
+
+/// A 1x1 airfield, a jet and a helipad-produced jet. The draw module makes
+/// `HeliPark01` public so the synthetic art below can find it, as the stock
+/// art does.
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Object Airfield
+  KindOf = STRUCTURE IMMOBILE
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    ExtraPublicBone = HeliPark01
+    DefaultConditionState
+      Model = AIRFIELD
+    End
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 5
+  End
+  Behavior = ParkingPlaceBehavior ModuleTag_Parking
+    NumRows = 1
+    NumCols = 1
+    HasRunways = No
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 30
+  GeometryMinorRadius = 20
+  GeometryHeight = 10
+End
+Object Fighter
+  KindOf = AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 4
+End
+Object HeliFighter
+  KindOf = AIRCRAFT PRODUCED_AT_HELIPAD
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 4
+End
+";
+
+/// A three-player game whose computer player owns the airfield; the art is
+/// either absent (every model missing) or the synthetic airfield.
+fn with_game<F>(art: Option<&RefCell<ArtLibrary>>, f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize),
+{
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    let team = players.players[computer]
+        .default_team
+        .expect("a computer default team");
+    let mut list = ObjectList::default();
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    new_map(&mut list, &mut ctx).unwrap();
+    f(&mut list, &mut ctx, team);
+}
+
+fn spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    team: usize,
+    pos: [f32; 3],
+) -> usize {
+    let template = ctx.things.find_index(name).expect("a template");
+    let object = new_object(list, ctx, template, Some(team), 0).unwrap();
+    set_position(list, ctx, object, pos).unwrap();
+    object
+}
+
+fn parking_module(list: &ObjectList, airfield: usize) -> usize {
+    list.objects[airfield]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::ParkingPlace(_)))
+        .expect("a parking place")
+}
+
+fn parking_state(
+    list: &ObjectList,
+    airfield: usize,
+    module: usize,
+) -> &iron_dunes_logic::module::ParkingPlace {
+    let ModuleState::ParkingPlace(state) = &list.objects[airfield].modules[module].state else {
+        unreachable!("a parking place");
+    };
+    state
+}
+
+/// The module's first update builds the spaces; keep updating until it has.
+fn build_by_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    airfield: usize,
+    module: usize,
+) {
+    for _ in 0..8 {
+        update_objects(list, ctx).unwrap();
+        if parking_state(list, airfield, module).got_info {
+            return;
+        }
+    }
+    panic!("the parking place never built its info");
+}
+
+#[test]
+fn a_free_space_reserves_its_door_for_exit() {
+    with_game(None, |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"Airfield", team, [500.0, 500.0, 0.0]);
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+        let fighter = ctx.things.find_index(b"Fighter").expect("a Fighter");
+
+        assert_eq!(
+            reserve_door_for_exit(list, ctx, airfield, module, fighter).unwrap(),
+            ParkingExitDoor::Door(0)
+        );
+        let state = parking_state(list, airfield, module);
+        assert_eq!(state.spaces[0].object_in_space, INVALID_ID);
+        assert!(state.spaces[0].reserved_for_exit);
+
+        // The first exit still holds the only space.
+        assert_eq!(
+            reserve_door_for_exit(list, ctx, airfield, module, fighter).unwrap(),
+            ParkingExitDoor::NoneAvailable
+        );
+        let state = parking_state(list, airfield, module);
+        assert_eq!(state.spaces[0].object_in_space, INVALID_ID);
+        assert!(state.spaces[0].reserved_for_exit);
+    });
+}
+
+#[test]
+fn a_helipad_unit_needs_no_door() {
+    with_game(None, |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"Airfield", team, [500.0, 500.0, 0.0]);
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+        let heli = ctx
+            .things
+            .find_index(b"HeliFighter")
+            .expect("a HeliFighter");
+
+        assert_eq!(
+            reserve_door_for_exit(list, ctx, airfield, module, heli).unwrap(),
+            ParkingExitDoor::NoneNeeded
+        );
+        let state = parking_state(list, airfield, module);
+        assert_eq!(state.spaces[0].object_in_space, INVALID_ID);
+        assert!(!state.spaces[0].reserved_for_exit);
+    });
+}
+
+#[test]
+fn unreserving_a_door_frees_its_space() {
+    with_game(None, |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"Airfield", team, [500.0, 500.0, 0.0]);
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+        let fighter = ctx.things.find_index(b"Fighter").expect("a Fighter");
+        assert_eq!(
+            reserve_door_for_exit(list, ctx, airfield, module, fighter).unwrap(),
+            ParkingExitDoor::Door(0)
+        );
+
+        // A helipad exit never reserved anything.
+        unreserve_door_for_exit(list, airfield, module, ParkingExitDoor::NoneNeeded);
+        assert!(parking_state(list, airfield, module).spaces[0].reserved_for_exit);
+
+        unreserve_door_for_exit(list, airfield, module, ParkingExitDoor::Door(0));
+        let state = parking_state(list, airfield, module);
+        assert_eq!(state.spaces[0].object_in_space, INVALID_ID);
+        assert!(!state.spaces[0].reserved_for_exit);
+
+        // A second unreserve finds the same space and leaves it free.
+        unreserve_door_for_exit(list, airfield, module, ParkingExitDoor::Door(0));
+        let state = parking_state(list, airfield, module);
+        assert_eq!(state.spaces[0].object_in_space, INVALID_ID);
+        assert!(!state.spaces[0].reserved_for_exit);
+    });
+}
+
+#[test]
+fn exit_positions_need_the_helipark_bone() {
+    with_game(None, |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"Airfield", team, [500.0, 500.0, 0.0]);
+        let module = parking_module(list, airfield);
+
+        assert_eq!(
+            get_exit_position(list, ctx, airfield, module).unwrap(),
+            None
+        );
+        assert_eq!(
+            get_natural_rally_point(list, ctx, airfield, module, false).unwrap(),
+            None
+        );
+        assert_eq!(
+            get_natural_rally_point(list, ctx, airfield, module, true).unwrap(),
+            None
+        );
+    });
+}
+
+#[test]
+fn exit_positions_are_the_helipark_bone_in_the_world() {
+    let art = airfield_art();
+    with_game(Some(&art), |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"Airfield", team, [100.0, 200.0, 5.0]);
+        set_orientation(list, ctx, airfield, std::f32::consts::FRAC_PI_2).unwrap();
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+
+        // The bone is 10 along the model's x and 2 up; the object's quarter
+        // turn sends the 10 along world y.
+        let expected = [100.0, 210.0, 7.0];
+        let close = |got: [f32; 3]| {
+            assert!(
+                got.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5),
+                "{got:?}"
+            );
+        };
+        close(
+            get_exit_position(list, ctx, airfield, module)
+                .unwrap()
+                .unwrap(),
+        );
+        let no_offset = get_natural_rally_point(list, ctx, airfield, module, false)
+            .unwrap()
+            .unwrap();
+        let shifted = get_natural_rally_point(list, ctx, airfield, module, true)
+            .unwrap()
+            .unwrap();
+        close(no_offset);
+        // The original ignores the offset argument.
+        assert_eq!(no_offset, shifted);
+    });
+}
+
+/// A W3D file of one model and its tree, named `name`: a root, then
+/// each bone on it with its translation and quaternion.
+fn w3d_model(model: &str, bones: &[(&str, [f32; 3], [f32; 4])]) -> Vec<u8> {
+    fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_le_bytes().to_vec();
+        out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+        out.extend(data);
+        out
+    }
+    fn name(s: &str, len: usize) -> Vec<u8> {
+        let mut out = s.as_bytes().to_vec();
+        out.resize(len, 0);
+        out
+    }
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let pivot = |n: &str, parent: u32, t: [f32; 3], q: [f32; 4]| {
+        let mut out = name(n, 16);
+        out.extend(parent.to_le_bytes());
+        out.extend(floats(&t));
+        out.extend(floats(&[0.0; 3]));
+        out.extend(floats(&q));
+        out
+    };
+    let mut pivots = vec![pivot(
+        "ROOTTRANSFORM",
+        u32::MAX,
+        [0.0; 3],
+        [0.0, 0.0, 0.0, 1.0],
+    )];
+    for &(n, t, q) in bones {
+        pivots.push(pivot(n, 0, t, q));
+    }
+    let mut header = (4u32 << 16).to_le_bytes().to_vec();
+    header.extend(name(model, 16));
+    header.extend((pivots.len() as u32).to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut tree = chunk(0x101, false, &header);
+    tree.extend(chunk(0x102, false, &pivots.concat()));
+    let mut file = chunk(0x100, true, &tree);
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(0u32.to_le_bytes());
+    header.extend(name(model, 16));
+    header.extend(name(model, 16));
+    file.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
+    file
+}
+
+/// `Art\W3D\AIRFIELD.w3d`: `HELIPARK01` at the model's (10, 0, 2).
+fn airfield_art() -> RefCell<ArtLibrary> {
+    let w3d = w3d_model(
+        "AIRFIELD",
+        &[("HELIPARK01", [10.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0])],
+    );
+    RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(b"Art\\W3D\\AIRFIELD.w3d")
+            .then(|| w3d.clone()))
+    }))
+}

@@ -377,13 +377,6 @@ fn real_parameter(value: f32) -> Parameter {
     }
 }
 
-fn int_parameter(value: i32) -> Parameter {
-    Parameter {
-        int: value,
-        ..parameter(parameter::INT)
-    }
-}
-
 fn then(action_type: i32, parameters: Vec<Parameter>) -> ScriptAction {
     ScriptAction {
         action_type,
@@ -628,18 +621,15 @@ fn the_upgrade_branch_keeps_its_queue_and_effect_checks() {
 #[test]
 fn a_different_unported_script_action_still_stops_by_name() {
     let scripts = script_list(vec![then(
-        action::PLAYER_ADD_SKILLPOINTS,
-        vec![
-            name_parameter(parameter::SIDE, b"Player_1"),
-            int_parameter(1),
-        ],
+        action::PLAYER_SELL_EVERYTHING,
+        vec![name_parameter(parameter::SIDE, b"Player_1")],
     )]);
     with_game(scripts, |list, ctx, _, _| {
         let error = update_objects(list, ctx).expect_err("the action is not ported");
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert_eq!(
             error.to_string(),
-            "the script action PLAYER_ADD_SKILLPOINTS is not ported"
+            "the script action PLAYER_SELL_EVERYTHING is not ported"
         );
     });
 }
