@@ -660,12 +660,13 @@ fn new_map_for(
     Ok(())
 }
 
-/// `AIPlayer::buildStructureNow`: the structure is made out of thin air
-/// (`buildObjectNow`), given the entry's name, health and unsellability
-/// as map properties, and finished: not under construction, its upgrades
-/// update, and a supply center's entry wants gatherers. The script the
-/// entry attaches does not run (scripts are not ported), and its rally
-/// point stays as it is: the original never applies the entry's offset.
+/// `AIPlayer::buildStructureNow`: the entry's object, a structure or a
+/// unit, is made out of thin air (`buildObjectNow`), given the entry's
+/// name, health and unsellability as map properties, and finished: not
+/// under construction, its upgrades update, and a supply center's entry
+/// wants gatherers. The script the entry attaches does not run (scripts
+/// are not ported), and its rally point stays as it is: the original
+/// never applies the entry's offset.
 fn build_structure_now(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -736,13 +737,14 @@ fn check_for_supply_center(
 /// `BuildAssistant::buildObjectNow` with no constructor object: what the
 /// site can clear is cleared, and what it can move moves (a computer
 /// player builds whether or not they do). The object is made on the
-/// player's default team, under construction if a structure, and placed
-/// on the ground. Its pathfinding footprint is made twice over as the
-/// player hears of it (`onStructureConstructionComplete`, whose score and
-/// power are not kept and whose speech is the client's), and with the
-/// AI's delays restarted (`onStructureProduced`, finding no entry yet for
-/// the object, nor a rebuild hole making it). Its create modules are told
-/// it is built, and it looks at once.
+/// player's default team, under construction if a structure and with no
+/// starting status if a unit, and placed on the ground. A structure's
+/// pathfinding footprint is made twice over as the player hears of it
+/// (`onStructureConstructionComplete`, whose score and power are not kept
+/// and whose speech is the client's), and with the AI's delays restarted
+/// (`onStructureProduced`, finding no entry yet for the object, nor a
+/// rebuild hole making it). Its create modules are told it is built, and
+/// it looks at once.
 fn build_object_now(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -757,12 +759,14 @@ fn build_object_now(
 }
 
 /// The else branch of `BuildAssistant::buildObjectNow` (a line build with
-/// a dozer, or a script's build with no constructor): a structure is made
-/// under construction, the constructor its producer when there is one,
-/// placed on the ground and oriented, and registered on the pathfinder.
-/// Its completion callbacks are simulated (the footprint again, and the
-/// AI's delays restarted), its create modules are told it is built, and it
-/// looks at once. A unit's creation is not ported.
+/// a dozer, or a script's build with no constructor): the object is made
+/// on the player's default team, a structure under construction and a
+/// unit with no starting status, the constructor its producer when there
+/// is one, placed on the ground and oriented, and registered on the
+/// pathfinder. A structure's completion callbacks are simulated (the
+/// footprint again, and the AI's delays restarted); a unit's client
+/// `onUnitCreated` and voice are not ported. Its create modules are told
+/// it is built, and it looks at once.
 fn instantiate_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -798,10 +802,6 @@ fn instantiate_object(
         let ai = ai_player(ctx, player);
         ai.team_delay = 0;
         ai.build_delay = 0;
-    } else {
-        return Err(unsupported(
-            "an AI player's build list making a unit is not ported",
-        ));
     }
     on_build_complete(list, made, ctx)?;
     handle_partition_cell_maintenance(list, ctx, made);

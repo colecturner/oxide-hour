@@ -158,6 +158,19 @@ pub struct TeamPrototype {
     pub production_condition_frame: u32,
 }
 
+impl TeamPrototype {
+    /// `increaseAIPriorityForSuccess`: a success makes the AI more likely to
+    /// pick this team again.
+    pub fn increase_ai_priority_for_success(&mut self) {
+        self.template.production_priority += self.template.production_priority_success_increase;
+    }
+
+    /// `decreaseAIPriorityForFailure`.
+    pub fn decrease_ai_priority_for_failure(&mut self) {
+        self.template.production_priority -= self.template.production_priority_failure_decrease;
+    }
+}
+
 /// `Team`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Team {

@@ -23,10 +23,6 @@ use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 
 use std::io;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 /// `StateReturnType`, of those a dock's state returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -90,13 +86,12 @@ fn goal_dock(list: &ObjectList, object: usize, module: usize) -> Option<(usize, 
 }
 
 /// `AIUpdateInterface::aiDock`, through `aiDoCommand` and `privateDock`:
-/// the dead and a computer's sleeping units do not listen, and an immobile
-/// or disabled object stays. A unit busy with something else would leave
-/// it, which is not ported. A Chinook, always flying so far, docks as any
-/// truck does.
-/// `AIDockState::onEnter` ignores the dock as an obstacle, and starts the
-/// sub-machine with the approach.
-pub(crate) fn ai_dock(
+/// the dead and a computer's sleeping units do not listen, an immobile or
+/// disabled object stays, and a unit busy with something else leaves it.
+/// A jet docks as any mobile unit does; `JetAIUpdate::aiDoCommand` has no
+/// dock special case. `AIDockState::onEnter` ignores the dock as an
+/// obstacle, and starts the sub-machine with the approach.
+pub fn ai_dock(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -110,9 +105,6 @@ pub(crate) fn ai_dock(
             && ai(list, object, module).attitude == AI_SLEEP)
     {
         return Ok(());
-    }
-    if ai(list, object, module).jet.is_some() {
-        return Err(unsupported("a jet docking is not ported"));
     }
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {

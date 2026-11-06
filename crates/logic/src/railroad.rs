@@ -290,24 +290,10 @@ fn disembark(
     let mut car = Some(object);
     let mut trailer = r.trailer_id;
     while let Some(c) = car {
+        // `getContain()` is the object's contain module, whatever its kind;
+        // the original has no container-kind test here.
         if crate::contain::has_contain(list, ctx, c) {
-            match crate::contain::contain_module_data(list, ctx, c) {
-                Some(
-                    ModuleData::TransportContain(_)
-                    | ModuleData::RiderChangeContain(_)
-                    | ModuleData::InternetHackContain(_)
-                    | ModuleData::HelixContain(_)
-                    | ModuleData::OverlordContain(_)
-                    | ModuleData::GarrisonContain(_)
-                    | ModuleData::TunnelContain(_)
-                    | ModuleData::CaveContain(_),
-                ) => crate::contain::order_all_passengers_to_exit(list, ctx, c, false)?,
-                _ => {
-                    return Err(unsupported(
-                        "a train's riders leaving a container other than a transport is not ported",
-                    ))
-                }
-            }
+            crate::contain::order_all_passengers_to_exit(list, ctx, c, false)?;
         }
         car = list.find(trailer);
         if let Some(next) = car {
@@ -742,14 +728,9 @@ fn update_position_track_distance(
     let enforce_elevation = ground_height(ctx.terrain, turn[0], turn[1]);
     set_transform_matrix(list, ctx, object, &mtx)?;
     if !r.in_tunnel {
-        if is_kind_of(
-            &ctx.things.templates[list.objects[object].template],
-            "STICK_TO_TERRAIN_SLOPE",
-        ) {
-            return Err(unsupported(
-                "a train car aligned on the terrain is not ported",
-            ));
-        }
+        // The original has no `STICK_TO_TERRAIN_SLOPE` branch: it always
+        // writes the ground's height and lets `setPosition` align an object
+        // that sticks to the slope.
         let mut pos = list.objects[object].position;
         pos[2] = enforce_elevation;
         set_position(list, ctx, object, pos)?;
@@ -763,11 +744,12 @@ fn update_position_track_distance(
 /// its start waiting in the wings and from its end at the end of the
 /// line. The position is that far along the segment the distance falls
 /// strictly inside, or else the last point strictly before it (the
-/// origin with none). Setting state, the segment's start says whether
-/// the car is in a tunnel, and a locomotive crossing onto a new segment
-/// brakes for a station, for a disembark point (letting its riders off
-/// there), or for a ping-pong point it has not just turned at, turning
-/// back. The clickety-clack is a sound.
+/// origin with none); a non-looping track's end is its last point, which
+/// the original would read one point past the list. Setting state, the
+/// segment's start says whether the car is in a tunnel, and a locomotive
+/// crossing onto a new segment brakes for a station, for a disembark
+/// point (letting its riders off there), or for a ping-pong point it has
+/// not just turned at, turning back. The clickety-clack is a sound.
 fn find_pos_by_path_distance(r: &mut Railroad, dist: f32, set_state: bool) -> io::Result<[f32; 3]> {
     let Some(track) = r.track.clone() else {
         return Ok([0.0; 3]);
@@ -795,10 +777,10 @@ fn find_pos_by_path_distance(r: &mut Railroad, dist: f32, set_state: bool) -> io
         if this.distance_from_first >= actual {
             continue;
         }
-        // The original reads the list's end as a point here; the
-        // distance never passes the last point.
+        // The original reads the list's end as a point here; the last
+        // point is the end of the line.
         let Some(next) = track.points.get(i + 1) else {
-            return Err(unsupported("a train past its track's last point"));
+            return Ok(this.position);
         };
         if next.distance_from_first <= actual {
             pos = this.position;
@@ -833,6 +815,17 @@ fn find_pos_by_path_distance(r: &mut Railroad, dist: f32, set_state: bool) -> io
             delta = delta.map(|v| v / len);
         }
         return Ok([0, 1, 2].map(|k| this.position[k] + delta[k] * difference));
+    }
+    if let Some(last) = track.points.last() {
+        // The distance is clamped to a non-looping track's last point, which
+        // the strict test above leaves out of the loop: that point is where
+        // the train stops. A lone start point keeps the original's origin.
+        if !track.is_looping
+            && actual > track.points[0].distance_from_first
+            && actual >= last.distance_from_first
+        {
+            return Ok(last.position);
+        }
     }
     Ok(pos)
 }

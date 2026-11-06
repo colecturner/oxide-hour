@@ -789,20 +789,30 @@ fn find_suitable_airfield(
         match get_pp(list, ctx, list.objects[other].id) {
             Some(ParkingPlace::Airfield(a, m)) => {
                 if parking_place::can_reserve_space(list, a, m, id) {
-                    reserved.push((a, m));
+                    reserved.push(ParkingPlace::Airfield(a, m));
                     Ok(true)
                 } else {
                     Ok(false)
                 }
             }
-            Some(ParkingPlace::FlightDeck(..)) => Err(unsupported(
-                "reserving a space on a flight deck is not ported",
-            )),
+            Some(pp @ ParkingPlace::FlightDeck(deck, m)) => {
+                let reserved_here = ai(list, deck, m)
+                    .flight_deck
+                    .as_ref()
+                    .is_some_and(|d| flight_deck::has_reserved_space(d, id))
+                    || flight_deck::has_available_space_for(list, deck, m);
+                if reserved_here {
+                    reserved.push(pp);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
             None => Ok(false),
         }
     })?;
-    for (a, m) in reserved {
-        parking_place::reserve_space(list, ctx, a, m, id, 0.0)?;
+    for pp in reserved {
+        reserve_space(list, ctx, pp, id, 0.0)?;
     }
     Ok(closest)
 }
@@ -960,6 +970,18 @@ pub(super) fn update_state(
             if list.objects[object].effectively_dead {
                 Step::Failure
             } else {
+                let mode = match &ai(list, object, module)
+                    .machine
+                    .as_ref()
+                    .expect("a machine")
+                    .state
+                {
+                    AiStateId::Taxi(state) => state.mode,
+                    _ => unreachable!("a taxi"),
+                };
+                if matches!(mode, TaxiMode::ToParking | TaxiMode::FromHangar) {
+                    append_best_parking_assignment(list, ctx, object, module)?;
+                }
                 match internal_move_status(list, ctx, object, module)? {
                     MoveStatus::Continue => Step::Continue,
                     MoveStatus::Arrived => Step::Success,
@@ -1359,16 +1381,23 @@ fn enter_heli_flight(
             pos
         };
         approach = parking_loc;
-        let (a, m) = airfield_of(pp)?;
-        let d = match module_data(list, ctx, a, m) {
-            Some(ModuleData::ParkingPlaceBehavior(d)) => d,
+        let (a, m) = match pp {
+            ParkingPlace::FlightDeck(a, m) | ParkingPlace::Airfield(a, m) => (a, m),
+        };
+        let (approach_height, landing_deck_height_offset) = match module_data(list, ctx, a, m) {
+            Some(ModuleData::ParkingPlaceBehavior(d)) => {
+                (d.approach_height, d.landing_deck_height_offset)
+            }
+            Some(ModuleData::FlightDeckBehavior(d)) => {
+                (d.approach_height, d.landing_deck_height_offset)
+            }
             _ => {
                 return Err(unsupported(
-                    "a helicopter landing on a flight deck is not ported",
+                    "a helicopter's airfield has no parking place behavior",
                 ))
             }
         };
-        approach[2] += d.approach_height + d.landing_deck_height_offset;
+        approach[2] += approach_height + landing_deck_height_offset;
     } else {
         let id = list.objects[object].id;
         let offset = jet_data(list, ctx, object, module).parking_offset;
@@ -1505,10 +1534,34 @@ fn enter_taxi(
     let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
     let mut points = Vec::new();
     match mode {
-        TaxiMode::ToParking | TaxiMode::FromParking if on_deck => {
-            return Err(unsupported(
-                "taxiing to or from a flight deck's runway is not ported",
-            ));
+        // A deck jet taxis over its runway's bones, then to wherever the best
+        // assignment sends it: the carrier may promote it forward as it lands.
+        TaxiMode::ToParking if on_deck => {
+            let ParkingPlace::FlightDeck(deck, m) = pp else {
+                return Err(unsupported(
+                    "a jet at a flight deck's height from an airfield is not ported",
+                ));
+            };
+            if let Some(taxi) = flight_deck::taxi_locations(list, deck, m, id) {
+                points.extend(taxi);
+            }
+            // We just landed; see if a better space forward is available so
+            // it does not stop and pause at its initially assigned one.
+            if let Some(best) = flight_deck::calc_best_parking_assignment(list, deck, m, id)? {
+                points.push(best.pos);
+            }
+        }
+        // A deck jet starts down the runway from its space, unless the runway
+        // starts where it already stands.
+        TaxiMode::FromParking if on_deck => {
+            if !matches!(pp, ParkingPlace::FlightDeck(..)) {
+                return Err(unsupported(
+                    "a jet at a flight deck's height from an airfield is not ported",
+                ));
+            }
+            if info.runway_start != info.runway_prep {
+                points.push(info.runway_start);
+            }
         }
         // A carrier's jet comes up over its creation points but the first, to
         // its space. A promoted jet was reassigned a space under it, so it
@@ -1556,6 +1609,43 @@ fn enter_taxi(
     let move_to = out_of_the_way_on_enter(list, ctx, object, module)?;
     *machine_state_mut(list, object, module) = AiStateId::Taxi(TaxiState { move_to, mode });
     Ok(Step::Continue)
+}
+
+/// `JetOrHeliTaxiState::onEnter`, for tests and later script or button
+/// wiring: whether the state carries on rather than ending at once.
+pub fn enter_taxi_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mode: TaxiMode,
+) -> io::Result<bool> {
+    Ok(enter_taxi(list, ctx, object, module, mode)? == Step::Continue)
+}
+
+/// `JetOrHeliTaxiState::update`'s per-frame check: while taxiing to parking
+/// or from the hangar, a deck jet whose best assignment moves it forward
+/// appends that space's prep point to its path.
+fn append_best_parking_assignment(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let Some(ParkingPlace::FlightDeck(deck, deck_module)) =
+        get_pp(list, ctx, list.objects[object].producer)
+    else {
+        return Ok(());
+    };
+    let id = list.objects[object].id;
+    if let Some(best) = flight_deck::calc_best_parking_assignment(list, deck, deck_module, id)? {
+        if best.promoted {
+            if let Some(path) = ai_mut(list, object, module).path.as_mut() {
+                path.append_at_tail(best.pos, LAYER_GROUND);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `JetPauseBeforeTakeoffState::onEnter`, with `AIFaceState`'s: it faces

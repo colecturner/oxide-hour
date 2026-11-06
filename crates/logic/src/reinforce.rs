@@ -28,10 +28,6 @@ use std::io;
 /// `DISABLED_HELD`.
 const DISABLED_HELD: u32 = 1 << 3;
 
-fn not_ported(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
-}
-
 fn location(ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<[f32; 3]> {
     let terrain = ctx.terrain?;
     terrain
@@ -72,9 +68,9 @@ fn make_at(
 /// `container->getContain()->isValidContainerFor` before
 /// `container->getContain()->addToContain`. A container that cannot take the
 /// unit is left empty in the world, as in the original, and the unit boards
-/// the transport itself. The put-in container is normally a parachute; a
-/// usable container of another kind still needs its riders carried into the
-/// enclosing container, which the shared `contain` code does not do yet.
+/// the transport itself. A parachute keeps its own contain path; another
+/// contain module is entered through the shared dispatch, as the original's
+/// virtual `addToContain` does.
 fn put_in_container(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -95,7 +91,8 @@ fn put_in_container(
     if has_contain(list, ctx, container)
         && is_valid_for_entering(list, ctx, container, rider, true)?
     {
-        return Err(not_ported("a delivery's container other than a parachute"));
+        crate::contain::add_entering(list, ctx, container, rider)?;
+        return Ok(Some(container));
     }
     Ok(None)
 }

@@ -5,7 +5,7 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
-use crate::object::{find_weapon_template_set, NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
@@ -19,7 +19,7 @@ const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 pub(crate) const WEAPONSET_VETERAN: u32 = 1 << 0;
 
 /// A `DemoTrapUpdate`'s state, with the object's current weapon slot and
-/// the weapon set it is in (the object's weapons are not modelled).
+/// the weapon set it is in, mirrored from the object's live weapon set.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DemoTrap {
     pub next_scan_frames: i32,
@@ -30,15 +30,13 @@ pub struct DemoTrap {
     pub weapon_set: Option<usize>,
 }
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 /// `DemoTrapUpdate::onObjectCreated`: the veteran weapon set flag, which
 /// changes the weapon set (releasing any lock, the current weapon back
 /// to primary, unless the lock is shared across sets, as none is yet),
 /// then the default mode's slot locked as current if that set has a
-/// weapon there.
+/// weapon there. `Object::setWeaponSetFlag` updates the object's weapon
+/// set at once; the port builds it on first use, so this does so before
+/// the lock.
 pub(crate) fn on_object_created(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -46,32 +44,40 @@ pub(crate) fn on_object_created(
     module: usize,
     data: &DemoTrapUpdateModuleData,
 ) {
-    let o = &mut list.objects[object];
-    o.weapon_set_flags |= WEAPONSET_VETERAN;
-    let template = &ctx.things.templates[o.template];
-    let set = find_weapon_template_set(template, o.weapon_set_flags);
+    list.objects[object].weapon_set_flags |= WEAPONSET_VETERAN;
+    crate::ai::attack::update_weapon_set(list, ctx, object);
     let slot = if data.defaults_to_proximity_mode {
         data.proximity_mode_weapon_slot
     } else {
         data.manual_mode_weapon_slot
     };
-    let has_weapon = set.is_some_and(|s| template.weapon_sets[s].weapons[slot].is_some());
-    let ModuleState::DemoTrap(trap) = &mut o.modules[module].state else {
+    crate::weapon::set_weapon_lock(
+        &mut list.objects[object].weapon_set,
+        slot,
+        crate::weapon::WeaponLock::Temporarily,
+    );
+    let (weapon_set, current_slot) = {
+        let set = &list.objects[object].weapon_set;
+        (set.set, set.current)
+    };
+    let ModuleState::DemoTrap(trap) = &mut list.objects[object].modules[module].state else {
         unreachable!("a DemoTrapUpdate");
     };
-    trap.weapon_set = set;
-    trap.current_slot = if has_weapon { slot } else { 0 };
+    trap.weapon_set = weapon_set;
+    trap.current_slot = current_slot;
 }
 
 /// `DemoTrapUpdate::update`, every frame. Detonated, being built or sold,
-/// it waits; dead, it detonates if it does when killed. In the detonation
-/// slot (a command's doing) it detonates. Otherwise every scan rate, in
-/// proximity mode, it looks at everything within its range across the
-/// ground (itself too) but the ignored kinds and the dead: an idle dozer
-/// is never disarming it; a non-enemy stops the scan unless it
-/// detonates with friends near, and an enemy on the ground within the
-/// range detonates it. A weapon set that changed since it was made is
-/// not ported. Client effects are the client's.
+/// it waits; dead, it detonates if it does when killed. The current
+/// weapon slot is read from the object's live weapon set, as the
+/// original's `getCurrentWeapon()->getWeaponSlot()` does, so a weapon set
+/// the flags now select is followed. In the detonation slot (a command's
+/// doing) it detonates. Otherwise every scan rate, in proximity mode, it
+/// looks at everything within its range across the ground (itself too)
+/// but the ignored kinds and the dead: an idle dozer is never disarming
+/// it; a non-enemy stops the scan unless it detonates with friends near,
+/// and an enemy on the ground within the range detonates it. Client
+/// effects are the client's.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -95,13 +101,27 @@ pub(crate) fn update(
         }
         return Ok(UPDATE_SLEEP_NONE);
     }
-    let template = &ctx.things.templates[o.template];
-    if find_weapon_template_set(template, o.weapon_set_flags) != trap.weapon_set {
-        return Err(unsupported(
-            "a demo trap's weapon set changing is not ported",
-        ));
-    }
-    let slot = trap.current_slot;
+    // `Object::getCurrentWeapon` reads the object's live weapon set, which
+    // the original's `setWeaponSetFlag` keeps up to date as the flags
+    // change. The port builds the set lazily, so make the set the flags
+    // now select here; a changed set releases its lock and starts at
+    // primary, as `WeaponSet::updateWeaponSet` does.
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+    let (weapon_set, current_slot) = {
+        let set = &list.objects[object].weapon_set;
+        let slot = if set.weapons.iter().any(Option::is_some) {
+            set.current
+        } else {
+            0
+        };
+        (set.set, slot)
+    };
+    let ModuleState::DemoTrap(trap) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a DemoTrapUpdate");
+    };
+    trap.weapon_set = weapon_set;
+    trap.current_slot = current_slot;
+    let slot = current_slot;
     if slot == data.detonation_weapon_slot {
         detonate(list, ctx, object, module, data)?;
         return Ok(UPDATE_SLEEP_NONE);
