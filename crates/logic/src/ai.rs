@@ -9,6 +9,7 @@
 //! a mood target), a turret's idle scan and dying are not ported; a
 //! move only as far as waiting for its path ([`moving`]).
 pub mod attack;
+pub mod base_defense;
 pub mod chase;
 pub mod chinook;
 pub mod combat_drop;
@@ -26,7 +27,9 @@ pub mod locomotion;
 pub mod missile;
 pub mod mood;
 pub mod moving;
+pub mod skirmish_build;
 pub mod supply;
+pub mod supply_placement;
 pub mod tunnel_guard;
 pub mod wander;
 

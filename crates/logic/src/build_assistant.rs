@@ -31,10 +31,10 @@ use std::f32::consts::{PI, TAU};
 use std::io;
 
 /// `LocalLegalToBuildOptions`.
-pub(crate) const TERRAIN_RESTRICTIONS: u32 = 0x01;
-pub(crate) const CLEAR_PATH: u32 = 0x02;
-pub(crate) const NO_OBJECT_OVERLAP: u32 = 0x04;
-pub(crate) const NO_ENEMY_OBJECT_OVERLAP: u32 = 0x20;
+pub const TERRAIN_RESTRICTIONS: u32 = 0x01;
+pub const CLEAR_PATH: u32 = 0x02;
+pub const NO_OBJECT_OVERLAP: u32 = 0x04;
+pub const NO_ENEMY_OBJECT_OVERLAP: u32 = 0x20;
 
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
@@ -60,11 +60,14 @@ fn box_of(major_radius: f32, minor_radius: f32) -> GeometryInfo {
     }
 }
 
-/// `BuildAssistant::isLocationClearOfObjects` for a builder. Any object
-/// the site overlaps blocks it if an ally is using an ability (no ported
-/// AI state is busy), or if the object is immobile (only an enemy, when
-/// checking only for enemies), disabled or an enemy; what building clears,
-/// mines and inert things never do. Unless checking only for enemies, no
+/// `BuildAssistant::isLocationClearOfObjects` for a builder, or without
+/// one for a scripted placement. Any object the site overlaps blocks it if
+/// an ally is using an ability (no ported AI state is busy), or if the
+/// object is immobile (only an enemy, when checking only for enemies, and
+/// only with a builder), disabled or an enemy of the builder; what building
+/// clears, mines and inert things never do. Without a builder the
+/// relationship is neutral, so only immobile or disabled objects block and
+/// the enemy test does not run. Unless checking only for enemies, no
 /// structure's bounds may meet the site's, nor, with an immobile
 /// structure, may their factory exits meet each other or the other's
 /// bounds. Skirmish players keep some room around their buildings. The
@@ -77,14 +80,18 @@ fn is_location_clear_of_objects(
     pos: [f32; 3],
     plan: usize,
     angle: f32,
-    builder: usize,
+    builder: impl Into<Option<usize>>,
     options: u32,
     player: usize,
 ) -> io::Result<bool> {
+    let builder: Option<usize> = builder.into();
     let thing = &ctx.things.templates[plan];
     let only_enemies = options == NO_ENEMY_OBJECT_OVERLAP;
     for them in potential_collisions(list, thing.geometry, pos, angle, false)? {
-        let rel = relationship(list, ctx, builder, them);
+        let rel = match builder {
+            Some(builder) => relationship(list, ctx, builder, them),
+            None => Relationship::Neutral,
+        };
         let o = &list.objects[them];
         let their_thing = &ctx.things.templates[o.template];
         if rel == Relationship::Allies && o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
@@ -97,12 +104,12 @@ fn is_location_clear_of_objects(
             continue;
         }
         if is_kind_of(their_thing, "IMMOBILE") {
-            if only_enemies && rel != Relationship::Enemies {
+            if only_enemies && builder.is_some() && rel != Relationship::Enemies {
                 continue;
             }
             return Ok(false);
         }
-        if o.disabled_mask != 0 || rel == Relationship::Enemies {
+        if o.disabled_mask != 0 || (builder.is_some() && rel == Relationship::Enemies) {
             return Ok(false);
         }
     }
@@ -343,6 +350,7 @@ pub fn adopt_skirmish_build_list(
                 angle: info.angle,
                 is_initially_built: info.is_initially_built,
                 num_rebuilds: info.num_rebuilds as i32,
+                automatically_build: info.automatically_build,
                 ..BuildListInfo::default()
             })
             .collect()
@@ -446,21 +454,23 @@ pub fn adopt_skirmish_build_list(
     Ok(true)
 }
 
-/// `BuildAssistant::isLocationLegalToBuild`, with a builder and without
-/// the shroud: on the map, clear of objects as asked, not too near
-/// supplies, reachable as terrain for the builder, and on terrain that
-/// allows it.
+/// `BuildAssistant::isLocationLegalToBuild`, with a builder or without one
+/// and without the shroud: on the map, clear of objects as asked, not too
+/// near supplies, reachable as terrain for the builder, and on terrain that
+/// allows it. A missing builder makes the relationship neutral and skips
+/// the clear-path check, as the original's null `builderObject` does.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn is_location_legal_to_build(
+pub fn is_location_legal_to_build(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     pos: [f32; 3],
     plan: usize,
     angle: f32,
     options: u32,
-    builder: usize,
+    builder: impl Into<Option<usize>>,
     player: usize,
 ) -> io::Result<bool> {
+    let builder: Option<usize> = builder.into();
     let hi = maximum_pathfind_extent(ctx);
     if !(0.0 < pos[0] && pos[0] < hi[0] && 0.0 < pos[1] && pos[1] < hi[1]) {
         return Ok(false);
@@ -501,28 +511,123 @@ pub(crate) fn is_location_legal_to_build(
             }
         }
     }
-    let b = &list.objects[builder];
-    if options & CLEAR_PATH != 0 && !is_kind_of(&ctx.things.templates[b.template], "IMMOBILE") {
-        let Some(module) = ai_module(list, builder) else {
-            return Ok(false);
-        };
-        let ModuleState::Ai(ai) = &b.modules[module].state else {
-            return Ok(false);
-        };
-        if !client_safe_quick_does_path_exist_for_ui(
-            list,
-            ctx,
-            ai.locomotor_set.valid_surfaces,
-            b.position,
-            pos,
-        )? {
-            return Ok(false);
+    if let Some(builder) = builder {
+        if options & CLEAR_PATH != 0
+            && !is_kind_of(
+                &ctx.things.templates[list.objects[builder].template],
+                "IMMOBILE",
+            )
+        {
+            let b = &list.objects[builder];
+            let Some(module) = ai_module(list, builder) else {
+                return Ok(false);
+            };
+            let ModuleState::Ai(ai) = &b.modules[module].state else {
+                return Ok(false);
+            };
+            if !client_safe_quick_does_path_exist_for_ui(
+                list,
+                ctx,
+                ai.locomotor_set.valid_surfaces,
+                b.position,
+                pos,
+            )? {
+                return Ok(false);
+            }
         }
     }
     if options & TERRAIN_RESTRICTIONS != 0 && !terrain_allows(list, ctx, pos, plan, angle)? {
         return Ok(false);
     }
     Ok(true)
+}
+
+/// `SUPPLY_CENTER_CLOSE_DIST`: the original's twenty pathfind cells.
+const SUPPLY_CENTER_CLOSE_DIST: f32 = 20.0 * PATHFIND_CELL_SIZE_F;
+
+/// `AIPlayer::calcClosestConstructionZoneLocation`: adjust a site that is
+/// not legal with `NO_OBJECT_OVERLAP` by the original's increasing square
+/// wiggle, the adjusted position still being checked with `CLEAR_PATH`,
+/// `TERRAIN_RESTRICTIONS` and `NO_OBJECT_OVERLAP` for a null builder. On
+/// success the location takes the found X and Y with its Z unchanged; on
+/// failure it is zeroed. The original never sets its `valid` flag from the
+/// initial check, so an initially legal site is still zeroed and reported
+/// failed; that quirk is kept, as is the unused base-direction offset.
+pub fn calc_closest_construction_zone_location(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    plan: usize,
+    location: &mut [f32; 3],
+) -> io::Result<bool> {
+    let angle = ctx.things.templates[plan].placement_view_angle;
+    let original = *location;
+    let mut new_pos = *location;
+    let mut valid = false;
+    if !is_location_legal_to_build(
+        list,
+        ctx,
+        original,
+        plan,
+        angle,
+        NO_OBJECT_OVERLAP,
+        None,
+        player,
+    )? {
+        const FULL: u32 = CLEAR_PATH | TERRAIN_RESTRICTIONS | NO_OBJECT_OVERLAP;
+        let mut pos_offset = 0.0;
+        while pos_offset < 2.0 * SUPPLY_CENTER_CLOSE_DIST {
+            let offset = pos_offset / 2.0;
+            let mut x_pos = original[0] - offset;
+            let mut y_pos = original[1] - offset;
+            while x_pos <= original[0] + offset {
+                new_pos[0] = x_pos;
+                new_pos[1] = y_pos;
+                valid = is_location_legal_to_build(
+                    list, ctx, new_pos, plan, angle, FULL, None, player,
+                )?;
+                if valid {
+                    break;
+                }
+                new_pos[1] = y_pos + pos_offset;
+                valid = is_location_legal_to_build(
+                    list, ctx, new_pos, plan, angle, FULL, None, player,
+                )?;
+                x_pos += PATHFIND_CELL_SIZE_F;
+            }
+            if valid {
+                break;
+            }
+            x_pos = original[0] - offset;
+            y_pos = original[1] - offset;
+            while y_pos <= original[1] + offset {
+                new_pos[0] = x_pos;
+                new_pos[1] = y_pos;
+                valid = is_location_legal_to_build(
+                    list, ctx, new_pos, plan, angle, FULL, None, player,
+                )?;
+                if valid {
+                    break;
+                }
+                new_pos[0] = x_pos + pos_offset;
+                valid = is_location_legal_to_build(
+                    list, ctx, new_pos, plan, angle, FULL, None, player,
+                )?;
+                y_pos += PATHFIND_CELL_SIZE_F;
+            }
+            if valid {
+                break;
+            }
+            pos_offset += 2.0 * PATHFIND_CELL_SIZE_F;
+        }
+    }
+    if valid {
+        *location = new_pos;
+        Ok(true)
+    } else {
+        *location = [0.0; 3];
+        Ok(false)
+    }
 }
 
 /// `PartitionManager::tryPosition`, without options but the search's: the

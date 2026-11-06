@@ -402,6 +402,20 @@ capacity, hive damage passed to a non-transport container's riders, and an
 opt-in headless skirmish gate that reports its first stop and currently finds
 the map's civilian wrongly made a skirmish AI. The remaining limitations are
 the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 034 ports the skirmish AI critical path without claiming a new
+milestone: automatic and priority build-list state with priority insertion
+and `buildSpecificAIBuilding`, the `AISkirmishPlayer` counters, base-defense
+angles and `processBaseBuilding` (rebuild holes, dozer resume, power-plant
+choice and one build per pass), base-defense and supply-center placement,
+the build assistant's null-builder legality and construction-zone wiggle,
+the sell list and `sellEverythingUnderTheSun`, skirmish special-power
+firing, the sequential command-button waits, the remaining skirmish action
+dispatch, initial network buildings and units, `ParticleUplinkCannonUpdate`,
+the staged side-to-player script mapping, and skirmish team owners. The real
+`Tournament Desert` headless skirmish advances 60,000 frames without a stop;
+the AI destroys the idle human base at frame 9514 and `VICTORY_NOBUILDINGS`
+defeats player0, not yet compared with a retail trace. The remaining
+limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

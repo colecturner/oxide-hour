@@ -15,7 +15,7 @@ use crate::object::{
 };
 use crate::partition::{active_extent_hi, real_to_int_ceil, real_to_int_floor};
 use crate::pathfind::{maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
-use crate::player::Player;
+use crate::player::{AiKind, Player, PlayerType};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
@@ -27,12 +27,17 @@ use iron_dunes_data::module::{
 };
 use iron_dunes_data::ocl::OclNugget;
 use iron_dunes_data::science::ScienceType;
-use iron_dunes_data::special_power::{SpecialPowerStore, SpecialPowerTemplate};
+use iron_dunes_data::special_power::{
+    SpecialPowerStore, SpecialPowerTemplate, SPECIAL_POWER_NAMES,
+};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::f32::consts::TAU;
 use std::io;
 
-const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `SKIRMISH_CENTER`, `SKIRMISH_FLANK` and `SKIRMISH_BACKDOOR`.
+const SKIRMISH_CENTER: &[u8] = b"Center";
+const SKIRMISH_FLANK: &[u8] = b"Flank";
+const SKIRMISH_BACKDOOR: &[u8] = b"Backdoor";
 
 /// `CREATE_ABOVE_LOCATION_HEIGHT`.
 const CREATE_ABOVE_LOCATION_HEIGHT: f32 = 300.0;
@@ -123,7 +128,7 @@ impl SpecialPowerTimer {
 
     /// `isReady`: past the player's shared ready frame, or unpaused and
     /// past its available frame.
-    fn is_ready(
+    pub(crate) fn is_ready(
         &self,
         power: &SpecialPowerTemplate,
         player: Option<&mut Player>,
@@ -194,7 +199,7 @@ impl SpecialPowerTimer {
 
     /// `getReadyFrame`: the player's shared frame; or a paused or
     /// disabled power's is later by the frames since it paused.
-    fn ready_frame(
+    pub(crate) fn ready_frame(
         &self,
         power: &SpecialPowerTemplate,
         player: Option<&mut Player>,
@@ -693,16 +698,71 @@ fn ocl_do_special_power_at_location(
     Ok(())
 }
 
+/// The object's `ParticleUplinkCannonUpdate` module for a power, if it has
+/// one.
+fn find_uplink_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    power: &[u8],
+) -> Option<(usize, &'a ParticleUplinkCannonUpdateModuleData)> {
+    (0..list.objects[object].modules.len()).find_map(|m| {
+        let data = module_data(list, ctx, object, m)?;
+        match data {
+            ModuleData::ParticleUplinkCannonUpdate(d)
+                if d.special_power.as_deref() == Some(power) =>
+            {
+                Some((m, d))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Whether the object's timer for the power is paused.
+fn power_is_paused(list: &ObjectList, object: usize, power: &[u8]) -> bool {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::SpecialPower(timer) if timer.power == power => Some(timer),
+            _ => None,
+        })
+        .is_some_and(|timer| timer.paused_count > 0)
+}
+
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
 /// of what it finds. `CleanupAreaPower`, `CashHackSpecialPower` and
-/// `DefectorSpecialPower` (which only allow objects) and `OCLSpecialPower`,
-/// including its view object, are ported; the other subclasses remain stops.
+/// `DefectorSpecialPower` (which only allow objects), `OCLSpecialPower`,
+/// including its view object, and `ParticleUplinkCannonUpdate` are ported;
+/// the other subclasses remain stops. Every caller passes
+/// `COMMAND_FIRED_BY_SCRIPT` in the original, so this form does too; the
+/// command button's own options only matter to modules that read them.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     power: &[u8],
     pos: [f32; 3],
+) -> io::Result<()> {
+    do_special_power_at_location_with_options(
+        list,
+        ctx,
+        object,
+        power,
+        pos,
+        crate::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+    )
+}
+
+/// [`do_special_power_at_location`] with explicit command options.
+pub fn do_special_power_at_location_with_options(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pos: [f32; 3],
+    options: u32,
 ) -> io::Result<()> {
     if ctx.special_powers.find(power).is_none() {
         return Ok(());
@@ -713,23 +773,636 @@ pub fn do_special_power_at_location(
             .is_some_and(|p| p.special_power.as_deref() == Some(power))
             .then_some((m, data))
     });
-    match found {
-        None => Ok(()),
-        Some((_, ModuleData::CleanupAreaPower(d))) => {
+    let Some((timer, data)) = found else {
+        return Ok(());
+    };
+    let module = data
+        .special_power_module()
+        .expect("the object's special power module");
+    if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
+        if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
+            return Ok(());
+        }
+        if crate::particle_uplink::initiate_intent(
+            list,
+            ctx,
+            object,
+            uplink,
+            uplink_data,
+            None,
+            Some(pos),
+            None,
+            options,
+        )? {
+            // `SpecialPowerModule::doSpecialPowerAtLocation` triggers the
+            // power a second time only when its update module does not
+            // start the attack itself.
+            if !module.update_module_starts_attack {
+                mark_triggered_at(list, ctx, object, power, Some(pos))?;
+            }
+            return Ok(());
+        }
+    }
+    match data {
+        ModuleData::CleanupAreaPower(d) => {
             if list.objects[object].disabled_mask != 0 {
                 return Ok(());
             }
             crate::heal::set_cleanup_area_parameters(list, ctx, object, pos, d.cleanup_move_range)
         }
-        Some((module, ModuleData::OclSpecialPower(d))) => {
-            ocl_do_special_power_at_location(list, ctx, object, module, power, d, pos, None, false)
+        ModuleData::OclSpecialPower(d) => {
+            ocl_do_special_power_at_location(list, ctx, object, timer, power, d, pos, None, false)
         }
-        Some((_, ModuleData::CashHackSpecialPower(_))) => Ok(()),
-        Some((_, ModuleData::DefectorSpecialPower(_))) => Ok(()),
-        Some(_) => Err(unsupported(
+        ModuleData::CashHackSpecialPower(_) => Ok(()),
+        ModuleData::DefectorSpecialPower(_) => Ok(()),
+        _ => Err(unsupported(
             "doing this special power at a location is not ported",
         )),
     }
+}
+
+/// `Object::doSpecialPowerUsingWaypoints` through `SpecialPowerModule`'s
+/// module method. Only `ParticleUplinkCannonUpdate` gives a waypoint path a
+/// meaning; the other modules' waypoint forms remain stops. Every original
+/// caller adds `COMMAND_FIRED_BY_SCRIPT` to the button's options, so this
+/// form does too.
+pub fn do_special_power_using_waypoints(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    waypoint: usize,
+) -> io::Result<()> {
+    do_special_power_using_waypoints_with_options(
+        list,
+        ctx,
+        object,
+        power,
+        waypoint,
+        crate::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+    )
+}
+
+/// [`do_special_power_using_waypoints`] with explicit command options.
+pub fn do_special_power_using_waypoints_with_options(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    waypoint: usize,
+    options: u32,
+) -> io::Result<()> {
+    if ctx.special_powers.find(power).is_none() {
+        return Ok(());
+    }
+    let found = (0..list.objects[object].modules.len()).find_map(|m| {
+        let data = module_data(list, ctx, object, m)?;
+        data.special_power_module()
+            .is_some_and(|p| p.special_power.as_deref() == Some(power))
+            .then_some((m, data))
+    });
+    let Some((_timer, data)) = found else {
+        return Ok(());
+    };
+    let module = data
+        .special_power_module()
+        .expect("the object's special power module");
+    if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
+        // `SpecialPowerModule::doSpecialPowerUsingWaypoints` returns while
+        // its timer is paused or its object is disabled.
+        if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
+            return Ok(());
+        }
+        if crate::particle_uplink::initiate_intent(
+            list,
+            ctx,
+            object,
+            uplink,
+            uplink_data,
+            None,
+            None,
+            Some(waypoint),
+            options,
+        )? {
+            // The base's waypoint form triggers with no location; the
+            // uplink starts the attack itself.
+            if !module.update_module_starts_attack {
+                mark_triggered_at(list, ctx, object, power, None)?;
+            }
+            return Ok(());
+        }
+    }
+    Err(unsupported(
+        "doing this special power using waypoints is not ported",
+    ))
+}
+
+/// Whether the power's name is `name` in the retail enumeration.
+fn is_special_power(power: &SpecialPowerTemplate, name: &str) -> bool {
+    SPECIAL_POWER_NAMES.get(power.power_type) == Some(&name)
+}
+
+/// `SpecialPowerModule::isReady` for the object's first module of the power.
+/// `SpecialPowerTimer::is_ready` is private to this module, so the scripted
+/// actions ask through here.
+fn module_is_ready(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &SpecialPowerTemplate,
+) -> io::Result<bool> {
+    let Some(timer) = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            ModuleState::SpecialPower(timer) if timer.power == power.name => Some(timer),
+            _ => None,
+        })
+    else {
+        return Ok(false);
+    };
+    let player = controlling_player(list, ctx, object);
+    let now = ctx.frame;
+    timer.is_ready(power, Some(&mut ctx.players.players[player]), now)
+}
+
+/// `Thing::isKindOf` over the object's template.
+fn object_is_kind_of(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    name: &str,
+) -> bool {
+    crate::game_logic::is_kind_of(&ctx.things.templates[list.objects[object].template], name)
+}
+
+/// `AIPlayer::getPlayerStructureBounds`: the low and high corners of every
+/// structure on the player's teams, all zero when it has none. The original's
+/// `objBounds` is filled from those same structures, so its final
+/// `if (!firstStructure)` assignment repeats the same bounds and changes
+/// nothing.
+fn player_structure_bounds(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [0.0; 2];
+    let mut hi = [0.0; 2];
+    let mut first = true;
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[prototype].instances {
+            for &member in &ctx.teams.teams[team].members {
+                if !object_is_kind_of(list, ctx, member, "STRUCTURE") {
+                    continue;
+                }
+                let [x, y, _] = list.objects[member].position;
+                if first {
+                    lo = [x, y];
+                    hi = [x, y];
+                    first = false;
+                } else {
+                    if lo[0] > x {
+                        lo[0] = x;
+                    }
+                    if lo[1] > y {
+                        lo[1] = y;
+                    }
+                    if hi[0] < x {
+                        hi[0] = x;
+                    }
+                    if hi[1] < y {
+                        hi[1] = y;
+                    }
+                }
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// `TerrainLogic::getClosestWaypointOnPath`: the first strictly closest of
+/// the waypoints whose label matches, in the list's order; none without
+/// terrain or a label.
+fn closest_waypoint_location(
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 2],
+    label: &[u8],
+) -> Option<[f32; 3]> {
+    if label.is_empty() {
+        return None;
+    }
+    let terrain = ctx.terrain?;
+    let mut closest: Option<(usize, f32)> = None;
+    for (i, way) in terrain.waypoints.iter().enumerate() {
+        if !way
+            .path_labels
+            .iter()
+            .any(|path| path.eq_ignore_ascii_case(label))
+        {
+            continue;
+        }
+        let dx = way.location[0] - pos[0];
+        let dy = way.location[1] - pos[1];
+        let dist = dx * dx + dy * dy;
+        if closest.is_none_or(|(_, best)| dist < best) {
+            closest = Some((i, dist));
+        }
+    }
+    closest.map(|(i, _)| terrain.waypoints[i].location)
+}
+
+/// `AIPlayer::getPlayerSuperweaponValue`: the cash value of the player's
+/// objects within the radius. A sneak attack sees defenses and military
+/// units as extremely undesirable; other powers see every object as value,
+/// except aircraft flying above the terrain.
+fn get_player_superweapon_value(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    center: [f32; 2],
+    mut radius: f32,
+    include_military_units: bool,
+) -> io::Result<i32> {
+    if radius < 4.0 * PATHFIND_CELL_SIZE_F {
+        radius = 4.0 * PATHFIND_CELL_SIZE_F;
+    }
+    if player >= ctx.players.players.len() {
+        return Ok(0);
+    }
+    let mut cash = 0.0f32;
+    let rad_sqr = radius * radius;
+    let prototypes = ctx.players.players[player].team_prototypes.clone();
+    for prototype in prototypes {
+        let instances = ctx.teams.prototypes[prototype].instances.clone();
+        for team in instances {
+            let members = ctx.teams.teams[team].members.clone();
+            for member in members {
+                let object = &list.objects[member];
+                let template = object.template;
+                let pos = object.position;
+                let thing = &ctx.things.templates[template];
+                let aircraft = crate::game_logic::is_kind_of(thing, "AIRCRAFT");
+                let base_defense = crate::game_logic::is_kind_of(thing, "FS_BASE_DEFENSE");
+                let tech_base_defense = crate::game_logic::is_kind_of(thing, "TECH_BASE_DEFENSE");
+                let vehicle = crate::game_logic::is_kind_of(thing, "VEHICLE");
+                let infantry = crate::game_logic::is_kind_of(thing, "INFANTRY");
+                let dozer = crate::game_logic::is_kind_of(thing, "DOZER");
+                let harvester = crate::game_logic::is_kind_of(thing, "HARVESTER");
+                let command_center = crate::game_logic::is_kind_of(thing, "COMMANDCENTER");
+                let superweapon = crate::game_logic::is_kind_of(thing, "FS_SUPERWEAPON");
+
+                let mut apply_negative = false;
+                if !include_military_units {
+                    if base_defense
+                        || tech_base_defense
+                        || ((vehicle || infantry) && !dozer && !harvester)
+                    {
+                        apply_negative = true;
+                    }
+                } else if aircraft
+                    && crate::ai::chase::is_significantly_above_terrain(list, ctx, member)
+                {
+                    // Don't target flying aircraft; one on its airstrip is
+                    // still a target.
+                    continue;
+                }
+                let dx = center[0] - pos[0];
+                let dy = center[1] - pos[1];
+                if dx * dx + dy * dy < rad_sqr {
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let factor = 1.0 - dist / (2.0 * radius);
+                    let mut value =
+                        crate::ai_player::calc_cost_to_build(ctx, player, template) as f32;
+                    if command_center {
+                        value = if include_military_units {
+                            value / 10.0
+                        } else {
+                            value * 5.0
+                        };
+                    }
+                    if superweapon {
+                        value = if include_military_units {
+                            value / 10.0
+                        } else {
+                            value * 5.0
+                        };
+                    }
+                    if apply_negative {
+                        cash -= factor * value * 5.0;
+                    } else {
+                        cash += factor * value;
+                    }
+                }
+            }
+        }
+    }
+    // The original returns this `Int` from a `Real`, truncating toward zero.
+    Ok(cash as i32)
+}
+
+/// `AISkirmishPlayer::computeSuperweaponTarget` for the cluster mines: mine
+/// an entrance to our base, choosing the center, flank or backdoor with one
+/// 0..2 draw and using the player's start index to name the path.
+fn compute_cluster_mines_target(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    enemy: usize,
+) -> [f32; 3] {
+    let (base_center, base_radius, start_index) = {
+        let ai = ctx.players.players[player]
+            .ai
+            .as_ref()
+            .expect("a computer player");
+        (
+            ai.base_center,
+            ai.base_radius,
+            ctx.players.players[player].mp_start_index,
+        )
+    };
+    let mode = ctx.random.inclusive_i32(0, 2);
+    let mut label = match mode {
+        1 => SKIRMISH_FLANK.to_vec(),
+        2 => SKIRMISH_BACKDOOR.to_vec(),
+        _ => SKIRMISH_CENTER.to_vec(),
+    };
+    label.extend_from_slice(start_index.wrapping_add(1).to_string().as_bytes());
+    let goal = closest_waypoint_location(ctx, base_center, &label).unwrap_or_else(|| {
+        let (lo, hi) = player_structure_bounds(list, ctx, enemy);
+        [
+            lo[0] + (hi[0] - lo[0]) / 2.0,
+            lo[1] + (hi[1] - lo[1]) / 2.0,
+            0.0,
+        ]
+    });
+    let mut offset = [goal[0] - base_center[0], goal[1] - base_center[1]];
+    let length = (offset[0] * offset[0] + offset[1] * offset[1]).sqrt();
+    if length != 0.0 {
+        offset[0] /= length;
+        offset[1] /= length;
+    }
+    let x = base_center[0] + offset[0] * base_radius;
+    let y = base_center[1] + offset[1] * base_radius;
+    [x, y, ground_height(ctx.terrain, x, y)]
+}
+
+/// `AIPlayer::computeSuperweaponTarget`: the valuable place to fire a
+/// superweapon. The cluster mines use the skirmish override. The coarse
+/// 10x10 grid draws its iteration direction only after the enemy and power
+/// exist; the fine 11x11 grid keeps retail's `(x-5)` for both coordinates.
+/// The original leaves `bestPos` and `veryBestPos` unset when no cell has a
+/// positive value; this port starts them at zero so a degenerate search is
+/// deterministic, while still using `cash > -1` as success.
+fn compute_superweapon_target(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    power: &SpecialPowerTemplate,
+    enemy: usize,
+    mut weapon_radius: f32,
+) -> io::Result<Option<[f32; 3]>> {
+    // `Player::computeSuperweaponTarget` has no AI to ask.
+    let Some(ai_kind) = ctx.players.players[player].ai.as_ref().map(|ai| ai.kind) else {
+        return Ok(None);
+    };
+    if ai_kind == AiKind::Skirmish
+        && (is_special_power(power, "SPECIAL_CLUSTER_MINES")
+            || is_special_power(power, "NUKE_SPECIAL_CLUSTER_MINES"))
+    {
+        return Ok(Some(compute_cluster_mines_target(list, ctx, player, enemy)));
+    }
+
+    let (mut lo, mut hi) = player_structure_bounds(list, ctx, enemy);
+    if hi[0] == 0.0 && lo[0] == 0.0 && hi[1] == 0.0 && lo[1] == 0.0 {
+        // Degenerate bounds because he has no buildings. Don't give up;
+        // scan the whole map for the leftovers.
+        let extent = active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        lo = [0.0; 2];
+        hi = extent;
+    }
+    if weapon_radius < 1.0 {
+        weapon_radius = 1.0;
+    }
+    lo[0] += weapon_radius;
+    hi[0] -= weapon_radius;
+    if hi[0] < lo[0] {
+        let middle = (hi[0] + lo[0]) / 2.0;
+        hi[0] = middle;
+        lo[0] = middle;
+    }
+    if hi[1] < lo[1] {
+        let middle = (hi[1] + lo[1]) / 2.0;
+        hi[1] = middle;
+        lo[1] = middle;
+    }
+    let width = hi[0] - lo[0];
+    let height = hi[1] - lo[1];
+    let mut x_count = real_to_int_ceil(width / weapon_radius) + 1;
+    let mut y_count = real_to_int_ceil(height / weapon_radius) + 1;
+    if x_count > 10 {
+        x_count = 10;
+    }
+    if y_count > 10 {
+        y_count = 10;
+    }
+
+    let target_military_units = !is_special_power(power, "SPECIAL_SNEAK_ATTACK");
+    let (x_delta, y_delta, x_start, y_start) = match ctx.random.inclusive_i32(1, 4) {
+        1 => (1, 1, 0, 0),
+        2 => (-1, 1, x_count, 0),
+        3 => (1, -1, 0, y_count),
+        _ => (-1, -1, x_count, y_count),
+    };
+    let mut cash = -1;
+    let mut best_pos = [0.0; 3];
+    let mut x_index = x_start;
+    for _ in 0..x_count {
+        let mut y_index = y_start;
+        for _ in 0..y_count {
+            let pos = [
+                lo[0] + (width * x_index as f32) / x_count as f32,
+                lo[1] + (height * y_index as f32) / y_count as f32,
+                0.0,
+            ];
+            let current = get_player_superweapon_value(
+                list,
+                ctx,
+                enemy,
+                [pos[0], pos[1]],
+                2.0 * weapon_radius,
+                target_military_units,
+            )?;
+            if current > cash {
+                cash = current;
+                best_pos = pos;
+            }
+            y_index += y_delta;
+        }
+        x_index += x_delta;
+    }
+
+    // Fine tune that position by looking at an even smaller radius. Retail
+    // uses `(x-5)` for `pos.y` too; keep the quirk.
+    let mut very_best_pos = [0.0; 3];
+    cash = -1;
+    let mut count = 0;
+    let step = weapon_radius / 10.0;
+    for x in 0..11 {
+        for _ in 0..11 {
+            let offset = (x - 5) as f32 * step;
+            let pos = [best_pos[0] + offset, best_pos[1] + offset, 0.0];
+            let current = get_player_superweapon_value(
+                list,
+                ctx,
+                enemy,
+                [pos[0], pos[1]],
+                weapon_radius,
+                target_military_units,
+            )?;
+            if current > cash {
+                cash = current;
+                very_best_pos = pos;
+                count = 1;
+            } else if current == cash {
+                very_best_pos[0] += pos[0];
+                very_best_pos[1] += pos[1];
+                count += 1;
+            }
+        }
+    }
+    if count > 1 {
+        very_best_pos[0] /= count as f32;
+        very_best_pos[1] /= count as f32;
+    }
+    very_best_pos[2] = ground_height(ctx.terrain, very_best_pos[0], very_best_pos[1]);
+    if cash > -1 {
+        Ok(Some(very_best_pos))
+    } else {
+        Ok(None)
+    }
+}
+
+/// The module's `getReferenceThingTemplate`: only `OCLSpecialPower` names
+/// one, and an empty or unknown name is no template.
+fn reference_thing(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> Option<usize> {
+    for module in 0..list.objects[object].modules.len() {
+        let Some(data) = module_data(list, ctx, object, module) else {
+            continue;
+        };
+        let Some(module) = data.special_power_module() else {
+            continue;
+        };
+        if module.special_power.as_deref() != Some(power) {
+            continue;
+        }
+        return match data {
+            ModuleData::OclSpecialPower(data) => ctx.things.find_index(&data.reference_thing_name),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// `ScriptEngine::getSkirmishEnemyPlayer`: the script's current player's
+/// `Player::getCurrentEnemy`. A skirmish AI asks `getAiEnemy`, which looks
+/// again every five seconds and may replace a stale, crippled or absent
+/// enemy; the base AI's `getAiEnemy` and a player without one return none.
+/// With no enemy, the first human; without a script engine, the action's
+/// own player stands in for the current one.
+fn action_enemy_player(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    action_player: usize,
+) -> Option<usize> {
+    let player = list
+        .scripts
+        .as_ref()
+        .and_then(|engine| engine.current_player)
+        .filter(|&player| player < ctx.players.players.len())
+        .unwrap_or(action_player);
+    let enemy = match ctx.players.players[player].ai.as_ref().map(|ai| ai.kind) {
+        Some(AiKind::Skirmish) => crate::ai_player::get_ai_enemy(list, ctx, player),
+        Some(AiKind::Campaign) | None => None,
+    };
+    enemy.or_else(|| {
+        ctx.players
+            .players
+            .iter()
+            .position(|p| p.player_type == PlayerType::Human)
+    })
+}
+
+/// `ScriptActions::doSkirmishFireSpecialPowerAtMostCost`: for the first
+/// ready module of the power on the player's teams, in retail's prototype,
+/// instance and member order, fire it at the most valuable enemy position.
+/// A missing player, enemy, power or ready module does nothing.
+pub fn fire_special_power_at_most_cost(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    power: &[u8],
+) -> io::Result<()> {
+    if player >= ctx.players.players.len() {
+        return Ok(());
+    }
+    let Some(enemy) = action_enemy_player(list, ctx, player) else {
+        return Ok(());
+    };
+    if enemy >= ctx.players.players.len() {
+        return Ok(());
+    }
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
+        return Ok(());
+    };
+    let mut radius = 50.0f32;
+    if template.radius_cursor_radius > radius {
+        radius = template.radius_cursor_radius;
+    }
+    let prototypes = ctx.players.players[player].team_prototypes.clone();
+    for prototype in prototypes {
+        let instances = ctx.teams.prototypes[prototype].instances.clone();
+        for team in instances {
+            let members = ctx.teams.teams[team].members.clone();
+            for member in members {
+                if !module_is_ready(list, ctx, member, &template)? {
+                    continue;
+                }
+                let Some(mut location) =
+                    compute_superweapon_target(list, ctx, player, &template, enemy, radius)?
+                else {
+                    break;
+                };
+                let mut location_found = true;
+                if is_special_power(&template, "SPECIAL_SNEAK_ATTACK") {
+                    if let Some(reference) = reference_thing(list, ctx, member, power) {
+                        location_found =
+                            crate::build_assistant::calc_closest_construction_zone_location(
+                                list,
+                                ctx,
+                                player,
+                                reference,
+                                &mut location,
+                            )?;
+                    }
+                }
+                if location_found
+                    && location[0] * location[0]
+                        + location[1] * location[1]
+                        + location[2] * location[2]
+                        > 0.0
+                {
+                    do_special_power_at_location(list, ctx, member, power, location)?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
@@ -758,7 +1431,16 @@ pub fn do_special_power_at_object_with_options(
     target: usize,
     options: u32,
 ) -> io::Result<()> {
-    do_special_power_on(list, ctx, object, power, Some(target), options)
+    // `Object::doCommandButtonAtObject` and the named script action both
+    // add `COMMAND_FIRED_BY_SCRIPT`.
+    do_special_power_on(
+        list,
+        ctx,
+        object,
+        power,
+        Some(target),
+        options | crate::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+    )
 }
 
 /// `Object::doSpecialPower`, forced by a script, with the module's
@@ -913,6 +1595,32 @@ fn do_special_power_on(
     let Some((timer, data, module)) = found else {
         return Ok(());
     };
+    if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
+        // `SpecialPowerModule::doSpecialPower` returns while its timer is
+        // paused, before it tells the update modules.
+        if power_is_paused(list, object, power) {
+            return Ok(());
+        }
+        let target_pos = target.map(|target| list.objects[target].position);
+        if crate::particle_uplink::initiate_intent(
+            list,
+            ctx,
+            object,
+            uplink,
+            uplink_data,
+            target,
+            target_pos,
+            None,
+            options,
+        )? {
+            // The base's location-less form triggers with no location; its
+            // at-object form at the target's position.
+            if !module.update_module_starts_attack {
+                mark_triggered_at(list, ctx, object, power, target_pos)?;
+            }
+            return Ok(());
+        }
+    }
     let launch = match data {
         ModuleData::SpecialPower(_)
         | ModuleData::CashHackSpecialPower(_)
@@ -1002,7 +1710,7 @@ pub(crate) fn mark_triggered(
 /// `SpecialPowerModule::triggerSpecialPower`: `aboutToDoSpecialPower`'s
 /// script notice, then `createViewObject` when the trigger has a location,
 /// then `startPowerRecharge`, in that order.
-fn mark_triggered_at(
+pub(crate) fn mark_triggered_at(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -1275,160 +1983,12 @@ pub(crate) fn attempt_to_purchase_science(
     Ok(true)
 }
 
-/// `PUCStatus`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum UplinkStatus {
-    #[default]
-    Idle,
-    Charging,
-    Preparing,
-    AlmostReady,
-    ReadyToFire,
-    Packing,
-}
-
-/// `ParticleUplinkCannonUpdate`'s state. No attack is started (only a
-/// command initiates one), so its laser and swath stay unborn.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Uplink {
-    pub status: UplinkStatus,
-    pub invalid_settings: bool,
-    /// The object's module with its power, which `onObjectCreated`
-    /// finds.
-    pub special_power_module: Option<usize>,
-}
-
-/// `ParticleUplinkCannonUpdate::onObjectCreated`: without a power its
-/// settings are invalid; otherwise it finds the object's special power
-/// module for it (the first one whose power is the same). Its connector
-/// and laser origin positions and its sounds are only the client's
-/// effects'.
-pub(crate) fn on_object_created(
-    list: &mut ObjectList,
-    object: usize,
-    module: usize,
-    data: &ParticleUplinkCannonUpdateModuleData,
-) -> io::Result<()> {
-    let o = &mut list.objects[object];
-    let found = data.special_power.as_ref().map(|name| {
-        o.modules
-            .iter()
-            .position(|m| matches!(&m.state, ModuleState::SpecialPower(t) if &t.power == name))
-    });
-    let ModuleState::Uplink(uplink) = &mut o.modules[module].state else {
-        unreachable!("a ParticleUplinkCannonUpdate");
-    };
-    match found {
-        None => uplink.invalid_settings = true,
-        Some(None) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a particle cannon without its special power module",
-            ))
-        }
-        Some(Some(m)) => uplink.special_power_module = Some(m),
-    }
-    Ok(())
-}
-
-/// `ParticleUplinkCannonUpdate::update`, every frame: nothing with
-/// invalid settings, sold (a busy sold cannon's going idle and killing its
-/// effects is not ported), under construction or effectively dead.
-/// Otherwise its power's ready frame (now, when ready) less its ready
-/// delay, then its antenna raising, then its charging time (in unsigned
-/// frames) give its status: ready to fire, almost ready, preparing or
-/// charging once each has come; before that an idle one stays idle, one
-/// almost ready stays so, and one ready to fire (its timer reset) packs.
-/// Each status sets its model conditions (unpacking, deployed or
-/// packing); its sounds and the effects shown while the local player
-/// sees it are the client's.
-pub(crate) fn update_uplink(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-    data: &ParticleUplinkCannonUpdateModuleData,
-) -> io::Result<u32> {
-    let o = &list.objects[object];
-    let ModuleState::Uplink(uplink) = &o.modules[module].state else {
-        unreachable!("a ParticleUplinkCannonUpdate");
-    };
-    if uplink.invalid_settings {
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    if o.status & OBJECT_STATUS_SOLD != 0 {
-        if uplink.status != UplinkStatus::Idle {
-            return Err(unsupported(
-                "a sold particle cannon's effects are not ported",
-            ));
-        }
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 || o.effectively_dead {
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    let controlling = controlling_player(list, ctx, object);
-    let m = uplink.special_power_module.expect("a special power module");
-    let ModuleState::SpecialPower(timer) = &o.modules[m].state else {
-        unreachable!("a special power module");
-    };
-    let power = ctx
-        .special_powers
-        .find(&timer.power)
-        .expect("a special power template");
-    let now = ctx.frame;
-    let player = &mut ctx.players.players[controlling];
-    let ready = if timer.is_ready(power, Some(&mut *player), now)? {
-        now
-    } else {
-        timer.ready_frame(power, Some(player), o.disabled_mask != 0, now)
-    };
-    let almost_ready = ready.wrapping_sub(data.ready_delay_frames);
-    let raise_antenna = almost_ready.wrapping_sub(data.raise_antenna_frames);
-    let begin_charge = raise_antenna.wrapping_sub(data.begin_charge_frames);
-    let status = uplink.status;
-    let new_status = if ready <= now {
-        UplinkStatus::ReadyToFire
-    } else if almost_ready <= now {
-        UplinkStatus::AlmostReady
-    } else if raise_antenna <= now {
-        UplinkStatus::Preparing
-    } else if begin_charge <= now {
-        UplinkStatus::Charging
-    } else if status == UplinkStatus::ReadyToFire {
-        UplinkStatus::Packing
-    } else {
-        status
-    };
-    set_logical_status(list, object, module, new_status);
-    Ok(UPDATE_SLEEP_NONE)
-}
-
-/// `ParticleUplinkCannonUpdate::setLogicalStatus`: the new status's
-/// model conditions.
-fn set_logical_status(list: &mut ObjectList, object: usize, module: usize, status: UplinkStatus) {
-    let o = &mut list.objects[object];
-    let ModuleState::Uplink(uplink) = &mut o.modules[module].state else {
-        unreachable!("a ParticleUplinkCannonUpdate");
-    };
-    if uplink.status == status {
-        return;
-    }
-    uplink.status = status;
-    let (packing, unpacking, deployed) = (
-        condition_bit("PACKING"),
-        condition_bit("UNPACKING"),
-        condition_bit("DEPLOYED"),
-    );
-    let (clear, set) = match status {
-        UplinkStatus::Idle => (packing | unpacking | deployed, 0),
-        UplinkStatus::Charging => (0, 0),
-        UplinkStatus::Preparing => (packing | deployed, unpacking),
-        UplinkStatus::AlmostReady | UplinkStatus::ReadyToFire => (packing | unpacking, deployed),
-        UplinkStatus::Packing => (unpacking | deployed, packing),
-    };
-    o.module_conditions = (o.module_conditions & !clear) | set;
-}
+pub(crate) use crate::particle_uplink::{on_object_created, update as update_uplink};
+/// `PUCStatus`, `ParticleUplinkCannonUpdate`'s state and its lifecycle.
+/// `on_object_created` is called by `new_object`, and `update_uplink` by
+/// `frame::update_module`, under the names they had before the logic moved
+/// to `particle_uplink`.
+pub use crate::particle_uplink::{set_overridable_destination, LaserStatus, Uplink, UplinkStatus};
 
 /// `MissileLauncherBuildingUpdate`'s `DoorStateType`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

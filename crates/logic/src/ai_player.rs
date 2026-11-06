@@ -92,6 +92,24 @@ pub struct AiPlayer {
     pub skillset_selector: Option<usize>,
     /// `m_frameToCheckEnemy`: the frame the skirmish AI next looks for one.
     pub frame_to_check_enemy: u32,
+    /// `AISkirmishPlayer::m_curFlankBaseDefense`.
+    pub cur_flank_base_defense: i32,
+    /// `AISkirmishPlayer::m_curFrontBaseDefense`.
+    pub cur_front_base_defense: i32,
+    /// `AISkirmishPlayer::m_curFrontLeftDefenseAngle`.
+    pub cur_front_left_defense_angle: f32,
+    /// `AISkirmishPlayer::m_curFrontRightDefenseAngle`.
+    pub cur_front_right_defense_angle: f32,
+    /// `AISkirmishPlayer::m_curLeftFlankLeftDefenseAngle`.
+    pub cur_left_flank_left_defense_angle: f32,
+    /// `AISkirmishPlayer::m_curLeftFlankRightDefenseAngle`.
+    pub cur_left_flank_right_defense_angle: f32,
+    /// `AISkirmishPlayer::m_curRightFlankLeftDefenseAngle`.
+    pub cur_right_flank_left_defense_angle: f32,
+    /// `AISkirmishPlayer::m_curRightFlankRightDefenseAngle`.
+    pub cur_right_flank_right_defense_angle: f32,
+    /// `AIPlayer::m_curWarehouseID`, beside the supply-center object list.
+    pub cur_warehouse_id: ObjectId,
 }
 
 /// `WorkOrder`.
@@ -144,6 +162,15 @@ impl AiPlayer {
             team_ready_queue: Vec::new(),
             skillset_selector: None,
             frame_to_check_enemy: 0,
+            cur_flank_base_defense: 0,
+            cur_front_base_defense: 0,
+            cur_front_left_defense_angle: 0.0,
+            cur_front_right_defense_angle: 0.0,
+            cur_left_flank_left_defense_angle: 0.0,
+            cur_left_flank_right_defense_angle: 0.0,
+            cur_right_flank_left_defense_angle: 0.0,
+            cur_right_flank_right_defense_angle: 0.0,
+            cur_warehouse_id: INVALID_ID,
         }
     }
 }
@@ -270,7 +297,7 @@ fn player_has_any_build_facility(
 
 /// `AIPlayer::getPlayerStructureBounds`: the low and high corners of every
 /// structure on the player's teams, both at zero when it has none.
-fn player_structure_bounds(
+pub(crate) fn player_structure_bounds(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
@@ -387,7 +414,11 @@ fn acquire_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usiz
 }
 
 /// `AISkirmishPlayer::getAiEnemy`: look again every five seconds.
-fn get_ai_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> Option<usize> {
+pub(crate) fn get_ai_enemy(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> Option<usize> {
     let frame = ctx.frame;
     let frame_to_check = ctx.players.players[player]
         .ai
@@ -410,7 +441,7 @@ fn get_ai_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usize
 /// asking half as much until the cash wanted is 100 or less. A skirmish
 /// player's enemy makes a warehouse nearer to the enemy's structure center
 /// than 60/40 to ours unsuitable.
-fn find_supply_center(
+pub(crate) fn find_supply_center(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
@@ -497,7 +528,7 @@ fn find_supply_center(
 
 /// `AIPlayer::isLocationSafe` for a thing of this size: no living enemy near
 /// that is seen and significant, other than harvesters and dozers.
-fn is_location_safe(
+pub(crate) fn is_location_safe(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
@@ -1108,6 +1139,13 @@ fn process_base_building(
     ctx: &mut NewObjectContext<'_>,
     player: usize,
 ) -> io::Result<()> {
+    if ctx.players.players[player]
+        .ai
+        .as_ref()
+        .is_some_and(|ai| ai.kind == AiKind::Skirmish)
+    {
+        return crate::ai::skirmish_build::process_skirmish_base_building(list, ctx, player);
+    }
     for index in 0..ctx.players.players[player].build_list.len() {
         let info = &ctx.players.players[player].build_list[index];
         if info.template_name.is_empty() {
@@ -1216,7 +1254,7 @@ fn process_base_building(
 /// (the next try overwrites it) is kept. The rally point stays, as the
 /// original never applies the entry's offset. Returns whether it was
 /// started.
-fn build_structure_with_dozer(
+pub(crate) fn build_structure_with_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -1834,7 +1872,7 @@ pub(crate) fn calc_cost_to_build(
 /// an idle one the first one doing something other than building, which
 /// is skipped. A worker ferrying supplies or forced to want them is left
 /// alone. With no dozer at all, the player queues one.
-fn find_dozer(
+pub(crate) fn find_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -1895,7 +1933,7 @@ fn find_dozer(
 /// the list can make goes at the head of the queue, for the default team,
 /// and the team delay restarts. The order holds no factory unless the
 /// factory can start it now (it might lack the money).
-fn queue_dozer(
+pub(crate) fn queue_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,

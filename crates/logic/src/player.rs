@@ -12,12 +12,13 @@ use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
+use iron_dunes_core::dict::Dict;
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
 use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
 use iron_dunes_data::rank::RankStore;
 use iron_dunes_data::science::ScienceType;
 use iron_dunes_data::thing::{ThingFactory, KIND_OF_NAMES};
-use iron_dunes_map::sides::{BuildListInfo, SidesList};
+use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
 use iron_dunes_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
 use std::io;
@@ -74,6 +75,41 @@ pub type Handicap = [[f32; 2]; 2];
 /// `Handicap::init`.
 pub const NEW_HANDICAP: Handicap = [[1.0; 2]; 2];
 
+/// What `SidesList::prepareForMP_or_Skirmish` keeps on the original
+/// `SidesList`: the saved sides and teams, and the occupied slot
+/// dictionaries. The port has no process-wide `TheSidesList`, so this stays
+/// here until [`PlayerList::new_game`] runs `Player::initFromDict`'s
+/// skirmish branch after `SidesList::validateSides`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SkirmishStage {
+    pub sides: Vec<SidesInfo>,
+    pub teams: Vec<Dict>,
+    pub slots: Vec<Dict>,
+}
+
+thread_local! {
+    /// The prepared skirmish sides, kept per thread until the new game
+    /// consumes them.
+    static SKIRMISH_STAGE: std::cell::RefCell<Option<SkirmishStage>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keep the sides, teams and slots `prepareForMP_or_Skirmish` saved for
+/// [`PlayerList::new_game`].
+pub(crate) fn stage_skirmish_sides(sides: Vec<SidesInfo>, teams: Vec<Dict>, slots: Vec<Dict>) {
+    SKIRMISH_STAGE.with(|stage| {
+        *stage.borrow_mut() = Some(SkirmishStage {
+            sides,
+            teams,
+            slots,
+        })
+    });
+}
+
+fn take_skirmish_stage() -> Option<SkirmishStage> {
+    SKIRMISH_STAGE.with(|stage| stage.borrow_mut().take())
+}
+
 /// What `newGame` reads from outside the player and team lists.
 pub struct NewGameContext<'a> {
     pub name_keys: &'a mut NameKeyGenerator,
@@ -116,7 +152,10 @@ pub struct Player {
     pub supply_centers: Vec<crate::object::ObjectId>,
     pub handicap: Handicap,
     pub display_name: Vec<u16>,
+    /// `m_playerName`: the side's `playerName`, qualified for a skirmish
+    /// computer (its teams and default team use the qualified name).
     pub name: Vec<u8>,
+    /// `m_playerNameKey`: always the side's unqualified `playerName`.
     pub name_key: NameKey,
     pub player_type: PlayerType,
     pub ai: Option<AiPlayer>,
@@ -684,6 +723,29 @@ pub fn kill_player(
     Player::kill_player(list, ctx, player)
 }
 
+/// `Player::addToPriorityBuildList`: a one-time entry at the head of the
+/// player's build list, built regardless of the automatic flag and before
+/// the ordinary entries. The position and angle are kept exactly. It does
+/// not reset the AI's `build_delay`; only
+/// `AISkirmishPlayer::buildSpecificAIBuilding` does.
+pub fn add_to_priority_build_list(
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    template_name: &[u8],
+    position: [f32; 3],
+    angle: f32,
+) {
+    let entry = BuildListInfo {
+        template_name: template_name.to_vec(),
+        location: position,
+        angle,
+        num_rebuilds: 1,
+        priority_build: true,
+        ..BuildListInfo::default()
+    };
+    ctx.players.players[player].build_list.insert(0, entry);
+}
+
 /// The beacon template of the player controlling `team`, if any.
 fn beacon_template(ctx: &NewObjectContext<'_>, team: usize) -> Option<usize> {
     let prototype = ctx.teams.teams[team].prototype;
@@ -789,11 +851,12 @@ impl PlayerList {
     /// a player for each named side, the local player, the teams, then
     /// the relationships and default teams.
     ///
-    /// The sides list has no skirmish sides here, as for every game but a
-    /// multiplayer or skirmish one (`prepareForMP_or_Skirmish` is not
-    /// ported), so a side marked skirmish is quietly made human, as in the
-    /// original. Errors are where the original crashes: more players than
-    /// fit, or a side whose player is not found.
+    /// When `prepare_skirmish_game_sides` has staged the saved skirmish
+    /// sides, each occupied slot's `Player::initFromDict` branch runs here,
+    /// after the caller's `validateSides`. Without staged skirmish sides a
+    /// marked side is quietly made human, as in the original. Errors are
+    /// where the original crashes: more players than fit, or a side whose
+    /// player is not found.
     pub fn new_game(
         &mut self,
         teams: &mut TeamFactory,
@@ -806,32 +869,62 @@ impl PlayerList {
         }
         self.init(ctx);
 
+        let mut skirmish_stage = take_skirmish_stage();
         let mut set_local = false;
-        for side in &mut sides.sides {
-            let key = ctx.name_keys.name_to_key(b"playerName");
-            let name = ascii(&side.dict, key).unwrap_or_default();
+        let mut side = 0;
+        while side < sides.sides.len() {
+            let player_name_key = ctx.name_keys.name_to_key(b"playerName");
+            let name = ascii(&sides.sides[side].dict, player_name_key).unwrap_or_default();
             if name.is_empty() {
+                side += 1;
                 continue;
             }
             if self.player_count == MAX_PLAYER_COUNT {
                 return Err(invalid("more players than fit"));
             }
+
+            // `Player::initFromDict`'s skirmish branch runs here, after
+            // `startNewGame`'s `validateSides` and before the player is
+            // initialised from the side (`reference/ea-GameLogic.cpp:1485-1492`,
+            // `reference/ea-Player.cpp:892-998`).
+            let mut qualified = None;
+            if let Some(stage) = skirmish_stage.as_mut() {
+                if let Some(slot) = stage
+                    .slots
+                    .iter()
+                    .find(|slot| ascii(slot, player_name_key).as_deref() == Some(name.as_slice()))
+                    .cloned()
+                {
+                    let start_index_key = ctx.name_keys.name_to_key(b"multiplayerStartIndex");
+                    let start_index = int(&slot, start_index_key).unwrap_or(0).max(0) as u32;
+                    qualified = crate::game_logic::add_skirmish_player_side(
+                        sides,
+                        &mut stage.sides,
+                        &stage.teams,
+                        &slot,
+                        start_index,
+                        ctx,
+                    )?;
+                }
+            }
+
             let p = self.player_count;
             self.player_count += 1;
-            self.init_from_dict(p, &side.dict, ctx);
+            self.init_from_dict(p, &sides.sides[side].dict, ctx, qualified.as_deref());
             let key = ctx.name_keys.name_to_key(b"multiplayerIsLocal");
-            if boolean(&side.dict, key).unwrap_or(false) {
+            if boolean(&sides.sides[side].dict, key).unwrap_or(false) {
                 self.local = p;
                 set_local = true;
             }
             if !set_local && !ctx.network {
                 let key = ctx.name_keys.name_to_key(b"playerIsHuman");
-                if boolean(&side.dict, key).unwrap_or(false) {
+                if boolean(&sides.sides[side].dict, key).unwrap_or(false) {
                     self.local = p;
                     set_local = true;
                 }
             }
-            self.players[p].build_list = std::mem::take(&mut side.build_list);
+            self.players[p].build_list = std::mem::take(&mut sides.sides[side].build_list);
+            side += 1;
         }
 
         // Otherwise the first player after the neutral one is made human,
@@ -893,8 +986,9 @@ impl PlayerList {
     fn init_from_dict(
         &mut self,
         p: usize,
-        dict: &iron_dunes_core::dict::Dict,
+        dict: &Dict,
         ctx: &mut NewGameContext<'_>,
+        qualified_name: Option<&[u8]>,
     ) {
         let key =
             |ctx: &mut NewGameContext<'_>, name: &str| ctx.name_keys.name_to_key(name.as_bytes());
@@ -909,20 +1003,34 @@ impl PlayerList {
         player.tunnel_system = Some(TunnelTracker::default());
 
         player.display_name = unicode(dict, key(ctx, "playerDisplayName")).unwrap_or_default();
+        // `initFromDict` keys the player by the side's unqualified `pname`;
+        // a skirmish computer later changes only `m_playerName`.
         let name = ascii(dict, key(ctx, "playerName")).unwrap_or_default();
         player.name_key = ctx.name_keys.name_to_key(&name);
         player.name = name;
 
-        // With no skirmish sides, a skirmish player finds no skirmish
-        // template for its side and is made human.
-        let force_human = boolean(dict, key(ctx, "playerIsSkirmish")).unwrap_or(false);
+        // `Player::initFromDict`'s skirmish branch. The saved skirmish
+        // sides are staged until `new_game`; a marked side that matched one
+        // has its qualified `m_playerName` from `add_skirmish_player_side`.
+        // A marked side with no saved skirmish side of its faction is the
+        // original's `forceHuman` fallback. `ForceSkirmishAI` still makes
+        // every computer a skirmish player.
+        let marked_skirmish = boolean(dict, key(ctx, "playerIsSkirmish")).unwrap_or(false);
+        let skirmish = marked_skirmish && qualified_name.is_some();
+        let force_human = marked_skirmish && !skirmish;
         if boolean(dict, key(ctx, "playerIsHuman")).unwrap_or(false) || force_human {
             player.set_player_type(PlayerType::Human, false, false);
             if boolean(dict, key(ctx, "playerIsPreorder")).unwrap_or(false) {
                 player.is_preorder = true;
             }
         } else {
-            player.set_player_type(PlayerType::Computer, false, ctx.force_skirmish_ai);
+            player.set_player_type(PlayerType::Computer, skirmish, ctx.force_skirmish_ai);
+        }
+        if let (true, Some(qualified)) = (skirmish, qualified_name) {
+            // Retail sets `m_playerName` to the qualified skirmish side's
+            // name but leaves `m_playerNameKey` at the slot's `pname`, so
+            // teams copied with that unqualified owner find this player.
+            player.name = qualified.to_vec();
         }
         player.mp_start_index = int(dict, key(ctx, "multiplayerStartIndex")).unwrap_or(0);
 
@@ -996,7 +1104,8 @@ impl PlayerList {
             .or(self.players[0].default_team)
     }
 
-    /// `Player::setDefaultTeam`: the team named `team<player>`, activated.
+    /// `Player::setDefaultTeam`: the team named `team<m_playerName>`
+    /// (`team` plus the qualified name of a skirmish computer), activated.
     fn set_default_team(
         &mut self,
         p: usize,

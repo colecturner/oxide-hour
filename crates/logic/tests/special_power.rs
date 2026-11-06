@@ -44,6 +44,16 @@ SpecialPower SharedSciencePower
   ReloadTime = 3000
   RequiredScience = SHARED_SCIENCE
 End
+Object ParticleUplinkCannon_OrbitalLaser
+  KindOf = IMMOBILE
+  Draw = W3DLaserDraw ModuleTag_Draw
+    NumBeams = 12
+    InnerBeamWidth = 0.6
+    OuterBeamWidth = 26.0
+  End
+  ClientUpdate = LaserUpdate ModuleTag_Update
+  End
+End
 Object SharedPausedTower
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -100,9 +110,11 @@ Object SharedCannon
   End
   Behavior = SpecialAbility ModuleTag_Power
     SpecialPowerTemplate = SharedPower
+    UpdateModuleStartsAttack = Yes
   End
   Behavior = ParticleUplinkCannonUpdate ModuleTag_Uplink
     SpecialPowerTemplate = SharedPower
+    ParticleBeamLaserName = ParticleUplinkCannon_OrbitalLaser
   End
   Geometry = BOX
   GeometryMajorRadius = 10
@@ -479,7 +491,10 @@ fn one_shared_power_use_recharges_every_module_on_the_player_frame() {
             .count();
         assert_eq!(started, 1);
 
-        // One cannon fires: the single player timer recharges.
+        // One cannon fires: the single player timer recharges. Its beam is
+        // real, so the zero-length firing lifecycle finishes before the
+        // shared frame; a cannon without a beam stays born and packing
+        // forever, as the original does.
         do_special_power(list, ctx, first, b"SharedPower").unwrap();
         assert_eq!(ctx.frame, 2);
         assert_eq!(player_ready_frame(ctx, human, b"SharedPower"), Some(92));

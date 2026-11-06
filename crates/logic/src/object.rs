@@ -42,6 +42,14 @@ pub type ObjectId = u32;
 /// `INVALID_ID`.
 pub const INVALID_ID: ObjectId = 0;
 
+/// `BuildAssistant::ObjectSellInfo`: a structure waiting to finish selling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SellInfo {
+    pub id: ObjectId,
+    /// `m_sellFrame`: the frame `sellObject` entered it.
+    pub sell_frame: u32,
+}
+
 /// `CONSTRUCTION_COMPLETE`: an object's construction percent when built.
 pub const CONSTRUCTION_COMPLETE: f32 = -1.0;
 
@@ -250,6 +258,13 @@ pub struct ObjectList {
     pub money_crate_boost_upgrade: Option<Option<crate::upgrade::UpgradeMask>>,
     /// `m_objectsToDestroy`.
     pub objects_to_destroy: Vec<usize>,
+    /// `BuildAssistant::m_sellList`, newest first: a structure enters the
+    /// front and leaves when sold or gone.
+    pub sell_list: Vec<SellInfo>,
+    /// `GlobalData::m_sellPercentage`, copied here because the sell
+    /// assistant updates from the object list rather than from the global
+    /// data the original reads.
+    pub sell_percentage: f32,
 }
 
 impl Default for ObjectList {
@@ -282,6 +297,8 @@ impl Default for ObjectList {
             morale_upgrades: None,
             money_crate_boost_upgrade: None,
             objects_to_destroy: Vec::new(),
+            sell_list: Vec::new(),
+            sell_percentage: 1.0,
         }
     }
 }

@@ -31,6 +31,9 @@ pub struct BuildListInfo {
     pub whiner: bool,
     pub unsellable: bool,
     pub repairable: bool,
+    /// `m_automaticallyBuild`: whether the AI may build this entry without a
+    /// script enabling it. Runtime AI state, not saved in the map chunk.
+    pub automatically_build: bool,
     /// `m_objectID`: the object made for it, in play.
     pub object_id: u32,
     /// `m_objectTimestamp`, in play.
@@ -43,6 +46,9 @@ pub struct BuildListInfo {
     pub current_gatherers: i32,
     /// `m_underConstruction`, in play.
     pub under_construction: bool,
+    /// `m_priorityBuild`: whether a script put this entry at the head of the
+    /// build list. Runtime AI state, not saved in the map chunk.
+    pub priority_build: bool,
 }
 
 impl Default for BuildListInfo {
@@ -59,13 +65,28 @@ impl Default for BuildListInfo {
             whiner: true,
             unsellable: false,
             repairable: true,
+            automatically_build: true,
             object_id: 0,
             object_timestamp: 0,
             is_supply_building: false,
             desired_gatherers: 0,
             current_gatherers: 0,
             under_construction: false,
+            priority_build: false,
         }
+    }
+}
+
+impl BuildListInfo {
+    /// `markPriorityBuild`: the entry is built before automatic entries and
+    /// regardless of its rebuild count.
+    pub fn mark_priority_build(&mut self) {
+        self.priority_build = true;
+    }
+
+    /// `isPriorityBuild`.
+    pub fn is_priority_build(&self) -> bool {
+        self.priority_build
     }
 }
 

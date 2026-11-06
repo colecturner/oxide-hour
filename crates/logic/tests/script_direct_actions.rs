@@ -1236,7 +1236,7 @@ fn an_unported_action_keeps_the_unsupported_error() {
     let scripts = ScriptList {
         scripts: vec![script(
             b"Unported",
-            vec![then(action::PLAYER_SELL_EVERYTHING, Vec::new())],
+            vec![then(action::PLAYER_DISABLE_FACTORIES, Vec::new())],
         )],
         groups: Vec::new(),
     };
@@ -1244,7 +1244,7 @@ fn an_unported_action_keeps_the_unsupported_error() {
         let error = run_scripts(list, ctx, scripts).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert!(
-            error.to_string().contains("PLAYER_SELL_EVERYTHING"),
+            error.to_string().contains("PLAYER_DISABLE_FACTORIES"),
             "the error names the action: {error}"
         );
     });

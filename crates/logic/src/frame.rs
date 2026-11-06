@@ -836,8 +836,8 @@ pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
 /// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
 /// partition manager, the disabledness check, the destroy list, the weapon
-/// store and the victory conditions, and the next frame. The script
-/// engine, terrain, CRC, recorder, commands, build assistant and locomotor
+/// store and the victory conditions, and the next frame. The terrain, CRC,
+/// recorder, commands, the rest of the build assistant and the locomotor
 /// store that run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     crate::script_engine::update(list, ctx)?;
@@ -852,6 +852,9 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     update_sleepy_modules(list, ctx)?;
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
     ai_player::update_players(list, ctx)?;
+    // `TheBuildAssistant->UPDATE()`, after the AI and before the
+    // partition manager.
+    crate::sell::update_sell_list(list, ctx)?;
     partition::update(list, ctx)?;
     check_disabled_status(list, ctx.frame)?;
     crate::destroy::process_destroy_list(list, ctx)?;

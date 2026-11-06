@@ -512,7 +512,7 @@ fn empty_group_is_a_no_op() {
 #[test]
 fn unported_action_still_reaches_the_named_unsupported_error() {
     let scripts = script_list(vec![then(
-        action::PLAYER_SELL_EVERYTHING,
+        action::PLAYER_DISABLE_FACTORIES,
         vec![name_parameter(parameter::SIDE, b"Player_1")],
     )]);
     let mut game = Game::new();
@@ -520,7 +520,7 @@ fn unported_action_still_reaches_the_named_unsupported_error() {
         let error = update_objects(list, ctx).expect_err("the action is not ported");
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert!(
-            error.to_string().contains("PLAYER_SELL_EVERYTHING"),
+            error.to_string().contains("PLAYER_DISABLE_FACTORIES"),
             "{error}"
         );
     });

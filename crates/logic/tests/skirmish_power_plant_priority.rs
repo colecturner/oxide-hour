@@ -1,10 +1,10 @@
 // `AISkirmishPlayer::processBaseBuilding`'s build-list selection: the
 // automatic entry withdrawn, and a structural power plant forced before it
 // when the player is short of power.
-use iron_dunes_data::ai_data::BuildListInfo;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::dozer::choose_skirmish_build_entry;
+use iron_dunes_map::sides::BuildListInfo;
 
 const OBJECTS: &str = "\
 Object PowerPlant
@@ -16,6 +16,8 @@ End
 Object Barracks
   KindOf = STRUCTURE
 End
+ObjectReskin PowerPlantReskin PowerPlant
+End
 ";
 
 fn data() -> GameData {
@@ -26,7 +28,7 @@ fn data() -> GameData {
     data
 }
 
-fn entry(name: &[u8], automatically_build: bool, num_rebuilds: u32) -> BuildListInfo {
+fn entry(name: &[u8], automatically_build: bool, num_rebuilds: i32) -> BuildListInfo {
     BuildListInfo {
         template_name: name.to_vec(),
         automatically_build,
@@ -48,7 +50,10 @@ fn choose(
         under_powered,
         power_under_construction,
         |index| built.contains(&index),
+        |_| true,
+        |_| Ok(Some(true)),
     )
+    .unwrap()
 }
 
 /// `reference/ea-AISkirmishPlayer.cpp:212-219,247-252`: with insufficient
@@ -119,22 +124,15 @@ fn skips_invalid_built_and_unbuildable_entries() {
     assert_eq!(choose(&data, &entries, false, false, &[2]), Some(4));
 }
 
-/// `reference/ea-SidesList.h:265,386-389`: `Rebuilds = -1` parses into the
-/// unsigned `0xffffffff`, the unlimited count, not zero, and an ordinary
-/// entry with it is buildable.
+/// `reference/ea-SidesList.h:265,386-389`: `Rebuilds = -1` is the unlimited
+/// count, not zero, and an ordinary entry with it is buildable.
 #[test]
 fn unlimited_rebuilds_are_buildable() {
     let data = data();
-    let power_plant = [
-        entry(b"Barracks", true, 1),
-        entry(b"PowerPlant", true, u32::MAX),
-    ];
+    let power_plant = [entry(b"Barracks", true, 1), entry(b"PowerPlant", true, -1)];
     assert_eq!(choose(&data, &power_plant, false, false, &[0]), Some(1));
 
-    let ordinary = [
-        entry(b"Barracks", true, u32::MAX),
-        entry(b"PowerPlant", true, 1),
-    ];
+    let ordinary = [entry(b"Barracks", true, -1), entry(b"PowerPlant", true, 1)];
     assert_eq!(choose(&data, &ordinary, false, false, &[1]), Some(0));
 }
 
@@ -169,4 +167,123 @@ fn an_unbuildable_power_plant_is_still_a_power_plan() {
     let data = data();
     let entries = [entry(b"PowerPlant", true, 0), entry(b"Barracks", true, 1)];
     assert_eq!(choose(&data, &entries, false, false, &[]), Some(0));
+}
+
+/// `reference/ea-AISkirmishPlayer.cpp:204-211`: a priority entry is chosen
+/// even when it comes after an ordinary one, and even with no rebuilds left
+/// and `AutomaticallyBuild = No`; neither gate applies to priority entries.
+#[test]
+fn a_priority_entry_ignores_order_rebuilds_and_the_automatic_flag() {
+    let data = data();
+    let entries = [
+        entry(b"Barracks", true, 1),
+        BuildListInfo {
+            priority_build: true,
+            ..entry(b"Barracks", false, 0)
+        },
+    ];
+    assert_eq!(choose(&data, &entries, false, false, &[]), Some(1));
+}
+
+/// `reference/ea-AISkirmishPlayer.cpp:247-252`: a different power plan
+/// overrides a priority entry, still provided no power plant is under
+/// construction.
+#[test]
+fn a_different_power_plan_overrides_a_priority_entry() {
+    let data = data();
+    let entries = [
+        BuildListInfo {
+            priority_build: true,
+            ..entry(b"Barracks", false, 0)
+        },
+        entry(b"PowerPlant", true, 1),
+    ];
+    assert_eq!(choose(&data, &entries, false, false, &[]), Some(1));
+    assert_eq!(choose(&data, &entries, false, true, &[]), Some(0));
+}
+
+/// `reference/ea-ThingTemplate.cpp:1478-1509`: an equivalent power plan does
+/// not override the priority entry (here the same plan reskinned).
+#[test]
+fn an_equivalent_power_plan_does_not_override_the_priority_entry() {
+    let data = data();
+    let entries = [
+        BuildListInfo {
+            priority_build: true,
+            ..entry(b"PowerPlantReskin", false, 0)
+        },
+        entry(b"PowerPlant", true, 1),
+    ];
+    assert_eq!(choose(&data, &entries, false, false, &[]), Some(0));
+}
+
+/// `reference/ea-AISkirmishPlayer.cpp:200-203`: an unsafe location skips
+/// both the priority and the ordinary entry before either is remembered.
+#[test]
+fn an_unsafe_location_skips_priority_and_ordinary_entries() {
+    let data = data();
+    let entries = [
+        BuildListInfo {
+            priority_build: true,
+            ..entry(b"Barracks", false, 0)
+        },
+        entry(b"PowerPlant", true, 1),
+    ];
+    let choose = |unsafe_index: Option<usize>| {
+        choose_skirmish_build_entry(
+            &entries,
+            &data.things,
+            true,
+            false,
+            |_| false,
+            |index| Some(index) != unsafe_index,
+            |_| Ok(Some(true)),
+        )
+        .unwrap()
+    };
+    assert_eq!(choose(Some(0)), Some(1));
+    assert_eq!(choose(Some(1)), Some(0));
+    assert_eq!(
+        choose_skirmish_build_entry(
+            &entries,
+            &data.things,
+            true,
+            false,
+            |_| false,
+            |index| index != 0 && index != 1,
+            |_| Ok(Some(true)),
+        )
+        .unwrap(),
+        None
+    );
+}
+
+/// `reference/ea-AISkirmishPlayer.cpp:220-245`: the ordinary entry needs a
+/// dozer that can make it, and only then its rebuild count; priority is
+/// remembered before either test.
+#[test]
+fn ordinary_entries_need_a_dozer_that_can_build_them() {
+    let data = data();
+    let entries = [entry(b"Barracks", true, 1), entry(b"Barracks", true, 1)];
+    let choose = |barracks_can_build: Option<bool>| {
+        choose_skirmish_build_entry(
+            &entries,
+            &data.things,
+            false,
+            false,
+            |_| false,
+            |_| true,
+            |index| {
+                Ok(if index == 0 {
+                    barracks_can_build
+                } else {
+                    Some(true)
+                })
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(choose(Some(true)), Some(0));
+    assert_eq!(choose(Some(false)), Some(1));
+    assert_eq!(choose(None), Some(1));
 }

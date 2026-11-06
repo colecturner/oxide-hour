@@ -4,7 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
-use crate::dict::{ascii, boolean, int};
+use crate::dict::{ascii, boolean};
 use crate::module::ModuleState;
 use crate::object::{
     layer_for_destination, new_object, set_layer, set_off_map, set_orientation, set_position,
@@ -147,22 +147,22 @@ fn qualify_team_script(dict: &mut Dict, key: NameKey, qualifier: &[u8]) {
     dict.set(key, DictValue::AsciiString(value));
 }
 
-/// `Player::initFromDict`'s skirmish branch, staged as a change to a
-/// [`SidesList`]. The slot's side already in `sides` is changed in place:
-/// a human slot keeps its name and takes the Civilian skirmish side's
-/// scripts; a computer slot takes the skirmish side's qualified player
-/// name and scripts, drops the teams it owned and adds the skirmish teams
-/// owned by its unqualified name plus a default team. A slot marked
-/// skirmish with no skirmish side of its faction is forced human.
+/// `Player::initFromDict`'s skirmish branch, as a change to a [`SidesList`].
+/// The slot's side already in `sides` is changed in place: a human slot
+/// keeps its name and takes the Civilian skirmish side's scripts; a
+/// computer slot drops the teams it owned and adds the skirmish teams
+/// owned by its unqualified name plus a default team. The slot's
+/// `playerIsSkirmish` mark is kept so only that occupied side becomes an
+/// `AISkirmishPlayer`. A slot marked skirmish with no skirmish side of its
+/// faction is forced human. Returns the qualified `m_playerName` a computer
+/// skirmish slot takes, or `None` for a human or non-skirmish slot.
 ///
 /// `skirmish_sides` is mutable because the human branch consumes the
-/// Civilian list, as the original deletes it after the transfer. The
-/// remaining differences from `Player::initFromDict` are staging
-/// differences in [`crate::player`]: `PlayerList::new_game` keys a player
-/// by its side's `playerName`, so the qualified name here is that key as
-/// well, while the original keeps `m_playerNameKey` unqualified. The
-/// copied teams therefore keep the original's unqualified owner even
-/// though the staging player is keyed by the qualified name.
+/// Civilian list, as the original deletes it after the transfer. The side
+/// keeps its unqualified `playerName` as the player lookup key (retail's
+/// `m_playerNameKey`); the qualified name returns here for the player's
+/// `m_playerName`. The copied teams therefore keep the original's
+/// unqualified owner, which finds the staging player.
 pub fn add_skirmish_player_side(
     sides: &mut SidesList,
     skirmish_sides: &mut [SidesInfo],
@@ -170,11 +170,12 @@ pub fn add_skirmish_player_side(
     slot: &Dict,
     start_index: u32,
     ctx: &mut NewGameContext<'_>,
-) -> io::Result<()> {
+) -> io::Result<Option<Vec<u8>>> {
     let player_name_key = ctx.name_keys.name_to_key(b"playerName");
     let player_name = ascii(slot, player_name_key).unwrap_or_default();
     let human_key = ctx.name_keys.name_to_key(b"playerIsHuman");
     let skirmish_key = ctx.name_keys.name_to_key(b"playerIsSkirmish");
+    let start_index_key = ctx.name_keys.name_to_key(b"multiplayerStartIndex");
     let owner_key = ctx.name_keys.name_to_key(b"teamOwner");
     let team_name_key = ctx.name_keys.name_to_key(b"teamName");
     let slot_side = template_side(ctx, slot).ok_or_else(|| {
@@ -234,17 +235,17 @@ pub fn add_skirmish_player_side(
                 }
             }
         }
-        return Ok(());
+        return Ok(None);
     }
     if !skirmish {
         // A computer slot that is not a skirmish player keeps its side;
         // `PlayerList::new_game` gives it the campaign AI.
-        return Ok(());
+        return Ok(None);
     }
 
     // A computer skirmish player: its side takes the skirmish side's
-    // qualified player name and scripts, and the skirmish teams owned by
-    // the skirmish side's unqualified name are copied.
+    // scripts, and the skirmish teams owned by the skirmish side's
+    // unqualified name are copied.
     let index = found.expect("a skirmish computer slot has a skirmish side");
     let original_player_name =
         ascii(&skirmish_sides[index].dict, player_name_key).unwrap_or_default();
@@ -292,7 +293,8 @@ pub fn add_skirmish_player_side(
     // Staging only: `GameLogic::startNewGame` adds `team<pname>` before
     // the player exists, and `initFromDict` removes it again. Add the
     // qualified default team `setDefaultTeam` will look for when the
-    // skirmish teams do not provide it.
+    // skirmish teams do not provide it. Its owner is the slot's
+    // unqualified name, as the copied skirmish teams' owners are.
     let default_name = [b"team".as_slice(), qualified_name.as_slice()].concat();
     if !sides
         .teams
@@ -301,7 +303,7 @@ pub fn add_skirmish_player_side(
     {
         let mut default_team = Dict::default();
         default_team.set(team_name_key, DictValue::AsciiString(default_name));
-        default_team.set(owner_key, DictValue::AsciiString(qualified_name.clone()));
+        default_team.set(owner_key, DictValue::AsciiString(player_name.clone()));
         default_team.set(
             ctx.name_keys.name_to_key(b"teamIsSingleton"),
             DictValue::Bool(true),
@@ -309,42 +311,40 @@ pub fn add_skirmish_player_side(
         sides.teams.push(default_team);
     }
 
-    let mut dict = Dict::default();
-    for (key, value) in slot.iter() {
-        if key != skirmish_key {
-            dict.set(key, value.clone());
-        }
-    }
-    dict.set(player_name_key, DictValue::AsciiString(qualified_name));
-    dict.set(human_key, DictValue::Bool(false));
-    dict.set(
-        ctx.name_keys.name_to_key(b"multiplayerStartIndex"),
-        DictValue::Int(start_index as i32),
-    );
-    let build_list = slot_index
-        .map(|index| sides.sides[index].build_list.clone())
-        .unwrap_or_default();
-    let made = SidesInfo {
-        dict,
-        build_list,
-        scripts,
-    };
+    // Retail hands `initFromDict` the slot's own dictionary, so its
+    // `playerIsSkirmish` mark stays: only an occupied slot has it, and the
+    // matching skirmish side was found above. `Player::init_from_dict`
+    // reads the mark from there rather than from a process-wide force.
+    // The side keeps the slot's unqualified `playerName` as its player
+    // lookup key (retail's `m_playerNameKey`).
     if let Some(index) = slot_index {
-        sides.sides[index] = made;
+        let side = &mut sides.sides[index];
+        side.dict.set(human_key, DictValue::Bool(false));
+        side.dict
+            .set(start_index_key, DictValue::Int(start_index as i32));
+        side.scripts = scripts;
     } else if sides.sides.len() < MAX_SIDES {
-        sides.sides.push(made);
+        let mut dict = slot.clone();
+        dict.set(human_key, DictValue::Bool(false));
+        dict.set(start_index_key, DictValue::Int(start_index as i32));
+        sides.sides.push(SidesInfo {
+            dict,
+            build_list: Vec::new(),
+            scripts,
+        });
     }
-    ctx.force_skirmish_ai = true;
-    Ok(())
+    Ok(Some(qualified_name))
 }
 
-/// `GameLogic::startNewGame`'s multiplayer or skirmish side preparation,
-/// followed by the slot loop and `Player::initFromDict`'s skirmish changes:
+/// `GameLogic::startNewGame`'s multiplayer or skirmish side preparation:
 /// the map's sides and teams are saved and its non-civilian sides removed
 /// (`prepareForMP_or_Skirmish`), the standard skirmish scripts replace the
-/// saved teams and scripts when no saved non-civilian side has any, each
-/// occupied slot's side and singleton default team are added, and then
-/// [`add_skirmish_player_side`] applies the slot's skirmish branch.
+/// saved teams and scripts when no saved non-civilian side has any, and
+/// each occupied slot's side and singleton default team are added. The
+/// saved sides, teams and slots are kept until
+/// [`crate::player::PlayerList::new_game`], so `Player::initFromDict`'s
+/// skirmish branch runs after the caller's `SidesList::validate_sides`, as
+/// in `startNewGame` (`reference/ea-GameLogic.cpp:1485-1492`).
 ///
 /// `slots` are the dictionaries `startNewGame` builds for occupied slots,
 /// in slot order, and `standard_scripts` is the contents of
@@ -402,20 +402,9 @@ pub fn prepare_skirmish_game_sides(
         sides.teams.push(team);
     }
 
-    // `PlayerList::new_game`'s `initFromDict` calls, in side order.
-    for slot in slots {
-        let start_index = int(slot, ctx.name_keys.name_to_key(b"multiplayerStartIndex"))
-            .unwrap_or(0)
-            .max(0) as u32;
-        add_skirmish_player_side(
-            sides,
-            &mut saved.sides,
-            &saved.teams,
-            slot,
-            start_index,
-            ctx,
-        )?;
-    }
+    // `PlayerList::new_game` runs `initFromDict` for each side after the
+    // caller's `validateSides`; the saved skirmish sides are its input.
+    crate::player::stage_skirmish_sides(saved.sides, saved.teams, slots.to_vec());
     Ok(())
 }
 
@@ -1020,7 +1009,7 @@ End
                 ("playerIsHuman", DictValue::Bool(false)),
                 ("playerIsSkirmish", DictValue::Bool(true)),
                 ("playerColor", DictValue::Int(0x12_3456)),
-                ("multiplayerStartIndex", DictValue::Int(0)),
+                ("multiplayerStartIndex", DictValue::Int(2)),
             ],
         );
         let mut skirmish = skirmish_side(&mut keys, "player0", "FactionAmerica");
@@ -1060,9 +1049,9 @@ End
         };
         let mut players = PlayerList::new(&mut keys);
         let mut teams = TeamFactory::default();
-        {
+        let qualified = {
             let mut ctx = new_context(&mut data, &mut keys, &[], false);
-            add_skirmish_player_side(
+            let qualified = add_skirmish_player_side(
                 &mut sides,
                 &mut skirmish_sides,
                 &skirmish_teams,
@@ -1071,21 +1060,26 @@ End
                 &mut ctx,
             )
             .unwrap();
-            assert!(ctx.force_skirmish_ai);
-        }
+            assert!(!ctx.force_skirmish_ai);
+            qualified
+        };
+        assert_eq!(qualified.as_deref(), Some(&b"player02"[..]));
 
         // The slot's side is changed in place, not duplicated.
         assert_eq!(sides.sides.len(), 3);
         let made = &sides.sides[1];
         assert_eq!(
             read(&mut keys, &made.dict, "playerName").unwrap(),
-            b"player02"
+            b"player0"
         );
         assert_eq!(
             read(&mut keys, &made.dict, "playerFaction").unwrap(),
             b"FactionAmerica"
         );
-        assert_eq!(made.dict.get(keys.name_to_key(b"playerIsSkirmish")), None);
+        assert_eq!(
+            made.dict.get(keys.name_to_key(b"playerIsSkirmish")),
+            Some(&DictValue::Bool(true))
+        );
         assert_eq!(
             made.dict.get(keys.name_to_key(b"playerIsHuman")),
             Some(&DictValue::Bool(false))
@@ -1119,9 +1113,8 @@ End
             [b"Attackers2".to_vec(), b"teamplayer02".to_vec()]
         );
         let attackers = &sides.teams[0];
-        // Retail's `initFromDict` owner; the staging player's key is the
-        // qualified name, so `PlayerList::new_game` resolves this owner to
-        // neutral until `player.rs` separates the name from the name key.
+        // Retail's `initFromDict` owner, the slot's unqualified `pname`;
+        // the player keeps that as its lookup key.
         assert_eq!(read(&mut keys, attackers, "teamOwner").unwrap(), b"player0");
         assert_eq!(
             read(&mut keys, attackers, "teamOnCreateScript").unwrap(),
@@ -1138,25 +1131,48 @@ End
         );
         // Staging-only default team for the qualified player name.
         let default = &sides.teams[1];
-        assert_eq!(read(&mut keys, default, "teamOwner").unwrap(), b"player02");
+        assert_eq!(
+            read(&mut keys, default, "teamName").unwrap(),
+            b"teamplayer02"
+        );
+        assert_eq!(read(&mut keys, default, "teamOwner").unwrap(), b"player0");
         assert_eq!(
             default.get(keys.name_to_key(b"teamIsSingleton")),
             Some(&DictValue::Bool(true))
         );
 
-        let mut ctx = new_context(&mut data, &mut keys, &[], true);
+        // Stage the saved skirmish sides so `new_game` runs the branch at
+        // its retail point even though this test applied it directly.
+        crate::player::stage_skirmish_sides(
+            skirmish_sides.to_vec(),
+            skirmish_teams.to_vec(),
+            vec![slot.clone()],
+        );
+        let mut ctx = new_context(&mut data, &mut keys, &[], false);
         players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
         assert_eq!(players.player_count, 3);
         let player = &players.players[1];
         assert_eq!(player.name, b"player02");
+        assert_eq!(player.name_key, keys.name_to_key(b"player0"));
         assert_eq!(player.player_type, PlayerType::Computer);
         assert_eq!(player.ai.as_ref().map(|ai| ai.kind), Some(AiKind::Skirmish));
         assert_eq!(player.mp_start_index, 2);
         let team = player.default_team.unwrap();
         let prototype = &teams.prototypes[teams.teams[team].prototype];
         assert_eq!(prototype.name, b"teamplayer02");
+        assert_eq!(prototype.owner, 1);
         assert!(prototype.is_singleton);
         assert!(teams.teams[team].active);
+        // The copied team's unqualified owner finds this player, not the
+        // neutral player.
+        let attackers = teams
+            .prototypes
+            .iter()
+            .position(|prototype| prototype.name == b"Attackers2")
+            .unwrap();
+        assert_eq!(teams.prototypes[attackers].owner, 1);
+        assert!(!players.players[0].team_prototypes.contains(&attackers));
+        assert!(players.players[1].team_prototypes.contains(&attackers));
     }
 
     #[test]
@@ -1313,7 +1329,7 @@ End
             prepare_skirmish_game_sides(&mut sides, &slots, None, &templates, &mut ctx).unwrap();
             force_skirmish_ai = ctx.force_skirmish_ai;
         }
-        assert!(force_skirmish_ai);
+        assert!(!force_skirmish_ai);
 
         let names: Vec<_> = sides
             .sides
@@ -1324,10 +1340,17 @@ End
             names,
             [
                 b"Civilian".to_vec(),
-                b"Player_10".to_vec(),
+                b"player0".to_vec(),
                 b"player1".to_vec()
             ]
         );
+
+        // Retail validates after the slot loop and before `newGame`.
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut ctx = new_context(&mut data, &mut keys, &[], force_skirmish_ai);
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
         let computer = &sides.sides[1];
         assert_eq!(
             computer.scripts.as_ref().unwrap().scripts[0].name,
@@ -1347,19 +1370,23 @@ End
             team_names,
             [
                 b"teamplayer1".to_vec(),
+                b"team".to_vec(),
+                b"teamCivilian".to_vec(),
                 b"MapTeam0".to_vec(),
                 b"teamPlayer_10".to_vec()
             ]
         );
         assert_eq!(
-            read(&mut keys, &sides.teams[1], "teamOwner").unwrap(),
+            read(&mut keys, &sides.teams[3], "teamOwner").unwrap(),
             b"player0"
         );
-
-        let mut players = PlayerList::new(&mut keys);
-        let mut teams = TeamFactory::default();
-        let mut ctx = new_context(&mut data, &mut keys, &[], force_skirmish_ai);
-        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        // The map's civilian side has no skirmish mark, so it stays a
+        // campaign computer even though the occupied slot is skirmish.
+        assert_eq!(players.players[1].name, b"Civilian");
+        assert_eq!(
+            players.players[1].ai.as_ref().map(|ai| ai.kind),
+            Some(AiKind::Campaign)
+        );
         assert_eq!(players.players[2].name, b"Player_10");
         assert_eq!(
             players.players[2].ai.as_ref().map(|ai| ai.kind),
@@ -1443,10 +1470,15 @@ End
             names,
             [
                 b"Civilian".to_vec(),
-                b"player00".to_vec(),
+                b"player0".to_vec(),
                 b"player1".to_vec()
             ]
         );
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut ctx = new_context(&mut data, &mut keys, &[], false);
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
         assert_eq!(
             sides.sides[1].scripts.as_ref().unwrap().scripts[0].name,
             b"Build00"
@@ -1461,6 +1493,8 @@ End
             team_names,
             [
                 b"teamplayer1".to_vec(),
+                b"team".to_vec(),
+                b"teamCivilian".to_vec(),
                 b"StdTeam0".to_vec(),
                 b"teamplayer00".to_vec()
             ]
@@ -1518,8 +1552,27 @@ End
             .iter()
             .map(|team| read(&mut keys, team, "teamName").unwrap())
             .collect();
-        // The map's team was cleared before the read, so only the
-        // staging default team remains.
-        assert_eq!(names, [b"teamplayer00".to_vec()]);
+        // The map's team was cleared before the read, leaving the slot's
+        // default team until `newGame` runs `initFromDict`.
+        assert_eq!(names, [b"teamplayer0".to_vec()]);
+
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut ctx = new_context(&mut data, &mut keys, &[], false);
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        let names: Vec<_> = sides
+            .teams
+            .iter()
+            .map(|team| read(&mut keys, team, "teamName").unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                b"team".to_vec(),
+                b"teamCivilian".to_vec(),
+                b"teamplayer00".to_vec()
+            ]
+        );
     }
 }

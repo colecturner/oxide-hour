@@ -12,12 +12,13 @@
 use crate::contain::relationship;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition;
-use crate::player::Relationship;
+use crate::player::{PlayerList, Relationship};
 use crate::team::TeamFactory;
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_map::script::{Script, ScriptAction, ScriptList};
 use iron_dunes_map::script_templates::{action, condition, parameter};
+use iron_dunes_map::sides::SidesList;
 use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
@@ -167,6 +168,13 @@ pub struct ScriptEngine {
     pub first_update: bool,
     /// `m_currentPlayer`.
     pub current_player: Option<usize>,
+    /// The player each side's scripts run as. `new_map` leaves this empty,
+    /// which keeps retail's side-index mapping (`m_currentPlayer =
+    /// ThePlayerList->getNthPlayer(i)`); `new_map_for_players` fills it by
+    /// resolving each side's `playerName`, a deliberate compatibility
+    /// deviation for staged games whose live sides are not index-aligned
+    /// with the player list.
+    pub side_players: Vec<Option<usize>>,
     /// `m_conditionTeam` and `m_callingTeam`, indexes into the teams.
     pub condition_team: Option<usize>,
     pub calling_team: Option<usize>,
@@ -252,6 +260,16 @@ impl ScriptEngine {
             .position(|i| i.name == name)
             .map_or(0, |at| at + 1)
     }
+
+    /// The player a side's scripts run as. Without a map the side index is
+    /// the player index, as `new_map` has always meant.
+    fn player_for_side(&self, side: usize) -> Option<usize> {
+        if self.side_players.is_empty() {
+            Some(side)
+        } else {
+            self.side_players.get(side).copied().flatten()
+        }
+    }
 }
 
 /// `Object`'s use of its team's attack priority name: a set by that name, if
@@ -327,6 +345,46 @@ pub fn new_map(
         engine.sides.push(scripts);
     }
     Box::new(engine)
+}
+
+/// `ScriptEngine::newMap` for a staged game. This is a deliberate
+/// compatibility decision, not retail's mapping: the original sets
+/// `m_currentPlayer = ThePlayerList->getNthPlayer(i)` by side index
+/// (`reference/ea-ScriptEngine.cpp:5578-5595`), while this resolves each
+/// side's `playerName` through the player list. Retail's player list also
+/// starts with the neutral player and skips the neutral side
+/// (`reference/ea-PlayerList.cpp:129-151`); a skirmish start stages the live
+/// sides as civilian, slot sides, observer and neutral, so a side's index is
+/// not its player's index. A side with no matching player runs with no
+/// current player. The sides keep their order, so actions, conditions and
+/// random draws stay in the original sequence; for an index-aligned side
+/// list (neutral first) the name lookup gives the same players as
+/// `getNthPlayer(i)`.
+pub fn new_map_for_players(
+    teams: &TeamFactory,
+    name_keys: &mut NameKeyGenerator,
+    random: &mut Random,
+    sides: &SidesList,
+    players: &PlayerList,
+) -> Box<ScriptEngine> {
+    let side_scripts: Vec<_> = sides
+        .sides
+        .iter()
+        .map(|side| side.scripts.as_ref())
+        .collect();
+    let side_players: Vec<_> = sides
+        .sides
+        .iter()
+        .map(|side| {
+            let key = name_keys.name_to_key(b"playerName");
+            let name = crate::dict::ascii(&side.dict, key).unwrap_or_default();
+            let key = name_keys.name_to_key(&name);
+            players.find_player_with_name_key(key)
+        })
+        .collect();
+    let mut engine = new_map(teams, name_keys, random, &side_scripts);
+    engine.side_players = side_players;
+    engine
 }
 
 /// `checkConditionsForTeamNames`: a delay on evaluation is offset by a
@@ -550,7 +608,8 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
         }
     }
     for side in 0..engine(list).sides.len() {
-        engine(list).current_player = Some(side);
+        let player = engine(list).player_for_side(side);
+        engine(list).current_player = player;
         for script in 0..engine(list).sides[side].scripts.len() {
             let at = ScriptAt {
                 side,
@@ -777,7 +836,30 @@ fn evaluate_and_progress_all_sequential_scripts(
                     e.condition_object = obj;
                     e.sequential_scripts[at].frames_to_wait = -1;
                     let wait_all = action.action_type == action::TEAM_WAIT_FOR_NOT_CONTAINED_ALL;
-                    if wait_all || action.action_type == action::TEAM_WAIT_FOR_NOT_CONTAINED_PARTIAL
+                    if action.action_type == action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL {
+                        if !crate::script_conditions::skirmish_command_button_is_ready(
+                            list,
+                            ctx,
+                            &action.parameters[1].string,
+                            &action.parameters[2].string,
+                            true,
+                        )? {
+                            engine(list).sequential_scripts[at].dont_advance_instruction = true;
+                        }
+                    } else if action.action_type
+                        == action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL
+                    {
+                        if !crate::script_conditions::skirmish_command_button_is_ready(
+                            list,
+                            ctx,
+                            &action.parameters[1].string,
+                            &action.parameters[2].string,
+                            false,
+                        )? {
+                            engine(list).sequential_scripts[at].dont_advance_instruction = true;
+                        }
+                    } else if wait_all
+                        || action.action_type == action::TEAM_WAIT_FOR_NOT_CONTAINED_PARTIAL
                     {
                         let named = team_named(list, ctx, &action.parameters[0].string);
                         if named.is_some_and(|t| team_is_contained(list, ctx, t, wait_all)) {

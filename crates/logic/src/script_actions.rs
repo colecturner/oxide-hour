@@ -1850,6 +1850,17 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::PLAYER_SELL_EVERYTHING => {
+            // doPlayerSellEverything (`reference/ea-ScriptActions.cpp:
+            // 2189-2197`).
+            let Some(side) = p.first() else {
+                return Ok(());
+            };
+            if let Some(player) = player_named(list, ctx, &side.string) {
+                crate::sell::sell_everything_under_the_sun(list, ctx, player)?;
+            }
+            Ok(())
+        }
         action::NAMED_ATTACK_AREA => {
             let unit = unit_named(list, &p[0].string);
             let area = crate::script_conditions::trigger_named(list, ctx, &p[1].string);
@@ -2523,6 +2534,116 @@ pub(crate) fn execute_action(
                 location,
                 CommandSource::Script,
             )?;
+            Ok(())
+        }
+        action::SKIRMISH_BUILD_BUILDING => {
+            // doBuildBuilding always acts on the current player, not a
+            // parameter (`reference/ea-ScriptActions.cpp:1094-1101`).
+            let Some(building) = p.first() else {
+                return Ok(());
+            };
+            if let Some(player) = player_named(list, ctx, b"<This Player>") {
+                crate::ai::skirmish_build::build_specific_ai_building(
+                    list,
+                    ctx,
+                    player,
+                    &building.string,
+                )?;
+            }
+            Ok(())
+        }
+        action::AI_PLAYER_BUILD_SUPPLY_CENTER => {
+            // doBuildSupplyCenter resolves the named player, then calls
+            // `Player::buildBySupplies(cash, buildingType)`
+            // (`reference/ea-ScriptActions.cpp:1106-1112`).
+            let (Some(side), Some(building), Some(cash)) = (p.first(), p.get(1), p.get(2)) else {
+                return Ok(());
+            };
+            if let Some(player) = player_named(list, ctx, &side.string) {
+                crate::ai::supply_placement::build_by_supplies(
+                    list,
+                    ctx,
+                    player,
+                    cash.int,
+                    &building.string,
+                )?;
+            }
+            Ok(())
+        }
+        action::AI_PLAYER_BUILD_TYPE_NEAREST_TEAM => {
+            // doBuildObjectNearestTeam resolves the player before the team
+            // (`reference/ea-ScriptActions.cpp:1117-1125`).
+            let (Some(side), Some(building), Some(team_name)) =
+                (p.first(), p.get(1), p.get(2))
+            else {
+                return Ok(());
+            };
+            let player = player_named(list, ctx, &side.string);
+            let team = team_named(list, ctx, &team_name.string);
+            if let (Some(player), Some(team)) = (player, team) {
+                crate::ai::supply_placement::build_specific_building_nearest_team(
+                    list,
+                    ctx,
+                    player,
+                    &building.string,
+                    team,
+                )?;
+            }
+            Ok(())
+        }
+        action::SKIRMISH_BUILD_BASE_DEFENSE_FRONT | action::SKIRMISH_BUILD_BASE_DEFENSE_FLANK => {
+            // doBuildBaseDefense always acts on the current player
+            // (`reference/ea-ScriptActions.cpp:1142-1150`).
+            if let Some(player) = player_named(list, ctx, b"<This Player>") {
+                crate::ai::base_defense::build_ai_base_defense(
+                    list,
+                    ctx,
+                    player,
+                    a.action_type == action::SKIRMISH_BUILD_BASE_DEFENSE_FLANK,
+                )?;
+            }
+            Ok(())
+        }
+        action::SKIRMISH_BUILD_STRUCTURE_FRONT | action::SKIRMISH_BUILD_STRUCTURE_FLANK => {
+            // doBuildBaseStructure always acts on the current player
+            // (`reference/ea-ScriptActions.cpp:1155-1161`).
+            let Some(building) = p.first() else {
+                return Ok(());
+            };
+            if let Some(player) = player_named(list, ctx, b"<This Player>") {
+                crate::ai::base_defense::build_ai_base_defense_structure(
+                    list,
+                    ctx,
+                    player,
+                    &building.string,
+                    a.action_type == action::SKIRMISH_BUILD_STRUCTURE_FLANK,
+                )?;
+            }
+            Ok(())
+        }
+        action::SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST => {
+            // doSkirmishFireSpecialPowerAtMostCost(player, power)
+            // (`reference/ea-ScriptActions.cpp:4166-4236`).
+            let (Some(side), Some(power)) = (p.first(), p.get(1)) else {
+                return Ok(());
+            };
+            if let Some(player) = player_named(list, ctx, &side.string) {
+                crate::special_power::fire_special_power_at_most_cost(
+                    list,
+                    ctx,
+                    player,
+                    &power.string,
+                )?;
+            }
+            Ok(())
+        }
+        action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL
+        | action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL => {
+            // These are sequential-script waits handled by
+            // `ScriptEngine::update`; the original's dispatch only
+            // debug-crashes if one reaches `executeAction`
+            // (`reference/ea-ScriptEngine.cpp:7980-7987`,
+            // `reference/ea-ScriptActions.cpp:7348-7356`).
             Ok(())
         }
         action::NAMED_FOLLOW_WAYPOINTS_EXACT => {

@@ -1,12 +1,23 @@
-// A diagnostic gate for a real headless skirmish: the stock-map load of
+// A gate for a real headless skirmish: the stock-map load of
 // `placement.rs`, the multiplayer/skirmish side preparation of
 // `GameLogic::startNewGame` (`reference/ea-GameLogic.cpp:1300-1500`), the
-// script engine's `newMap`, object placement and the first frames of
-// `GameLogic::update` (`crates/logic/src/frame.rs:842-861`).
+// script engine's `newMap`, object placement, each occupied slot's starting
+// network building and units, the initial partition update and
+// `PlayerList::newMap`, then the first frames of `GameLogic::update`.
 //
-// This is not a parity assertion. It names the first part of a skirmish the
-// port does not support yet, with the frame it stops at, so the next gap can
-// be chosen from evidence instead of guessing.
+// The default run must advance all its frames without an `Unsupported` stop.
+// If a later regression stops it, the first error and frame are reported
+// before the remaining assertions. A longer run exercises the ported
+// `ParticleUplinkCannonUpdate` (`crates/logic/src/particle_uplink.rs`), so
+// the 60,000-frame acceptance keeps the no-stop assertion and fails on a
+// stop rather than accepting it.
+//
+// The exact-one-`AISkirmishPlayer` assertion is a retail requirement: both
+// occupied slots are skirmish-marked (`reference/ea-GameLogic.cpp:1418-1430`),
+// but only the computer slot gets an AI, `AIData`'s `ForceSkirmishAI` stays
+// false (`reference/ea-AI.cpp:927`), and the map's civilian computer stays
+// campaign (`reference/ea-Player.cpp:768-787`). It is deliberately not
+// weakened.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -22,10 +33,14 @@ use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
 };
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::module::{AiStateId, ModuleState};
+use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
+use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::partition;
+use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{
-    AiKind, NewGameContext, PlayerList, PlayerType, VICTORY_NOBUILDINGS,
+    has_any_buildings, has_any_units, AiKind, NewGameContext, PlayerList, PlayerType,
+    VICTORY_NOBUILDINGS,
 };
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
@@ -46,6 +61,59 @@ fn set_text(
         keys.name_to_key(name),
         DictValue::AsciiString(value.to_vec()),
     );
+}
+
+/// `ThingTemplate::isKindOf`: a template's bit for a `KindOf` name.
+fn template_is_kind_of(ctx: &NewObjectContext<'_>, template: usize, name: &str) -> bool {
+    iron_dunes_data::thing::KIND_OF_NAMES
+        .iter()
+        .position(|&kind| kind == name)
+        .is_some_and(|bit| ctx.things.templates[template].kind_of & (1 << bit) != 0)
+}
+
+/// `Object::getControllingPlayer`, through its team's prototype owner.
+fn object_owned_by(
+    ctx: &NewObjectContext<'_>,
+    list: &ObjectList,
+    object: usize,
+    player: usize,
+) -> bool {
+    let team = &ctx.teams.teams[list.objects[object].team];
+    ctx.teams.prototypes[team.prototype].owner == player
+}
+
+/// `AIStateMachine::isInAttackState` for the port's `Attack`, `Hunt` and
+/// `AttackMoveTo` states: the current state, or the attack its machine is in,
+/// is an attack.
+fn ai_in_attack_state(ctx: &NewObjectContext<'_>, list: &ObjectList, player: usize) -> bool {
+    (0..list.objects.len()).any(|object| {
+        if !list.is_live(object) || !object_owned_by(ctx, list, object, player) {
+            return false;
+        }
+        let Some(module) = pathfind::ai_module(list, object) else {
+            return false;
+        };
+        let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+            return false;
+        };
+        match ai.machine.as_ref().map(|machine| &machine.state) {
+            Some(AiStateId::Attack(_)) => true,
+            Some(AiStateId::Hunt(state)) => state.attack.is_some(),
+            Some(AiStateId::AttackMoveTo(state)) => state.attack.is_some(),
+            _ => false,
+        }
+    })
+}
+
+/// Whether a build-list entry names a template of the given `KindOf`.
+fn entry_is_kind_of(
+    ctx: &NewObjectContext<'_>,
+    entry: &iron_dunes_map::sides::BuildListInfo,
+    name: &str,
+) -> bool {
+    ctx.things
+        .find_index(&entry.template_name)
+        .is_some_and(|template| template_is_kind_of(ctx, template, name))
 }
 
 fn slot(
@@ -294,18 +362,17 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
     terrain.waypoints = &logic.waypoints;
 
     // `ScriptEngine::newMap`, from the sides the skirmish preparation left.
+    // Retail sets each side's current player from the player list
+    // (`reference/ea-ScriptEngine.cpp:5578-5595`); the port's player list
+    // starts with neutral and skips the neutral side, so the side's
+    // `playerName` is resolved instead of using the side index.
     let mut random = Random::new(0);
-    let side_scripts: Vec<_> = map
-        .sides
-        .sides
-        .iter()
-        .map(|side| side.scripts.as_ref())
-        .collect();
-    let scripts = iron_dunes_logic::script_engine::new_map(
+    let scripts = iron_dunes_logic::script_engine::new_map_for_players(
         &teams,
         &mut map.name_keys,
         &mut random,
-        &side_scripts,
+        &map.sides,
+        &players,
     );
 
     let observer_key = map.name_keys.name_to_key(b"ReplayObserver");
@@ -328,10 +395,11 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
         .find(|&p| players.players[p].mp_start_index == 1)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no computer slot"))?;
     assert_eq!(players.players[computer].player_type, PlayerType::Computer);
-    // Retail makes only the occupied slot an `AISkirmishPlayer`: the map's
-    // own civilian side is a computer but is not skirmish-marked, and
-    // `AIData`'s `ForceSkirmishAI` stays false (`reference/ea-AI.cpp:927`,
-    // `reference/ea-Player.cpp:889`, slot marking at
+    // Retail gives an `AISkirmishPlayer` only to the occupied computer slot:
+    // both occupied slots are skirmish-marked, but the human gets no AI, the
+    // map's own civilian side is a computer without the mark, and `AIData`'s
+    // `ForceSkirmishAI` stays false (`reference/ea-AI.cpp:927`,
+    // `reference/ea-Player.cpp:889-895`, slot marking at
     // `reference/ea-GameLogic.cpp:1427`).
     let skirmish_ais: Vec<_> = (0..players.player_count)
         .filter(|&p| {
@@ -341,6 +409,29 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
                 .is_some_and(|ai| ai.kind == AiKind::Skirmish)
         })
         .collect();
+    // The map's civilian side carries no skirmish mark, so retail leaves it
+    // a campaign computer (`reference/ea-Player.cpp:768-787`,
+    // `reference/ea-AI.cpp:927`). Naming it here keeps the exact-one check
+    // from accepting a civilian that lost its type or AI.
+    let civilians: Vec<_> = (0..players.player_count)
+        .filter(|&p| players.players[p].side == b"Civilian")
+        .collect();
+    assert_eq!(
+        civilians.len(),
+        1,
+        "the map must have exactly one civilian player, found {civilians:?}"
+    );
+    let civilian = civilians[0];
+    assert_eq!(
+        players.players[civilian].player_type,
+        PlayerType::Computer,
+        "the map's civilian must stay a computer"
+    );
+    assert_eq!(
+        players.players[civilian].ai.as_ref().map(|ai| ai.kind),
+        Some(AiKind::Campaign),
+        "the map's civilian computer must stay campaign"
+    );
     assert_eq!(
         players.players[computer].ai.as_ref().map(|ai| ai.kind),
         Some(AiKind::Skirmish)
@@ -401,10 +492,72 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
         list.objects.len()
     );
 
+    // `GameLogic::startNewGame` places every occupied slot's starting
+    // network building and units after the map's objects and before the
+    // initial partition update and `PlayerList::newMap`
+    // (`reference/ea-GameLogic.cpp:1935-2002`, `:2084`, `:2095`). The slot
+    // values are the ones `Player::initFromDict` staged: the multiplayer
+    // start index and the player template.
+    let start_slots = [
+        NetworkStartSlot::from_player(&ctx, 0, player0)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "player0 has no template"))?,
+        NetworkStartSlot::from_player(&ctx, 1, computer).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the computer slot has no template",
+            )
+        })?,
+    ];
+    let mut start_buildings = Vec::new();
+    for &slot in &start_slots {
+        start_buildings.push(place_network_buildings_for_player(
+            &mut list,
+            &mut ctx,
+            &logic.waypoints,
+            slot,
+        )?);
+    }
+    for (index, building) in start_buildings.iter().enumerate() {
+        let building = building.unwrap_or_else(|| {
+            panic!(
+                "slot {} (player {}) placed no starting building",
+                start_slots[index].slot, start_slots[index].player
+            )
+        });
+        assert!(
+            list.is_live(building),
+            "slot {index}'s starting building is not live"
+        );
+        assert!(
+            template_is_kind_of(&ctx, list.objects[building].template, "COMMANDCENTER"),
+            "slot {index}'s starting building is not a command center"
+        );
+        assert!(
+            object_owned_by(&ctx, &list, building, start_slots[index].player),
+            "slot {index}'s starting building belongs to another player"
+        );
+    }
+    let computer_dozer = (0..list.objects.len()).find(|&object| {
+        list.is_live(object)
+            && object_owned_by(&ctx, &list, object, computer)
+            && template_is_kind_of(&ctx, list.objects[object].template, "DOZER")
+    });
+    assert!(
+        computer_dozer.is_some(),
+        "the computer got no starting dozer from its player template"
+    );
+    eprintln!(
+        "starting network: {} occupied slots, computer building {:?}, dozer {computer_dozer:?}",
+        start_buildings.len(),
+        start_buildings[1]
+    );
+
+    let human_start_building = start_buildings[0].expect("the human placed a starting building");
     let mut stop = partition::update(&mut list, &mut ctx)
         .and_then(|()| ai_new_map(&mut list, &mut ctx))
         .err()
         .map(|e| (ctx.frame, e));
+    let mut live_after_new_map: Vec<(u32, u32)> = Vec::new();
     {
         let build_list = &ctx.players.players[computer].build_list;
         // A partition or `newMap` error can leave the AI build list
@@ -414,6 +567,97 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
             assert!(
                 !build_list.is_empty(),
                 "the skirmish AI has an empty build list"
+            );
+            // `AISkirmishPlayer::newMap` builds every initially-built entry
+            // (`reference/ea-AISkirmishPlayer.cpp:1075-1106`). The America
+            // side list holds one command-center entry; `adjustBuildList`
+            // marks it initially built after using the placed starting
+            // command center as the base anchor.
+            let initially_built_command_centers: Vec<_> = build_list
+                .iter()
+                .filter(|entry| {
+                    entry.is_initially_built && entry_is_kind_of(&ctx, entry, "COMMANDCENTER")
+                })
+                .collect();
+            assert_eq!(
+                initially_built_command_centers.len(),
+                1,
+                "the skirmish AI must start with exactly one initially-built command center entry"
+            );
+            let command_center = initially_built_command_centers[0];
+            let object = list.find(command_center.object_id).unwrap_or_else(|| {
+                panic!(
+                    "the initially-built command center entry has no object (id {})",
+                    command_center.object_id
+                )
+            });
+            assert!(
+                list.is_live(object),
+                "the initially-built command center's object is not live"
+            );
+            assert!(
+                template_is_kind_of(&ctx, list.objects[object].template, "COMMANDCENTER"),
+                "the initially-built entry did not build a command center"
+            );
+            assert!(
+                object_owned_by(&ctx, &list, object, computer),
+                "the initially-built command center belongs to another player"
+            );
+            let dozer = (0..list.objects.len()).find(|&object| {
+                list.is_live(object)
+                    && object_owned_by(&ctx, &list, object, computer)
+                    && template_is_kind_of(&ctx, list.objects[object].template, "DOZER")
+            });
+            assert!(
+                dozer.is_some(),
+                "the computer has no live dozer after `newMap`"
+            );
+            // `adjustBuildList` destroys the AI's placed start command
+            // center before `newMap` builds the list's initially-built one,
+            // and it only searches objects owned by its own player
+            // (`reference/ea-AISkirmishPlayer.cpp:965-990`). The human's
+            // start building must survive that search. `destroyObject` only
+            // marks the status and queues removal, which the next frame's
+            // destroy pass does (`reference/ea-GameLogic.cpp:3975-3988`),
+            // so `is_live` alone cannot distinguish the two here.
+            let computer_start =
+                start_buildings[1].expect("the computer placed a starting building");
+            assert!(
+                list.objects[computer_start].status & OBJECT_STATUS_DESTROYED != 0,
+                "the AI's network-start command center was not marked destroyed by adjustBuildList"
+            );
+            let human_start = start_buildings[0].expect("the human placed a starting building");
+            assert!(
+                list.is_live(human_start)
+                    && list.objects[human_start].status & OBJECT_STATUS_DESTROYED == 0,
+                "adjustBuildList destroyed the human's start command center"
+            );
+            let live_computer_command_centers: Vec<_> = (0..list.objects.len())
+                .filter(|&other| {
+                    list.is_live(other)
+                        && list.objects[other].status & OBJECT_STATUS_DESTROYED == 0
+                        && object_owned_by(&ctx, &list, other, computer)
+                        && template_is_kind_of(&ctx, list.objects[other].template, "COMMANDCENTER")
+                })
+                .collect();
+            assert_eq!(
+                live_computer_command_centers,
+                vec![object],
+                "the computer must have only the initially-built command center live after newMap"
+            );
+            live_after_new_map = build_list
+                .iter()
+                .filter(|entry| {
+                    list.find(entry.object_id).is_some_and(|object| {
+                        list.is_live(object)
+                            && list.objects[object].status & OBJECT_STATUS_DESTROYED == 0
+                    })
+                })
+                .map(|entry| (entry.object_id, entry.object_timestamp))
+                .collect();
+            eprintln!(
+                "after newMap: command center entry object {} is live as object {object}, dozer {dozer:?}",
+                command_center.object_id
             );
         }
         eprintln!(
@@ -430,14 +674,42 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
         .and_then(|f| f.parse().ok())
         .unwrap_or(900);
     // `update_objects` keeps the frame when a script freezes time, so count
-    // the calls rather than comparing the frame to the requested count.
+    // the calls and assert that every iteration advanced the frame. The
+    // stock skirmish scripts do not freeze; otherwise a freeze could let a
+    // short run satisfy the iteration count of a much longer request.
     let mut updates = 0;
+    let mut launch_attack_frame: Option<u32> = None;
+    let mut first_attack_frame: Option<u32> = None;
+    let mut human_start_destroyed_frame: Option<u32> = None;
     if stop.is_none() {
         for _ in 0..requested_frames {
             updates += 1;
             if let Err(e) = update_objects(&mut list, &mut ctx) {
                 stop = Some((ctx.frame, e));
                 break;
+            }
+            // The scripted waves start from `_LAUNCH_ATTACK1`; the unit's own
+            // `AI_ATTACK_OBJECT`, hunt or attack-move machine is the other
+            // observable sign that the AI's attack is under way. Both are
+            // recorded at the frame the update advanced to, the same frame
+            // the start building's destruction and the victory end frame are
+            // reported against.
+            if launch_attack_frame.is_none()
+                && list
+                    .scripts
+                    .as_ref()
+                    .and_then(|engine| engine.flag(b"_LAUNCH_ATTACK1"))
+                    == Some(true)
+            {
+                launch_attack_frame = Some(ctx.frame);
+            }
+            if first_attack_frame.is_none() && ai_in_attack_state(&ctx, &list, computer) {
+                first_attack_frame = Some(ctx.frame);
+            }
+            if human_start_destroyed_frame.is_none()
+                && list.objects[human_start_building].status & OBJECT_STATUS_DESTROYED != 0
+            {
+                human_start_destroyed_frame = Some(ctx.frame);
             }
         }
     }
@@ -452,22 +724,204 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
         }
     }
     eprintln!("player money after the run: {money:?}");
-
-    // A diagnostic gate asserts the parts that genuinely work: the real
-    // skirmish assembles and places the map. The first error is reported
-    // before the exact skirmish-AI assertion so a helper divergence cannot
-    // hide the frame it stops on.
-    assert_eq!(
-        skirmish_ais.as_slice(),
-        &[computer],
-        "only the occupied slot may use AISkirmishPlayer; the map's civilian computer must stay campaign"
+    let build_list = &ctx.players.players[computer].build_list;
+    let live_entries = build_list
+        .iter()
+        .filter(|entry| {
+            list.find(entry.object_id)
+                .is_some_and(|object| list.is_live(object))
+        })
+        .count();
+    let non_command_center_live = build_list
+        .iter()
+        .filter(|entry| {
+            !entry_is_kind_of(&ctx, entry, "COMMANDCENTER")
+                && list
+                    .find(entry.object_id)
+                    .is_some_and(|object| list.is_live(object))
+        })
+        .count();
+    // Build-list entries made after `newMap`: an entry that was not live
+    // there and is a non-command-center now. Live units do not count for
+    // this, so it records a finished build-list object.
+    let newly_live_non_command_center = build_list
+        .iter()
+        .filter(|entry| {
+            !entry_is_kind_of(&ctx, entry, "COMMANDCENTER")
+                && !live_after_new_map.contains(&(entry.object_id, entry.object_timestamp))
+                && list
+                    .find(entry.object_id)
+                    .is_some_and(|object| list.is_live(object))
+        })
+        .count();
+    eprintln!(
+        "skirmish AI build list after the run: {live_entries}/{} entries have live objects, {non_command_center_live} of them non-command-center, {newly_live_non_command_center} built after newMap",
+        build_list.len()
     );
-    if stop.is_none() {
-        assert_eq!(updates, requested_frames, "the frame loop ended early");
-    }
+
+    // The stock skirmish scripts now dispatch every action they use, so the
+    // default run must advance all its frames. The first error was printed
+    // above so a regression reports its frame and action before failing.
     if let Some((frame, error)) = &stop {
         assert_eq!(*frame, ctx.frame, "a stop must name the current frame");
         assert!(!error.to_string().is_empty(), "a stop must carry a message");
+        panic!("the stock skirmish stopped at frame {frame}: {error}");
     }
+    assert_eq!(updates, requested_frames, "the frame loop ended early");
+    // The replaced AI start command center is removed by the first destroy
+    // pass, so it cannot remain as a second command center in play.
+    let computer_start = start_buildings[1].expect("the computer placed a starting building");
+    if requested_frames > 0 {
+        assert!(
+            !list.is_live(computer_start),
+            "the AI's replaced network-start command center was never removed"
+        );
+    }
+    assert_eq!(
+        ctx.frame, requested_frames,
+        "the frame loop did not advance every requested frame"
+    );
+    // The 9,000-frame run of the retail start order builds well past the
+    // initially-built command center. At that point the command center
+    // alone is not enough: the skirmish scripts must have added and the
+    // dozers must have finished at least one more build-list object.
+    if requested_frames >= 9000 {
+        assert!(
+            live_entries > live_after_new_map.len(),
+            "the skirmish AI made no build-list progress after newMap: {live_entries}/{} live entries, {} after newMap, after {requested_frames} frames",
+            build_list.len(),
+            live_after_new_map.len()
+        );
+        assert!(
+            live_entries > 1,
+            "the skirmish AI has only {live_entries}/{} live build-list entries after {requested_frames} frames",
+            build_list.len()
+        );
+        assert!(
+            non_command_center_live > 0,
+            "the skirmish AI built no non-command-center build-list object after {requested_frames} frames"
+        );
+        assert!(
+            newly_live_non_command_center > 0,
+            "the skirmish AI finished no new non-command-center build-list object after newMap in {requested_frames} frames"
+        );
+    }
+    // A run at least as long as the 30,000-frame gate must finish the
+    // skirmish, not only build: the AI has live units and an active team, has
+    // launched its scripted attack or entered an attack state, the human's
+    // start command center is destroyed, and `VICTORY_NOBUILDINGS` has killed
+    // the human player while the AI remains alive with a building. The frames
+    // are printed rather than asserted: the pinned reference lacks
+    // `VictoryConditions.cpp`, so there is no reference trace to pin them to.
+    if requested_frames >= 30000 {
+        let ai_units: Vec<_> = (0..list.objects.len())
+            .filter(|&object| {
+                list.is_live(object)
+                    && object_owned_by(&ctx, &list, object, computer)
+                    && !template_is_kind_of(&ctx, list.objects[object].template, "STRUCTURE")
+                    && !template_is_kind_of(&ctx, list.objects[object].template, "PROJECTILE")
+                    && !template_is_kind_of(&ctx, list.objects[object].template, "MINE")
+            })
+            .collect();
+        assert!(
+            has_any_units(&list, &ctx, computer) && !ai_units.is_empty(),
+            "the skirmish AI has no live non-structure unit after {requested_frames} frames"
+        );
+        let ai_buildings: Vec<_> = (0..list.objects.len())
+            .filter(|&object| {
+                list.is_live(object)
+                    && object_owned_by(&ctx, &list, object, computer)
+                    && template_is_kind_of(&ctx, list.objects[object].template, "STRUCTURE")
+            })
+            .collect();
+        assert!(
+            has_any_buildings(&list, &ctx, computer) && !ai_buildings.is_empty(),
+            "the skirmish AI owns no live building after {requested_frames} frames"
+        );
+        let active_ai_teams: Vec<_> = ctx.players.players[computer]
+            .team_prototypes
+            .iter()
+            .flat_map(|&prototype| ctx.teams.prototypes[prototype].instances.iter().copied())
+            .filter(|&team| {
+                let team = &ctx.teams.teams[team];
+                team.active && team.members.iter().any(|&member| list.is_live(member))
+            })
+            .collect();
+        assert!(
+            !active_ai_teams.is_empty(),
+            "the skirmish AI has no active team instance with live members after {requested_frames} frames"
+        );
+        assert!(
+            launch_attack_frame.is_some() || first_attack_frame.is_some(),
+            "the skirmish AI neither launched _LAUNCH_ATTACK1 nor entered an Attack/Hunt/AttackMoveTo state in {requested_frames} frames"
+        );
+        assert!(
+            list.objects[human_start_building].status & OBJECT_STATUS_DESTROYED != 0,
+            "the human start command center was not destroyed in {requested_frames} frames"
+        );
+        assert!(
+            ctx.players.players[player0].is_player_dead,
+            "player0 did not die after losing its buildings"
+        );
+        assert!(
+            ctx.players.is_defeated[player0],
+            "player0 is not marked defeated after losing its buildings"
+        );
+        assert_eq!(
+            ctx.players.players[player0].money, 0,
+            "player0 kept money after being killed"
+        );
+        assert!(
+            ctx.players.single_alliance_remaining,
+            "victory never found a single alliance remaining"
+        );
+        assert!(
+            (1..=requested_frames).contains(&ctx.players.end_frame),
+            "victory end_frame {} is outside 1..={requested_frames}",
+            ctx.players.end_frame
+        );
+        assert!(
+            !ctx.players.players[computer].is_player_dead,
+            "the skirmish AI died"
+        );
+        assert!(
+            !ctx.players.is_defeated[computer],
+            "the skirmish AI is marked defeated"
+        );
+        eprintln!(
+            "skirmish outcome: AI {} units, {} buildings, {} active teams with live members ({} team prototypes); human dead {}, defeated {}, money {}; AI dead {}, defeated {}",
+            ai_units.len(),
+            ai_buildings.len(),
+            active_ai_teams.len(),
+            ctx.players.players[computer].team_prototypes.len(),
+            ctx.players.players[player0].is_player_dead,
+            ctx.players.is_defeated[player0],
+            ctx.players.players[player0].money,
+            ctx.players.players[computer].is_player_dead,
+            ctx.players.is_defeated[computer],
+        );
+    }
+    // Print what this run observed even below the 30,000-frame assertion
+    // threshold, so the 12,000-frame check reports the same deterministic
+    // attack, destruction and victory frames.
+    if launch_attack_frame.is_some()
+        || first_attack_frame.is_some()
+        || human_start_destroyed_frame.is_some()
+        || ctx.players.end_frame != 0
+    {
+        eprintln!(
+            "skirmish outcome: _LAUNCH_ATTACK1 {launch_attack_frame:?}, first AI attack state {first_attack_frame:?}, human start command center destroyed {human_start_destroyed_frame:?}, end_frame {} (requested {requested_frames}, single alliance {})",
+            ctx.players.end_frame, ctx.players.single_alliance_remaining
+        );
+    }
+    // The real skirmish assembles and places the map. The exact-one
+    // assertion is the retail requirement documented at the top: both
+    // occupied slots are marked, only the computer gets the skirmish AI,
+    // and the map's civilian stays a campaign computer.
+    assert_eq!(
+        skirmish_ais.as_slice(),
+        &[computer],
+        "only the occupied computer slot may use AISkirmishPlayer; the map's civilian computer must stay campaign"
+    );
     Ok(())
 }

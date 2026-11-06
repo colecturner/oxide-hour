@@ -285,17 +285,17 @@ fn command_button_member_ready(
 
 /// `evaluateSkirmishCommandButtonIsReady`: every eligible member ready
 /// (`all_ready`), or at least one; the player parameter is unused.
-fn skirmish_command_button_ready(
+pub(crate) fn skirmish_command_button_is_ready(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    c: &Condition,
+    team_name: &[u8],
+    button_name: &[u8],
     all_ready: bool,
 ) -> io::Result<bool> {
-    let p = &c.parameters;
-    let Some(team) = team_named(list, ctx, &p[1].string) else {
+    let Some(team) = team_named(list, ctx, team_name) else {
         return Ok(false);
     };
-    let Some(button) = ctx.commands.find_button(&p[2].string) else {
+    let Some(button) = ctx.commands.find_button(button_name) else {
         return Ok(false);
     };
     let special_power = ctx.commands.buttons[button]
@@ -315,6 +315,18 @@ fn skirmish_command_button_ready(
         }
     }
     Ok(all_ready)
+}
+
+/// The `SKIRMISH_COMMAND_BUTTON_READY_*` condition form of
+/// `evaluateSkirmishCommandButtonIsReady`.
+fn skirmish_command_button_ready(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+    all_ready: bool,
+) -> io::Result<bool> {
+    let p = &c.parameters;
+    skirmish_command_button_is_ready(list, ctx, &p[1].string, &p[2].string, all_ready)
 }
 
 /// `objectTypesFromParam`: the list by that name, else the name alone.

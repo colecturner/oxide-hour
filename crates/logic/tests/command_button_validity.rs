@@ -621,7 +621,7 @@ fn the_upgrade_branch_keeps_its_queue_and_effect_checks() {
 #[test]
 fn a_different_unported_script_action_still_stops_by_name() {
     let scripts = script_list(vec![then(
-        action::PLAYER_SELL_EVERYTHING,
+        action::PLAYER_DISABLE_FACTORIES,
         vec![name_parameter(parameter::SIDE, b"Player_1")],
     )]);
     with_game(scripts, |list, ctx, _, _| {
@@ -629,7 +629,7 @@ fn a_different_unported_script_action_still_stops_by_name() {
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert_eq!(
             error.to_string(),
-            "the script action PLAYER_SELL_EVERYTHING is not ported"
+            "the script action PLAYER_DISABLE_FACTORIES is not ported"
         );
     });
 }

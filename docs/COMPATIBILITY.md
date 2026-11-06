@@ -1180,14 +1180,19 @@ interface are not.
    noted for `PLAYER_ACQUIRED_SCIENCE` once scripts run; those a player
    starts with are not. The `Player::init` state with no Rust field (the
    battle-plan counters and logical-retaliation flag) is not modelled.
-3. Player type: a side with `playerIsSkirmish` true is made human, as
-   `Player::initFromDict` still has no skirmish sides; the ported skirmish
-   preparation (`SidesList::prepare_for_mp_or_skirmish`, the standard-script
-   merge and `game_logic::prepare_skirmish_game_sides`) is not called by
-   `startNewGame`/`PlayerList::newGame`. Human players are preorder when
-   `playerIsPreorder` is true. Computer players get the campaign AI unless
-   `NewGameContext::force_skirmish_ai` is set (the staged skirmish helper
-   sets it; `AIData`'s `ForceSkirmishAI` is not read here).
+3. Player type: `Player::initFromDict` uses the saved skirmish sides
+   staged by `game_logic::prepare_skirmish_game_sides`. An occupied slot's
+   side with `playerIsSkirmish` true becomes a skirmish computer only when
+   one of those saved sides has its player template; with none it is
+   forced human, as on a direct `PlayerList::new_game` without skirmish
+   preparation. A side without the mark is human when `playerIsHuman` is
+   true, else a campaign computer. `prepare_skirmish_game_sides` saves the
+   sides, teams and slot dictionaries, and `PlayerList::new_game` runs the
+   branch after the caller's `SidesList::validate_sides`; `startNewGame`
+   itself is still not integrated. Human players are preorder when
+   `playerIsPreorder` is true. `NewGameContext::force_skirmish_ai` still
+   gives every computer a skirmish AI (`AIData`'s `ForceSkirmishAI` is not
+   read here); the skirmish helper does not set it.
 4. The local player: the last side with `multiplayerIsLocal` true, else,
    without a network, the first human. Failing both, the player at index
    1 is made human and local when there are two sides or more: the list
@@ -1229,16 +1234,19 @@ interface are not.
    `game_logic::prepare_skirmish_game_sides` then, when scripts are needed,
    clears the saved teams and parses and merges the bytes of
    `Data\Scripts\SkirmishScripts.scb` (a missing or malformed file leaves
-   them cleared), adds each slot's side and singleton `team<slot>`, then
-   applies `Player::initFromDict`'s skirmish branch through
-   `add_skirmish_player_side`. A computer slot takes its skirmish side's
-   qualified player name and scripts, drops the teams it owned, copies the
-   skirmish teams with qualified names and script hooks and the slot's
-   unqualified owner, adds a qualified default team when absent, drops
-   `playerIsSkirmish`, sets `playerIsHuman` false, its start index and
-   `ForceSkirmishAI`. A human slot, or a skirmish-marked slot with no
-   matching skirmish side, is made human and, when a Civilian side exists,
-   takes its scripts, which are consumed. `ScriptList::duplicate_and_qualify`
+   them cleared), adds each slot's side and singleton `team<slot>`, and
+   stages the saved sides, teams and slot dictionaries. `PlayerList::new_game`
+   runs `Player::initFromDict`'s skirmish branch through
+   `add_skirmish_player_side` after the caller's `validate_sides`. A
+   computer slot takes its skirmish side's scripts, drops the teams it
+   owned, copies the skirmish teams with qualified names and script hooks
+   and the slot's unqualified owner, adds a qualified default team when
+   absent, keeps `playerIsSkirmish`, sets `playerIsHuman` false and its
+   start index, and changes only its display name to the qualified name;
+   its `m_playerNameKey` stays the slot's unqualified `playerName`. It does
+   not set `ForceSkirmishAI`. A human slot, or a skirmish-marked slot with
+   no matching skirmish side, is made human and, when a Civilian side
+   exists, takes its scripts, which are consumed. `ScriptList::duplicate_and_qualify`
    deep copies and appends the qualifier to script and group names and to
    `SCRIPT`, `TEAM` (except `<This Team>`), `COUNTER`, `FLAG` and
    `SCRIPT_SUBROUTINE` parameters; `SIDE` changes only when its qualified
@@ -1250,11 +1258,13 @@ interface are not.
    dictionary when `readDicts` is nonzero, and `ScriptTeams` keeps only
    teams owned by a saved side; the merge replaces the saved teams with
    those and gives each list to the first matching side.
-   `startNewGame`/`PlayerList::newGame` do not call these helpers yet, so a
-   skirmish-marked side is still made human; the staging player is keyed by
-   the qualified `playerName`, so teams owned by the unqualified name
-   resolve to neutral. The copied slot keeps `skirmishDifficulty`, but
-   nothing applies it.
+   `startNewGame` does not call these helpers yet; `PlayerList::new_game`
+   does apply the staged branch, so a skirmish-marked occupied slot whose
+   saved side matched becomes the skirmish AI and teams owned by its
+   unqualified name resolve to that player, not neutral. A marked side
+   with no match is made human. The slot's unqualified `team<slot>` default
+   team is removed and not re-added; the qualified default team is added
+   when absent. The slot's `skirmishDifficulty` is not read.
 8. Placing map objects (a new game, not a saved one), after the terrain
    logic's `newMap`: objects with a road or bridge point flag, or without
    a template, are skipped. A first pass makes the bridges and the pieces
@@ -1287,6 +1297,49 @@ interface are not.
    pathfinding layer of objects (all stay on the ground, including any
    on a bridge), and registering landmark bridges and wall pieces with
    the terrain and the pathfinder are not ported yet.
+8a. Initial network buildings and units (a new game, not a saved one):
+   after map-object placement and before the initial partition update and
+   `PlayerList::newMap`, each supplied occupied slot resolves
+   `Player_<startPos+1>_Start` and `Player_<startPos+1>_Rally` by exact
+   name. `placeObjectAtPosition` makes the template on the player's default
+   team at the start waypoint's ground height, facing its template's
+   `PlacementViewAngle`; its create modules run `onBuildComplete`, its team
+   is activated, and its footprint enters the pathfinder. A non-immobile
+   object with an AI also takes an adjusted destination, and the caller's
+   position moves with it. `onStructureConstructionComplete` remakes the
+   footprint, counts the building's power for its controlling player and
+   tells the AI (scores, EVA and UI are not logic). A missing start
+   waypoint, an empty `StartingBuilding`, or a missing starting-building
+   template places nothing; the last is a deliberate port no-op where the
+   original asserts and throws. A missing rally waypoint uses the command
+   center's position less half its bounding-sphere radius on Y. Up to
+   `MAX_MP_STARTING_UNITS` nonempty `StartingUnitN` names are placed there
+   with `PartitionManager::findPositionAround` between 0.7 and 1.3
+   bounding-sphere radii, one logic random start angle, and a partition
+   update before each search; a missing unit template places nothing for
+   that unit (also a port no-op where the original asserts and throws).
+   An off-map ring candidate is rejected as in `tryPosition`;
+   only an off-map search center is returned unchanged. `NetworkStartSlot`
+   and `place_network_buildings` expose the ordered loop over occupied
+   slots; the caller supplies placeable, non-observer slots (the original
+   also skips locked generals and old factions). The general
+   `GameLogic::startNewGame` call site is not wired yet; the headless gate
+   calls the per-player helper.
+8b. Script sides and players: `ScriptEngine::new_map_for_players` resolves
+   each side's `playerName` through `PlayerList::find_player_with_name_key`.
+   This is a deliberate compatibility deviation from retail, which sets
+   `m_currentPlayer = ThePlayerList->getNthPlayer(i)` by side index
+   (`reference/ea-ScriptEngine.cpp:5577-5580`). Retail puts the neutral
+   player at index 0 and skips the neutral side, but a skirmish start leaves
+   the live sides as civilian, slot sides, observer and neutral, so side
+   and player indexes diverge. The name lookup keeps `<This Player>` and
+   player-parameter actions on the side's named player; a side with no
+   matching player runs with no current player. Side order, script, action,
+   condition and random-draw order are unchanged. `script_engine::new_map`
+   keeps retail's side-index mapping for callers whose sides are built in
+   player order. The headless gate uses `new_map_for_players`;
+   `GameLogic::startNewGame`'s own script-engine creation is still not
+   ported, so production does not use the side-to-player mapping yet.
 9. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
@@ -3137,13 +3190,17 @@ same order.
     update, and `PlayerList::update`, from `AI::update` after the
     pathfinding queue (`crates/logic/src/ai_player.rs`). A computer player's
     `AIPlayer` starts its team and structure timers at 2 and, for a campaign
-    AI, turns off unit building. `new_map_for` sends a skirmish player
-    through `build_assistant::adopt_skirmish_build_list`: its side's
-    `SkirmishBuildList` is copied with `Location` Z cleared, `Rebuilds` as
-    a signed value, the building name, template and initial flag kept, and
-    script, health and flags defaulted; the newest live command center
-    controlling the player gives the start, leaves the pathfinder and is
-    destroyed; every command-center entry is marked initially built and the
+    AI, turns off unit building; an `AISkirmishPlayer` also starts the
+    front/flank base-defense counters and angles at zero and
+    `cur_warehouse_id` at `INVALID_ID`, and dispatches `processBaseBuilding`
+    to `ai::skirmish_build::process_skirmish_base_building` after
+    `doBaseBuilding`'s can-build-base and timer gates. `new_map_for` sends a
+    skirmish player through `build_assistant::adopt_skirmish_build_list`: its
+    side's `SkirmishBuildList` is copied with `Location` Z cleared, `Rebuilds`
+    as a signed value, the building name, template, initial flag and
+    `AutomaticallyBuild` kept, and script, health and priority defaulted; the
+    newest live command center controlling the player gives the start,
+    leaves the pathfinder and is destroyed; every command-center entry is marked initially built and the
     last one's position is the base position; the start's 3x3 cell of the
     maximum pathfind extent chooses a rotation when `RotateSkirmishBases` is
     set (zero otherwise), 3*PI/4 is added, and each entry's offset from the
@@ -3153,9 +3210,17 @@ same order.
     move. A missing side list adopts nothing, skips the factory scan and
     base-center measurement, and still builds or adds a rebuild to the
     existing list; a list with no command-center object is installed
-    unadjusted and its center is measured. The map's `BuildListInfo` has no
-    `AutomaticallyBuild` or rally offset, so the player's list does not
-    carry them; `onStructureUndone`'s score-keeper call is not ported. A
+    unadjusted and its center is measured. The map's `BuildListInfo` carries
+    `automatically_build` and `priority_build` as runtime AI state, defaulting
+    to true and false like the constructor; the map chunk has no bits for
+    either, so a parsed entry keeps those defaults. Adoption copies the
+    side's `AutomaticallyBuild`, the priority helper marks script-requested
+    entries, and the rally offset is not carried. The legality queries
+    accept a null builder: relationship neutral, no enemy or clear-path
+    rejection, while immobile and disabled objects still block;
+    `calcClosestConstructionZoneLocation` uses that for its wiggle and
+    keeps the original `valid`-starts-false quirk, zeroing an initially
+    legal site. `onStructureUndone`'s score-keeper call is not ported. A
     campaign `newMap` puts each factory it finds at the head of the build
     list with no rebuilds (its loop over the entries then starts from the
     list's old head, so these are skipped), takes the base's center and
@@ -3180,28 +3245,91 @@ same order.
     dozer places and builds its structure. No work order is kept. The entry's
     script runs as the built object; unit building follows the player's
     switch, off for a campaign AI and on for a skirmish one, and scripts can
-    turn it on or off. Power, which `onStructureConstructionComplete`
-    adjusts, is not kept. The skirmish base building's power-plant choice
-    is ported as `ai::dozer::choose_skirmish_build_entry`: it walks the
-    game-data build list, skipping empty or unknown templates and built
-    entries; it remembers the first structural power plant that is not a
-    cash generator when the player is under-powered or the entry builds
-    automatically, and the first automatic entry with rebuilds left
-    otherwise. The power plant wins unless it is the ordinary entry's plan
-    or a power plant is already under construction; as retail does, it is
-    remembered before `isBuildable`, so one with no rebuilds left can still
-    be forced. `processBaseBuilding` still reads the map build list, which
-    lacks `AutomaticallyBuild`, so the helper has no production caller;
-    priority builds are not ported.
+    turn it on or off. A skirmish player's `processBaseBuilding` is
+    `ai::skirmish_build::process_skirmish_base_building`: it keeps the map
+    entries in order. A lost or captured object clears its ID and waits
+    `RebuildDelayTimeSeconds * 30`, except that a lost building adopting its
+    GLA rebuild hole keeps the hole's ID; an unfinished structure owned by
+    the player whose builder is missing, captured or unmanned clears the
+    builder, queues a dozer and resumes construction. Selection is
+    `ai::dozer::choose_skirmish_build_entry`: the first safe priority entry
+    wins regardless of `AutomaticallyBuild` or rebuilds; otherwise an
+    automatic entry needs a dozer that can make it and a positive or
+    unlimited rebuild count. The first non-cash `FS_POWER` entry is forced
+    while the player is under-powered or the entry is automatic, unless it
+    is equivalent to the chosen plan or a power plant is already under
+    construction. It is remembered before the ordinary rebuild and dozer
+    gates, so one with no rebuilds left can still be forced. An automatic
+    entry with no dozer queues one while the player is under-powered. One
+    building starts per pass; success decrements a positive rebuild count,
+    clears ready-to-build and restarts the structure timer from
+    `StructureSeconds * 30` with the poor or wealthy rate. `buildSpecificAIBuilding` marks the first matching,
+    unbuilt, non-priority entry as a priority build and clears the build
+    delay; a campaign AI does nothing. Debug messages and
+    `m_frameLastBuildingBuilt` (read only by the unbuilt
+    instant-construction branch) are not modelled.
+
+    Skirmish base defenses are ported. `SKIRMISH_BUILD_BASE_DEFENSE_FRONT`
+    and `_FLANK` resolve the player side's `BaseDefenseStructure1` from
+    `AIData` `SideInfo`; the explicit structure actions use their named
+    template. A campaign AI, a missing side or defense template, or an
+    unknown template does nothing. A legal site adds one priority build
+    entry on the circle of `baseRadius +
+    SkirmishBaseDefenseExtraDistance`: fronts start at the first-nearest
+    `Center<mpStartIndex+1>` waypoint and alternate the two front angles;
+    flanks alternate `Backdoor<n>`/`Flank<n>` and return when the path is
+    absent. A missing front path falls back to the enemy
+    structure-bounds center (`currentEnemy`, else the first human; none
+    gives zero bounds). Entries use the template's bounding-circle radius
+    and `PlacementViewAngle`; the angle loop stops once the angle exceeds
+    60 degrees, and the counter advances even when the site is blocked.
+    The client's bib feedback is not modelled.
+
+    `AI_PLAYER_BUILD_SUPPLY_CENTER` and `AI_PLAYER_BUILD_TYPE_NEAREST_TEAM`
+    run `AIPlayer::buildBySupplies` and `buildSpecificBuildingNearestTeam`.
+    `buildBySupplies` finds a friendly supply warehouse with enough boxes
+    and no supply center near it, applying the 60/40 enemy-distance test
+    only for a skirmish computer, and halves the requested cash down to
+    100. A non-cash generator replaces the warehouse with the remembered
+    `cur_warehouse_id`, offsets from it toward the script current player's
+    enemy (its current enemy, else the first human) using the warehouse's
+    bounding-circle radius; a cash generator offsets toward the base by
+    three pathfind cells. When the initial `NO_OBJECT_OVERLAP` check fails,
+    both actions run the square wiggle out to `2 * SUPPLY_CENTER_CLOSE_DIST`
+    in two-pathfind-cell steps with `CLEAR_PATH | TERRAIN_RESTRICTIONS |
+    NO_OBJECT_OVERLAP` and a null builder, then add a priority entry with one
+    rebuild at zero Z. `buildBySupplies` adds its offset position even when
+    no wiggle probe is legal; `buildSpecificBuildingNearestTeam` adds only a
+    wiggle result, so an initially legal team position adds nothing, and its
+    inner loops do not stop on their second probe as `buildBySupplies` does.
+    The team position is its first (newest) member. A missing template,
+    warehouse or team is a no-op. Client bib removal and debug logging are
+    not modelled;
+    a non-cash generator with no script current player or enemy keeps the
+    centre at the origin instead of dereferencing null.
     Not ported: the partition's other queries, the single player rank
     points at the end of `startNewGame`, and every other part of the frame
     above.
+
+The opt-in `crates/logic/tests/skirmish_headless_gate.rs` gate loads the real
+`Tournament Desert` skirmish, runs the skirmish start order, and advances
+60,000 frames without a stop. In the deterministic port run the AI builds
+structures and teams, launches the scripted waves (`_LAUNCH_ATTACK1` at frame
+5457), first damages the human base at 6205, makes its first top-level attack
+at 7511, and destroys the idle human command center at 9514; the
+`VICTORY_NOBUILDINGS` pass records `end_frame` 9513 and defeats player0. The
+30,000-frame run reaches 27/31 live build-list entries and the 60,000-frame run
+29/33. These are headless port observations, not a retail trace comparison.
+The gate asserts no stop, frame progress, starting buildings and dozer,
+build-list growth and the exact-one-`AISkirmishPlayer` rule, not the victory
+outcome. `reference/` has no `VictoryConditions.cpp`, so the exact `UPDATE`
+body is not line-verified.
 
 `Thing::setPosition` and `setOrientation` align an object that sticks to the terrain's slope (`alignOnTerrain`, `makeAlignToNormalMatrix`): the normal is `getHeightMapHeight`'s, smoothed across the cell, or a bridge's plane on a bridge layer under the point, which also raises it a little. `setOrientation` keeps the cached position even where the alignment moved the transform's height. A Chinook's exit path passes through `ChinookAIUpdate::aiDoCommand` to the supply truck's.
 
 Flying units' quick paths are ported with the jogs around tall buildings (`getAircraftPath`), the flight distance and hover movement; a winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`), which does not read the ignored building. A Chinook in `MOVE_TO_COMBAT_DROP` or `DO_COMBAT_DROP` tells the path not to path around its goal object (`getBuildingToNotPathAround`), and `segmentIntersectsTallBuilding` skips that building's cells, but the combat-drop command requests its first path before entering `ChinookMoveToBuilding`, so that path still jogs.
 
-Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. A build or dozer-construct button queueing a unit follows the same `queueCreateUnit`: `requestUniqueUnitID` is taken before `queueCreateUnit`'s checks, so a refused press still consumes a production id. The queue, multiple-factory timing and parking gate are ported: a parking place reserves a space for a unit that uses one, a flight deck its one door, and each refuses a queue for such a unit while it has no free space or before its info is built. At the head of the queue, a unit the player is no longer allowed to build (`Player::allowedToBuild`: `can_build_base` for a structure, `can_build_units` for anything else) is cancelled and refunded unless it is a dozer; `cancelUnitCreate` refunds one template's current cost for the whole entry, releases a parking place's reserved space (a flight deck's unreserve is a no-op), removes the entry and lets no later entry advance that frame. That check is not `Player::canBuild`, so buildable overrides and status, prerequisites and limits stay at queue time; upgrade entries hold `PRODUCTIONID_INVALID` and are never matched. The factory exits are ported, including a parking place's: a queued unit reserves a parking space's door (a helipad unit is left `DOOR_NONE_AVAILABLE` at queue time and becomes `DOOR_NONE_NEEDED` at completion), and at completion the unit leaves by its reserved space or, with none free, waits and retries. Door animation waits for the door to be waiting open before the unit appears, while `DOOR_NONE_NEEDED` bypasses it; a jet appears on its hangar's internal bone and follows the exit production path to its parking space, and a helipad unit appears on `HeliPark01` (or the airfield's transform without it) and moves to its parking space. The generic `behavior_exit` query still stops by name for a parking place outside the production path. With power not kept the frame a unit would finish is only bounded from below: reaching that bound is an error.
+Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. A build or dozer-construct button queueing a unit follows the same `queueCreateUnit`: `requestUniqueUnitID` is taken before `queueCreateUnit`'s checks, so a refused press still consumes a production id. The queue, multiple-factory timing and parking gate are ported: a parking place reserves a space for a unit that uses one, a flight deck its one door, and each refuses a queue for such a unit while it has no free space or before its info is built. At the head of the queue, a unit the player is no longer allowed to build (`Player::allowedToBuild`: `can_build_base` for a structure, `can_build_units` for anything else) is cancelled and refunded unless it is a dozer; `cancelUnitCreate` refunds one template's current cost for the whole entry, releases a parking place's reserved space (a flight deck's unreserve is a no-op), removes the entry and lets no later entry advance that frame. That check is not `Player::canBuild`, so buildable overrides and status, prerequisites and limits stay at queue time; upgrade entries hold `PRODUCTIONID_INVALID` and are never matched. The factory exits are ported, including a parking place's: a queued unit reserves a parking space's door (a helipad unit is left `DOOR_NONE_AVAILABLE` at queue time and becomes `DOOR_NONE_NEEDED` at completion), and at completion the unit leaves by its reserved space or, with none free, waits and retries. Door animation waits for the door to be waiting open before the unit appears, while `DOOR_NONE_NEEDED` bypasses it; a jet appears on its hangar's internal bone and follows the exit production path to its parking space, and a helipad unit appears on `HeliPark01` (or the airfield's transform without it) and moves to its parking space. The generic `behavior_exit` query still stops by name for a parking place outside the production path. A factory's current energy supply scales its build time each frame, as `calcTimeToBuild` does, so a brownout delays completion.
 
 `GameLogic::destroyObject` and `processDestroyList` are ported: a removed object's slot stays behind without an ID or modules, as other objects hold indices. Destroying an object runs its ported `onDelete` work — an AI stops with its path gone, a container destroys its riders, an executed `CostModifierUpgrade` gives its `(EffectKindOf, Percentage)` production-cost change back to its controlling player and clears `executed`, a dozer or worker cancels its queued task, and a jet gives up its airfield's or flight deck's place — while an upgraded `PowerPlantUpgrade`, `PropagandaCenterBehavior`, `PrisonBehavior`, `NeutronMissileUpdate` and `POWTruckAIUpdate` still stop by name; an unupgraded `PowerPlantUpgrade` and `BattlePlanUpdate` have nothing to take back. Money crates pay and vanish, computer players clear their sites of trees and the like, and the original's function `static` in `getUpgradedSupplyBoost` is kept: the first upgrade looked up is used for every later one.
 
@@ -3218,6 +3346,25 @@ Gates narrow only with a drawable, which the stock ones have; a pilot entering a
 Weapons fired without a target deal their radius damage at once, through the bodies' damage; a module's weapon that names a projectile still stops. A weapon with `RadiusDamageAngle` below PI damages only victims within that angle of its source transform's X axis, the primary victim included; the primary victim still bypasses the affects mask, and a directional weapon with no live source damages no one. The direction vectors are normalized with the retail `WWMath::Inv_Sqrt`, leaving a zero vector zero, and a coincident victim has dot product zero, so only a cone at least a quarter turn wide admits it. The no-radius `WEAPON_KILLS_SELF` early path is unchanged. A weapon with a `ScatterTarget` table fires each shot at a random unused entry scaled by `ScatterTargetScalar`, with the point's z on the ground and no victim object; the entry is consumed by replacing it with the last and popping, and the whole table is rebuilt when the clip reloads or auto-reloads. `load_ammo_now` leaves a full clip's reload delay and pattern alone unless the source shares its reload time.
 
 A computer player's dozer places its structure where the build list says or wiggled out from there, paying for it and flattening the ground; an ordinary structure is then taken by the dozer to the dock and built. A line-build structure (`KINDOF_LINEBUILD`) takes `BuildAssistant::buildObjectNow`'s instant branch instead: one object at the entry's point, the dozer its producer, placed on the ground and on the pathfinder map, its create modules' `onBuildComplete` and partition-cell maintenance run, and the entry's object id and timestamp stored and marked under construction as `buildStructureWithDozer` does. The separate multi-object `buildObjectLineNow` is not used from the AI build path. A build-list entry whose template is a unit takes the same no-constructor instant branch: it is made on the player's default team with no under-construction status, its producer is the constructor when one is given, it is placed on the ground and oriented, its position is registered on the pathfinder map, its create modules' `onBuildComplete` and partition-cell maintenance run, and `buildStructureNow` stores its object ID and timestamp, clears any construction status, updates its upgrades, runs the entry's attached script as that object, and calls `checkForSupplyCenter` (a no-op for a unit). `onUnitCreated`'s score and creation notification, and the created voice, remain unported.
+
+`BuildAssistant`'s sell list is ported on the object list. `sellObject`
+ignores non-structures and duplicate IDs, sets construction to 99.9%,
+marks `SOLD | UNSELECTABLE`, cancels and refunds production, runs the
+contain module's `onSelling` (a garrison empties at once; a tunnel ejects
+only when it is the last and then unregisters; other containers order
+passengers out), idles the AI, kills the first parking interface's parked
+units including a flight deck's grounded jets, and destroys the
+structure's mines. After 45 frames construction falls by 100/90 per frame;
+at -50 the owner receives `RefundValue` or `calcCostToBuild *
+SellPercentage` through the original truncating `REAL_TO_UNSIGNEDINT`
+without adding to `money_earned`, production is cancelled again and the
+object destroyed. An object destroyed during the sale leaves the list
+without a refund. `Player::sellEverythingUnderTheSun` walks the player's
+team prototypes, instances and members in `iterateObjects` order, selling
+every faction structure, command center and `FS_POWER` structure; the
+`PLAYER_SELL_EVERYTHING` script action calls it, while the sell command
+button still stops the map. A host must copy `GlobalData::SellPercentage`
+into `ObjectList::sell_percentage`, which defaults to 1.0.
 
 Dozers and workers obey moves from the AI; a move part of the way along a clear line takes a quick path.
 
@@ -3372,13 +3519,17 @@ it), then orders every group member with an AI to enter it with
 
 Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. A special power that triggers is noted as such, which the triggered-special-power conditions consume.
 
-Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, or until no member is contained, looping as asked. A team's group holds members as `AIGroup::add` does.
+Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, until no member is contained, or, for `SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL`/`_PARTIAL`, until the named team's command button is ready for every eligible member or at least one. These two waits use the same member eligibility and `CommandButton::isReady` rules as the `SKIRMISH_COMMAND_BUTTON_READY_*` conditions (the action's player parameter is ignored), are re-tested every frame while the instruction stays current, and never reach `executeActions`. A team's group holds members as `AIGroup::add` does.
 
 Scripts can hold a team's sequential timer for a frame count (`TEAM_SPIN_FOR_FRAMECOUNT`, the first sequential script of that team), set the scripted unstealthed status on every team member (`TEAM_SET_STEALTH_ENABLED`, with a false parameter setting `OBJECT_STATUS_SCRIPT_UNSTEALTHED` and true clearing it), and raise or lower a team prototype's production priority by its success increase or failure decrease (`TEAM_INCREASE_PRIORITY`, `TEAM_DECREASE_PRIORITY`); the priority change is prototype-wide and so reaches every instance. `PLAYER_ADD_SKILLPOINTS` runs `Player::addSkillPoints`, applying the player's skill-point modifier with `ceil`, the rank-level point cap and any rank-ups. `RESUME_SUPPLY_TRUCKING` visits every human player's non-structure team members and, for each idle AI with a supply-truck interface, sets its force-wanting state, as `Player::setUnitsShouldIdleOrResume(false)` does for the action's empty player name. `TEAM_COLLECT_NEARBY_FOR_TEAM` and `PLAYER_CREATE_TEAM_FROM_CAPTURED_UNITS` are release no-ops: the original bodies are a `DEBUG_CRASH` and empty respectively, and their lookups are skipped. A missing named team or player makes these actions do nothing.
 
 A script's group move sends each member to its own offset from the destination, the nearest first (`adjustDestination` with the group's destination, with `tightenPath` and `checkPathCost`). A large or spread out group marches in columns along a shared ground path instead.
 
 `SKIRMISH_FOLLOW_APPROACH_PATH` and `SKIRMISH_MOVE_TO_APPROACH_PATH` resolve the named team, average every member's position for its center, and find the waypoint on the path named `waypointPathLabel + (enemyPlayer.mp_start_index + 1)` by `getClosestWaypointOnPath`; a missing or empty team, a missing enemy, or no such waypoint is a no-op. Following orders each member that has an AI along it with `CMD_FROM_SCRIPT`, as individuals or as a team per the flag; moving orders the team group to the waypoint's own location (`groupMoveToPosition`). The original's `AISkirmishPlayer::checkBridges` repair of a destroyed bridge on the path is not ported.
+
+`ScriptActions::executeAction` dispatches the remaining stock skirmish actions. `SKIRMISH_BUILD_BUILDING` uses the current player and parameter 0. `AI_PLAYER_BUILD_SUPPLY_CENTER` resolves parameter 0, then passes building parameter 1 and cash parameter 2 to `buildBySupplies`. `AI_PLAYER_BUILD_TYPE_NEAREST_TEAM` resolves player 0 and team 2 before placing building 1. `SKIRMISH_BUILD_BASE_DEFENSE_FRONT`/`_FLANK` use the current player and the action type's flank flag; `SKIRMISH_BUILD_STRUCTURE_FRONT`/`_FLANK` use the current player, building parameter 0 and the action type's flank flag. `SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST` resolves player 0 and power 1; `PLAYER_SELL_EVERYTHING` resolves player 0. Missing names and short parameter lists are no-ops. `SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL`/`_PARTIAL` are sequential-script waits; reaching `executeAction` is a release no-op, as the original only debug-crashes there. `PLAYER_DISABLE_FACTORIES` remains unported.
+
+`SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST` resolves its enemy through `ScriptEngine::getSkirmishEnemyPlayer`: the script current player's current enemy, with a skirmish AI first running `AISkirmishPlayer::getAiEnemy` (reacquiring every 5 seconds), a campaign AI or player without AI having none, and otherwise the first human; without a script engine the action player stands in for the current one. It walks the named action player's team prototypes, instances and members in retail order and, for each team, fires the first ready module of the named power through `doSpecialPowerAtLocation`. The target comes from `AIPlayer::computeSuperweaponTarget`/`getPlayerSuperweaponValue`: the 10x10 coarse grid over the enemy structure bounds (or map extent), the 1..4 direction draw, the 11x11 fine grid preserving the original `(x-5)` for both coordinates, the 40-unit minimum value radius, sneak-attack negative defenses and units, command-center/superweapon scaling, and `cash > -1` success. Skirmish cluster mines use `AISkirmishPlayer::computeSuperweaponTarget`'s 0..2 Center/Flank/Backdoor draw and start-index-suffixed waypoint, then the base-edge point toward the waypoint (or enemy structure center) with terrain Z. Sneak attack then calls `calcClosestConstructionZoneLocation` with the module's reference template when it has one. A missing player, enemy, power or ready module is a no-op; unported location-effect subclasses stop by name. The original's uninitialized best-position state is deterministically zeroed here.
 
 Hunting (`TEAM_HUNT`, `NAMED_HUNT`, `PLAYER_HUNT`) and attacking an area
 (`TEAM_ATTACK_AREA`, `NAMED_ATTACK_AREA`) are `AIHuntState` and
@@ -3573,7 +3724,10 @@ order up to 16 items; this sort always does, so a larger team with equal sizes c
 differ. Overlords, helixes and tunnels stop by name as the transports here.
 
 `SUPPLY_SOURCE_SAFE` looks for the warehouse a computer would use
-(`findSupplyCenter`) and for enemies near it. A skirmish computer acquires its
+(`findSupplyCenter`) and for enemies near it. Only a skirmish computer's
+`getAiEnemy` acquires an enemy; the base `AIPlayer::getAiEnemy` is null, so a
+campaign computer's `findSupplyCenter` applies no 60/40 enemy-distance test.
+A skirmish computer acquires its
 enemy through `AISkirmishPlayer::acquireEnemy`/`getAiEnemy`: it keeps a current
 enemy that still has any units and any build facility, and otherwise takes the
 closest enemy player by its structure bounds' centre, skipping one with no
@@ -3618,9 +3772,11 @@ hits it as the nemesis, which nothing yet asks about. Capturing a tunnel follows
 `TunnelContain::onCapture`: it leaves the old owner's tracker (`onTunnelDestroyed`),
 caving in that system's riders if it was the last tunnel, otherwise retargeting those
 who entered by it to the first one left, then registers with the new owner's tracker
-(`onTunnelCreated`) even when it was the old owner's last. Selling a tunnel still
-stops by name, and a stealth check on an enemy tunnel's occupants does not yet see
-those inside.
+(`onTunnelCreated`) even when it was the old owner's last. Selling a tunnel follows
+`TunnelContain::onSelling`: only the last tunnel ejects its riders before
+unregistering, so selling the last two at once cannot cave them in; any other
+unregisters and leaves its riders in the shared tracker. A stealth check on an
+enemy tunnel's occupants does not yet see those inside.
 
 Caves of one index share a tracker the same way (`CaveContain`, `CaveSystem`). The
 first one in takes all of them for its player and they go back when the last one
@@ -3733,7 +3889,29 @@ then defects the target to the source player's default team for the power templa
 after the base call, but its intent, trigger and recharge are skipped. A contained,
 under-construction or sold target refuses to defect, as does one already on that default team.
 The location form does nothing; its laser and sounds are the client's and are not ported.
-`doSpecialPowerAtLocation` stops any other unported module by name.
+`doSpecialPowerAtLocation`, its at-object form and its locationless form
+dispatch `ParticleUplinkCannonUpdate` through its charge and firing
+lifecycle. `ReadyDelayTime`, `RaiseAntennaTime` and `BeginChargeTime` drive
+`CHARGING`, `PREPARING`, `ALMOST_READY` and `READY_TO_FIRE`; script-fired
+location and object commands start the automatic S-curve, and the waypoint
+form follows the `GameLogicRandomValue(0, linkCount-1)` link. Re-targeting a
+firing cannon sets the manual destination, with double-click fast driving
+from the original click frames. The beam is born after `BeamTravelTime`,
+widens over `WidthGrowTime`, decays after `TotalFiringTime`, and packs up;
+scorch marks and damage pulses use the original interpolation,
+`DamagePerSecond`, `TotalDamagePulses`, `DamageRadiusScalar`, reveal range
+and remnant objects. Underpowered, EMP, subdued or hacked cannons end
+firing early, and a sold cannon returns to idle. Because the beam is a
+client drawable, the logic records whether `ParticleBeamLaserName` names a
+resolvable template: without one the original enters `LASERSTATUS_BORN`,
+never transitions or damages, and stays packed after firing, which is
+reproduced. Client effects (drawables, particles, sounds, bones, scorch
+visuals, FX lists and shroud status) are not ported. Only the particle
+cannon's waypoint form is ported; other modules' waypoint forms stop by
+name. Its module-level waypoint entry and the manual
+`set_overridable_destination` helper have no production caller yet, and the
+command-button and script waypoint routes are not wired. Any other unported
+location module still stops by name.
 
 A unit told to do a special ability at an object now does what
 `SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
