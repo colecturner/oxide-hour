@@ -285,6 +285,16 @@ position view check, an immobile unit's position attack ends idle,
 aim and an enclosing garrison's position fire point remain unported. The
 remaining limitations are the ones listed in `COMPATIBILITY.md` and the
 handoff below.
+Round 024 ports more of the AI, collisions and scripting without claiming a new milestone:
+`SlavedUpdate`'s guard, scout, attack and repair branches (the arm's states,
+the master-relative pinned z and drone spotting), a triggered power's
+`SpecialPowerViewObject` at its location, an infantry taking over an unmanned
+vehicle it ignores on collision, `NAMED_ATTACK_TEAM`, `EXIT_SPECIFIC_BUILDING`
+and `UNIT_DESTROY_ALL_CONTAINED`, a player's worker path command cancelling its
+task with the mine-clearing box drop, and a guard's enter and hijacker
+inner-target searches. The view object's global name is not yet published
+outside tests. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

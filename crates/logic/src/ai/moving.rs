@@ -10,6 +10,7 @@
 //! path. `aiFollowPath` and `aiFollowExitProductionPath` put it in
 //! `AI_FOLLOW_PATH` (or `AI_FOLLOW_EXITPRODUCTION_PATH`), which moves
 //! to each point of a list in turn the same way.
+use super::dozer::{cancel_current_task, reset_primary_machine};
 use super::jet::intercept_command;
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
@@ -404,6 +405,20 @@ pub(crate) fn ai_move_to_object(
     Ok(())
 }
 
+/// `AIUpdateInterface::isClearingMines`: attacking with a current weapon
+/// that carries the anti-mine bit. The goal object is not part of it.
+fn is_clearing_mines(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    // `OBJECT_STATUS_IS_ATTACKING`.
+    const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
+    if list.objects[object].status & OBJECT_STATUS_IS_ATTACKING == 0 {
+        return false;
+    }
+    let Some(weapon) = super::attack::current_weapon_template(list, ctx, object) else {
+        return false;
+    };
+    weapon.anti_mask & iron_dunes_data::weapon::WEAPON_ANTI_MINE != 0
+}
+
 /// `AIUpdateInterface::aiFollowPath` (or, with `exit_production`,
 /// `aiFollowExitProductionPath`), through `aiDoCommand` as
 /// [`ai_move_to_position`] is, then `privateFollowPath`: an immobile or
@@ -411,7 +426,10 @@ pub(crate) fn ai_move_to_object(
 /// state has no exit), its goal set to the path's last point, the path
 /// kept as the goal path, the command's source kept, the object to
 /// ignore as an obstacle taken, and it enters the follow-path state. A
-/// busy unit, whose state would exit first, is not ported.
+/// busy unit, whose state would exit first, is not ported. A dozer's or
+/// worker's default command clears `ACTIVELY_CONSTRUCTING`; a player's
+/// cancels the task it is running before going to the base command, then
+/// resets its dozer machine.
 #[allow(clippy::too_many_arguments)]
 pub fn ai_follow_path(
     list: &mut ObjectList,
@@ -447,16 +465,19 @@ pub fn ai_follow_path(
         unreachable!("an AI behavior module");
     };
     let name = thing.behavior_modules[i].name.as_slice();
-    if name == b"WorkerAIUpdate" {
-        // WorkerAIUpdate::aiDoCommand: any command stops showing it
-        // building; its machines exist, and a command not from a player
-        // (cancelling its task and resetting its dozer machine) and
-        // neither repairing nor resuming construction goes to the base.
-        // It carries no boxes to drop for clearing mines.
+    let worker = name == b"WorkerAIUpdate";
+    let dozer = name == b"DozerAIUpdate";
+    if worker || dozer {
+        // WorkerAIUpdate::aiDoCommand and DozerAIUpdate::aiDoCommand: any
+        // command stops showing it building; the machines exist, and the
+        // default command (repair and resume construction have their own
+        // arms and never come here) from a player cancels the task it is
+        // doing before going to the base's command, then resets its dozer
+        // machine. A command not from a player leaves its task.
         list.objects[object].module_conditions &=
             !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
         if source == CommandSource::Player {
-            return Err(unsupported("a player's command to a worker is not ported"));
+            cancel_current_task(list, ctx, object)?;
         }
     } else if !MOVING_AI_MODULES.contains(&name) {
         return Err(unsupported(&format!(
@@ -488,6 +509,15 @@ pub fn ai_follow_path(
     state.last_command_source = source;
     state.ignore_obstacle = ignore;
     enter_follow_path(list, ctx, object, module, exit_production)?;
+    if (worker || dozer) && source == CommandSource::Player {
+        // When a player issues commands, the dozer re-evaluates what it is
+        // doing.
+        reset_primary_machine(list, ctx, object);
+    }
+    if worker && is_clearing_mines(list, ctx, object) && ai(list, object, module).number_boxes > 0 {
+        // If clearing mines, the worker drops any boxes it was carrying.
+        ai_mut(list, object, module).number_boxes = 0;
+    }
     wake_up_now(list, ctx, object, module);
     Ok(())
 }

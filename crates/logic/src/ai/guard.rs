@@ -5,36 +5,54 @@
 // See LICENSE.md.
 //! `AIGuardState` with its `AIGuardMachine`: the unit goes back to what it
 //! guards, waits, attacks whatever comes near and whatever hits it, and
-//! comes back. Nothing tells a unit of a crate to pick up (the machine's
-//! crate state always ends), and a template that guards by entering stops
-//! the map by name.
+//! comes back; a template that guards by entering searches for something
+//! it may enter (or, as a hijacker, an enemy vehicle to hijack) and runs an
+//! `AIEnterState` for it. Nothing tells a unit of a crate to pick up (the
+//! machine's crate state always ends).
 
 use super::attack::{attack_step, exit_attack, is_immobile, is_out_of_ammo, on_enter, Step};
 use super::jet::intercept_command;
-use super::mood::{adjusted_vision_range, find_guard_target, is_able_to_attack};
+use super::mood::{
+    adjusted_vision_range, find_guard_target, is_able_to_attack, is_using_airborne_locomotor,
+    DISABLED_SUBDUED,
+};
 use super::moving::{
-    ending_move, enter_idle, exit_state_to_clear, internal_move_status, internal_on_enter, machine,
-    new_move_to, wake_up_now, MoveStatus,
+    begin_enter, clear_enter, ending_move, enter_idle, exit_state_to_clear, internal_move_status,
+    internal_on_enter, machine, new_move_to, update_enter_move, wake_up_now, EnterStatus,
+    MoveStatus, FACTION_STRUCTURES,
 };
 use super::{ai, ai_mut};
+use crate::contain::{has_contain, relationship};
 use crate::game_logic::is_kind_of;
 use crate::module::{
     AiCommand, AiStateId, CommandSource, GuardExit, GuardMode, GuardStage, GuardState, GuardTarget,
+    ModuleState,
 };
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::partition::closest_object_to_position;
 use crate::pathfind::destination::adjust_destination;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::physics::is_doing_ground_movement;
 use crate::player::Relationship;
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::module::ModuleData;
 use std::io;
 
 /// `friend_checkForTransitions`' limit on transitions within one call.
 const MAX_TRANSITIONS: usize = 20;
 
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `DISABLED_UNMANNED`, as a mask.
+const DISABLED_UNMANNED: u32 = 1 << 5;
+
 /// What a guard state's update asks of its machine.
 enum Status {
     Step(Step),
     Sleep(u32),
+    /// `AIEnterState::update` found an enemy that took the goal and started
+    /// an attack on it, which replaces the guard's state machine.
+    AttackGoal(usize, CommandSource),
 }
 
 pub(super) fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut GuardState {
@@ -175,8 +193,11 @@ fn area_radius(ctx: &NewObjectContext<'_>, area: usize) -> f32 {
 }
 
 /// `AIGuardMachine::lookForInnerTarget`: the team's common target, else
-/// the closest enemy in range of what is guarded. An area is only searched
-/// shortly after objects move in or out of any.
+/// the closest matching object in range of what is guarded. An enter guard
+/// looks for something it may enter (and, with `HijackGuard`, an enemy
+/// vehicle it may hijack) instead of something it may attack; any other
+/// guard looks for the closest enemy it may attack. An area is only
+/// searched shortly after objects move in or out of any.
 fn look_for_inner_target(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -196,12 +217,7 @@ fn look_for_inner_target(
             return Ok(true);
         }
     }
-    if ctx.things.templates[list.objects[object].template].enter_guard {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a guard's search for something to enter is not ported",
-        ));
-    }
+    let enter_guard = ctx.things.templates[list.objects[object].template].enter_guard;
     let mut pos = guarded_position(list, object, module);
     let mut range = std_guard_range(list, ctx, object, module)?;
     let state = guard(list, object, module);
@@ -215,13 +231,185 @@ fn look_for_inner_target(
         pos = area_center(ctx, area).unwrap_or(pos);
     }
     let flying_only = mode == GuardMode::FlyingUnitsOnly;
-    match find_guard_target(list, ctx, object, pos, range, area, flying_only)? {
+    let target = if enter_guard {
+        find_enter_target(list, ctx, object, pos, range, area, flying_only)?
+    } else {
+        find_guard_target(list, ctx, object, pos, range, area, flying_only)?
+    };
+    match target {
         Some(target) => {
             guard(list, object, module).nemesis = list.objects[target].id;
             Ok(true)
         }
         None => Ok(false),
     }
+}
+
+/// The enter guard's half of `lookForInnerTarget`:
+/// `PartitionFilterPossibleToEnter`, then `PartitionFilterRelationship`
+/// (`ALLOW_ENEMIES` with `PartitionFilterPossibleToHijack` for a hijack
+/// guard, otherwise `ALLOW_NEUTRAL`), then the map status, polygon and
+/// flying filters, taking the closest by center on the ground.
+fn find_enter_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+    range: f32,
+    area: Option<usize>,
+    flying_only: bool,
+) -> io::Result<Option<usize>> {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let hijack = thing.hijack_guard;
+    let trigger = area.and_then(|area| ctx.terrain?.polygon_triggers.get(area));
+    closest_object_to_position(list, pos, range, |other| {
+        if !can_enter_object(list, ctx, object, other, false)? {
+            return Ok(false);
+        }
+        let relationship = relationship(list, ctx, object, other);
+        if hijack {
+            if relationship != Relationship::Enemies
+                || !can_hijack_vehicle(list, ctx, object, other)
+            {
+                return Ok(false);
+            }
+        } else if relationship != Relationship::Neutral {
+            return Ok(false);
+        }
+        if list.objects[other].off_map != list.objects[object].off_map {
+            return Ok(false);
+        }
+        let [x, y, _] = list.objects[other].position;
+        if trigger.is_some_and(|trigger| !trigger.point_in_trigger([x as i32, y as i32])) {
+            return Ok(false);
+        }
+        Ok(!flying_only || is_using_airborne_locomotor(list, ctx, other))
+    })
+}
+
+/// `ActionManager::canHijackVehicle`: a live, enemy vehicle that is not an
+/// aircraft or drone, and a hijack crate the object would like to use on
+/// it. The action-shroud sub-check is not repeated here, as in the existing
+/// enter checks in `moving`.
+fn can_hijack_vehicle(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    let them = &list.objects[other];
+    if them.effectively_dead || relationship(list, ctx, object, other) != Relationship::Enemies {
+        return false;
+    }
+    let thing = &ctx.things.templates[them.template];
+    if !is_kind_of(thing, "VEHICLE") || is_kind_of(thing, "AIRCRAFT") || is_kind_of(thing, "DRONE")
+    {
+        return false;
+    }
+    let mine = &ctx.things.templates[list.objects[object].template];
+    if !mine
+        .behavior_modules
+        .iter()
+        .any(|module| module.name == b"ConvertToHijackedVehicleCrateCollide")
+    {
+        return false;
+    }
+    crate::collide::would_like_to_collide_with(list, ctx, object, other)
+}
+
+/// `ActionManager::canEnterObject`, from the AI and without the capacity
+/// check for the search: not the dead, nor what is under construction or
+/// sold; no mob, cargo plane, structure or immobile object, nor at what a
+/// microwave tank subdues. Infantry may take over an unmanned vehicle. A
+/// unit with a crate's collide module may want to collide with the goal
+/// instead, and an aircraft looks for a place at an airfield, neither of
+/// which is ported. It must have a contain: a heal pad wants the hurt,
+/// another player's container must be empty of all but stealthed riders
+/// (whose capacity is not checked) and not a faction structure; then the
+/// unit must be transportable, and the container valid. The action-shroud
+/// sub-check is not repeated here, as in `moving`'s enter checks.
+fn can_enter_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+    check_capacity: bool,
+) -> io::Result<bool> {
+    let (o, pad) = (&list.objects[object], &list.objects[target]);
+    let (thing, pad_thing) = (
+        &ctx.things.templates[o.template],
+        &ctx.things.templates[pad.template],
+    );
+    if object == target
+        || pad.effectively_dead
+        || o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
+        || is_kind_of(thing, "IGNORED_IN_GUI")
+        || is_kind_of(thing, "MOB_NEXUS")
+        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
+        || pad.disabled_mask & DISABLED_SUBDUED != 0
+        || is_kind_of(thing, "STRUCTURE")
+        || is_kind_of(thing, "IMMOBILE")
+    {
+        return Ok(false);
+    }
+    if is_kind_of(thing, "INFANTRY")
+        && pad.disabled_mask & DISABLED_UNMANNED != 0
+        && !is_kind_of(thing, "REJECT_UNMANNED")
+    {
+        return Ok(true);
+    }
+    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "an aircraft entering an airfield is not ported",
+        ));
+    }
+    if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
+        return Ok(true);
+    }
+    if !has_contain(list, ctx, target) {
+        return Ok(false);
+    }
+    let is_heal = (0..pad.modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, target, m),
+            Some(ModuleData::HealContain(_))
+        )
+    });
+    if is_heal {
+        if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body),
+            _ => None,
+        }) {
+            if body.current_health == body.max_health {
+                return Ok(false);
+            }
+        }
+    }
+    let mut check_capacity = check_capacity;
+    if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
+        let is_stealthed = |x: &crate::object::Object| {
+            is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
+        };
+        let riders = || {
+            list.objects
+                .iter()
+                .filter(|x| x.contained_by == Some(target))
+        };
+        if riders().any(|x| !is_stealthed(x))
+            || FACTION_STRUCTURES.iter().any(|k| is_kind_of(pad_thing, k))
+        {
+            return Ok(false);
+        }
+        if riders().next().is_some() {
+            check_capacity = false;
+        }
+    }
+    if check_capacity && thing.transport_slot_count == 0 {
+        return Ok(false);
+    }
+    crate::contain::is_valid_for_entering(list, ctx, target, object, check_capacity)
 }
 
 /// `hasAttackedMeAndICanReturnFire`, which forgets the attacker either way.
@@ -277,7 +465,8 @@ fn transitions(
                 stage,
                 GuardStage::Inner | GuardStage::Return | GuardStage::Idle
             );
-            if !notices || !has_attacked_me(list, ctx, object)? {
+            let attacked = notices && has_attacked_me(list, ctx, object)?;
+            if !attacked {
                 return Ok(Step::Continue);
             }
             GuardStage::AttackAggressor
@@ -337,10 +526,25 @@ fn enter_stage(
     match stage {
         GuardStage::Inner => {
             if ctx.things.templates[list.objects[object].template].enter_guard {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a guard entering its target is not ported",
-                ));
+                // `AIGuardInnerState::onEnter`: an enter guard creates an
+                // `AIEnterState` on the machine for its nemesis and, if the
+                // entry can start, holds the guard in this stage while that
+                // state moves and enters. A missing goal or a failed entry
+                // is success, and the guard goes on.
+                let Some(nemesis) = list.find(nemesis) else {
+                    return Ok(Step::Success);
+                };
+                let id = list.objects[nemesis].id;
+                machine(list, object, module).goal_object = id;
+                guard(list, object, module).enter_goal = id;
+                let entered = begin_enter(list, ctx, object, module, nemesis)?;
+                return Ok(match entered {
+                    Some(move_to) => {
+                        guard(list, object, module).move_to = move_to;
+                        Step::Continue
+                    }
+                    None => Step::Success,
+                });
             }
             let center = guarded_position(list, object, module);
             if list.find(nemesis).is_none() {
@@ -454,6 +658,15 @@ fn exit_stage(
     }
     match stage {
         GuardStage::Inner | GuardStage::AttackAggressor => {
+            if stage == GuardStage::Inner
+                && ctx.things.templates[list.objects[object].template].enter_guard
+            {
+                // `AIGuardInnerState::onExit` with its `AIEnterState`: stop
+                // ignoring the goal, drop the move and forget the goal.
+                clear_enter(ai_mut(list, object, module));
+                ending_move(ai_mut(list, object, module));
+                guard(list, object, module).enter_goal = INVALID_ID;
+            }
             let team = list.objects[object].team;
             super::hunt::set_team_target_object(list, ctx, team, None);
         }
@@ -494,6 +707,16 @@ fn update_stage(
     let stage = guard(list, object, module).stage;
     match stage {
         GuardStage::Inner | GuardStage::Outer | GuardStage::AttackAggressor => {
+            if stage == GuardStage::Inner
+                && ctx.things.templates[list.objects[object].template].enter_guard
+            {
+                let goal = guard(list, object, module).enter_goal;
+                return Ok(match update_enter_move(list, ctx, object, module, goal)? {
+                    EnterStatus::Going => Status::Step(Step::Continue),
+                    EnterStatus::Ended => Status::Step(Step::Success),
+                    EnterStatus::AttackGoal(goal, source) => Status::AttackGoal(goal, source),
+                });
+            }
             if guard(list, object, module).attack.is_none() {
                 return Ok(Status::Step(Step::Success));
             }
@@ -592,6 +815,10 @@ pub(super) fn update(
         return Ok(None);
     }
     let step = match update_stage(list, ctx, object, module)? {
+        Status::AttackGoal(goal, source) => {
+            super::attack::attack_object_from(list, ctx, object, module, goal, source)?;
+            return Ok(None);
+        }
         Status::Sleep(frames) if frames > 0 => {
             if has_attacked_me(list, ctx, object)? {
                 let step = set_stage(list, ctx, object, module, GuardStage::AttackAggressor)?;

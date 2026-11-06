@@ -42,6 +42,9 @@ const STUN_RELIEF_EPSILON: f32 = 0.5;
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `DISABLED_UNMANNED` and `DISABLED_HELD`.
 pub(crate) const DISABLED_UNMANNED: u32 = 1 << 5;
+/// The `DisabledType` index of `DISABLED_UNMANNED` (`clearDisabled` takes
+/// the type, not its bit).
+const DISABLED_UNMANNED_INDEX: usize = 5;
 const DISABLED_HELD: u32 = 1 << 3;
 
 /// `PATHFIND_CELL_SIZE_F`.
@@ -717,11 +720,25 @@ pub(crate) fn on_collide(
     }
     // The obstacles the AI modules ignore, each way.
     if ai(list, object).is_some_and(|ai| ai.ignore_obstacle == them.id) {
+        // A very special case: an infantry colliding with an unmanned
+        // vehicle it ignores becomes its new pilot. It is done in the
+        // collision so that it applies to every infantry
+        // (`PhysicsBehavior::onCollide`).
         let infantry = is_kind_of(&ctx.things.templates[o.template], "INFANTRY");
-        if infantry && them.disabled_mask & DISABLED_UNMANNED != 0 {
-            return Err(unsupported(
-                "infantry piloting an unmanned vehicle it ignores is not ported",
-            ));
+        let unmanned = them.disabled_mask & DISABLED_UNMANNED != 0;
+        if infantry && unmanned {
+            // other->clearDisabled( DISABLED_UNMANNED );
+            crate::properties::clear_disabled(list, other, DISABLED_UNMANNED_INDEX, ctx);
+            // other->setCaptured( true );
+            list.objects[other].captured = true;
+            // other->defect( obj->getTeam(), 0 );
+            let team = list.objects[object].team;
+            crate::capture::defect(list, ctx, other, team)?;
+            // TheScriptEngine->transferObjectName( obj->getName(), other );
+            let name = list.objects[object].name.clone();
+            crate::script_engine::transfer_object_name(list, &name, other);
+            // TheGameLogic->destroyObject( obj );
+            crate::destroy::destroy_object(list, ctx, object)?;
         }
         return Ok(());
     }

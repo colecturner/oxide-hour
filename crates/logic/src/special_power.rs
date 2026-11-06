@@ -10,7 +10,9 @@
 use crate::ai_player::potential_collisions;
 use crate::art::condition_bit;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::object::{
+    new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::partition::{active_extent_hi, real_to_int_ceil, real_to_int_floor};
 use crate::pathfind::{maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
 use crate::player::Player;
@@ -41,6 +43,26 @@ const POSITION_RING_SPACING: f32 = 5.0;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+thread_local! {
+    /// `TheGlobalData->m_specialPowerViewObjectName`. The original reads
+    /// this process-wide value directly; the port's logic crate has no
+    /// global-data context of its own, so the game data (or a test) publishes
+    /// it here.
+    static SPECIAL_POWER_VIEW_OBJECT_NAME: std::cell::RefCell<Vec<u8>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Publish `TheGlobalData->m_specialPowerViewObjectName` for
+/// [`create_view_object`]. The name is empty until the game data sets it,
+/// which makes the view object a no-op, as the original's empty name is.
+pub fn set_special_power_view_object_name(name: &[u8]) {
+    SPECIAL_POWER_VIEW_OBJECT_NAME.with(|published| *published.borrow_mut() = name.to_vec());
+}
+
+fn special_power_view_object_name() -> Vec<u8> {
+    SPECIAL_POWER_VIEW_OBJECT_NAME.with(|published| published.borrow().clone())
 }
 
 /// `SpecialPowerModule`'s timer.
@@ -562,13 +584,6 @@ fn ocl_do_special_power_at_location(
             target = adjusted;
         }
     }
-    // `createViewObject` is a separate stop: no OCL power with a view
-    // object is ported, whether or not an update module would trigger it.
-    if let Some(template) = ctx.special_powers.find(power) {
-        if template.view_object_range != 0.0 && template.view_object_duration != 0 {
-            return Err(unsupported("a special power's view object is not ported"));
-        }
-    }
     // `SpecialPowerModule::doSpecialPowerAtLocation`: a paused power tells
     // no update module and does not trigger or recharge. `OCLSpecialPower`
     // still runs its list afterwards.
@@ -591,7 +606,10 @@ fn ocl_do_special_power_at_location(
             )?;
         }
         if !data.power.update_module_starts_attack {
-            mark_triggered(list, ctx, object, power)?;
+            // `OCLSpecialPower::doSpecialPower` also calls the base's
+            // location form, with the source's position; the location-less
+            // form above passes that as `loc`/`target`.
+            mark_triggered_at(list, ctx, object, power, Some(target))?;
         }
     }
     let ocl = find_ocl(list, ctx, object, data);
@@ -631,8 +649,8 @@ fn ocl_do_special_power_at_location(
 }
 
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
-/// of what it finds. `CleanupAreaPower` and `OCLSpecialPower` with no view
-/// object are ported; the other subclasses remain stops.
+/// of what it finds. `CleanupAreaPower` and `OCLSpecialPower`, including its
+/// view object, are ported; the other subclasses remain stops.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -841,7 +859,11 @@ fn do_special_power_on(
             crate::special_ability::initiate_intent(list, ctx, object, at, ability, target, None)?;
         }
         if !module.update_module_starts_attack {
-            mark_triggered(list, ctx, object, power)?;
+            // `SpecialPowerModule::doSpecialPowerAtObject` triggers at the
+            // object's position; the location-less `doSpecialPower` passes
+            // none.
+            let location = target.map(|target| list.objects[target].position);
+            mark_triggered_at(list, ctx, object, power, location)?;
         }
     }
     if launch {
@@ -850,19 +872,36 @@ fn do_special_power_on(
     Ok(())
 }
 
-/// `SpecialPowerModule::triggerSpecialPower`, with no location: scripts hear
+/// `SpecialPowerModule::triggerSpecialPower` with no location: scripts hear
 /// of it, the rest of `aboutToDoSpecialPower` is the client's, and the power
-/// recharges. A view object, with no location, could not be placed.
+/// recharges. A creatable view object, with no location, could not be placed.
 pub(crate) fn mark_triggered(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     power: &[u8],
 ) -> io::Result<()> {
-    let Some(template) = ctx.special_powers.find(power) else {
+    mark_triggered_at(list, ctx, object, power, None)
+}
+
+/// `SpecialPowerModule::triggerSpecialPower`: `aboutToDoSpecialPower`'s
+/// script notice, then `createViewObject` when the trigger has a location,
+/// then `startPowerRecharge`, in that order.
+fn mark_triggered_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    location: Option<[f32; 3]>,
+) -> io::Result<()> {
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
         return Ok(());
     };
-    if template.view_object_range != 0.0 && template.view_object_duration != 0 {
+    // `createViewObject` returns at the range, duration, empty-name and
+    // missing-template guards before it ever reads `location`. Only a view
+    // object it would actually make hits the original's NULL location; the
+    // port keeps that sub-case an explicit stop.
+    if location.is_none() && view_object_template(ctx, &template).is_some() {
         return Err(unsupported("a special power's view object is not ported"));
     }
     let player = controlling_player(list, ctx, object);
@@ -871,6 +910,9 @@ pub(crate) fn mark_triggered(
         scripts
             .triggered_special_powers
             .push((player, power.to_vec(), id));
+    }
+    if let Some(location) = location {
+        create_view_object(list, ctx, object, &template, location)?;
     }
     let now = ctx.frame;
     let timer = list.objects[object]
@@ -892,6 +934,87 @@ pub(crate) fn mark_triggered(
     } else {
         timer.available_on_frame = now.wrapping_add(template.reload_time);
     }
+    Ok(())
+}
+
+/// The template `createViewObject` would make, if any: its guards up to the
+/// empty name and the missing template, in the original's order. They run
+/// before it reads the location, so a locationless trigger with no
+/// creatable view object still notifies scripts and recharges.
+fn view_object_template(
+    ctx: &NewObjectContext<'_>,
+    template: &SpecialPowerTemplate,
+) -> Option<usize> {
+    if template.view_object_range == 0.0 || template.view_object_duration == 0 {
+        return None;
+    }
+    let name = special_power_view_object_name();
+    if name.is_empty() {
+        return None;
+    }
+    ctx.things.find_index(&name)
+}
+
+/// `SpecialPowerModule::createViewObject`: the global view object at the
+/// trigger's location, on the controlling player's default team. Its
+/// `shroud_clearing_range` is the power's `ViewObjectRange`, overriding the
+/// template's, and its `DeletionUpdate` lifetime becomes
+/// `ViewObjectDuration` frames from now. An empty name or a missing template
+/// makes no object, as in the original.
+fn create_view_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    template: &SpecialPowerTemplate,
+    location: [f32; 3],
+) -> io::Result<()> {
+    let vision_range = template.view_object_range;
+    let vision_duration = template.view_object_duration;
+    let Some(view_template) = view_object_template(ctx, template) else {
+        return Ok(());
+    };
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player].default_team;
+    let view = new_object(list, ctx, view_template, team, 0)?;
+    set_position(list, ctx, view, location)?;
+    // `Object::setShroudClearingRange`: a changed range relooks, unless the
+    // object is still at the origin.
+    if list.objects[view].shroud_clearing_range != vision_range {
+        list.objects[view].shroud_clearing_range = vision_range;
+        if list.objects[view].position != [0.0; 3] {
+            crate::partition::handle_partition_cell_maintenance(list, ctx, view);
+        }
+    }
+    // `findUpdateModule(NAMEKEY("DeletionUpdate"))` and its
+    // `setLifetimeRange`: the delay still draws the logic random value even
+    // though both bounds are equal, then wakes the update.
+    let Some(module) = list.objects[view]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Deletion { .. }))
+    else {
+        return Ok(());
+    };
+    let delay = (ctx
+        .random
+        .inclusive_i32(vision_duration as i32, vision_duration as i32) as u32)
+        .max(1);
+    let now = ctx.frame;
+    list.objects[view].modules[module].state = ModuleState::Deletion {
+        die_frame: now.wrapping_add(delay),
+    };
+    let o = &list.objects[view];
+    let phase = o.modules[module].update_phase(&ctx.things.templates[o.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        crate::update::UpdateRef {
+            object: view,
+            module,
+        },
+        now,
+        delay,
+        phase,
+    );
     Ok(())
 }
 

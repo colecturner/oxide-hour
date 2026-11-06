@@ -22,7 +22,7 @@ use crate::contain::relationship;
 use crate::energy::adjust_power_for_player;
 use crate::game_logic::is_kind_of;
 use crate::module::{
-    CommandSource, DozerAction, DozerIdle, DozerPrimary, ModuleState,
+    CommandSource, DozerAction, DozerIdle, DozerPrimary, ModuleKind, ModuleState,
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
@@ -64,6 +64,40 @@ fn dozer_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut DozerI
         .dozer
         .as_mut()
         .expect("a dozer's primary machine")
+}
+
+/// Whether the AI module is a worker's (`WorkerAIUpdate`), whose
+/// `internalCancelTask` differs from the dozer's.
+fn is_worker_ai(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    ctx.things.templates[list.objects[object].template].behavior_modules[i]
+        .name
+        .as_slice()
+        == b"WorkerAIUpdate"
+}
+
+/// The stop `internalCancelTask` issues once it has cleared a task: a
+/// worker moves to where it stands (`aiMoveToPosition(getPosition(),
+/// CMD_FROM_AI)`), a dozer idles (`aiIdle(CMD_FROM_AI)`).
+fn stop_cancelled_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if is_worker_ai(list, ctx, object, module) {
+        let position = list.objects[object].position;
+        ai_move_to_position(list, ctx, object, module, position, CommandSource::Ai)
+    } else {
+        ai_idle(list, ctx, object)
+    }
 }
 
 /// Which `DozerTask` the primary machine's current state is running.
@@ -374,8 +408,9 @@ fn enter_primary_idle(
 }
 
 /// `cancelTask(DOZER_TASK_BUILD)`, if it is pending: `internalCancelTask`,
-/// which idles the AI, and the machine's reset. The task to go back to is
-/// the original's only for a player's commands.
+/// which stops the AI the way its kind does (a worker moves to where it
+/// stands, a dozer idles), and the machine's reset. The task to go back to
+/// is the original's only for a player's commands.
 pub(crate) fn cancel_build_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -386,13 +421,14 @@ pub(crate) fn cancel_build_task(
         return Ok(());
     }
     dozer_mut(list, object, module).build_task = None;
-    ai_idle(list, ctx, object)?;
+    stop_cancelled_task(list, ctx, object, module)?;
     enter_primary_idle(list, ctx, object, module);
     Ok(())
 }
 
 /// `cancelTask(DOZER_TASK_REPAIR)`, if it is pending: `internalCancelTask`,
-/// which idles the AI, and the machine's reset.
+/// which stops the AI the way its kind does (a worker moves to where it
+/// stands, a dozer idles), and the machine's reset.
 pub(crate) fn cancel_repair_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -403,9 +439,35 @@ pub(crate) fn cancel_repair_task(
         return Ok(());
     }
     dozer_mut(list, object, module).repair_task = None;
-    ai_idle(list, ctx, object)?;
+    stop_cancelled_task(list, ctx, object, module)?;
     enter_primary_idle(list, ctx, object, module);
     Ok(())
+}
+
+/// `cancelTask(getCurrentTask())`: the task the primary machine is running
+/// is cancelled, whichever it is. A pending task it is not running stays.
+pub(crate) fn cancel_current_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let module = ai_module(list, object).expect("a dozer's AI");
+    match current_kind(list, object, module) {
+        Some(TaskKind::Build) => cancel_build_task(list, ctx, object),
+        Some(TaskKind::Repair) => cancel_repair_task(list, ctx, object),
+        None => Ok(()),
+    }
+}
+
+/// `DozerPrimaryStateMachine::resetToDefaultState`: the current state's
+/// exit, the idle state's entry, and its transitions.
+pub(crate) fn reset_primary_machine(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
+    let module = ai_module(list, object).expect("a dozer's AI");
+    enter_primary_idle(list, ctx, object, module);
 }
 
 /// `aiResumeConstruction` through the dozer's and worker's `aiDoCommand`:
@@ -500,9 +562,9 @@ fn update_action(
 }
 
 /// `DozerActionPickActionPosState::update`: with its target gone, the
-/// task is cancelled (`cancelTask`, which idles the AI and resets the
-/// primary machine). Otherwise it heads for the task's start, ignoring
-/// the target as an obstacle.
+/// task is cancelled (`cancelTask`, which stops the AI the way its kind
+/// does and resets the primary machine). Otherwise it heads for the task's
+/// start, ignoring the target as an obstacle.
 fn pick_action_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

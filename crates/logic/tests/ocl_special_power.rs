@@ -536,7 +536,7 @@ fn a_paused_ocl_power_makes_its_list_but_does_not_recharge() {
 }
 
 #[test]
-fn a_missing_power_or_view_object_is_a_stop() {
+fn a_missing_power_is_a_no_op_and_an_empty_view_object_name_makes_the_list() {
     with_game(|list, ctx, player| {
         ctx.frame = 100;
         let source = spawn_for(list, ctx, player, b"EmergencyRepair", [100.0, 200.0, 0.0]);
@@ -553,6 +553,10 @@ fn a_missing_power_or_view_object_is_a_stop() {
         .unwrap();
         assert_eq!(list.objects.len(), count);
 
+        // `SuperweaponEmergencyRepairView` has `ViewObjectRange` 250 and
+        // `ViewObjectDuration` 1000 (30 frames), but the game data names no
+        // `SpecialPowerViewObject`. `createViewObject` returns at its empty
+        // name guard, so the base still recharges and the OCL still runs.
         let view = spawn_for(
             list,
             ctx,
@@ -560,17 +564,33 @@ fn a_missing_power_or_view_object_is_a_stop() {
             b"EmergencyRepairView",
             [100.0, 200.0, 0.0],
         );
-        let error = do_special_power_at_location(
+        let view_team = list.objects[view].team;
+        let view_id = list.objects[view].id;
+        assert_eq!(list.objects.len(), count + 1);
+        assert_eq!(timer(list, view).available_on_frame, 100 + 7200);
+
+        ctx.frame = 150;
+        do_special_power_at_location(
             list,
             ctx,
             view,
             b"SuperweaponEmergencyRepairView",
-            [100.0, 200.0, 0.0],
+            [150.0, 175.0, 0.0],
         )
-        .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("view object"));
-        assert_eq!(list.objects.len(), count + 1);
+        .unwrap();
+
+        // No view object, only the list's marker, at the trigger location.
+        assert_eq!(list.objects.len(), count + 2);
+        let made = last_created(list);
+        assert_eq!(
+            created_name(list, ctx, made),
+            b"RepairVehiclesInArea_InvisibleMarker_Level1"
+        );
+        assert_eq!(list.objects[made].position, [150.0, 175.0, 0.0]);
+        assert_eq!(list.objects[made].team, view_team);
+        assert_eq!(list.objects[made].producer, view_id);
+        // `startPowerRecharge` ran after the empty-name `createViewObject`.
+        assert_eq!(timer(list, view).available_on_frame, 150 + 7200);
     });
 }
 

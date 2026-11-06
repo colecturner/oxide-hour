@@ -12,7 +12,7 @@ use crate::ai::ai;
 use crate::ai::moving::{ai_follow_path, ai_move_to_position, locomotor_distance_to_goal};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms, Matrix3D};
 use crate::body;
-use crate::contain::relationship;
+use crate::locomotor::{PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{
     CommandSource, ModuleState, LOCOMOTORSET_NORMAL, LOCOMOTORSET_PANIC, LOCOMOTORSET_WANDER,
 };
@@ -20,8 +20,9 @@ use crate::object::{
     new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
     ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use crate::partition::{boundary_distance_2d, boundary_distance_2d_to_position};
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, goal_position, PATHFIND_CELL_SIZE_F};
-use crate::physics::DISABLED_UNMANNED;
+use crate::physics::{bounding_sphere_radius, DISABLED_UNMANNED};
 use crate::player::Relationship;
 use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
@@ -1056,100 +1057,702 @@ const SLAVED_UPDATE_RATE: i32 = 7;
 /// `WEAPONBONUSCONDITION_DRONE_SPOTTING`.
 const WEAPONBONUSCONDITION_DRONE_SPOTTING: u32 = 1 << 6;
 
-/// `SlavedUpdate::update`, every frame, though it acts only every
-/// seventh while not repairing. An enslaved slave that can move checks
-/// its master: one gone, dead or unmanned frees it, and one no longer
-/// allied takes it over, neither of which is ported. It then takes its
-/// guard point's height. Repairing, attacking, scouting and guarding,
-/// for a slave with those ranges, are not ported, nor clearing a drone's
-/// spotting bonus from its master.
-pub(crate) fn update_slaved(
+/// `REPAIRSTATE_NONE`, `UNPACKING`, `PACKING`, `READY`, `EXTENDING`,
+/// `RETRACTING` and `WELDING`.
+const REPAIRSTATE_NONE: i32 = 0;
+const REPAIRSTATE_UNPACKING: i32 = 1;
+const REPAIRSTATE_PACKING: i32 = 2;
+const REPAIRSTATE_READY: i32 = 3;
+const REPAIRSTATE_EXTENDING: i32 = 4;
+const REPAIRSTATE_RETRACTING: i32 = 5;
+const REPAIRSTATE_WELDING: i32 = 6;
+
+/// `CLOSE_ENOUGH_SQR` and `STRAY_MULTIPLIER`.
+const CLOSE_ENOUGH_SQR: f32 = 15.0 * 15.0;
+const STRAY_MULTIPLIER: f32 = 2.0;
+
+/// `LOGICFRAMES_PER_SECOND`, for the repair rate.
+const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// `DISABLED_UNMANNED`'s index, for `Object::setDisabled`.
+const DISABLED_UNMANNED_INDEX: usize = 5;
+
+/// The repair model conditions `setRepairModelConditionStates` clears.
+const REPAIR_MODEL_CONDITIONS: [&str; 8] = [
+    "PACKING",
+    "UNPACKING",
+    "FIRING_B",
+    "FIRING_C",
+    "BETWEEN_FIRING_SHOTS_B",
+    "BETWEEN_FIRING_SHOTS_C",
+    "RELOADING_B",
+    "RELOADING_C",
+];
+
+/// `m_guardPointOffset.x` and `.y` of the slave.
+fn guard_point_offset(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Slaved {
+            guard_point_offset, ..
+        } => *guard_point_offset,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn slaved_frames_to_wait(list: &ObjectList, object: usize, module: usize) -> i32 {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Slaved { frames_to_wait, .. } => *frames_to_wait,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn slaved_repair_state(list: &ObjectList, object: usize, module: usize) -> i32 {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Slaved { repair_state, .. } => *repair_state,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn slaved_repairing(list: &ObjectList, object: usize, module: usize) -> bool {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Slaved { repairing, .. } => *repairing,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn set_slaved_frames_to_wait(list: &mut ObjectList, object: usize, module: usize, frames: i32) {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Slaved { frames_to_wait, .. } => *frames_to_wait = frames,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn set_slaved_repair_state(list: &mut ObjectList, object: usize, module: usize, state: i32) {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Slaved { repair_state, .. } => *repair_state = state,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+fn set_slaved_repairing(list: &mut ObjectList, object: usize, module: usize, repairing: bool) {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Slaved { repairing: r, .. } => *r = repairing,
+        _ => unreachable!("a SlavedUpdate module"),
+    }
+}
+
+/// `Team::getRelationship` of the master's team to the slave's, which is
+/// what `SlavedUpdate::update` asks. Unlike `Object::getRelationship`,
+/// the undetected-defector status is not consulted.
+fn slaved_team_relationship(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) -> Relationship {
+    let (from_team, to_team) = (list.objects[from].team, list.objects[to].team);
+    let from_player = controlling_player(list, ctx, from);
+    let to_player = controlling_player(list, ctx, to);
+    let team = &ctx.teams.teams[from_team];
+    let player = &ctx.players.players[from_player];
+    if let Some(&relation) = team
+        .team_relations
+        .get(&to_team)
+        .or_else(|| team.player_relations.get(&to_player))
+        .or_else(|| player.team_relations.get(&to_team))
+    {
+        return relation;
+    }
+    ctx.players.players[from_player]
+        .relations
+        .get(&to_player)
+        .copied()
+        .unwrap_or(Relationship::Neutral)
+}
+
+/// `SlavedUpdate::stopSlavedEffects`: the slave forgets its master and
+/// guard point, is selectable again, and is no longer held.
+fn stop_slaved_effects(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    {
+        let ModuleState::Slaved {
+            slaver,
+            guard_point_offset,
+            ..
+        } = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a SlavedUpdate module");
+        };
+        *slaver = INVALID_ID;
+        *guard_point_offset = [0.0; 3];
+    }
+    list.objects[object].status &= !OBJECT_STATUS_UNSELECTABLE;
+    clear_disabled(list, object, DISABLED_HELD, ctx);
+}
+
+/// `Object::setLayer`: the slave follows its master's layer, leaving and
+/// claiming the pathfinder's cells as that does.
+fn set_slaved_layer(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
+    object: usize,
+    master: usize,
+) -> io::Result<()> {
+    let layer = list.objects[master].layer;
+    crate::object::set_layer(list, ctx, object, layer)
+}
+
+/// The squared distance between two object positions, `FROM_CENTER_3D`.
+fn center_distance_sqr_3d(list: &ObjectList, a: usize, b: usize) -> f32 {
+    let (pa, pb) = (list.objects[a].position, list.objects[b].position);
+    let (dx, dy, dz) = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
+    dx * dx + dy * dy + dz * dz
+}
+
+/// The squared distance from an object's position to a position,
+/// `FROM_CENTER_3D`.
+fn center_distance_sqr_3d_to_position(list: &ObjectList, object: usize, pos: [f32; 3]) -> f32 {
+    let p = list.objects[object].position;
+    let (dx, dy, dz) = (pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]);
+    dx * dx + dy * dy + dz * dz
+}
+
+/// `Coord3D::normalize`: zero length is left alone.
+fn normalize_3d(v: [f32; 3]) -> [f32; 3] {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if length != 0.0 {
+        [v[0] / length, v[1] / length, v[2] / length]
+    } else {
+        v
+    }
+}
+
+/// `GameLogicRandomValue(0, 2*PI)` as a direction in radians.
+fn random_direction(ctx: &mut NewObjectContext<'_>) -> f32 {
+    ctx.random.inclusive_i32(0, (2.0 * PI) as i32) as f32
+}
+
+/// `setRepairModelConditionStates`: clear every repair state, then set the
+/// one asked for.
+fn set_repair_model_condition_states(list: &mut ObjectList, object: usize, flag: &str) {
+    let mut cleared = 0u128;
+    for name in REPAIR_MODEL_CONDITIONS {
+        cleared |= condition_bit(name);
+    }
+    let o = &mut list.objects[object];
+    o.module_conditions = (o.module_conditions & !cleared) | condition_bit(flag);
+}
+
+/// `AIUpdateInterface::getCurLocomotor` and `Locomotor::setUltraAccurate`
+/// or `setUsePreciseZPos`.
+fn set_current_locomotor_flag(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    flag: u32,
+    set: bool,
+) {
+    let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
+        return;
+    };
+    let Some(current) = state.current_locomotor else {
+        return;
+    };
+    let Some(locomotor) = state.locomotor_set.locomotors.get_mut(current) else {
+        return;
+    };
+    if set {
+        locomotor.flags |= flag;
+    } else {
+        locomotor.flags &= !flag;
+    }
+}
+
+/// `SlavedUpdate::moveToNewRepairSpot`: wander around the master by
+/// `RepairRange`, at a random repair altitude, on the panic locomotors.
+fn move_to_new_repair_spot(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    master: usize,
+    data: &SlavedUpdateModuleData,
+) -> io::Result<()> {
+    if data.repair_range == 0 {
+        return Ok(());
+    }
+    let direction = random_direction(ctx);
+    let mut spot = list.objects[master].position;
+    spot[0] += data.repair_range as f32 * direction.cos();
+    spot[1] += data.repair_range as f32 * direction.sin();
+    spot[2] = ground_height(ctx.terrain, spot[0], spot[1]);
+    spot[2] += ctx
+        .random
+        .real_f32(data.repair_min_altitude, data.repair_max_altitude);
+    {
+        let ModuleState::Slaved {
+            guard_point_offset, ..
+        } = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a SlavedUpdate module");
+        };
+        *guard_point_offset = spot;
+    }
+    if let Some(ai) = ai_module(list, object) {
+        choose_locomotor_set(list, ctx, object, ai, LOCOMOTORSET_PANIC);
+        set_current_locomotor_flag(list, object, ai, ULTRA_ACCURATE, true);
+        ai_move_to_position(list, ctx, object, ai, spot, CommandSource::Ai)?;
+        set_current_locomotor_flag(list, object, ai, PRECISE_Z_POS, true);
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::setRepairState`: the arm's unpack, ready, extend, weld,
+/// retract and pack states, with their random waits.
+fn set_repair_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    master: usize,
+    data: &SlavedUpdateModuleData,
+    repair_state: i32,
+) -> io::Result<()> {
+    let current = slaved_repair_state(list, object, module);
+    if repair_state == current {
+        return Ok(());
+    }
+    match repair_state {
+        REPAIRSTATE_UNPACKING => {
+            set_repair_model_condition_states(list, object, "UNPACKING");
+            set_slaved_frames_to_wait(list, object, module, 15);
+        }
+        REPAIRSTATE_PACKING => {
+            set_repair_model_condition_states(list, object, "PACKING");
+            set_slaved_frames_to_wait(list, object, module, 15);
+        }
+        REPAIRSTATE_READY => match current {
+            REPAIRSTATE_NONE => {
+                set_repair_model_condition_states(list, object, "UNPACKING");
+                set_slaved_repair_state(list, object, module, REPAIRSTATE_UNPACKING);
+                set_slaved_frames_to_wait(list, object, module, 15);
+            }
+            REPAIRSTATE_WELDING => {
+                set_slaved_repair_state(list, object, module, REPAIRSTATE_RETRACTING);
+                set_slaved_frames_to_wait(list, object, module, 5);
+                set_repair_model_condition_states(list, object, "FIRING_C");
+                move_to_new_repair_spot(list, ctx, object, module, master, data)?;
+            }
+            _ => {
+                let frames = ctx
+                    .random
+                    .inclusive_i32(data.min_ready_frames as i32, data.max_ready_frames as i32);
+                set_slaved_repair_state(list, object, module, REPAIRSTATE_READY);
+                set_slaved_frames_to_wait(list, object, module, frames);
+            }
+        },
+        REPAIRSTATE_WELDING => {
+            if current == REPAIRSTATE_READY {
+                set_slaved_repair_state(list, object, module, REPAIRSTATE_EXTENDING);
+                set_slaved_frames_to_wait(list, object, module, 5);
+                set_repair_model_condition_states(list, object, "FIRING_B");
+            } else {
+                let frames = ctx
+                    .random
+                    .inclusive_i32(data.min_weld_frames as i32, data.max_weld_frames as i32);
+                set_slaved_repair_state(list, object, module, REPAIRSTATE_WELDING);
+                set_slaved_frames_to_wait(list, object, module, frames);
+                // The welding particle system and sparks are the client's.
+                set_slaved_repairing(list, object, module, true);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::endRepair`: back to the pack state, the update timer and
+/// the normal locomotors, no longer accurate.
+fn end_repair(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if slaved_repair_state(list, object, module) != REPAIRSTATE_NONE {
+        set_slaved_repair_state(list, object, module, REPAIRSTATE_NONE);
+        set_slaved_frames_to_wait(list, object, module, SLAVED_UPDATE_RATE);
+        set_slaved_repairing(list, object, module, false);
+        set_repair_model_condition_states(list, object, "PACKING");
+    }
+    if let Some(ai) = ai_module(list, object) {
+        choose_locomotor_set(list, ctx, object, ai, LOCOMOTORSET_NORMAL);
+        set_current_locomotor_flag(list, object, ai, ULTRA_ACCURATE, false);
+        set_current_locomotor_flag(list, object, ai, PRECISE_Z_POS, false);
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::doGuardLogic`: wander around the pinned point by
+/// `GuardMaxRange` (the original reads that rather than the wander range)
+/// and move there.
+fn do_guard_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pinned: &mut [f32; 3],
+    data: &SlavedUpdateModuleData,
+) -> io::Result<()> {
+    if data.guard_wander_range != 0 {
+        let direction = random_direction(ctx);
+        let offset = [
+            data.guard_max_range as f32 * direction.cos(),
+            data.guard_max_range as f32 * direction.sin(),
+            0.0,
+        ];
+        pinned[0] += offset[0];
+        pinned[1] += offset[1];
+        let z = ground_height(ctx.terrain, pinned[0], pinned[1]);
+        {
+            let ModuleState::Slaved {
+                guard_point_offset, ..
+            } = &mut list.objects[object].modules[module].state
+            else {
+                unreachable!("a SlavedUpdate module");
+            };
+            *guard_point_offset = offset;
+            guard_point_offset[2] = z;
+        }
+    }
+    if let Some(ai) = ai_module(list, object) {
+        ai_move_to_position(list, ctx, object, ai, *pinned, CommandSource::Ai)?;
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::doAttackLogic`: go to the master's victim, or as close to
+/// it as `AttackRange` allows, wander by `AttackWanderRange`, and grant
+/// `DRONE_SPOTTING` within `DistToTargetToGrantRangeBonus`.
+fn do_attack_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    master: usize,
+    target: usize,
+    data: &SlavedUpdateModuleData,
+) -> io::Result<()> {
+    let target_position = list.objects[target].position;
+    let master_position = list.objects[master].position;
+    let distance = boundary_distance_2d_to_position(list, object, target_position);
+    let attack_range = data.attack_range as f32;
+    let mut attack_position = if distance > attack_range * attack_range {
+        let vector = normalize_3d([
+            target_position[0] - master_position[0],
+            target_position[1] - master_position[1],
+            target_position[2] - master_position[2],
+        ]);
+        let range = attack_range;
+        [
+            master_position[0] + vector[0] * range,
+            master_position[1] + vector[1] * range,
+            master_position[2] + vector[2] * range,
+        ]
+    } else {
+        target_position
+    };
+    if data.attack_wander_range != 0 {
+        let direction = random_direction(ctx);
+        let offset = [
+            data.attack_wander_range as f32 * direction.cos(),
+            data.attack_wander_range as f32 * direction.sin(),
+            0.0,
+        ];
+        attack_position[0] += offset[0];
+        attack_position[1] += offset[1];
+        let z = ground_height(ctx.terrain, attack_position[0], attack_position[1]);
+        {
+            let ModuleState::Slaved {
+                guard_point_offset, ..
+            } = &mut list.objects[object].modules[module].state
+            else {
+                unreachable!("a SlavedUpdate module");
+            };
+            *guard_point_offset = offset;
+            guard_point_offset[2] = z;
+        }
+    }
+    if let Some(ai) = ai_module(list, object) {
+        ai_move_to_position(list, ctx, object, ai, attack_position, CommandSource::Ai)?;
+    }
+    let bonus_range = data.dist_to_target_to_grant_range_bonus as f32;
+    if distance < bonus_range * bonus_range {
+        list.objects[master].weapon_bonus_condition |= WEAPONBONUSCONDITION_DRONE_SPOTTING;
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::doScoutLogic`: go to the master's path destination, or
+/// as close to it as `ScoutRange` allows, and wander by
+/// `ScoutWanderRange`.
+fn do_scout_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    master: usize,
+    masters_destination: [f32; 3],
+    data: &SlavedUpdateModuleData,
+) -> io::Result<()> {
+    let master_position = list.objects[master].position;
+    let distance = boundary_distance_2d_to_position(list, object, masters_destination);
+    let scout_range = data.scout_range as f32;
+    let mut scout_position = if distance > scout_range * scout_range {
+        let vector = normalize_3d([
+            masters_destination[0] - master_position[0],
+            masters_destination[1] - master_position[1],
+            masters_destination[2] - master_position[2],
+        ]);
+        let range = scout_range;
+        [
+            master_position[0] + vector[0] * range,
+            master_position[1] + vector[1] * range,
+            master_position[2] + vector[2] * range,
+        ]
+    } else {
+        masters_destination
+    };
+    if data.scout_wander_range != 0 {
+        let direction = random_direction(ctx);
+        let offset = [
+            data.scout_wander_range as f32 * direction.cos(),
+            data.scout_wander_range as f32 * direction.sin(),
+            0.0,
+        ];
+        scout_position[0] += offset[0];
+        scout_position[1] += offset[1];
+        let z = ground_height(ctx.terrain, scout_position[0], scout_position[1]);
+        {
+            let ModuleState::Slaved {
+                guard_point_offset, ..
+            } = &mut list.objects[object].modules[module].state
+            else {
+                unreachable!("a SlavedUpdate module");
+            };
+            *guard_point_offset = offset;
+            guard_point_offset[2] = z;
+        }
+    }
+    if let Some(ai) = ai_module(list, object) {
+        ai_move_to_position(list, ctx, object, ai, scout_position, CommandSource::Ai)?;
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::doRepairLogic`: close enough, run the arm's states and
+/// weld; too far, fly to the master at a random repair altitude. Healing is
+/// `RepairRatePerSecond / 30` per frame, with no damage source.
+fn do_repair_logic(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    master: usize,
+    data: &SlavedUpdateModuleData,
+) -> io::Result<()> {
+    let Some(ai) = ai_module(list, object) else {
+        return Ok(());
+    };
+    let distance = boundary_distance_2d(list, object, master, f32::INFINITY).1;
+    let close_enough = distance < 12.0 * 12.0;
+    if close_enough {
+        match slaved_repair_state(list, object, module) {
+            REPAIRSTATE_NONE => {
+                set_repair_state(list, ctx, object, module, master, data, REPAIRSTATE_READY)?;
+            }
+            REPAIRSTATE_READY | REPAIRSTATE_EXTENDING
+                if slaved_frames_to_wait(list, object, module) == 0 =>
+            {
+                set_repair_state(list, ctx, object, module, master, data, REPAIRSTATE_WELDING)?;
+            }
+            REPAIRSTATE_UNPACKING | REPAIRSTATE_WELDING | REPAIRSTATE_RETRACTING
+                if slaved_frames_to_wait(list, object, module) == 0 =>
+            {
+                set_repair_state(list, ctx, object, module, master, data, REPAIRSTATE_READY)?;
+            }
+            _ => {}
+        }
+    } else {
+        set_slaved_repairing(list, object, module, false);
+        let radius = bounding_sphere_radius(&list.objects[master].geometry);
+        let precise = distance < (radius * 2.0) * (radius * 2.0);
+        set_current_locomotor_flag(list, object, ai, PRECISE_Z_POS, precise);
+        let mut position = list.objects[master].position;
+        let altitude = ctx
+            .random
+            .real_f32(data.repair_min_altitude, data.repair_max_altitude);
+        position[2] += altitude;
+        ai_move_to_position(list, ctx, object, ai, position, CommandSource::Ai)?;
+        if slaved_frames_to_wait(list, object, module) == 0 {
+            set_repair_state(list, ctx, object, module, master, data, REPAIRSTATE_READY)?;
+        }
+    }
+    if close_enough && slaved_repairing(list, object, module) && list.objects[master].body.is_some()
+    {
+        let repair_amount = data.repair_rate_per_second / LOGICFRAMES_PER_SECOND;
+        body::attempt_healing(list, ctx, master, repair_amount, None)?;
+    }
+    Ok(())
+}
+
+/// `SlavedUpdate::update`, every frame, though it acts only every
+/// seventh while not repairing. An enslaved slave that can move checks
+/// its master: one gone, dead or unmanned is freed, disabled as unmanned
+/// and idled; one no longer allied takes it over. It then takes its guard
+/// point's height, and repairs, attacks, scouts or guards as its ranges
+/// and the master's health and victim say, clearing the master's
+/// `DRONE_SPOTTING` bonus first.
+pub(crate) fn update_slaved(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &SlavedUpdateModuleData,
 ) -> io::Result<u32> {
-    let ModuleState::Slaved {
-        slaver,
-        frames_to_wait,
-        repair_state,
-        ..
-    } = &mut list.objects[object].modules[module].state
-    else {
-        unreachable!("a SlavedUpdate module");
-    };
-    if *frames_to_wait > 0 {
-        *frames_to_wait -= 1;
-    }
-    if *repair_state == 0 {
+    {
+        let ModuleState::Slaved {
+            frames_to_wait,
+            repair_state,
+            ..
+        } = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a SlavedUpdate module");
+        };
         if *frames_to_wait > 0 {
+            *frames_to_wait -= 1;
+        }
+        if *repair_state == REPAIRSTATE_NONE {
+            if *frames_to_wait > 0 {
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+            *frames_to_wait = SLAVED_UPDATE_RATE;
+        }
+    }
+    let slaver = match &list.objects[object].modules[module].state {
+        ModuleState::Slaved { slaver, .. } => *slaver,
+        _ => unreachable!("a SlavedUpdate module"),
+    };
+    if slaver == INVALID_ID {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let Some(my_ai) = ai_module(list, object) else {
+        return Ok(UPDATE_SLEEP_NONE);
+    };
+    {
+        let ai = ai(list, object, my_ai);
+        if !ai.current_locomotor_known {
+            return Err(unsupported("a slave's unknown locomotor is not ported"));
+        }
+        if ai.current_locomotor.is_none() {
             return Ok(UPDATE_SLEEP_NONE);
         }
-        *frames_to_wait = SLAVED_UPDATE_RATE;
     }
-    let slaver = *slaver;
-    if slaver == 0 {
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    let Some(ai) = list.objects[object]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Ai(ai) => Some(ai.as_ref()),
-            _ => None,
-        })
-    else {
-        return Ok(UPDATE_SLEEP_NONE);
-    };
-    if !ai.current_locomotor_known {
-        return Err(unsupported("a slave's unknown locomotor is not ported"));
-    }
-    if ai.current_locomotor.is_none() {
-        return Ok(UPDATE_SLEEP_NONE);
-    }
-    let master = list.find(slaver);
-    let Some(master) = master.filter(|&m| {
+    let master = list.find(slaver).filter(|&m| {
         let o = &list.objects[m];
         !o.effectively_dead && o.disabled_mask & DISABLED_UNMANNED == 0
-    }) else {
-        return Err(unsupported("a slave whose master is gone is not ported"));
+    });
+    let Some(master) = master else {
+        stop_slaved_effects(list, ctx, object, module);
+        set_disabled(list, object, DISABLED_UNMANNED_INDEX, ctx);
+        crate::ai_player::ai_idle(list, ctx, object)?;
+        return Ok(UPDATE_SLEEP_NONE);
     };
-    if relationship(list, ctx, master, object) != Relationship::Allies {
-        return Err(unsupported(
-            "a slave defecting to its master's team is not ported",
-        ));
+    if slaved_team_relationship(list, ctx, master, object) != Relationship::Allies {
+        let team = list.objects[master].team;
+        crate::capture::defect(list, ctx, object, team)?;
     }
     if data.stay_on_same_layer_as_master {
-        list.objects[object].layer = list.objects[master].layer;
+        set_slaved_layer(list, ctx, object, master)?;
     }
-    if list.objects[master].weapon_bonus_condition & WEAPONBONUSCONDITION_DRONE_SPOTTING != 0 {
-        return Err(unsupported(
-            "clearing a drone's spotting bonus is not ported",
-        ));
+    list.objects[master].weapon_bonus_condition &= !WEAPONBONUSCONDITION_DRONE_SPOTTING;
+    let target = ai_module(list, master)
+        .map(|m| ai(list, master, m).current_victim)
+        .filter(|&id| id != INVALID_ID)
+        .and_then(|id| list.find(id));
+    let health_percentage =
+        if data.repair_rate_per_second > 0.0 && list.objects[master].body.is_some() {
+            let health = body::health(&list.objects[master]);
+            let max_health = body::max_health(&list.objects[master]);
+            (health / max_health * 100.0) as i32
+        } else {
+            100
+        };
+    if health_percentage <= data.repair_when_health_below_percentage {
+        do_repair_logic(list, ctx, object, module, master, data)?;
+        return Ok(UPDATE_SLEEP_NONE);
     }
-    if data.repair_rate_per_second > 0.0 || data.attack_range != 0 || data.scout_range != 0 {
-        return Err(unsupported(
-            "a slave's repairing, attacking and scouting are not ported",
-        ));
+    if data.attack_range != 0 {
+        if let Some(target) = target {
+            end_repair(list, ctx, object, module)?;
+            do_attack_logic(list, ctx, object, module, master, target, data)?;
+            return Ok(UPDATE_SLEEP_NONE);
+        }
     }
-    if 100 <= data.repair_when_health_below_percentage {
-        return Err(unsupported("a slave's repairing is not ported"));
+    if data.scout_range != 0 {
+        if let Some(master_ai) = ai_module(list, master) {
+            let destination = ai(list, master, master_ai)
+                .path
+                .as_ref()
+                .and_then(|path| path.last().map(|last| path.nodes[last].position));
+            if let Some(destination) = destination {
+                let distance = boundary_distance_2d_to_position(list, master, destination);
+                let half_range = data.guard_max_range as f32 * 0.5;
+                if distance > half_range * half_range {
+                    end_repair(list, ctx, object, module)?;
+                    do_scout_logic(list, ctx, object, module, master, destination, data)?;
+                    return Ok(UPDATE_SLEEP_NONE);
+                }
+            }
+        }
+    }
+    if health_percentage < 100 {
+        do_repair_logic(list, ctx, object, module, master, data)?;
+        return Ok(UPDATE_SLEEP_NONE);
     }
     let master_position = list.objects[master].position;
-    let ModuleState::Slaved {
-        guard_point_offset, ..
-    } = &mut list.objects[object].modules[module].state
-    else {
-        unreachable!("a SlavedUpdate module");
-    };
-    let pinned = [
-        master_position[0] + guard_point_offset[0],
-        master_position[1] + guard_point_offset[1],
+    let offset = guard_point_offset(list, object, module);
+    // Retail copies the whole master position and only adds the guard
+    // offset's x and y; the slave's pinned z stays the master's z. The
+    // ground height is stored in `m_guardPointOffset.z` instead.
+    let mut pinned = [
+        master_position[0] + offset[0],
+        master_position[1] + offset[1],
+        master_position[2],
     ];
-    guard_point_offset[2] = ground_height(ctx.terrain, pinned[0], pinned[1]);
+    let ground = ground_height(ctx.terrain, pinned[0], pinned[1]);
+    {
+        let ModuleState::Slaved {
+            guard_point_offset, ..
+        } = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a SlavedUpdate module");
+        };
+        guard_point_offset[2] = ground;
+    }
     if data.guard_max_range != 0 {
-        return Err(unsupported("a slave's guarding is not ported"));
+        let idle = ai(list, object, my_ai).is_idle();
+        let pinned_distance = center_distance_sqr_3d_to_position(list, object, pinned);
+        let master_distance = center_distance_sqr_3d(list, object, master);
+        let stray = STRAY_MULTIPLIER * data.guard_max_range as f32;
+        if (idle && pinned_distance > CLOSE_ENOUGH_SQR) || master_distance > stray * stray {
+            end_repair(list, ctx, object, module)?;
+            do_guard_logic(list, ctx, object, module, &mut pinned, data)?;
+        }
     }
     Ok(UPDATE_SLEEP_NONE)
 }

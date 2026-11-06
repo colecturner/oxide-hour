@@ -15,7 +15,7 @@ COMMON = ('Work only on Iron Dunes. Read AGENTS.md. Preserve all existing dirty 
   'source evidence (file:line), tests run with results, unresolved differences.\n\n')
 def run(t):
     cwd = ROOT / t.get('cwd', '.')
-    cmd = ['python3', str((ROOT if t.get('session') else cwd) / 'tools/deepseek_agent.py')]
+    cmd = ['python3', str((ROOT if t.get('launcher') == 'root' else cwd) / 'tools/deepseek_agent.py')]
     if t.get('write'): cmd.append('--write')
     if t.get('session'): cmd += ['--session-id', t['session']]
     cmd += ['--timeout', str(t.get('timeout', 1800)), '-']

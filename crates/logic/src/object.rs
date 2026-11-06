@@ -81,6 +81,10 @@ pub struct Object {
     pub body: Option<usize>,
     /// The private `EFFECTIVELY_DEAD` status.
     pub effectively_dead: bool,
+    /// The private `CAPTURED` status (`Object::isCaptured`): set when an
+    /// infantry pilot takes a vehicle, and never cleared. It has no effect
+    /// on skipping updates.
+    pub captured: bool,
     /// `ObjectDefectionHelper::m_defectionDetectionEnd`: the absolute frame
     /// at which the private `UNDETECTED_DEFECTOR` status clears, or 0 when
     /// there is no timer. The helper's own sleepy schedule, not this field,
@@ -540,6 +544,7 @@ pub fn new_object(
         modules: made,
         body,
         effectively_dead: changes.effectively_dead,
+        captured: false,
         defection_detection_end: 0,
         name: Vec::new(),
         script_status: 0,

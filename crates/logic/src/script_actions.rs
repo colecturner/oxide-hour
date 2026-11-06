@@ -9,7 +9,9 @@
 use crate::body::{attempt_damage, DamageInfo};
 use crate::death::kill;
 use crate::destroy::destroy_object;
-use crate::module::{CommandSource, GuardMode, GuardTarget, ModuleState, LOCOMOTORSET_NORMAL};
+use crate::module::{
+    AiStateId, CommandSource, GuardMode, GuardTarget, ModuleKind, ModuleState, LOCOMOTORSET_NORMAL,
+};
 use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
 use crate::partition::SightingInfo;
 use crate::player::{PlayerType, Relationship};
@@ -458,6 +460,104 @@ fn group_enter(
         if let Some(module) = ai_module_of(list, member) {
             crate::ai::moving::ai_enter(list, ctx, member, module, goal, CommandSource::Script)?;
         }
+    }
+    Ok(())
+}
+
+/// `ContainModuleInterface::getContainedItemsList` for one container: a
+/// transport's, garrison's or (redirected) overlord's own list, a tunnel's
+/// or cave's shared tracker, and for the containers that keep no list of
+/// their own here, the objects naming it as their container in entry order.
+/// This mirrors `ai::group`'s rider list, which is private to that module.
+fn contained_riders(list: &ObjectList, ctx: &NewObjectContext<'_>, container: usize) -> Vec<usize> {
+    let o = &list.objects[container];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    if let Some(module) = o.modules.iter().find(|m| match m.kind {
+        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        _ => false,
+    }) {
+        match &module.state {
+            ModuleState::Overlord(contain) => {
+                // `OverlordContain::getRedirectedContain`: a portable structure
+                // turns redirection on, and its own contain answers for the
+                // overlord if it has one.
+                if contain.redirection_activated {
+                    if let Some(&first) = contain.contained.first() {
+                        if crate::contain::has_contain(list, ctx, first) {
+                            return contained_riders(list, ctx, first);
+                        }
+                    }
+                }
+                return contain.contained.clone();
+            }
+            ModuleState::Transport(contain) => return contain.contained.clone(),
+            ModuleState::Garrison(state) => return state.contain.contained.clone(),
+            _ => {}
+        }
+    }
+    // `TunnelContain::getContainedItemsList` and `CaveContain`'s override use
+    // the shared tracker, not the contain module's own list.
+    if crate::contain::has_tunnel_contain(list, ctx, container) {
+        if let Some(index) = o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::Cave(cave) => Some(cave.cave_index),
+            _ => None,
+        }) {
+            return usize::try_from(index)
+                .ok()
+                .and_then(|index| list.cave_trackers.get(index))
+                .and_then(Option::as_ref)
+                .map_or_else(Vec::new, |tracker| tracker.contained.clone());
+        }
+        let player = crate::upgrade::controlling_player(list, ctx, container);
+        return ctx.players.players[player]
+            .tunnel_system
+            .as_ref()
+            .map_or_else(Vec::new, |tracker| tracker.contained.clone());
+    }
+    // `OpenContain::m_containList`'s push order, which only the object's
+    // containment frame and index still record.
+    let mut riders: Vec<(u32, usize)> = (0..list.objects.len())
+        .filter(|&rider| list.objects[rider].contained_by == Some(container))
+        .map(|rider| (list.objects[rider].contained_by_frame, rider))
+        .collect();
+    riders.sort_unstable_by_key(|&(frame, rider)| (frame, rider));
+    riders.into_iter().map(|(_, rider)| rider).collect()
+}
+
+/// `AIUpdateInterface::privateEvacuate(FALSE, CMD_FROM_SCRIPT)`: a subdued
+/// container keeps its riders, and each rider with an AI is told to leave.
+/// `aiExit` names the rider's own container as the goal, so the script's
+/// container and command source are set afterwards; that is also what a
+/// shared tunnel's riders need when the named tunnel is not the one they
+/// entered by.
+fn evacuate_by_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    if list.objects[object].disabled_mask & (1 << DISABLED_SUBDUED) != 0 {
+        return Ok(());
+    }
+    let goal = list.objects[object].id;
+    for rider in contained_riders(list, ctx, object) {
+        if list.objects[rider].effectively_dead {
+            continue;
+        }
+        let Some(module) = ai_module_of(list, rider) else {
+            continue;
+        };
+        crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+        let ModuleState::Ai(ai) = &mut list.objects[rider].modules[module].state else {
+            continue;
+        };
+        let Some(machine) = ai.machine.as_mut() else {
+            continue;
+        };
+        if !matches!(machine.state, AiStateId::Exit { .. }) {
+            continue;
+        }
+        machine.state = AiStateId::Exit { goal };
+        ai.last_command_source = CommandSource::Script;
     }
     Ok(())
 }
@@ -1219,6 +1319,38 @@ pub(crate) fn execute_action(
                 }
             }
             Ok(())
+        }
+        action::EXIT_SPECIFIC_BUILDING => {
+            // doExitSpecificBuilding: structures only. With an AI it
+            // evacuates through the riders' AIExitState, without one it
+            // empties the container at once.
+            let Some(building) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            if !crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[building].template],
+                "STRUCTURE",
+            ) {
+                return Ok(());
+            }
+            if let Some(module) = ai_module_of(list, building) {
+                crate::spawn::choose_locomotor_set(
+                    list,
+                    ctx,
+                    building,
+                    module,
+                    LOCOMOTORSET_NORMAL,
+                );
+                if list.objects[building].effectively_dead {
+                    return Ok(());
+                }
+                evacuate_by_script(list, ctx, building)
+            } else {
+                // `ContainModuleInterface::removeAllContained(FALSE)` of
+                // whichever contain the structure has, tunnel and heal
+                // included.
+                crate::contain::evacuate_all(list, ctx, &[building])
+            }
         }
         action::NAMED_GARRISON_NEAREST_BUILDING => {
             let Some(unit) = unit_named(list, &p[0].string) else {
@@ -2303,6 +2435,29 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_ATTACK_TEAM => {
+            // doNamedAttackTeam: the named unit leaves its group (not kept
+            // here), takes its normal locomotors and hunts the team.
+            let (Some(unit), Some(team)) = (
+                unit_named(list, &p[0].string),
+                team_named(list, ctx, &p[1].string),
+            ) else {
+                return Ok(());
+            };
+            let Some(module) = ai_module_of(list, unit) else {
+                return Ok(());
+            };
+            crate::spawn::choose_locomotor_set(list, ctx, unit, module, LOCOMOTORSET_NORMAL);
+            crate::ai::hunt::ai_attack_team(
+                list,
+                ctx,
+                unit,
+                module,
+                team,
+                NO_MAX_SHOTS_LIMIT,
+                CommandSource::Script,
+            )
+        }
         action::AI_PLAYER_BUILD_UPGRADE => {
             if let Some(player) = player_named(list, ctx, &p[0].string) {
                 crate::ai_player::build_upgrade(list, ctx, player, &p[1].string)?;
@@ -2622,6 +2777,20 @@ pub(crate) fn execute_action(
         action::NAMED_KILL => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 kill(list, ctx, unit)?;
+            }
+            Ok(())
+        }
+        action::UNIT_DESTROY_ALL_CONTAINED => {
+            // doDestroyAllContained: every rider `iterateContained` reaches
+            // dies, and the container stays.
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            if crate::contain::contain_count(list, ctx, unit) == 0 {
+                return Ok(());
+            }
+            for rider in contained_riders(list, ctx, unit) {
+                kill(list, ctx, rider)?;
             }
             Ok(())
         }

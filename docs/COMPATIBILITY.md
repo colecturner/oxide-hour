@@ -1903,10 +1903,14 @@ same order.
    its worker machine stays acting as a dozer (not docking; forced to
    supply, it would act as a supply truck, which is an error), with the
    same build and repair tasks at the worker's rate, and a worker given a
-   dozing order forgets its preferred supply dock. Any command to a worker stops its `ACTIVELY_CONSTRUCTING`
-   condition; one not from a player (a player's is an error) and neither
-   repairing nor resuming construction goes to the base AI, and it
-   carries no boxes to drop for clearing mines. `SupplyTruckAIUpdate`
+   dozing order forgets its preferred supply dock. A move or path command to a worker clears its
+   `ACTIVELY_CONSTRUCTING` condition; one not from a player leaves its
+   task, while a player's cancels the build or repair task it is running
+   before the base command and then resets its primary machine (a worker
+   stops by moving to its own position; a dozer idles). Repair and
+   resume-construction commands take their own arms. A mine-clearing
+   worker carrying boxes drops them after a path command; its position
+   moves, idle and attack commands still do not drop them. `SupplyTruckAIUpdate`
    runs its supply truck machine, then the AI update, every frame (nothing
    forces it busy). Its commands
    are the base AI's. `ChinookAIUpdate`, without an airfield for healing or a
@@ -2202,11 +2206,39 @@ same order.
    velocity, allow-fall/bounce/airborne-friction flags and yaw follow
    only after the velocity is added. The whistle and impacts are sounds. `SlavedUpdate`, every frame, acts every seventh
    while not repairing: an enslaved slave with a current locomotor
-   whose master is allied and alive takes its master's layer if it
-   should and its guard point's height; a master gone, dead, unmanned
-   or no longer allied, its drone spotting bonus, and repairing,
-   attacking, scouting and guarding (any of those ranges or rates) are
-   errors. `EnemyNearUpdate`, every frame, counts down its
+   whose master is gone, dead or `DISABLED_UNMANNED` stops its slaved
+   effects (forgetting the master and guard point and becoming
+   selectable and unheld), is disabled as unmanned and idles. A master
+   no longer allied defects it to the master's team when
+   `Object::defect` allows (its contained, under-construction, sold and
+   same-default-team guards still apply). It follows the master's layer
+   when the module asks and clears the master's `DRONE_SPOTTING` bonus,
+   then, when it has a repair rate and the master a body, repairs a
+   master at or below `RepairWhenBelowHealth%`; with a nonzero
+   `AttackRange` it attacks the master's current victim (moving to it or
+   `AttackRange` short of it); with a nonzero `ScoutRange` it scouts the
+   master's path destination when that is more than half `GuardMaxRange`
+   from the master (moving to it or `ScoutRange` short); and otherwise
+   it repairs a master below full health, or, with a nonzero
+   `GuardMaxRange`, guards a pinned point at the master's position plus
+   the guard offset when idle and farther than `CLOSE_ENOUGH` from it or
+   more than twice `GuardMaxRange` from the master. Attack and scout
+   positions wander by `AttackWanderRange` and `ScoutWanderRange`, and
+   an attack within `DistToTargetToGrantRangeBonus` grants the master
+   `DRONE_SPOTTING`. Repairing heals `RepairRatePerSecond / 30` a frame
+   while within 12 of the master with the repair flag set (from welding
+   until the repair ends), moving to a new
+   `RepairRange` spot after a weld when that range is nonzero; farther
+   away it moves to the master plus a random
+   `RepairMinAltitude`..`RepairMaxAltitude`. The arm runs `UNPACKING`,
+   `READY`, `EXTENDING`, `WELDING` and `RETRACTING` with their random
+   waits; ending a repair sets the `PACKING` model condition without a
+   packing state. The pinned point keeps the master's z, only the
+   stored guard offset's z is the ground height, and guard wandering
+   (when `GuardWanderRange` is nonzero) uses `GuardMaxRange` for its
+   distance. The repair arm's sparks, particles and sounds and its
+   facing, and the `onObjectCreated` initial `PACKING` condition, are
+   not ported. `EnemyNearUpdate`, every frame, counts down its
    scan delay and at 0 looks for the closest enemy it can see within
    its vision range (`AI::findClosestEnemy`), its result setting the
    drawable's condition. That search is the port's `findClosestEnemy`:
@@ -2580,12 +2612,11 @@ same order.
    height from the edge instead), clears its blocked state, keeps the
    command's source and enters `AI_MOVE_TO`; each change of state wakes
    the AI module next frame if it sleeps longer. A dozer's or worker's
-   command first clears `ACTIVELY_CONSTRUCTING`, and a player's also
-   cancels its current build or repair task before the base command and
-   resets its primary machine to idle. The forbidden-command gate and
-   the dozer's or worker's task cancellation apply only to position
-   moves; a player's command to a worker following a path still stops
-   by name. Entering
+   move or path command clears `ACTIVELY_CONSTRUCTING`, and a player's
+   also cancels the build or repair task it is running before the base
+   command and resets its primary machine to idle (a dozer idles; a
+   worker moves to its own position). The forbidden-command gate still
+   applies only to position moves. Entering
    (`AIMoveToState`, `AIInternalMoveToState::onEnter`): the current
    locomotor restarts its donut timer (an ultra-accurate one keeps the
    destination as given), the AI starts moving, the destination moves
@@ -2760,8 +2791,14 @@ same order.
    the destination; idle allies standing on the cells along the line
    (`moveAlliesAwayFromDestination`) would move away from it, an error,
    as is a line off the ground layer. Physics' `onCollide` ignores the obstacle either object's AI
-   ignores (infantry taking over an unmanned vehicle it ignores is an
-   error), and `processCollision` leaves alone a unit ignoring
+   ignores. Before that return, an infantry that ignores a
+   `DISABLED_UNMANNED` vehicle takes it over: the disable is cleared,
+   the vehicle is marked captured, defects to the infantry's team with
+   detection time 0 (its contained, under-construction, sold and
+   same-default-team early returns still leave the other effects),
+   takes the infantry's script name, and the infantry is destroyed.
+   Non-infantry and reciprocal-ignore collisions still return without a
+   push. `processCollision` leaves alone a unit ignoring
    collisions for a while (`setIgnoreCollisionTime`) or pathing through
    units. Healing searches and
    `wakeUpAndAttemptToTarget` skip units that are not idle. The moving
@@ -3044,7 +3081,9 @@ Scripts move objects between teams (`Object::setTeam` with `onCapture`), which p
 
 `TEAM_KILL` (and `PLAYER_KILL` before its teams die) empties each team member's occupied container first (`Team::evacuateTeam`): every live, non-destroyed member with riders is collected, then each container empties through its own removal path without exposing stealth riders. `TEAM_DELETE`/`TEAM_DELETE_LIVING` empty the player's default team through the same live, non-destroyed filter; unlike `Team::deleteTeam`, a destroyed container keeps its riders. `TEAM_DELETE` destroys an effectively dead container's riders with it, while `TEAM_DELETE_LIVING` skips such a member and leaves them attached.
 
-`NAMED_EXIT_ALL`, `TEAM_EXIT_ALL`, `TEAM_EXIT_ALL_BUILDINGS`, `NAMED_EXIT_BUILDING` and `PLAYER_EXIT_ALL_BUILDINGS` order exits through the AI instead of emptying containers at once. `NAMED_EXIT_ALL` selects the normal locomotor set and evacuates the named transport's riders. A team evacuation sends ground units' riders out now, and an airborne aircraft to the highest layer's landing point to empty on arrival (`TEAM_EXIT_ALL`'s Chinook move-and-evacuate still stops by name). The building actions put each named or team member with an AI into its `AIExitState` from whatever contains it. `PLAYER_EXIT_ALL_BUILDINGS` follows `Player::ungarrisonAllUnits` and visits only `KINDOF_STRUCTURE` members, so transports stay loaded. Every order keeps `CMD_FROM_SCRIPT`. Issuing the order itself no longer stops the map; a rider actually leaving a garrison still does, by name.
+`NAMED_EXIT_ALL`, `TEAM_EXIT_ALL`, `TEAM_EXIT_ALL_BUILDINGS`, `NAMED_EXIT_BUILDING`, `PLAYER_EXIT_ALL_BUILDINGS` and `EXIT_SPECIFIC_BUILDING` order exits through the AI instead of emptying containers at once. `NAMED_EXIT_ALL` selects the normal locomotor set and evacuates the named transport's riders. A team evacuation sends ground units' riders out now, and an airborne aircraft to the highest layer's landing point to empty on arrival (`TEAM_EXIT_ALL`'s Chinook move-and-evacuate still stops by name). The building actions put each named or team member with an AI into its `AIExitState` from whatever contains it; `EXIT_SPECIFIC_BUILDING` accepts only a structure and, without an AI, empties its contain at once through that contain's own removal path, tunnels and heal pads included. `PLAYER_EXIT_ALL_BUILDINGS` follows `Player::ungarrisonAllUnits` and visits only `KINDOF_STRUCTURE` members, so transports stay loaded. Every order keeps `CMD_FROM_SCRIPT`. Issuing the order itself no longer stops the map; a rider actually leaving a garrison through the AI still does, by name.
+
+`EXIT_SPECIFIC_BUILDING`'s AI path names the structure as each rider's exit goal, even when a shared tunnel system holds riders that entered by another tunnel. `UNIT_DESTROY_ALL_CONTAINED` kills every rider `iterateContained` reaches in a nonempty named container, following an activated Overlord's redirection and a tunnel's or cave's shared list, and leaves the container in place. `NAMED_ATTACK_TEAM` has the named unit leave its group (the port keeps none), choose the normal locomotor set and hunt the named team with `NO_MAX_SHOTS_LIMIT` under `CMD_FROM_SCRIPT`; a missing unit or team, or a unit with no AI, does nothing.
 
 Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. A special power that triggers is noted as such, which the triggered-special-power conditions consume.
 
@@ -3137,8 +3176,16 @@ out and answers whatever hits it, only noticing a hit when it wakes from its sca
 sleep as the game does. An area's radius keeps the original's error of taking half
 the sum of its low and high `y` as its half height, and an area guard's attack is
 measured from the origin in its inner state, as in the original. Picking up a crate
-is not reached, since nothing tells a unit of one, and templates that guard by
-entering stop the map by name.
+is not reached, since nothing tells a unit of one. A template with
+`EnterGuard` searches for the closest object `canEnterObject` accepts
+without a capacity check and, when it also has `HijackGuard`, for the
+closest live enemy vehicle that is neither aircraft nor drone and that
+`canHijackVehicle` (its `ConvertToHijackedVehicleCrateCollide`) accepts;
+otherwise only a neutral enterable object qualifies. Its inner state runs
+an `AIEnterState` for that nemesis, checking capacity, until it enters or
+fails, or an enemy takes the goal and the guard attacks it; leaving
+clears the ignored obstacle, the move and the goal, and drops the team
+target.
 
 A team attacks another team member by member (`AIAttackSquadState`), at the normal
 difficulty's choice of the closest, a computer player's asleep or passive units
@@ -3271,14 +3318,21 @@ spaces. Its runways themselves, launches, landing on it, and moving a jet up sto
 
 `CleanupHazardUpdate` is whole: a unit near a hazard attacks it, and a `CleanupAreaPower` at a
 location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the area, busy while it
-waits, and gives up for anyone else's order. `AI_BUSY` is now a state. An `OCLSpecialPower` whose
-template has no view object works at a location and at an object: it takes the first `UpgradeOCL`
+waits, and gives up for anyone else's order. `AI_BUSY` is now a state. An `OCLSpecialPower` works at a location and at an object: it takes the first `UpgradeOCL`
 whose science the controlling player has, otherwise `OCL`; a disabled object returns before
 anything; a paused power skips intent, trigger and recharge but still creates its list; the target
 moves to the first clear ring position only when `OCLAdjustPositionToPassable` asks; and the list
 is created at the module's `CreateLocation` (nearest source or target edge, farthest extent corner
 plus 300 Z, the target, 300 above the target, or the target for `USE_OWNER_OBJECT`, which still
-creates a delivery's transport). An OCL power with a view object stops by name. Object-target
+creates a delivery's transport). A triggered power whose template has both `ViewObjectRange` and
+`ViewObjectDuration` nonzero makes `SpecialPowerViewObject` at the trigger location, on the
+controlling player's default team, with the power's range as its shroud clearing range and a
+`DeletionUpdate` lifetime of the parsed duration (at least one frame); an empty global name or a
+missing template makes nothing, and an `OCLSpecialPower` with no target creates its list and any
+view object at the source position (a delivery that would reuse the owner as its transport still
+stops by name). The logic crate publishes the parsed global name only
+through `set_special_power_view_object_name`, which only tests call, so a host game makes no view
+object yet. A trigger with no location at all that would make one still stops by name. Object-target
 buttons reach this, as does a script's fire-at-waypoint; a player's or AI's location button also
 reaches it after `SpecialPowerStore::canUseSpecialPower`, while `doSpecialPowerAtLocation` stops
 any other module by name.
@@ -3367,10 +3421,12 @@ passes `SpecialPowerStore::canUseSpecialPower` (the object has a module for
 the power and its controlling player has the power's required science), does
 nothing if that fails and otherwise runs the same module action. A plain
 `SpecialPower` module, unless paused, tells its ability and, unless the
-ability starts the attack, triggers the power. A `BaikonurLaunchPower` does
+ability starts the attack, triggers the power (a view object it would make
+with no location stops by name). A `BaikonurLaunchPower` does
 the same when not paused and sets `DOOR_1_OPENING` even while paused: the
 rocket lifts off. An `OCLSpecialPower` creates its list at its own position
-and ignores its `CreateLocation`; a delivery that would reuse the owner as
+and ignores its `CreateLocation`, and its view object at that position when
+it would make one; a delivery that would reuse the owner as
 its transport stops by name. A disabled object does nothing. Other power
 modules stop by name.
 
