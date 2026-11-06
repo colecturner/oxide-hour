@@ -33,6 +33,7 @@ use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Bridge, Terrain};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
 use zone::{ZoneManager, UNINITIALIZED_ZONE};
@@ -167,6 +168,9 @@ pub struct Pathfinder {
 
 /// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
 const PATHFIND_QUEUE_LEN: usize = 512;
+
+/// `MAX_WALL_PIECES`.
+const MAX_WALL_PIECES: usize = 128;
 
 /// What an object's footprint needs.
 struct Footprint {
@@ -774,6 +778,53 @@ impl Pathfinder {
                 }
             }
         }
+    }
+
+    /// `Pathfinder::crc`: add the pathfinder state the original snapshots,
+    /// field by field and in its order, to `crc`, and return the running
+    /// `XferCRC`.
+    ///
+    /// The original's fixed arrays are flattened here. Its queue is a ring
+    /// with head and tail slot indexes; the port's [`Self::queue`] is a FIFO
+    /// that removes from the front. The 512-entry request array is therefore
+    /// written from front to back, zero-padded, with head 0 and tail its
+    /// length. That agrees with retail while no request has been taken from
+    /// the queue (the head is still 0); after a dequeue the port has discarded
+    /// the ring's stale slots and head, so the digest is deterministic but not
+    /// retail-identical. The queue never holds 512 entries through
+    /// [`queue_for_path`].
+    ///
+    /// The wall loop keeps retail 1.04's quirk: `&m_wallPieces[MAX_WALL_PIECES]`
+    /// aliases `m_numWallPieces`, so the original adds the count 128 times,
+    /// not the array's entries. The community tree preserves this under
+    /// `RETAIL_COMPATIBLE_CRC`, and so does this method. A non-empty wall list
+    /// therefore affects this digest only through its length.
+    pub fn crc(&self, crc: &mut XferCrc) -> u32 {
+        // `m_extent` is an `IRegion2D`: low, then high, x before y. The low
+        // corner is the origin.
+        for value in [0, 0, self.extent_hi[0], self.extent_hi[1]] {
+            crc.xfer(&value.to_le_bytes());
+        }
+        crc.xfer(&[u8::from(self.map_ready)]);
+        crc.xfer(&[u8::from(self.is_tunneling)]);
+        crc.xfer(&0i32.to_le_bytes());
+        crc.xfer(&self.ignore_obstacle.to_le_bytes());
+        for at in 0..PATHFIND_QUEUE_LEN {
+            let id = self.queue.get(at).copied().unwrap_or(INVALID_ID);
+            crc.xfer(&id.to_le_bytes());
+        }
+        crc.xfer(&0i32.to_le_bytes());
+        crc.xfer(&(self.queue.len() as i32).to_le_bytes());
+        let wall_pieces = self.wall_pieces.len() as i32;
+        crc.xfer(&wall_pieces.to_le_bytes());
+        // Retail reads `m_wallPieces[MAX_WALL_PIECES]`, which is
+        // `m_numWallPieces`, once per loop iteration.
+        for _ in 0..MAX_WALL_PIECES {
+            crc.xfer(&wall_pieces.to_le_bytes());
+        }
+        crc.xfer(&self.wall_height.to_bits().to_le_bytes());
+        crc.xfer(&self.cumulative_cells_allocated.to_le_bytes());
+        crc.crc()
     }
 }
 

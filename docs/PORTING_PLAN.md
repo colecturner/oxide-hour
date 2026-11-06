@@ -380,6 +380,14 @@ power-brownout radar, position-attack line of sight, position fire buttons,
 exits, the remaining upgrade effects and a replay header/command reader with
 the replay command queue. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 035 ports more of pathfinding, partition state and projectile movement
+without claiming a new milestone: the partition cell's shroud and coordinate
+CRC and the pathfinder's state CRC (retail 1.04's wall loop hashing the wall
+count 128 times because its array read aliases that count, and the queue
+matching only while its head is 0), and a projectile's precise height on the
+last segment of a followed path or waypoint path. Neither CRC has a frame-level
+caller yet. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

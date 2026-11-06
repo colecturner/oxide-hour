@@ -28,6 +28,7 @@ use iron_dunes_core::fast_math::{
 };
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
+use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -178,6 +179,22 @@ impl PartitionCell {
     /// `removeShrouder`.
     fn remove_shrouder(&mut self, player: usize) {
         self.shroud[player].active -= 1;
+    }
+
+    /// `PartitionCell::crc`: the shroud for every player, as one block of
+    /// `ShroudLevel`s, then the cell's x and y, each through its own
+    /// `xferUser` call as in the original. The port does not store the
+    /// cell's coordinates; the manager derives them from its x-major cell
+    /// array, where the original's `m_cellX` and `m_cellY` are set.
+    pub fn crc(&self, x: i16, y: i16, crc: &mut XferCrc) {
+        let mut shroud = [0u8; 4 * MAX_PLAYER_COUNT];
+        for (bytes, level) in shroud.as_chunks_mut::<4>().0.iter_mut().zip(&self.shroud) {
+            bytes[..2].copy_from_slice(&level.current.to_le_bytes());
+            bytes[2..].copy_from_slice(&level.active.to_le_bytes());
+        }
+        crc.xfer(&shroud);
+        crc.xfer(&x.to_le_bytes());
+        crc.xfer(&y.to_le_bytes());
     }
 }
 
@@ -683,6 +700,25 @@ impl PartitionManager {
             }
             self.shroud_reveal(&s, player_count, false);
             self.pending_undo_shroud_reveals.pop_front();
+        }
+    }
+
+    /// `PartitionManager::crc`: every cell in the original's allocation
+    /// order, which is the port's x-major array. The cell coordinates come
+    /// from the array index; the original stores them at initialization.
+    pub fn crc(&self, crc: &mut XferCrc) {
+        let [count_x, count_y] = self.cell_count;
+        assert_eq!(
+            self.cells.len(),
+            count_x as usize * count_y as usize,
+            "partition cells do not match the cell count"
+        );
+        for (i, cell) in self.cells.iter().enumerate() {
+            cell.crc(
+                (i % count_x as usize) as i16,
+                (i / count_x as usize) as i16,
+                crc,
+            );
         }
     }
 }

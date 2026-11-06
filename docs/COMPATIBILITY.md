@@ -2505,7 +2505,14 @@ same order.
    A new game reveals the whole map to the replay observer before any
    object is made. Possible collisions, each pair once, are found for
    every object that is not immobile. The objects' cached shroudedness
-   and the display's shroud are not kept.
+   and the display's shroud are not kept. `PartitionCell::crc` adds each
+   cell's 16 shroud levels (current then active, each a `Short`) as one
+   64-byte block, then its x and y as separate two-byte transfers;
+   `PartitionManager::crc` derives those coordinates from its
+   `y * cellCountX + x` array order. Threat, cash, object intersections,
+   cached ground heights, the dirty lists and object partition data are
+   not serialized. Nothing calls it yet: `GameLogic::getCRC` and the
+   frame's CRC interval are not ported.
 5. Collisions (`crates/logic/src/collide.rs`) are processed newest pair
    first. The heights must overlap (a sphere reaching its radius below
    its position, other shapes none), then the original's shape tests
@@ -2944,15 +2951,18 @@ same order.
    it path through units, no longer blocked and stuck, and keeps its
    destination as given). The state (`AIFollowPathState::onEnter`) heads
    for the first point through `AIInternalMoveToState::onEnter`,
-   adjusting the destination as the state was made to (it is never left
-   yet, so never entered twice); then, with a next point, the unit is to
-   go past this one by the distance to it (four cells more if another
-   follows) and adjusts no more, and at the last it adjusts as the path's
-   end may be. Its update sets the machine's goal to the point and runs
-   the internal move. Not ported: other AI modules' (a worker's and a
-   supply truck's are) and a busy unit's
-   following, an empty path, a missile's precise height, and going on
-   to the next point once a move ends. While `computePath` searches, the
+   adjusting the destination as the state was made to; then, with a
+   next point, the unit is to go past this one by the distance to it
+   (four cells more if another follows) and adjusts no more, and at the
+   last it adjusts as the path's end may be, a projectile's current
+   locomotor becoming precise in height. Its update sets the machine's
+   goal to the point and runs the internal move; a move that ends goes
+   on to the next point (a failed one retries up to its count),
+   skipping points within a cell, and a projectile's locomotor becomes
+   precise on the last segment. `AIFollowPathState::onExit` ends the
+   move, stops pathing through units and clears precise height. Not
+   ported: following by other AI modules (a worker's and a supply
+   truck's are) or a busy unit, and an empty path. While `computePath` searches, the
    pathfinder ignores the unit's ignored obstacle
    (`setIgnoreObstacleID`): `validMovementPosition` passes its cells,
    and `internalFindPath` compares terrain zones when the goal is on it;
@@ -2981,14 +2991,19 @@ same order.
    `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`: its update sets the
    machine's goal to the waypoint and runs the internal move. On
    entering (`AIFollowWaypointPathState::onEnter` and `computeGoal`),
-   the goal is the waypoint on the ground, the path extra distance a
-   tenth of a cell and the ground lengths of up to five first links
-   ahead (`calcExtraPathDistance`), and the destination adjusted (by a
-   unit moving on the ground) only at the path's last waypoint (no link
-   that does not lead back, `hasNextWaypoint`). Not ported: a map with
-   wall pieces (whose layer a waypoint may be on), a goal off the map, a
-   missile's precise height, an end
-   that cannot be reached, and going on to the next waypoint.
+   the goal is the waypoint on the ground (on a wall, at the wall's
+   height and layer), the path extra distance a tenth of a cell and the
+   ground lengths of up to five first links ahead
+   (`calcExtraPathDistance`), and the destination adjusted (by a unit
+   moving on the ground) only at the path's last waypoint (no link that
+   does not lead back, `hasNextWaypoint`), a projectile's current
+   locomotor becoming precise in height. An offset goal off the map is
+   pulled back on; a waypoint itself off it does not adjust and is
+   appended to the path, and a last waypoint the unit cannot reach ends
+   the state. A move that ends goes on to a random linked waypoint, not
+   the one it came by, and the unit idles at the end.
+   `AIFollowWaypointPathState::onExit` clears precise height and
+   ultra-accuracy. Not ported: other AI modules' following.
    `RailedTransportAIUpdate`, every frame, finds its paths first
    (`loadWaypointData`: in each of 32 slots, the first waypoints named
    its prefix with `Start` and `End` and the slot's two-digit number),
@@ -3006,6 +3021,24 @@ same order.
    not consult the filter. The dock it opens as it arrives is not kept:
    only docking reads it, and a `RailedTransportDockUpdate` with no one docking or
    unloading does nothing.
+   `Pathfinder::crc` adds the extent (low `(0, 0)`, then high x and y),
+   `m_isMapReady` and `m_isTunneling` one byte each, a zero obsolete
+   `Int`, `m_ignoreObstacleID`, the 512-entry request array, its head
+   and tail, the wall count, the 128-iteration wall loop,
+   `m_wallHeight` and `m_cumulativeCellsAllocated`. Retail 1.04's wall
+   loop adds `m_numWallPieces` 128 times, not the wall array, because
+   `&m_wallPieces[MAX_WALL_PIECES]` aliases the adjacent count; the
+   community tree preserves this under `RETAIL_COMPATIBLE_CRC`, and the
+   port hashes the same bytes, so wall pieces affect the digest only
+   through their count. The port's queue is a FIFO, so it writes its
+   requests front-to-back into 512 zero-filled entries, head 0 and tail
+   its length; that matches retail while the head is still 0, but after
+   a dequeue the ring's discarded slots and head are gone, so the
+   digest is deterministic rather than retail-identical. The cells,
+   zones, layers, logical extent, open and closed lists,
+   `m_moveAlliesDepth`, and the Rust-only `unknown`, `infos_in_use` and
+   `start_alias` are not serialized. Nothing calls it yet: no frame-level
+   CRC dispatcher is ported.
 8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
    circles across the ground (`FROM_BOUNDINGSPHERE_2D`) and between

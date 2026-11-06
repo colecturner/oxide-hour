@@ -576,9 +576,9 @@ pub fn ai_follow_path(
 /// made to (it is entered once: leaving it is not ported). With a next
 /// point, the unit is to go on past this one by the distance to it (and
 /// four cells more if another follows), and does not adjust its
-/// destination; at the last, it adjusts it as the path's end may be
-/// adjusted (a missile's precise height is not ported). No unit is in a
-/// formation as a game starts.
+/// destination; at the last, it adjusts it as the path's end may be,
+/// and a projectile's locomotor becomes precise in height. No unit is in
+/// a formation as a game starts.
 fn enter_follow_path(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -628,9 +628,7 @@ pub(super) fn follow_path_on_enter(
         ai_mut(list, object, module).path_extra_distance = 0.0;
         let thing = &ctx.things.templates[list.objects[object].template];
         if is_kind_of(thing, "PROJECTILE") {
-            return Err(unsupported(
-                "a missile's precise height on its path is not ported",
-            ));
+            set_precise_z_pos(list, object, module);
         }
     }
     Ok(FollowPathState {
@@ -671,7 +669,8 @@ fn follow_state(list: &mut ObjectList, object: usize, module: usize) -> &mut Fol
 /// again, up to its retries), skipping those within a cell of the unit,
 /// with the obstacle it left no longer ignored. Past the last, it is done;
 /// otherwise the move starts afresh, the last point's destination adjusted
-/// if the unit is on the ground (failing there, it fails).
+/// if the unit is on the ground (failing there, it fails), and a
+/// projectile's locomotor made precise in height.
 pub(super) fn follow_path_status(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -728,9 +727,7 @@ pub(super) fn follow_path_status(
         }
         let thing = &ctx.things.templates[list.objects[object].template];
         if is_kind_of(thing, "PROJECTILE") {
-            return Err(unsupported(
-                "a missile's precise height on its path is not ported",
-            ));
+            set_precise_z_pos(list, object, module);
         }
         adjusts
     };
@@ -740,6 +737,15 @@ pub(super) fn follow_path_status(
     state.waiting_for_path = true;
     request_path(list, ctx, object, module, goal, adjusts)?;
     Ok(MoveStatus::Continue)
+}
+
+/// `AIUpdateInterface::getCurLocomotor` and `Locomotor::setUsePreciseZPos`:
+/// a projectile keeps its height on the last segment of its path.
+fn set_precise_z_pos(list: &mut ObjectList, object: usize, module: usize) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        state.locomotor_set.locomotors[current].flags |= PRECISE_Z_POS;
+    }
 }
 
 /// `AIFollowPathState::onExit`: the move ends, and it no longer paths
@@ -1935,10 +1941,11 @@ pub(super) fn calc_extra_path_distance(ctx: &NewObjectContext<'_>, current: usiz
 /// `AIFollowWaypointPathState::computeGoal`: the waypoint's position, moved
 /// by the unit's offset, on the ground (on a wall, which a unit's walk up is
 /// not ported for, an error), the extra path distance, and whether the state
-/// adjusts its destination: only at the path's last waypoint (a missile's
-/// precise height there is not ported). An offset goal off the map is pulled
-/// back on; a waypoint itself off the map does not adjust, may be walked to
-/// where the unit could not stand, and is appended to the unit's path.
+/// adjusts its destination: only at the path's last waypoint, where a
+/// projectile's locomotor becomes precise in height. An offset goal off the
+/// map is pulled back on; a waypoint itself off the map does not adjust, may
+/// be walked to where the unit could not stand, and is appended to the
+/// unit's path.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compute_waypoint_goal(
     list: &mut ObjectList,
@@ -1959,9 +1966,7 @@ pub(super) fn compute_waypoint_goal(
     let mut adjusts = !has_next_waypoint(ctx, current, prior);
     let thing = &ctx.things.templates[list.objects[object].template];
     if adjusts && is_kind_of(thing, "PROJECTILE") {
-        return Err(unsupported(
-            "a missile's precise height on its waypoint path is not ported",
-        ));
+        set_precise_z_pos(list, object, module);
     }
     let mut goal = [dest[0] + offset[0], dest[1] + offset[1], dest[2]];
     if !on_wall {
