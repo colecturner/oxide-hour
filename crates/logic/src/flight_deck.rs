@@ -254,17 +254,19 @@ fn calc_pp_info(
 }
 
 /// `FlightDeckBehavior::reserveSpace`: the jet's space, or the first empty
-/// one, is its; on a deck with a height it stands at that height.
+/// one, is its; on a deck with a height it stands at that height. Its info
+/// is built first, so a jet asking before the deck's first update gets its
+/// own space and the deck's payload jets.
 pub(crate) fn reserve_space(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     id: crate::object::ObjectId,
     offset: f32,
 ) -> io::Result<Option<PpInfo>> {
     let data = module_data_of(list, ctx, object, module);
-    build_info_needed(list, object, module)?;
+    build_info(list, ctx, object, module, data)?;
     purge_dead(list, object, module);
     let spaces = &mut deck(list, object, module).spaces;
     let space = spaces
@@ -289,17 +291,6 @@ pub(crate) fn reserve_space(
         }
     }
     Ok(info)
-}
-
-/// The bones are read on the deck's first update; a jet asking before then
-/// came from nowhere stock maps make.
-fn build_info_needed(list: &mut ObjectList, object: usize, module: usize) -> io::Result<()> {
-    if deck(list, object, module).got_info {
-        return Ok(());
-    }
-    Err(unsupported(
-        "a flight deck asked for a space before its first update is not ported",
-    ))
 }
 
 /// `getCreationLocations` of the jet's runway.

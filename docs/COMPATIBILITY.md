@@ -2164,10 +2164,15 @@ same order.
    instead of stopping by name: the original queues a pending command only
    in its `HACK_INTERNET` or `PACKING` state, and neither state nor a
    pending command exists here. `DeliverPayloadAIUpdate`,
-   with no delivery started, has no delivery state machine and dives
-   once within its dive start distance of its target, both 0 until a
-   delivery sets them, so only an aircraft at the origin dives (an
-   error); then the AI update, every frame. `SpawnBehavior`, every
+   with no delivery started, has no delivery state machine but keeps its
+   dive state, pre-dive as constructed, with its target and dive-start
+   distance both 0 until a delivery sets them: within the start distance
+   it enters the dive on that update, setting the locomotor's
+   precise-height flag, and ends it on a later update within the 3D end
+   distance, clearing it; outside the start distance it stays pre-dive;
+   then the AI update, every frame. `deliverPayload` resets the state to
+   post-dive when `DiveStartDistance` is not positive, otherwise to
+   pre-dive. `SpawnBehavior`, every
    frame: its first update sets each slave's replacement time (with an
    initial burst, whether it was produced, which a map object was not,
    as the original pushes that rather than the birth frame it
@@ -2179,9 +2184,14 @@ same order.
    (`SupplyCenterProductionExitUpdate`, its one door always free), or a
    spawn-point exit (`SpawnPointProductionExitUpdate`) with a point
    free, or a queue exit (`QueueProductionExitUpdate`) while it bursts
-   or once its delay is over (any other exit, or an orphan reclaimed,
-   is an error); else through a tunnel's (`TunnelContain`'s `OpenContain`
-   exit, its one door always free; another contain's is an error). The
+   or once its delay is over, a default exit
+   (`DefaultProductionExitUpdate`) or a flight deck's (`FlightDeckBehavior`);
+   an exit through a parking place is an error; with none, through a tunnel's
+   (`TunnelContain`'s `OpenContain` exit, its one door always free; another
+   contain's is an error). The original's `reclaimOrphanSpawn` never
+   searches: `prevName` starts empty and is assigned only after a search,
+   so every non-empty template name differs from it and a spawner with
+   `CanReclaimOrphans` still makes a new object. The
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
@@ -2253,7 +2263,10 @@ same order.
    runway, at each runway's space bones with their angles, and in each
    a jet of its payload template (if found) joins the controlling
    player's default team, produced by the carrier, with the deck height
-   status, placed and turned to its space (`buildInfo`). Its dead jets
+   status, placed and turned to its space (`buildInfo`). A jet may reserve
+   a space before the deck's first update: `reserveSpace` builds this info
+   on demand (`buildInfo` before `purgeDead`), so the spaces, runways and
+   payload jets exist for the taxi and landing paths. Its dead jets
    leave their spaces (`purgeDead`). Each cleanup period, a space whose
    jet can give it up (gone or airborne, or busy and not taxiing to
    parking, with no pending entry, no takeoff reservation and a deck not
@@ -2375,10 +2388,13 @@ same order.
    controller is NULL, so it cannot hide this way; retail's read past
    an empty list is taken as no rider). `EnemyNearUpdate` asks for
    line of sight and `CheckpointUpdate` does not, but the
-   `CAN_SEE` line-of-sight filter is not ported. A spawned slave's
-   slaved-update/slaver-disabling check in `Object::isAbleToAttack` is
-   not ported, and a contained rider's detection change still stops by
-   name before recalculating the garrison. `BridgeBehavior` waits every frame while living; a dead
+   `CAN_SEE` line-of-sight filter is not ported. `Object::isAbleToAttack`
+   also disables a `PORTABLE_STRUCTURE` or `SPAWNS_ARE_THE_WEAPONS`
+   `INFANTRY` when its first slaved update (`SlavedUpdate` or
+   `MobMemberSlavedUpdate`) names a live slaver whose `DISABLED_SUBDUED`
+   bit is set; an invalid or missing slaver falls through. A contained
+   rider's detection change still stops by name before recalculating the
+   garrison. `BridgeBehavior` waits every frame while living; a dead
    bridge's `onDie` sets its death frame and moves or kills the units on
    its deck, and its timed effects launch after the delay. `StealthDetectorUpdate`: dead or sold it sleeps
    forever, being built it waits a frame, and contained where it may
@@ -2528,7 +2544,9 @@ same order.
    - `PhysicsBehavior` (its constructor's state is ported): none
      between a container and what it holds, two parachuting objects,
      or objects either ignores; none with an object without physics
-     unless it is immobile; crushing needs motion. An AI object leaves
+     unless it is immobile; crushing needs motion, and a moving crusher's
+     first overlap gives the crushee a zero-amount `DAMAGE_CRUSH` from the
+     crusher. An AI object leaves
      the collision to its AI unless dead or parachuting into something
      immobile, and the AI ignores it unless both objects move on the
      ground (item 6 picks the current locomotor; where the cells are
@@ -3273,7 +3291,7 @@ A unit whose weapon is not on a turret turns to its victim before firing: in pla
 
 A stealth detector now marks stealthed units in its range, and those in a garrison, as detected for as long as its scan lasts, so they can be targeted again. A weapon with a limited target pitch now tests the victim's whole height against its pitch range, and a path that starts off the map is clipped to its edge.
 
-Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points.
+Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points. A projectile's collision with an `FS_AIRFIELD` is waived when its intended victim holds a space there through a `ParkingPlaceBehavior` or `FlightDeckBehavior` (`hasReservedSpace`: false before the spaces are built and for `INVALID_ID`, and independent of `reservedForExit`); a position shot has no intended victim, so the waiver never applies, and otherwise the relationship, `STRUCTURE`, `SHRUBBERY`, `PROJECTILE`, wall and missile collide-mask computation is unchanged.
 
 Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
 
@@ -3283,7 +3301,7 @@ Weapons with a projectile stream now make the stream object and keep it told of 
 
 Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. A `GarrisonContain` that is not `KINDOF_GARRISONABLE_UNTIL_DESTROYED` orders its riders out through their AI without damaging them when really damaged (their later `GarrisonContain::exitObjectViaDoor` removes each rider through the garrison's own path, with no exit bones, door countdown, exit-path cycling or RNG draws on the default `EVAC_BURST_FROM_CENTER` path; an enclosing rider starts at the building's center on the ground). The object creation lists of a transition and those of bridges and warehouses are not ported.
 
-Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. An `Attack` nugget with a secondary position temporarily locks the primary object's `WeaponSlot` (`PRIMARY` and one shot unless the block says otherwise) and has its AI attack that position with `NumberOfShots` shots from the AI command source; the stock GLA Scud Storm's list locks `PRIMARY` for nine shots, and its `DeliveryDecal`/`DeliveryDecalRadius` are the client's. With no secondary position or no AI module it does nothing. A continue-range weapon's position attack and a turret's aim at a position still stop with an error, and such a failed attack restores the primary's weapon set and AI state. The stock Scud Storm is `IMMOBILE`, and `ai_attack_position` starts position attacks on the approach rather than at aim, so its attack locks the weapon and then goes idle without firing; that AI-state gap remains. A delivery's delayed start and its special-power tracking stop with an unsupported error too.
+Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. An `Attack` nugget with a secondary position temporarily locks the primary object's `WeaponSlot` (`PRIMARY` and one shot unless the block says otherwise) and has its AI attack that position with `NumberOfShots` shots from the AI command source; the stock GLA Scud Storm's list locks `PRIMARY` for nine shots, and its `DeliveryDecal`/`DeliveryDecalRadius` are the client's. With no secondary position or no AI module it does nothing. A continue-range weapon's position attack and a turret's aim at a position still stop with an error, and such a failed attack restores the primary's weapon set and AI state. The stock Scud Storm is `IMMOBILE`, and `ai_attack_position` starts position attacks on the approach rather than at aim, so its attack locks the weapon and then goes idle without firing; that AI-state gap remains. A delivery's delayed start still stops with an unsupported error. A transport's `SpecialPowerCompletionDie` is ported: the first formation member records the primary as creator and later members record `INVALID_ID`, so only the first notes the completed power on death; a payload's or put-in container's die, and a projectile's source or projectile die, still stop with an unsupported error.
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers. A fogged enemy building stays fogged once the player has seen it (`m_everSeenByPlayer`, forced off when every cell is shrouded or it is off the map), a neutral immobile object in fog stays fogged, an enemy mine in fog is shrouded even once seen, and an `ALWAYS_VISIBLE` object is clear; the path no longer stops with an unsupported error. A `MAP_SWITCH_BORDER` reset keeps each object's seen flags, though the port has no ghost/snapshot state, so retail's restore of a previous status (which marks a never-seen fogged ghost seen) is not reproduced.
 
@@ -3317,7 +3335,7 @@ A train kills, hurts, lifts and flings what it runs over and kills faction build
 
 An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
 
-An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object still expects a weapon and panics. Delayed starts, special power tracking and smart bombs stop with an error. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field layout still stops with an error. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
+An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object still expects a weapon and panics. Delayed starts, a payload's or put-in container's special power tracking and smart bombs stop with an error; a transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field layout still stops with an error. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
 
 An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
 
@@ -3373,7 +3391,17 @@ common targets cannot arise while the game's difficulty is not ported.
 Units enter transports, garrisons and hackers' centers (`NAMED_ENTER_NAMED`,
 `TEAM_ENTER_NAMED`, `*_GARRISON_SPECIFIC_BUILDING`,
 `*_GARRISON_NEAREST_BUILDING`) through `ActionManager::canEnterObject`,
-`AIEnterState` and `OpenContain::onCollide`. Inside a `GarrisonContain` a unit is
+`AIEnterState` and `OpenContain::onCollide`. Before the capacity check, a
+collision puts out every rider whose controlling player differs from the
+entering object's: a `STEALTH_GARRISON` rider is marked detected first, a
+rider with an AI enters `AIExitState`, and one without an AI is removed at
+once; same-player riders and the entering object itself stay. The rule
+reads the collided module's own list — a transport's or overlord's contained
+list, a garrison's, or a heal pad's riders in entry order; tunnel and cave
+riders stay on the shared tracker and are not seen. A heal pad's rider
+leaves by the base `exitObjectViaDoor`. A contained stealth rider whose AI
+exit waits still reaches `StealthUpdate`'s
+`recalcApparentControllingPlayer` stop. Inside a `GarrisonContain` a unit is
 held at the center with its garrisoned weapon bonus, and the building joins the
 rider's player until the last rider leaves. A garrison that dies follows
 `OpenContain::onDie`: its `DamagePercentToUnits` share is dealt to each rider,
@@ -3672,7 +3700,7 @@ answer from this. The scaffolding of a dozer's repair is not ported, so none is 
 A carrier with an empty space queues a replacement jet, which its player pays for at the full
 cost when `BuildAssistant::canMakeUnit` allows it. The jet appears at its runway's first creation
 point and taxis from the hangar to its space. A flight deck reads its runways' bones and reserves
-spaces, and its parking give-up rule is ported (above). A command from outside the AI records one of idle, attack-move, attack-object or guard-position as the deck's designated command and any other clears it; the deck never runs its base AI, and propagating a changed deck order to its planes at once is not ported. `findSuitableAirfield` now accepts an allied built flight deck, reserving a space at each candidate it allows as it searches, and a helipad craft landing on one uses its `ApproachHeight` and `LandingDeckHeightOffset`. A deck-height jet's taxi state is ported: to parking on a deck it appends its runway's taxi bones then its best parking assignment; leaving parking it appends the runway start unless that is its prep point (a takeoff reservation makes `calcPPInfo` use the prep point); from the hangar it follows its runway's creation points; and a taxi update appends a forward space as it opens. `calcBestParkingAssignment`'s promotion, blocking and space-swap rules are ported. A fixed-wing deck takeoff or landing still stops by name when it asks for the deck's runway (its runway reservation is not ported), and a deck-height jet whose producer is a land airfield still stops in its `TO_PARKING` and `FROM_HANGAR` taxi branches.
+spaces (building that info on demand for a reservation before its first update), and its parking give-up rule is ported (above). A command from outside the AI records one of idle, attack-move, attack-object or guard-position as the deck's designated command and any other clears it; the deck never runs its base AI, and propagating a changed deck order to its planes at once is not ported. `findSuitableAirfield` now accepts an allied built flight deck, reserving a space at each candidate it allows as it searches, and a helipad craft landing on one uses its `ApproachHeight` and `LandingDeckHeightOffset`. A deck-height jet's taxi state is ported: to parking on a deck it appends its runway's taxi bones then its best parking assignment; leaving parking it appends the runway start unless that is its prep point (a takeoff reservation makes `calcPPInfo` use the prep point); from the hangar it follows its runway's creation points; and a taxi update appends a forward space as it opens. `calcBestParkingAssignment`'s promotion, blocking and space-swap rules are ported. A fixed-wing deck takeoff or landing still stops by name when it asks for the deck's runway (its runway reservation is not ported), and a deck-height jet whose producer is a land airfield still stops in its `TO_PARKING` and `FROM_HANGAR` taxi branches.
 
 `CleanupHazardUpdate` is whole: a unit near a hazard attacks it, and a `CleanupAreaPower` at a
 location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the area, busy while it
@@ -3734,7 +3762,7 @@ unported abilities still stop by name.
 The client's laser, capture flashing, EVA and audio
 are not ported. A ported ability turns to face its target first when its data
 asks, by the AI's facing state. A finishing ability flees as its
-`FleeRangeAfterCompletion` says, or goes idle. `SPECIAL_HELIX_NAPALM_BOMB` is ported: its trigger makes its `SpecialObject` at the ability owner's position and orientation, on its team, and `endPreparation` leaves it in the world; with `MaxSpecialObjects = 1` and `SpecialObjectsPersistent = Yes`, later triggers make no second bomb. A persistent ability repeats its trigger after `PersistentPrepTime`; when `PersistenceRequiresRecharge` is set, its preparation countdown freezes until the power is ready and strictly past its ready frame, then restarts its recharge after each trigger. With `PreparationTime = 0`, it repeats only when `PersistenceRequiresRecharge` is set; otherwise the first trigger ends it, as the original's skip-preparation branch does. A location order for a plain `SpecialAbility` still stops by name in `doSpecialPowerAtLocation`, so the stock Helix's player button does not yet reach the ability; `OCLSpecialPower` location orders are unaffected. The stock `StartsPaused` relies on an `UnpauseSpecialPowerUpgrade`, which is not ported, so a paused timer stays paused unless a script's pause action unpauses it.
+`FleeRangeAfterCompletion` says, or goes idle. `SPECIAL_HELIX_NAPALM_BOMB` is ported: its trigger makes its `SpecialObject` at the ability owner's position and orientation, on its team, and `endPreparation` leaves it in the world; with `MaxSpecialObjects = 1` and `SpecialObjectsPersistent = Yes`, later triggers make no second bomb. `SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES` is ported: `startPreparation` makes its `SpecialObject` when the target exists; `continuePreparation` aborts if the target is gone or allied; `update` aborts on a `KINDOF_STRUCTURE` target or an undetected stealthed target before the trigger, regardless of preparation; the trigger, when the secondary slot holds a weapon, locks `SECONDARY` temporarily and calls `aiAttackObject` with `NO_MAX_SHOTS_LIMIT`; and `endPreparation` removes the laser and then applies the original's cleanup lock on `PRIMARY`, when the primary slot holds a weapon. `initLaser` and the laser drawables are the client's. A persistent ability repeats its trigger after `PersistentPrepTime`; when `PersistenceRequiresRecharge` is set, its preparation countdown freezes until the power is ready and strictly past its ready frame, then restarts its recharge after each trigger. With `PreparationTime = 0`, it repeats only when `PersistenceRequiresRecharge` is set; otherwise the first trigger ends it, as the original's skip-preparation branch does. A location order for a plain `SpecialAbility` still stops by name in `doSpecialPowerAtLocation`, so the stock Helix's player button does not yet reach the ability; `OCLSpecialPower` location orders are unaffected. The stock `StartsPaused` relies on an `UnpauseSpecialPowerUpgrade`, which is not ported, so a paused timer stays paused unless a script's pause action unpauses it.
 
 A Chinook told to combat drop into a building flies over it, high enough
 above its roof, and hovers there held while each rope (a pair of `RopeStart`
@@ -3930,11 +3958,17 @@ chase) until its next update takes its riders on again. Its other
 orders (attack-moves, attacking an object, idling) are not ported.
 
 A HiveStructureBody passes damage of its propagated types, from a shooter
-still alive, to the slave of its spawner (or else the rider of its
-container; a tunnel's own list is empty) nearest the shooter in two
-dimensions, the first of equals. With none to pass it to, damage of its
-swallowed types does nothing; otherwise, and with no shooter, it takes
-the damage as a structure. Damaging an undead body is not ported.
+still alive, to the slave of its spawner, or else to the rider of its
+container nearest the shooter in two dimensions, the first of equals. A
+transport, overlord or garrison uses its contained list; a heal, parachute
+or other open container uses the objects naming it as their container, in
+entry order; a tunnel's or cave's own list is empty. With none to pass it
+to, damage of its swallowed types does nothing; otherwise, and with no
+shooter, it takes the damage as a structure. A moving crusher's first
+overlap gives it a zero-amount `DAMAGE_CRUSH` from the crusher, which it
+passes (or swallows) the same way; zero damage changes no health and is
+not recorded as the last damage source, but a repulsable crushee still
+becomes a repulsor when repulsors are on.
 
 A RebuildHoleExposeDie leaves a hole. A building of an active player
 other than the neutral one, not under construction, leaves its hole on
@@ -3965,6 +3999,23 @@ and on the ground it lands: its landing list runs, it is marked
 SECOND_LIFE, idles, stops and is held. Thereafter, left empty, it is
 killed (PENALTY, EXTRA_4) once its delay passes without riders, checked
 every half second. A real death marks itself so and is the base's.
+
+An opt-in stock-map gate, `crates/logic/tests/skirmish_headless_gate.rs`
+(`IRON_DUNES_INSTALL`; optional `IRON_DUNES_MAP` and `IRON_DUNES_FRAMES`,
+default `Tournament Desert` and 900), assembles a two-slot America skirmish
+through `prepare_skirmish_game_sides`, adds the replay observer, sets
+`VICTORY_NOBUILDINGS` at `startNewGame`'s point, places the map objects,
+runs the initial partition update and `PlayerList::newMap`, then calls
+`frame::update_objects` until the first error. It reports that error and
+frame without hard-coding them; `Tournament Desert` in this setup currently
+stops at frame 0 on `SKIRMISH_BUILD_BUILDING`, whose dispatch is not ported. The staged helper
+still sets `NewGameContext::force_skirmish_ai`, which gives every computer,
+including the map's civilian, an `AISkirmishPlayer`; retail marks only the
+occupied slot (`reference/ea-Player.cpp:780,889`;
+`reference/ea-GameLogic.cpp:1427`; `reference/ea-AI.cpp:927` keeps
+`ForceSkirmishAI` false). The gate asserts exactly one `AiKind::Skirmish`
+and fails until the helper and `Player::initFromDict` carry the per-slot
+mark.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

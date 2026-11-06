@@ -1719,8 +1719,9 @@ fn deal(
 
 /// `WeaponTemplate::shouldProjectileCollideWith`: its intended victim,
 /// always; never its launcher or what holds it; never what is already
-/// burned by fire or a beam; never an airfield whose reserved plane is the
-/// victim; otherwise as the weapon's collide mask says.
+/// burned by fire or a beam; never an airfield or flight deck whose
+/// reserved plane is the victim; otherwise as the weapon's collide mask
+/// says.
 pub(crate) fn should_projectile_collide_with(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1748,9 +1749,37 @@ pub(crate) fn should_projectile_collide_with(
     }
     let thing = &ctx.things.templates[them.template];
     if is_kind_of(thing, "FS_AIRFIELD") {
-        return Err(unsupported(
-            "a projectile passing an airfield's parked plane is not ported",
-        ));
+        // An airfield's invisible geometry can be hit while its plane is
+        // targeted: a plane that has a space reserved there belongs to it,
+        // so the collision is not with the airfield. Both behavior modules
+        // that expose `getParkingPlaceBehaviorInterface` count, as the
+        // original's loop asks every module for the interface.
+        for module in 0..list.objects[other].modules.len() {
+            match crate::upgrade::module_data(list, ctx, other, module) {
+                Some(ModuleData::ParkingPlaceBehavior(_)) => {
+                    if crate::parking_place::has_reserved_space(
+                        list,
+                        other,
+                        module,
+                        intended_victim,
+                    ) {
+                        return Ok(false);
+                    }
+                }
+                Some(ModuleData::FlightDeckBehavior(_)) => {
+                    let reserved = match &list.objects[other].modules[module].state {
+                        ModuleState::Ai(ai) => ai.flight_deck.as_ref().is_some_and(|deck| {
+                            crate::flight_deck::has_reserved_space(deck, intended_victim)
+                        }),
+                        _ => false,
+                    };
+                    if reserved {
+                        return Ok(false);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     let bit = |name: &str| {
         let index = WEAPON_COLLIDE_MASK_NAMES.iter().position(|&n| n == name);

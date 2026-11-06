@@ -233,10 +233,13 @@ fn compute_aggregate_states(
 /// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a
 /// door free, the next template in its list is made on the spawner's
 /// team, its producer the spawner, enslaved to it and put out the door.
-/// Only the spawn-point exit (a Stinger site's), the supply center's and
-/// a tunnel's doors are ported (a tunnel's exit makes its slaves
-/// selectable again), and leaving by budding ([`exit_by_budding`], a
-/// mob's); reclaiming orphans is not.
+/// The original's `reclaimOrphanSpawn` never searches: its `prevName`
+/// starts empty and is assigned only after a search, and every non-empty
+/// template name differs from it, so even a spawner with
+/// `CanReclaimOrphans` makes a new object. Only the spawn-point exit (a
+/// Stinger site's), the supply center's and a tunnel's doors are ported (a
+/// tunnel's exit makes its slaves selectable again), and leaving by
+/// budding ([`exit_by_budding`], a mob's).
 /// `Player::onUnitCreated`'s score is not kept (nor read by the logic).
 fn create_spawn(
     list: &mut ObjectList,
@@ -248,9 +251,6 @@ fn create_spawn(
     let exit = object_exit(list, ctx, object)?;
     if !reserve_via(list, ctx, object, exit)? {
         return Ok(false);
-    }
-    if data.can_reclaim_orphans && !data.is_one_shot {
-        return Err(unsupported("reclaiming a spawner's orphans is not ported"));
     }
     let names = &data.spawn_template_names;
     let s = spawn(list, object, module);

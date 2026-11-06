@@ -388,6 +388,20 @@ matching only while its head is 0), and a projectile's precise height on the
 last segment of a followed path or waypoint path. Neither CRC has a frame-level
 caller yet. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 033 ports more of aircraft, spawners, bodies, containers, powers and
+scripting without claiming a new milestone: an `FS_AIRFIELD` projectile
+collision waived when its intended victim holds a parking space there, a
+spawner's `CanReclaimOrphans` path (retail's dead reclaim loop always makes a
+new object), a moving crusher's first-touch zero-amount crush through a hive
+body, a transport delivery's `SpecialPowerCompletionDie` completion for the
+first formation member only, the Missile Defender laser-guided missiles
+ability, a stinger infantry's subdued-slaver attack disable, a persistent
+pre-delivery dive state, a flight deck's on-demand `buildInfo` on space
+reservation, `OpenContain::onCollide` ejecting other players' riders before
+capacity, hive damage passed to a non-transport container's riders, and an
+opt-in headless skirmish gate that reports its first stop and currently finds
+the map's civilian wrongly made a skirmish AI. The remaining limitations are
+the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

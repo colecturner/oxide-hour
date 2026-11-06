@@ -23,7 +23,8 @@ use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     DieModuleData, DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData,
     NeutronBlastBehaviorModuleData, RiderChangeContainModuleData,
-    StructureCollapseUpdateModuleData, TransportContainModuleData,
+    SpecialPowerCompletionDieModuleData, StructureCollapseUpdateModuleData,
+    TransportContainModuleData,
 };
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
@@ -32,12 +33,11 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 5] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 4] = [
     b"BunkerBusterBehavior",
     b"MobNexusContain",
     b"NeutronMissileSlowDeathBehavior",
     b"OpenContain",
-    b"SpecialPowerCompletionDie",
 ];
 
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
@@ -56,6 +56,17 @@ pub enum StructureCollapseState {
     Done,
 }
 
+/// `SpecialPowerCompletionDie`'s own state: its `m_creatorID` and
+/// `m_creatorSet`. Only `setCreator` writes it, and only the first call
+/// counts. The port has no `ModuleState` variant of its own for the die, so
+/// it rides in the death-owned collapse state; a real collapse never sets
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpecialPowerCompletion {
+    pub(crate) creator: crate::object::ObjectId,
+    pub(crate) creator_set: bool,
+}
+
 /// `StructureCollapseUpdate`'s state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StructureCollapse {
@@ -64,6 +75,9 @@ pub struct StructureCollapse {
     pub state: StructureCollapseState,
     pub collapse_velocity: f32,
     pub current_height: f32,
+    /// The die's state when this state carries one: `None` for a real
+    /// structure collapse.
+    pub(crate) special_power_completion: Option<SpecialPowerCompletion>,
 }
 
 /// `StructureCollapsePhaseType`, in the order of
@@ -143,6 +157,83 @@ pub(crate) fn is_die_applicable(
         && mux.veterancy_levels & (1 << o.veterancy_level) != 0
         && (mux.exempt_status == 0 || o.status & mux.exempt_status == 0)
         && (mux.required_status == 0 || o.status & mux.required_status == mux.required_status)
+}
+
+/// `SpecialPowerCompletionDie::setCreator`: the first call wins, even when
+/// it names `INVALID_ID`. The die's state is stored in its module, as the
+/// original's `m_creatorID` and `m_creatorSet` are.
+pub(crate) fn set_special_power_completion_creator(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    creator: crate::object::ObjectId,
+) {
+    let state = &mut list.objects[object].modules[module].state;
+    let collapse = match state {
+        ModuleState::StructureCollapse(collapse) => collapse,
+        _ => {
+            *state = ModuleState::StructureCollapse(Box::new(StructureCollapse {
+                special_power_completion: Some(SpecialPowerCompletion {
+                    creator,
+                    creator_set: true,
+                }),
+                ..Default::default()
+            }));
+            return;
+        }
+    };
+    if let Some(completion) = &mut collapse.special_power_completion {
+        if completion.creator_set {
+            return;
+        }
+        completion.creator = creator;
+        completion.creator_set = true;
+        return;
+    }
+    collapse.special_power_completion = Some(SpecialPowerCompletion {
+        creator,
+        creator_set: true,
+    });
+}
+
+/// `SpecialPowerCompletionDie::onDie` and `notifyScriptEngine`: when its
+/// mux applies and `setCreator` named an object, the power it names is
+/// noted as completed for the object's controlling player. A delivery's
+/// first transport has the primary object as its creator; the others have
+/// `INVALID_ID`, as the original sets them.
+fn special_power_completion_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialPowerCompletionDieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &data.die.die_mux, info) {
+        return Ok(());
+    }
+    let Some(power) = data
+        .special_power
+        .as_ref()
+        .filter(|power| !power.is_empty())
+    else {
+        return Ok(());
+    };
+    let completion = match &list.objects[object].modules[module].state {
+        ModuleState::StructureCollapse(collapse) => collapse.special_power_completion,
+        _ => None,
+    };
+    let Some(completion) = completion.filter(|completion| completion.creator_set) else {
+        return Ok(());
+    };
+    if completion.creator == crate::object::INVALID_ID || list.scripts.is_none() {
+        return Ok(());
+    }
+    let player = controlling_player(list, ctx, object);
+    crate::script_engine::engine(list)
+        .finished_special_powers
+        .push((player, power.clone(), completion.creator));
+    Ok(())
 }
 
 /// `Object::scoreTheKill`: a kill of what no playable side owned, or of
@@ -821,6 +912,11 @@ pub(crate) fn on_die(
                 };
                 crate::ocl::create(list, ctx, ocl, object, info.source, 0)?;
             }
+        }
+        if let Some(ModuleData::SpecialPowerCompletionDie(d)) =
+            module_data(list, ctx, object, module)
+        {
+            special_power_completion_on_die(list, ctx, object, module, d, info)?;
         }
         if let Some(ModuleData::CrushDie(d)) = module_data(list, ctx, object, module) {
             crush_die(list, ctx, object, d, info)?;

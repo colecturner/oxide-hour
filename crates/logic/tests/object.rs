@@ -4,7 +4,9 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::art::ArtLibrary;
 use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::locomotor::{BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING};
+use iron_dunes_logic::locomotor::{
+    BIGNUM, IS_CLOSE_ENOUGH_DIST_3D, OFFSET_INCREASING, PRECISE_Z_POS,
+};
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiState, Helper, ModuleKind, ModuleState};
 use iron_dunes_logic::object::{
@@ -12513,13 +12515,27 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
 
 #[test]
 fn an_idle_delivery_aircraft_dives_only_at_the_origin() {
-    // Made at the origin, where its target is until a delivery: it dives
-    // on its first update.
-    let result = run_frames(b"Cargo", 2, |_, _, _| {});
-    assert_eq!(
-        result,
-        Err((1, "a delivering aircraft's dive is not ported".to_owned()))
-    );
+    use iron_dunes_logic::ai::deliver::DiveState;
+    // Made at the origin, where its target is until a delivery. Retail's
+    // m_diveState is pre-dive as constructed, then one branch runs each
+    // update: frame 1 enters the dive and sets precise Z, frame 2 ends it
+    // and clears precise Z, and later frames stay post-dive.
+    run_frames(b"Cargo", 4, |list, made, frame| {
+        let state = last_ai(&list.objects[made]);
+        let current = state.current_locomotor.expect("a current locomotor");
+        let precise = state.locomotor_set.locomotors[current].flags & PRECISE_Z_POS != 0;
+        let (expected_dive, expected_precise) = match frame {
+            // The object's first AI update is scheduled for frame 1, so the
+            // check after the frame-0 step still sees the constructed state.
+            0 | 1 => (DiveState::Pre, false),
+            2 => (DiveState::Diving, true),
+            _ => (DiveState::Post, false),
+        };
+        assert_eq!(state.deliver_dive_state, expected_dive, "frame {frame}");
+        assert_eq!(precise, expected_precise, "frame {frame} precise Z");
+        assert!(state.deliver.is_none(), "frame {frame} stored a delivery");
+    })
+    .unwrap();
 }
 
 #[test]

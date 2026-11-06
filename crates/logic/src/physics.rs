@@ -842,7 +842,7 @@ fn check_for_overlap_collision(
         me.current_overlap = other_id;
     }
     if me.previous_overlap != other_id {
-        attempt_no_crush_damage(list, ctx, other)?;
+        attempt_no_crush_damage(list, ctx, other, object)?;
     }
 
     let (front_crushed, back_crushed) = crate::body::crushed(&list.objects[other]);
@@ -937,28 +937,53 @@ fn check_for_overlap_collision(
 /// becomes a repulsor. The damage effects are the client's, and no
 /// player retaliates (only a human one with retaliation on, which a
 /// message from the client turns on after the game starts). A hive
-/// structure passing it to its slaves is not ported.
+/// structure passes it to the slave or rider nearest the crusher, or,
+/// when its swallowed types include crush, swallows it without one,
+/// through `body::attempt_damage`'s port of
+/// `HiveStructureBody::attemptDamage`.
 fn attempt_no_crush_damage(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
+    source: usize,
 ) -> io::Result<()> {
+    let (indestructible, effectively_dead, is_hive) = {
+        let o = &list.objects[object];
+        let Some(body) = o.body else {
+            return Ok(());
+        };
+        let ModuleState::ActiveBody(state) = &o.modules[body].state else {
+            return Ok(());
+        };
+        let is_hive = match o.modules[body].kind {
+            ModuleKind::Behavior(i) => {
+                ctx.things.templates[o.template].behavior_modules[i].name == b"HiveStructureBody"
+            }
+            ModuleKind::Helper(_) => false,
+        };
+        (state.indestructible, o.effectively_dead, is_hive)
+    };
+    if is_hive {
+        let name = |names: &[&str], wanted: &str| {
+            names
+                .iter()
+                .position(|&n| n == wanted)
+                .expect("a known name")
+        };
+        let info = crate::body::DamageInfo {
+            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+            kill: false,
+            source: Some(source),
+            amount: 0.0,
+        };
+        crate::body::attempt_damage(list, ctx, object, &info)?;
+        return Ok(());
+    }
+    if indestructible || effectively_dead {
+        return Ok(());
+    }
     let o = &list.objects[object];
-    let Some(body) = o.body else {
-        return Ok(());
-    };
-    let ModuleState::ActiveBody(state) = &o.modules[body].state else {
-        return Ok(());
-    };
-    if let ModuleKind::Behavior(i) = o.modules[body].kind {
-        let name = &ctx.things.templates[o.template].behavior_modules[i].name;
-        if name == b"HiveStructureBody" {
-            return Err(unsupported("crushing a hive structure is not ported"));
-        }
-    }
-    if state.indestructible || o.effectively_dead {
-        return Ok(());
-    }
     if ctx.enable_repulsors && is_kind_of(&ctx.things.templates[o.template], "CAN_BE_REPULSED") {
         list.objects[object].status |= OBJECT_STATUS_REPULSOR;
     }

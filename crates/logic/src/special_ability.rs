@@ -6,12 +6,13 @@
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
 //! powers, a bomb truck's disguise, Black Lotus's cash theft and capture of a
 //! building, the infantry's capture of a building, the mine-clearing charges
-//! (TNT, timed, booby trap and remote) and the Helix's napalm bomb are ported;
-//! the rest stop by name when ordered. Persistent preparation repeats its
-//! trigger, holding the countdown until the power recharges when the data asks
-//! it to. A targetless remote trigger blows the charges already placed without
-//! revealing a saboteur that loses stealth on triggering. Sounds, the laser
-//! drawables and the capture's flashing are the client's.
+//! (TNT, timed, booby trap and remote), the Helix's napalm bomb and the Missile
+//! Defender's laser-guided missiles are ported; the rest stop by name when
+//! ordered. Persistent preparation repeats its trigger, holding the countdown
+//! until the power recharges when the data asks it to. A targetless remote
+//! trigger blows the charges already placed without revealing a saboteur that
+//! loses stealth on triggering. Sounds, the laser drawables and the capture's
+//! flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -39,6 +40,9 @@ const INFANTRY_CAPTURE: &str = "SPECIAL_INFANTRY_CAPTURE_BUILDING";
 
 /// `SPECIAL_HELIX_NAPALM_BOMB`.
 const HELIX_NAPALM_BOMB: &str = "SPECIAL_HELIX_NAPALM_BOMB";
+
+/// `SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES`.
+const MISSILE_DEFENDER: &str = "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES";
 
 /// The abilities that place a sticky-bomb special object on a target.
 const CHARGE_ABILITIES: [&str; 4] = [
@@ -128,7 +132,9 @@ fn kill_special_objects(
 
 /// `SpecialAbilityUpdate::endPreparation`: the powers whose special object is
 /// a laser or data stream do not keep it past the preparation; placed charges
-/// do.
+/// do. Removing the Missile Defender's laser puts the original primary weapon
+/// set back, which the original does even though the primary was not the
+/// locked one.
 fn end_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -137,9 +143,20 @@ fn end_preparation(
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
     match power_type(ctx, data) {
+        Some(MISSILE_DEFENDER) => {
+            kill_special_objects(list, ctx, object, module)?;
+            crate::ai::attack::update_weapon_set(list, ctx, object);
+            if list.objects[object].weapon_set.weapons[0].is_some() {
+                crate::weapon::set_weapon_lock(
+                    &mut list.objects[object].weapon_set,
+                    0,
+                    crate::weapon::WeaponLock::Temporarily,
+                );
+            }
+            Ok(())
+        }
         Some(
-            "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES"
-            | "SPECIAL_HACKER_DISABLE_BUILDING"
+            "SPECIAL_HACKER_DISABLE_BUILDING"
             | "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK"
             | BLACKLOTUS_CAPTURE
             | BLACKLOTUS_STEAL_CASH
@@ -224,8 +241,9 @@ fn power_type(
 /// it has no unpacking to do, and wakes. The original's other mutually
 /// exclusive abilities on the object are told to stop; its list leaves
 /// disguise alone. Disguise, Black Lotus's cash theft and building capture,
-/// the infantry's building capture, the charge abilities and the Helix's
-/// napalm bomb are the powers this module admits.
+/// the infantry's building capture, the charge abilities, the Helix's
+/// napalm bomb and the Missile Defender's laser-guided missiles are the
+/// powers this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -243,6 +261,7 @@ pub(crate) fn initiate_intent(
         && kind != BLACKLOTUS_STEAL_CASH
         && kind != INFANTRY_CAPTURE
         && kind != HELIX_NAPALM_BOMB
+        && kind != MISSILE_DEFENDER
         && !CHARGE_ABILITIES.contains(&kind)
     {
         return Err(unsupported(format!(
@@ -523,7 +542,8 @@ fn start_facing(
 }
 
 /// `continuePreparation`: within its abort range, if it has one, and a
-/// captured building is still an enemy's to take; an infantry capture keeps
+/// captured building is still an enemy's to take; a Missile Defender's target
+/// must still exist and not be an ally, and an infantry capture keeps
 /// restarting its power's recharge every preparation frame. (The other
 /// powers' own tests are of powers not ported.)
 fn continue_preparation(
@@ -540,6 +560,13 @@ fn continue_preparation(
         return Ok(false);
     }
     let kind = power_type(ctx, data);
+    if kind == Some(MISSILE_DEFENDER) {
+        let target = state(list, object, module).target;
+        let Some(target) = list.find(target) else {
+            return Ok(false);
+        };
+        return Ok(crate::contain::relationship(list, ctx, object, target) != Relationship::Allies);
+    }
     if kind != Some(BLACKLOTUS_CAPTURE) && kind != Some(INFANTRY_CAPTURE) {
         return Ok(true);
     }
@@ -639,6 +666,14 @@ fn start_preparation(
                     clear_conditions(list, object, &["UNPACKING"]);
                     list.objects[object].module_conditions |= condition_bit("FIRING_A");
                 }
+            }
+        }
+        Some(MISSILE_DEFENDER) => {
+            let target = state(list, object, module).target;
+            if list.find(target).is_some() {
+                // `createSpecialObject` then `initLaser`; the laser drawable
+                // and `initLaser` are the client's.
+                create_special_object(list, ctx, object, module, data)?;
             }
         }
         _ => {}
@@ -827,6 +862,32 @@ fn trigger_ability_effect(
         Some("SPECIAL_DISGUISE_AS_VEHICLE") => {
             if let Some(target) = list.find(target) {
                 crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
+            }
+        }
+        Some(MISSILE_DEFENDER) => {
+            if let Some(target) = list.find(target) {
+                // The original only attacks when the secondary slot holds a
+                // weapon; it locks that slot and asks the AI for an unlimited
+                // number of shots at the target.
+                crate::ai::attack::update_weapon_set(list, ctx, object);
+                if list.objects[object].weapon_set.weapons[1].is_some() {
+                    crate::weapon::set_weapon_lock(
+                        &mut list.objects[object].weapon_set,
+                        1,
+                        crate::weapon::WeaponLock::Temporarily,
+                    );
+                    if let Some(ai) = ai_module(list, object) {
+                        crate::ai::attack::ai_attack_object_with_max_shots(
+                            list,
+                            ctx,
+                            object,
+                            ai,
+                            target,
+                            crate::weapon::NO_MAX_SHOTS_LIMIT,
+                            CommandSource::Ai,
+                        )?;
+                    }
+                }
             }
         }
         Some(HELIX_NAPALM_BOMB) => {
@@ -1035,6 +1096,7 @@ pub(crate) fn update(
         return Ok(calc_sleep_time(list, object, module, data));
     }
     let target = state(list, object, module).target;
+    let missile_defender = kind == Some(MISSILE_DEFENDER);
     let target_dead = target != INVALID_ID
         && list
             .find(target)
@@ -1044,10 +1106,20 @@ pub(crate) fn update(
         && list
             .find(target)
             .is_some_and(|t| list.objects[t].team == list.objects[object].team);
-    // A hidden target slips away before the preparation completes; one still
-    // hidden once it has is caught. Cash theft shares the capture abort.
-    let target_hidden = (capture || kind == Some(BLACKLOTUS_STEAL_CASH))
+    // The Missile Defender aborts on a structure outright and on a hidden
+    // target even once preparation is complete; the capture powers and cash
+    // theft only lose a hidden target before the preparation completes.
+    let target_structure = missile_defender
+        && target != INVALID_ID
+        && list.find(target).is_some_and(|t| {
+            crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[t].template],
+                "STRUCTURE",
+            )
+        });
+    let target_hidden = ((capture || kind == Some(BLACKLOTUS_STEAL_CASH))
         && state(list, object, module).prep_frames != 0
+        || missile_defender)
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
             let o = &list.objects[t];
@@ -1061,7 +1133,7 @@ pub(crate) fn update(
                 .is_some_and(|d| d.special_power.as_deref() == Some(power))
         })
     });
-    if target_dead || target_allied || target_hidden || !has_power {
+    if target_dead || target_structure || target_allied || target_hidden || !has_power {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
         on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));

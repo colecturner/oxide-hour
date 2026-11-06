@@ -716,7 +716,7 @@ fn hive_taker(
             .iter()
             .filter_map(|&id| list.find(id))
             .collect()
-    } else if crate::contain::contain_module_data(list, ctx, hive).is_some() {
+    } else if let Some(data) = crate::contain::contain_module_data(list, ctx, hive) {
         let riders = o.modules.iter().find_map(|m| match &m.state {
             ModuleState::Transport(c) | ModuleState::Overlord(c) => Some(c.contained.clone()),
             ModuleState::Garrison(g) => Some(g.contain.contained.clone()),
@@ -724,14 +724,30 @@ fn hive_taker(
         });
         match riders {
             Some(riders) => riders,
-            None if list.objects.iter().any(|r| r.contained_by == Some(hive)) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a hive's riders in this kind of container are not ported",
-                ));
+            // `OpenContain::getClosestRider` walks the module's own list.
+            // A tunnel's or cave's is kept on its shared tracker instead,
+            // so this list stays empty even when the system holds riders.
+            None if matches!(
+                data,
+                ModuleData::TunnelContain(_) | ModuleData::CaveContain(_)
+            ) =>
+            {
+                Vec::new()
             }
-            // A tunnel's own list is empty.
-            None => Vec::new(),
+            // The remaining non-transport containers keep their riders only
+            // as `contained_by` in this port. Retail's list is in entry
+            // order, which the entering frame stands in for, ties in object
+            // order.
+            None => {
+                let mut riders: Vec<usize> = list
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(rider, o)| (o.contained_by == Some(hive)).then_some(rider))
+                    .collect();
+                riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
+                riders
+            }
         }
     } else {
         return Ok(None);

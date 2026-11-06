@@ -182,7 +182,7 @@ pub(crate) fn parking_offset(list: &ObjectList, ctx: &NewObjectContext<'_>, obje
 /// `reserveSpace`.
 fn reserve_space(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     pp: ParkingPlace,
     id: ObjectId,
     offset: f32,
@@ -761,7 +761,7 @@ pub(crate) fn is_allowed_to_move_away(list: &ObjectList, object: usize, module: 
 /// as it searches, so one found further off may keep a space it never uses.
 fn find_suitable_airfield(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<Option<usize>> {
     let id = list.objects[object].id;
@@ -1090,7 +1090,7 @@ pub(super) fn on_exit(
 /// approach, or a parking space if it needs no runway.
 fn enter_returning_for_landing(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Step> {
@@ -1200,7 +1200,7 @@ fn update_circling(
 /// waits.
 fn update_awaiting(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     landing: bool,
@@ -1648,7 +1648,7 @@ fn append_best_parking_assignment(
 /// down the runway. No airfield or space skips this.
 fn enter_pause(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Step> {
@@ -1813,7 +1813,7 @@ fn enter_park_orient(
 /// to the space's orientation.
 fn update_park_orient(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Step> {

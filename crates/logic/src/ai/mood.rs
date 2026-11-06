@@ -1094,7 +1094,7 @@ fn can_any_slaves_use_weapon_against(
     Ok(false)
 }
 
-/// `Object::isAbleToAttack`. A slave's disabling is not ported.
+/// `Object::isAbleToAttack`.
 pub fn is_able_to_attack(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1115,10 +1115,25 @@ pub fn is_able_to_attack(
         return Ok(false);
     }
     let thing = &ctx.things.templates[o.template];
-    if (is_kind_of(thing, "PORTABLE_STRUCTURE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS"))
-        && o.disabled_mask & (DISABLED_HACKED | DISABLED_EMP) != 0
-    {
-        return Ok(false);
+    if is_kind_of(thing, "PORTABLE_STRUCTURE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+        if o.disabled_mask & (DISABLED_HACKED | DISABLED_EMP) != 0 {
+            return Ok(false);
+        }
+        // A stinger soldier is disabled with its site: the first slaved
+        // update is the one looked at, and an invalid or missing slaver
+        // falls through.
+        if is_kind_of(thing, "INFANTRY") {
+            let slaver = o.modules.iter().find_map(|m| match m.state {
+                ModuleState::Slaved { slaver, .. }
+                | ModuleState::MobMemberSlaved { slaver, .. } => Some(slaver),
+                _ => None,
+            });
+            if let Some(slaver) = slaver.and_then(|id| list.find(id)) {
+                if list.objects[slaver].disabled_mask & DISABLED_SUBDUED != 0 {
+                    return Ok(false);
+                }
+            }
+        }
     }
     let can_attack_kind = is_kind_of(thing, "CAN_ATTACK");
     let ai_module = o.modules.iter().position(|m| {

@@ -76,6 +76,7 @@ pub struct Deliver {
     pub previous_distance_sqr: f32,
     pub free_to_exit: bool,
     pub accepting_commands: bool,
+    /// Mirrors `AiState::deliver_dive_state` while delivering.
     pub dive_state: DiveState,
     pub state: DeliverState,
     /// `DeliveringState`'s members.
@@ -252,7 +253,9 @@ pub fn deliver_payload(
     } else {
         DiveState::Pre
     };
-    ai_mut(list, object, module).deliver = Some(Box::new(Deliver {
+    let state = ai_mut(list, object, module);
+    state.deliver_dive_state = dive_state;
+    state.deliver = Some(Box::new(Deliver {
         move_to,
         target,
         data: data.clone(),
@@ -272,6 +275,52 @@ pub fn deliver_payload(
     check_for_transitions(list, ctx, object, module, status, 0)
 }
 
+/// One update of `m_diveState`'s distance checks: pre-dive starts diving
+/// within the start distance (2D), and diving ends within the end
+/// distance (3D). The caller keeps the state, as the original's member
+/// does.
+fn advance_dive(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    target: [f32; 3],
+    start_distance: f32,
+    end_distance: f32,
+    dive_state: DiveState,
+) -> DiveState {
+    match dive_state {
+        DiveState::Pre => {
+            if distance_sqr_2d(list, object, target) <= start_distance * start_distance {
+                set_flags(list, object, module, PRECISE_Z_POS, 0);
+                DiveState::Diving
+            } else {
+                DiveState::Pre
+            }
+        }
+        DiveState::Diving => {
+            let z = list.objects[object].position[2] - target[2];
+            let current_sqr = distance_sqr_2d(list, object, target) + z * z;
+            if current_sqr <= end_distance * end_distance {
+                set_flags(list, object, module, 0, PRECISE_Z_POS);
+                DiveState::Post
+            } else {
+                DiveState::Diving
+            }
+        }
+        DiveState::Post => DiveState::Post,
+    }
+}
+
+/// Store `m_diveState` on the update, and mirror it in the delivery's
+/// state record while one exists.
+fn set_dive_state(list: &mut ObjectList, object: usize, module: usize, dive_state: DiveState) {
+    let state = ai_mut(list, object, module);
+    state.deliver_dive_state = dive_state;
+    if let Some(deliver) = state.deliver.as_mut() {
+        deliver.dive_state = dive_state;
+    }
+}
+
 /// `DeliverPayloadAIUpdate::update`: the machine, unless the AI is dead;
 /// then the dive, whose state moves with the distance to the target; then
 /// the AI update. It never sleeps.
@@ -286,32 +335,58 @@ pub(crate) fn update(
         let status = state_update(list, ctx, object, module, state)?;
         check_for_transitions(list, ctx, object, module, status, 0)?;
     }
-    match ai(list, object, module).deliver.as_deref() {
-        // m_targetPos is zero and the start distance too, until delivering.
-        None => {
-            if distance_sqr_2d(list, object, [0.0; 3]) <= 0.0 {
-                return Err(unsupported("a delivering aircraft's dive is not ported"));
+    // The original handles the dive regardless of the delivery state
+    // machine, and its m_diveState advances at most one branch per update.
+    // Before a delivery m_targetPos is zero and m_data is default, so the
+    // target and both dive distances are zero.
+    let dive_state = ai(list, object, module).deliver_dive_state;
+    let (target, start_distance, end_distance, strafing_slot) =
+        match ai(list, object, module).deliver.as_deref() {
+            Some(d) => (
+                d.target,
+                d.data.dive_start_distance,
+                d.data.dive_end_distance,
+                d.data.strafing_weapon_slot,
+            ),
+            None => {
+                let data = DeliverPayloadData::default();
+                (
+                    [0.0; 3],
+                    data.dive_start_distance,
+                    data.dive_end_distance,
+                    data.strafing_weapon_slot,
+                )
             }
+        };
+    match dive_state {
+        DiveState::Pre => {
+            let next = advance_dive(
+                list,
+                object,
+                module,
+                target,
+                start_distance,
+                end_distance,
+                dive_state,
+            );
+            set_dive_state(list, object, module, next);
         }
-        Some(d) if d.dive_state == DiveState::Pre => {
-            let (target, start) = (d.target, d.data.dive_start_distance);
-            if distance_sqr_2d(list, object, target) <= start * start {
-                deliver(list, object, module).dive_state = DiveState::Diving;
-                set_flags(list, object, module, PRECISE_Z_POS, 0);
-            }
-        }
-        Some(d) if d.dive_state == DiveState::Diving => {
-            let (target, end) = (d.target, d.data.dive_end_distance);
+        DiveState::Diving => {
             let z = list.objects[object].position[2] - target[2];
             let current_sqr = distance_sqr_2d(list, object, target) + z * z;
-            if current_sqr <= end * end {
-                deliver(list, object, module).dive_state = DiveState::Post;
-                set_flags(list, object, module, 0, PRECISE_Z_POS);
-            }
+            let next = advance_dive(
+                list,
+                object,
+                module,
+                target,
+                start_distance,
+                end_distance,
+                dive_state,
+            );
+            set_dive_state(list, object, module, next);
             // The original strafes in this branch too, so the dive's last
             // frame still fires.
-            let slot = deliver(list, object, module).data.strafing_weapon_slot;
-            if slot != -1 {
+            if strafing_slot != -1 {
                 let velocity = physics_module(list, ctx, object).and_then(|p| {
                     match &list.objects[object].modules[p].state {
                         ModuleState::Physics(physics) => Some(physics.vel),
@@ -321,9 +396,7 @@ pub(crate) fn update(
                 // `getVelocity` is never null on a delivery aircraft.
                 let velocity = velocity.unwrap_or([0.0; 3]);
                 if velocity[2] < 5.0 {
-                    let d = deliver(list, object, module);
-                    let start_distance = d.data.dive_start_distance;
-                    let end_distance = end.abs();
+                    let end_distance = end_distance.abs();
                     let current_distance = current_sqr.sqrt();
                     let dive_ratio =
                         (start_distance - current_distance) / (start_distance - end_distance);
@@ -344,7 +417,7 @@ pub(crate) fn update(
                     crate::ai::attack::update_weapon_set(list, ctx, object);
                     set_weapon_lock(
                         &mut list.objects[object].weapon_set,
-                        slot as usize,
+                        strafing_slot as usize,
                         WeaponLock::Temporarily,
                     );
                     fire_current_weapon_at_position(list, ctx, object, strafe)?;
@@ -352,7 +425,7 @@ pub(crate) fn update(
                 }
             }
         }
-        Some(_) => {}
+        DiveState::Post => {}
     }
     super::update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)

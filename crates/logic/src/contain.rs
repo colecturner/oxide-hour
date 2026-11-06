@@ -1967,7 +1967,9 @@ pub(crate) fn is_exit_busy(
     if d.is_delay_exit_in_air && z - ground_height(ctx.terrain, x, y) > 0.0 {
         return Ok(true);
     }
-    let ModuleState::Transport(contain) = &list.objects[container].modules[module].state else {
+    let (ModuleState::Transport(contain) | ModuleState::Overlord(contain)) =
+        &list.objects[container].modules[module].state
+    else {
         unreachable!("a transport's state");
     };
     Ok(ctx.frame < contain.frame_exit_not_busy)
@@ -1996,6 +1998,12 @@ pub(crate) fn exit_object_via_door(
     // door countdown or exit path cycling.
     if let Some((module, d)) = garrison_module(list, ctx, container) {
         return exit_garrison_via_door(list, ctx, container, module, rider, d);
+    }
+    // `HealContain` inherits `OpenContain::exitObjectViaDoor`; its door and
+    // exit path are the ones `HealContain::update` sends its riders through
+    // when they are fully healed.
+    if let Some((module, d)) = heal_module(list, ctx, container) {
+        return exit_heal(list, ctx, container, module, rider, d);
     }
     let Some((module, d)) = exit_transport_module(list, ctx, container) else {
         return Err(io::Error::new(
@@ -2417,8 +2425,39 @@ pub(crate) fn add_entering(
     }
 }
 
+/// The list `OpenContain::onCollide` walks: the collided module's own
+/// `m_containList`, which is a transport's or overlord's contained list, a
+/// garrison's, or the objects a heal pad holds. A tunnel or cave keeps its
+/// riders on the tunnel tracker, not on the module's list, so it sees none.
+fn on_collide_riders(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Vec<usize> {
+    let o = &list.objects[container];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    let Some(module) = o.modules.iter().position(
+        |m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain")),
+    ) else {
+        return Vec::new();
+    };
+    match &o.modules[module].state {
+        ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+            contain.contained.clone()
+        }
+        ModuleState::Garrison(state) => state.contain.contained.clone(),
+        ModuleState::OpenContain { .. } => match contain_module_data(list, ctx, container) {
+            Some(ModuleData::HealContain(_)) => heal_riders(list, container),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 /// `OpenContain::onCollide`: only an AI object trying to enter this one, once
-/// riders of other players are put out (not ported), and with room.
+/// riders of other players are put out, and with room. The original advances
+/// its iterator before the rider can change the list; the riders are copied
+/// first for the same reason.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2439,15 +2478,25 @@ pub(crate) fn on_collide(
         return Ok(());
     }
     let them = controlling_player(list, ctx, other);
-    let riders = contained_items(list, container).unwrap_or_default();
-    if riders
-        .iter()
-        .any(|&r| controlling_player(list, ctx, r) != them)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "putting out the riders of another player is not ported",
-        ));
+    let riders = on_collide_riders(list, ctx, container);
+    for rider in riders {
+        if controlling_player(list, ctx, rider) == them {
+            continue;
+        }
+        // `removeFromContain(rider, TRUE)` and the AI path both expose a
+        // stealthed garrison rider before it leaves; the AI path cannot take
+        // the flag, so `markAsDetected` comes first.
+        if is_kind_of(
+            &ctx.things.templates[list.objects[rider].template],
+            "STEALTH_GARRISON",
+        ) {
+            crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
+        }
+        if let Some(module) = ai_module(list, rider) {
+            crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+        } else {
+            remove_from_contain(list, ctx, container, rider)?;
+        }
     }
     if is_valid_for_entering(list, ctx, container, other, true)? {
         add_entering(list, ctx, container, other)?;
@@ -3678,6 +3727,19 @@ fn garrison_module<'a>(
     (0..list.objects[container].modules.len()).find_map(|m| {
         match module_data(list, ctx, container, m) {
             Some(ModuleData::GarrisonContain(d)) => Some((m, d)),
+            _ => None,
+        }
+    })
+}
+
+fn heal_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    container: usize,
+) -> Option<(usize, &'a HealContainModuleData)> {
+    (0..list.objects[container].modules.len()).find_map(|m| {
+        match module_data(list, ctx, container, m) {
+            Some(ModuleData::HealContain(d)) => Some((m, d)),
             _ => None,
         }
     })

@@ -543,6 +543,9 @@ pub struct AiState {
     pub dozer: Option<DozerIdle>,
     /// `DeliverPayloadAIUpdate`'s own state, once delivering.
     pub deliver: Option<Box<crate::ai::deliver::Deliver>>,
+    /// `DeliverPayloadAIUpdate::m_diveState`, a member of the update:
+    /// `DIVESTATE_PREDIVE` as constructed, and reset by `deliverPayload`.
+    pub deliver_dive_state: crate::ai::deliver::DiveState,
     /// `m_completedWaypoint`, an index into the map's waypoints.
     pub completed_waypoint: Option<usize>,
     /// A jet's own state.
@@ -1444,6 +1447,7 @@ impl AiState {
             can_path_through_units: false,
             dozer: None,
             deliver: None,
+            deliver_dive_state: crate::ai::deliver::DiveState::Pre,
             completed_waypoint: None,
             jet: None,
             missile: None,

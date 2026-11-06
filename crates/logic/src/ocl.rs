@@ -12,7 +12,7 @@ use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
-    NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::{ai_module, CellType, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
@@ -334,7 +334,8 @@ fn create_internal(
 /// on, the others off by the error radius), starts back along its line by
 /// half again its delivery distance, on the primary's player's default
 /// team, targetable by script, holding its payload, each in a container if
-/// it has one.
+/// it has one. The first transport's die creator is the primary object, as
+/// the original sets it; the others' is `INVALID_ID`, which notes nothing.
 fn create_deliver_payload(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -395,6 +396,16 @@ fn create_deliver_payload(
         set_position(list, ctx, transport, start)?;
         set_orientation(list, ctx, transport, orient)?;
         list.objects[transport].producer = list.objects[primary].id;
+        // Notify special power tracking: only the first formation member
+        // gets the primary as its die creator; the rest get INVALID_ID.
+        if let Some(die) = special_power_completion_die(list, ctx, transport) {
+            let creator = if index == 0 {
+                list.objects[primary].id
+            } else {
+                INVALID_ID
+            };
+            crate::death::set_special_power_completion_creator(list, transport, die, creator);
+        }
         crate::properties::set_script_status(
             list,
             transport,
@@ -404,11 +415,6 @@ fn create_deliver_payload(
         );
         if nugget.delay_delivery_frames_max > 0 {
             return Err(unsupported("a delivery's delayed start is not ported"));
-        }
-        if has_special_power_completion_die(list, ctx, transport) {
-            return Err(unsupported(
-                "a delivery's special power tracking is not ported",
-            ));
         }
         let Some(ai) = ai_module(list, transport) else {
             continue;
@@ -480,6 +486,11 @@ fn create_deliver_payload(
                 if let Some(container) = container {
                     let chute = new_object(list, ctx, container, team, 0)?;
                     set_position(list, ctx, chute, start)?;
+                    if has_special_power_completion_die(list, ctx, chute) {
+                        return Err(unsupported(
+                            "a delivery container's special power tracking is not ported",
+                        ));
+                    }
                     list.objects[chute].producer = list.objects[transport].id;
                     if let Some((module, data)) =
                         crate::parachute::parachute_module(list, ctx, chute)
@@ -503,18 +514,27 @@ fn create_deliver_payload(
     Ok(first_transport)
 }
 
+/// The module `findSpecialPowerCompletionDie` finds, if any.
+fn special_power_completion_die(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::SpecialPowerCompletionDie(_))
+        )
+    })
+}
+
 /// Whether `findSpecialPowerCompletionDie` finds one.
 fn has_special_power_completion_die(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> bool {
-    (0..list.objects[object].modules.len()).any(|module| {
-        matches!(
-            module_data(list, ctx, object, module),
-            Some(ModuleData::SpecialPowerCompletionDie(_))
-        )
-    })
+    special_power_completion_die(list, ctx, object).is_some()
 }
 
 /// `calcRandomForce`.
