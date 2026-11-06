@@ -12,8 +12,8 @@ use super::moving::FACTION_STRUCTURES;
 use super::{ai, ai_mut, unsupported, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
 use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_STEALTHED};
 use crate::contain::{
-    contained_items, is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire,
-    relationship,
+    contain_module_data, contained_items, is_contact_weapon, is_damage_weapon,
+    is_passenger_allowed_to_fire, relationship,
 };
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -557,7 +557,7 @@ pub(super) fn is_within_attack_range(
 /// `Object::getAbleToAttackSpecificObject` for a new target from the AI,
 /// as `PartitionFilterPossibleToAttack` asks: whether it is possible, now
 /// or after moving. (A masked victim is the enclosed kind of passenger.)
-pub(crate) fn is_able_to_attack_specific_object(
+pub fn is_able_to_attack_specific_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
@@ -586,11 +586,53 @@ pub(crate) fn is_able_to_attack_specific_object(
         if !is_kind_of(thing, "DISGUISER") {
             return Ok(false);
         }
-        if v.status & status_bit("DISGUISED") != 0 {
-            return Err(unsupported("attacking a disguised unit is not ported"));
+        if v.status & status_bit("DISGUISED") != 0
+            && !disguised_player_is_enemy(list, ctx, source, victim)
+        {
+            return Ok(false);
         }
     }
     is_able_to_use_weapon_against(list, ctx, source, victim)
+}
+
+/// `WeaponSet::getAbleToAttackSpecificObject`'s disguised branch and
+/// `PartitionFilterStealthedAndUndetected::allow`'s: a stealthed,
+/// undetected `DISGUISER` is attackable when its disguise's controlling
+/// player's default team is the source's enemy. An object with no
+/// `StealthUpdate`, one not yet disguised, or a disguise index no player
+/// has (the original's null `getNthPlayer`) counts as attackable.
+fn disguised_player_is_enemy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+) -> bool {
+    let Some((disguised, index)) =
+        list.objects[victim]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguised,
+                    disguise_as_player_index,
+                    ..
+                } => Some((disguised, disguise_as_player_index)),
+                _ => None,
+            })
+    else {
+        return true;
+    };
+    if !disguised {
+        return true;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return true;
+    };
+    if index >= ctx.players.players.len() {
+        return true;
+    }
+    let source_player = controlling_player(list, ctx, source);
+    relationship_to_default_team(ctx, source_player, index) == Relationship::Enemies
 }
 
 /// `getVictimAntiMask`.
@@ -625,36 +667,63 @@ pub(super) fn victim_anti_mask(
     }
 }
 
-/// `WeaponSet::getAbleToUseWeaponAgainstTarget`. The current weapon is the
-/// primary, as nothing has changed it yet, and that one alone is tested
-/// for range. A weapon set whose damage weapons can hit with one that
-/// estimates damage; else a passenger allowed to fire who can. A hive's
-/// slaves are not ported.
+/// `CanAttackResult` as far as the port needs it: a weapon set can hit
+/// now, only after moving, or not at all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanAttack {
+    Possible,
+    AfterMoving,
+    InvalidShot,
+}
+
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget` as
+/// `getAbleToAttackSpecificObject` uses it: possible now or after moving.
 fn is_able_to_use_weapon_against(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
     victim: usize,
 ) -> io::Result<bool> {
+    Ok(able_to_use_weapon_against(list, ctx, source, victim)? != CanAttack::InvalidShot)
+}
+
+/// The full `CanAttackResult` of `WeaponSet::getAbleToUseWeaponAgainstTarget`,
+/// which its spawner branch needs: there a slave must be `Possible` now,
+/// not only after moving. The current weapon is the primary, as nothing has
+/// changed it yet, and that one alone is tested for range. A weapon set
+/// whose damage weapons can hit with one that estimates damage; else a
+/// passenger allowed to fire who can; else a spawner any of whose slaves can.
+fn able_to_use_weapon_against(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+) -> io::Result<CanAttack> {
     let anti = victim_anti_mask(list, ctx, victim);
     let weapons = current_weapons(list, ctx, source);
     let total_anti = weapons.iter().flatten().fold(0, |m, w| m | w.anti_mask);
     let o = &list.objects[source];
     let thing = &ctx.things.templates[o.template];
+    let mut within_range = false;
     if let Some(weapon) = weapons[0] {
-        let in_range =
+        within_range =
             total_anti & anti != 0 && is_within_attack_range(list, ctx, source, victim, weapon)?;
-        if !in_range
+        if !within_range
             && (is_kind_of(thing, "IMMOBILE")
                 || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
                 || o.contained_by.is_some())
         {
-            return Ok(false);
+            return Ok(CanAttack::InvalidShot);
         }
     }
+    let ok = if within_range {
+        CanAttack::Possible
+    } else {
+        CanAttack::AfterMoving
+    };
     if weapons.iter().flatten().any(|w| is_damage_weapon(w)) {
         if total_anti & anti == 0 {
-            return Ok(false);
+            return Ok(CanAttack::InvalidShot);
         }
         let limited = |w: &&WeaponTemplate| is_pitch_limited(w);
         if weapons.iter().flatten().any(limited) {
@@ -666,7 +735,7 @@ fn is_able_to_use_weapon_against(
                 }
             }
             if !any {
-                return Ok(false);
+                return Ok(CanAttack::InvalidShot);
             }
         }
         for weapon in weapons.iter().rev().flatten() {
@@ -677,31 +746,43 @@ fn is_able_to_use_weapon_against(
                 {
                     continue;
                 }
-                return Ok(true);
+                return Ok(ok);
             }
         }
     }
     if let Some(riders) = contained(list, ctx, source) {
         if !riders.is_empty() && is_passenger_allowed_to_fire(list, ctx, source, None)? {
             for rider in riders {
-                if is_able_to_attack(list, ctx, rider)?
-                    && is_able_to_use_weapon_against(list, ctx, rider, victim)?
-                {
-                    return Ok(true);
+                if is_able_to_attack(list, ctx, rider)? {
+                    let result = able_to_use_weapon_against(list, ctx, rider, victim)?;
+                    if result != CanAttack::InvalidShot {
+                        return Ok(result);
+                    }
                 }
             }
         }
     }
-    if thing
-        .behavior_modules
+    if let Some(spawn) = list.objects[source]
+        .modules
         .iter()
-        .any(|b| b.name == b"SpawnBehavior")
+        .find_map(|m| match &m.state {
+            ModuleState::Spawn(spawn) => Some(spawn),
+            _ => None,
+        })
     {
-        return Err(unsupported(
-            "whether a unit's slaves can attack is not ported",
-        ));
+        if can_any_slaves_use_weapon_against(list, ctx, spawn, victim)? {
+            // The original norks an immobile weapon-spawner's after-moving
+            // result to possible once a slave can hit.
+            if ok == CanAttack::AfterMoving
+                && is_kind_of(thing, "IMMOBILE")
+                && is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+            {
+                return Ok(CanAttack::Possible);
+            }
+            return Ok(ok);
+        }
     }
-    Ok(false)
+    Ok(CanAttack::InvalidShot)
 }
 
 /// `Weapon::isPitchLimited`.
@@ -749,7 +830,7 @@ pub(super) fn is_within_target_pitch(
 
 /// `Weapon::estimateWeaponDamage` and `WeaponTemplate::estimateWeaponTemplateDamage`.
 /// (No weapon runs out of ammo yet.)
-pub(super) fn estimate_weapon_damage(
+pub fn estimate_weapon_damage(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
@@ -774,10 +855,11 @@ pub(super) fn estimate_weapon_damage(
     if (damage == "SURRENDER" || weapon.allow_attack_garrisoned_bldgs)
         && riders.as_ref().is_some_and(|riders| !riders.is_empty())
         && is_garrisonable(list, ctx, victim)
+        && !is_immune_to_clear_building_attacks(list, ctx, victim)
     {
-        return Err(unsupported(
-            "a garrison's immunity to clearing is not ported",
-        ));
+        // A nonzero value so surrender and clear-building weapons can
+        // target an occupied garrison, however little they would do.
+        return Ok(1.0);
     }
     if damage == "DISARM" {
         let target = is_kind_of(thing, "MINE")
@@ -789,6 +871,20 @@ pub(super) fn estimate_weapon_damage(
         return Ok(1.0);
     }
     crate::body::estimate_damage(list, ctx, victim, weapon.damage_type, amount)
+}
+
+/// `ContainModuleInterface::isImmuneToClearBuildingAttacks`: only a
+/// `GarrisonContain` can be vulnerable; the base container and the other
+/// specializations are immune.
+fn is_immune_to_clear_building_attacks(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    match contain_module_data(list, ctx, object) {
+        Some(ModuleData::GarrisonContain(d)) => d.immune_to_clear_building_attacks,
+        _ => true,
+    }
 }
 
 /// `PartitionFilterFreeOfFog`: an object is clear for a player if a cell
@@ -824,9 +920,9 @@ pub(crate) fn is_insignificant_building(
 }
 
 /// `PartitionFilterStealthedAndUndetected(me, false)`: a stealthed,
-/// undetected object is rejected unless it is an undisguised disguiser,
-/// as is a container of an enemy's whose occupants are all stealthed and
-/// undetected. A disguised unit is not ported.
+/// undetected object is rejected unless it is a disguiser, as is a
+/// container of an enemy's whose occupants are all stealthed and
+/// undetected. A disguised one is hidden unless its look is an enemy's.
 fn allow_stealthed_and_undetected(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -839,7 +935,7 @@ fn allow_stealthed_and_undetected(
             return Ok(false);
         }
         if o.status & status_bit("DISGUISED") != 0 {
-            return Err(unsupported("a disguised unit's stealth is not ported"));
+            return Ok(disguised_player_is_enemy(list, ctx, me, other));
         }
         return Ok(true);
     }
@@ -899,22 +995,64 @@ fn allow_building(
     Ok(contained(list, ctx, other).is_some() && is_able_to_attack(list, ctx, other)?)
 }
 
-/// The riders in the object's contain module, if it has one: only
-/// transports hold any yet.
+/// The riders in the object's contain module, if it has one: transports,
+/// garrisons and overlords hold them (a garrison's own state wraps its
+/// `OpenContain`).
 fn contained(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Vec<usize>> {
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     o.modules.iter().find_map(|m| match m.kind {
         ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => match &m.state {
             ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.clone()),
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
             _ => Some(Vec::new()),
         },
         _ => None,
     })
 }
 
+/// `SpawnBehavior::canAnySlavesAttack`: any slave the spawner still lists
+/// that is itself able to attack.
+fn can_any_slaves_attack(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    spawn: &crate::spawn::Spawn,
+) -> io::Result<bool> {
+    for &id in &spawn.spawn_ids {
+        if let Some(slave) = list.find(id) {
+            if is_able_to_attack(list, ctx, slave)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `SpawnBehavior::getCanAnySlavesUseWeaponAgainstTarget` as
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget` consults it: the first live
+/// slave whose own weapon-against-target query is possible now or after
+/// moving decides, and only `ATTACKRESULT_POSSIBLE` passes. Unlike
+/// `canAnySlavesAttack` the slaves are not gated on `isAbleToAttack`.
+fn can_any_slaves_use_weapon_against(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    spawn: &crate::spawn::Spawn,
+    victim: usize,
+) -> io::Result<bool> {
+    for &id in &spawn.spawn_ids {
+        if let Some(slave) = list.find(id) {
+            match able_to_use_weapon_against(list, ctx, slave, victim)? {
+                CanAttack::Possible => return Ok(true),
+                CanAttack::AfterMoving => return Ok(false),
+                CanAttack::InvalidShot => {}
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// `Object::isAbleToAttack`. A slave's disabling is not ported.
-pub(crate) fn is_able_to_attack(
+pub fn is_able_to_attack(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -981,14 +1119,17 @@ pub(crate) fn is_able_to_attack(
     if ai_module.is_some() && (0..weapons.len()).any(in_slot) {
         return Ok(true);
     }
-    if thing
-        .behavior_modules
+    if let Some(spawn) = list.objects[object]
+        .modules
         .iter()
-        .any(|b| b.name == b"SpawnBehavior")
+        .find_map(|m| match &m.state {
+            ModuleState::Spawn(spawn) => Some(spawn),
+            _ => None,
+        })
     {
-        return Err(unsupported(
-            "whether a unit's slaves can attack is not ported",
-        ));
+        if can_any_slaves_attack(list, ctx, spawn)? {
+            return Ok(true);
+        }
     }
     Ok(thing.enter_guard)
 }

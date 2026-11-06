@@ -21,14 +21,13 @@ use std::io;
 
 /// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
 /// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 7] = [
+const ON_DELETE_MODULES: [&[u8]; 6] = [
     b"PropagandaCenterBehavior",
     b"PrisonBehavior",
     b"BattlePlanUpdate",
     b"NeutronMissileUpdate",
     b"POWTruckAIUpdate",
     b"PowerPlantUpgrade",
-    b"CostModifierUpgrade",
 ];
 
 fn unsupported(message: String) -> io::Error {
@@ -40,9 +39,9 @@ fn unsupported(message: String) -> io::Error {
 /// (`Object::onDestroy`), a rider saying goodbye to its container and a
 /// container (`OpenContain::onDelete`) destroying its riders. No module
 /// with a destroy interface exists. A wall piece leaves the pathfinder's
-/// wall list at once; a module with work to do on its deletion is not
-/// ported. An AI stops where it is, its path gone; its state machine
-/// halts on its deletion without exiting.
+/// wall list at once; a module with work to do on its deletion that is not
+/// ported stops by name. An AI stops where it is, its path gone; its state
+/// machine halts on its deletion without exiting.
 pub fn destroy_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -101,6 +100,19 @@ pub fn destroy_object(
             }
             Some(ModuleData::PropagandaTowerBehavior(d)) => {
                 crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
+            }
+            // `CostModifierUpgrade::onDelete`: an executed module gives its
+            // production-cost change back to its controlling player and is
+            // no longer upgraded.
+            Some(ModuleData::CostModifierUpgrade(d)) => {
+                let m = &mut list.objects[object].modules[module];
+                if m.upgrade.as_ref().is_some_and(|u| u.executed) {
+                    let player = crate::upgrade::controlling_player(list, ctx, object);
+                    ctx.players.players[player]
+                        .remove_kind_of_production_cost_change(d.kind_of, d.percentage);
+                    let m = &mut list.objects[object].modules[module];
+                    m.upgrade.as_mut().expect("an upgrade").executed = false;
+                }
             }
             // Unless disabled, which has already done it, an upgraded one
             // gives the radar back.

@@ -396,29 +396,8 @@ fn update_module(
         Some(ModuleData::ParkingPlaceBehavior(d)) => {
             crate::parking_place::update(list, ctx, at.object, at.module, d)
         }
-        // FireOCLAfterWeaponCooldownUpdate.cpp: the current weapon is the
-        // primary one of the template's weapon set (nothing attacks yet
-        // to pick another), so in another slot it is never valid this
-        // frame, and with no shots counted it fires its OCL only if none
-        // are required and the object has a weapon in its slot. Counting
-        // shots and the OCL are not ported. Every frame.
         Some(ModuleData::FireOCLAfterWeaponCooldownUpdate(d)) => {
-            let o = &list.objects[at.object];
-            let template = &ctx.things.templates[o.template];
-            let set = crate::object::find_weapon_template_set(template, o.weapon_set_flags);
-            let has =
-                |slot: usize| set.is_some_and(|s| template.weapon_sets[s].weapons[slot].is_some());
-            if d.weapon_slot == 0 && has(0) {
-                return Err(unsupported(
-                    "counting a weapon's shots for an OCL is not ported".to_owned(),
-                ));
-            }
-            if d.min_shots_required == 0 && has(d.weapon_slot) {
-                return Err(unsupported(
-                    "firing an OCL after a weapon's cooldown is not ported".to_owned(),
-                ));
-            }
-            Ok(UPDATE_SLEEP_NONE)
+            crate::module::fire_ocl::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::SpecialAbilityUpdate(d)) => {
             crate::special_ability::update(list, ctx, at.object, at.module, d)

@@ -12,6 +12,7 @@ use crate::object::{
 };
 use crate::parking_place::{bone_position_and_angle, PpInfo};
 use crate::pathfind::ai_module;
+use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{FlightDeckBehaviorModuleData, ModuleData};
@@ -448,6 +449,53 @@ pub(crate) fn set_healee(deck: &mut FlightDeck, id: crate::object::ObjectId, add
         deck.healing.retain(|&h| h != id);
         reset_wake_frame(deck, now);
     }
+}
+
+/// `FlightDeckBehavior::killAllParkedUnits`: those with a space, but for
+/// any above the terrain and not taking off or landing.
+fn kill_all_parked_units(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    purge_dead(list, object, module);
+    let parked: Vec<crate::object::ObjectId> = deck(list, object, module)
+        .spaces
+        .iter()
+        .map(|space| space.object_in_space)
+        .collect();
+    for id in parked {
+        let Some(jet) = list.find(id) else {
+            continue;
+        };
+        if list.objects[jet].effectively_dead {
+            continue;
+        }
+        let [x, y, z] = list.objects[jet].position;
+        if z - ground_height(ctx.terrain, x, y) > 0.0
+            && !crate::ai::jet::is_takeoff_or_landing_in_progress(list, jet)
+        {
+            continue;
+        }
+        crate::death::kill(list, ctx, jet)?;
+    }
+    purge_dead(list, object, module);
+    Ok(())
+}
+
+/// `FlightDeckBehavior::onDie`: its spaces are up to date, and every jet
+/// on the deck dies but for one above the terrain and not taking off or
+/// landing.
+pub(crate) fn on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &FlightDeckBehaviorModuleData,
+) -> io::Result<()> {
+    build_info(list, ctx, object, module, data)?;
+    kill_all_parked_units(list, ctx, object, module)
 }
 
 /// `FlightDeckBehavior::update`, every frame: the spaces are built

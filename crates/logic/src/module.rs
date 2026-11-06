@@ -26,6 +26,11 @@ use iron_dunes_data::module::{
 use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingTemplate};
 use std::io;
 
+// `FireOCLAfterWeaponCooldownUpdate` lives beside this file; declaring it
+// here keeps the module list in `lib.rs` untouched.
+#[path = "fire_ocl.rs"]
+pub(crate) mod fire_ocl;
+
 /// The helper modules the `Object` constructor puts before the template's
 /// behavior modules, in that order, with their module tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,6 +305,7 @@ pub enum ModuleState {
     Physics(Box<Physics>),
     AutoDeposit(AutoDeposit),
     Ocl(OclUpdate),
+    FireOclAfterWeaponCooldown(fire_ocl::FireOclAfterWeaponCooldown),
     Emp {
         current_scale: f32,
         die_frame: u32,
@@ -2035,6 +2041,13 @@ impl Module {
                 }
             }
             ModuleData::OCLUpdate(_) => ModuleState::Ocl(OclUpdate::default()),
+            // FireOCLAfterWeaponCooldownUpdate.cpp: invalid until its first
+            // update, with no shots counted.
+            ModuleData::FireOCLAfterWeaponCooldownUpdate(_) => {
+                ModuleState::FireOclAfterWeaponCooldown(
+                    fire_ocl::FireOclAfterWeaponCooldown::default(),
+                )
+            }
             ModuleData::AutoDepositUpdate(d) => ModuleState::AutoDeposit(AutoDeposit::new(d, now)),
             // StealthUpdate.cpp: its pulse phase is a client random value.
             ModuleData::StealthUpdate(d) => {

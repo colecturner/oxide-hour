@@ -19,7 +19,7 @@ use crate::locomotor::{
     PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiCommand, AiStateId, AttackMoveToState, AttackStage, CommandSource, EnterState,
+    AiCommand, AiStateId, AttackMoveToState, AttackStage, CommandSource, DozerPrimary, EnterState,
     FollowPathState, FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState,
     MoveToState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
 };
@@ -176,12 +176,83 @@ pub(super) fn is_computer_controlled(
     ctx.players.players[player].player_type == PlayerType::Computer
 }
 
+/// `AIUpdateInterface::setGoalPositionClipped`: a position from a player
+/// is kept half a partition cell inside the map's extent; an aircraft
+/// significantly above the terrain keeps at least its current locomotor's
+/// preferred height from the edge instead. Any other source gives the
+/// position as it is.
+fn set_goal_position_clipped(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> [f32; 3] {
+    let mut pos = pos;
+    if source == CommandSource::Player {
+        let mut fudge = list.partition.cell_size * 0.5;
+        if is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "AIRCRAFT",
+        ) && super::chase::is_significantly_above_terrain(list, ctx, object)
+        {
+            if let Some(current) = ai(list, object, module).current_locomotor {
+                let preferred =
+                    ai(list, object, module).locomotor_set.locomotors[current].preferred_height;
+                fudge = fudge.max(preferred);
+            }
+        }
+        let [hi_x, hi_y] =
+            crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        // The low corner is the origin; the original checks the low edge
+        // before the high one, so the high edge wins where they cross.
+        pos[0] = pos[0].max(fudge).min(hi_x - fudge);
+        pos[1] = pos[1].max(fudge).min(hi_y - fudge);
+    }
+    pos
+}
+
+/// `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand`, for a
+/// player's command: the task the primary machine is running is cancelled
+/// before the base command reaches the AI, which would otherwise leave the
+/// dozer constructing or repairing while its AI moved.
+fn cancel_player_dozer_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let primary = ai(list, object, module)
+        .dozer
+        .as_ref()
+        .expect("a dozer's primary machine")
+        .primary;
+    match primary {
+        DozerPrimary::Build(_) => super::dozer::cancel_build_task(list, ctx, object)?,
+        DozerPrimary::Repair(_) => super::dozer::cancel_repair_task(list, ctx, object)?,
+        DozerPrimary::Idle => {}
+    }
+    // The second `m_dozerMachine->resetToDefaultState` after the base
+    // command: the cancelled task's machine goes back to idle even when
+    // another task is still pending for it to resume.
+    let d = ai_mut(list, object, module)
+        .dozer
+        .as_mut()
+        .expect("a dozer's primary machine");
+    d.primary = DozerPrimary::Idle;
+    d.goal = INVALID_ID;
+    d.idle_too_long_timestamp = ctx.frame;
+    d.is_marked_as_idle = false;
+    Ok(())
+}
+
 /// `AIUpdateInterface::aiMoveToPosition`, through `aiDoCommand`: the
 /// dead, and a computer player's units asleep, ignore it. Then
 /// `privateMoveToPosition`: an immobile or disabled object stays; an
 /// idle unit's machine is cleared (the idle state has no exit), its
-/// goal set where it is told (a player's command, clipped to the map,
-/// is not ported), its blocked state cleared, the command's source kept,
+/// goal set where it is told (a player's command is clipped inside the
+/// map's extent), its blocked state cleared, the command's source kept,
 /// and it enters `AI_MOVE_TO`. Each change of state wakes the module.
 /// A unit busy with something else would move in a temporary state,
 /// which is not ported, nor are the other AI modules' moves.
@@ -210,24 +281,43 @@ pub fn ai_move_to_position_even_if_sleeping(
     source: CommandSource,
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    if o.effectively_dead {
-        return Ok(());
-    }
+    let dead = o.effectively_dead;
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
-        return Err(unsupported(&format!(
-            "moving a unit with {}, to a position, is not ported",
-            String::from_utf8_lossy(&thing.behavior_modules[i].name)
-        )));
+    let name = thing.behavior_modules[i].name.as_slice();
+    let dozer = name == b"DozerAIUpdate" || name == b"WorkerAIUpdate";
+    let immobile = is_kind_of(thing, "IMMOBILE");
+    if dozer {
+        // `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand`
+        // clear this before they ask whether the command is allowed.
+        list.objects[object].module_conditions &=
+            !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
     }
-    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+    if dead {
         return Ok(());
     }
-    if source == CommandSource::Player {
-        return Err(unsupported("a player's move command is not ported"));
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
+    {
+        // `isAllowedToRespondToAiCommands`: the Spectre gunship and other
+        // modules that forbid player commands ignore them before dispatch.
+        return Ok(());
+    }
+    if !MOVING_AI_MODULES.contains(&name) {
+        return Err(unsupported(&format!(
+            "moving a unit with {}, to a position, is not ported",
+            String::from_utf8_lossy(name)
+        )));
+    }
+    if dozer && source == CommandSource::Player {
+        cancel_player_dozer_task(list, ctx, object, module)?;
+    }
+    if immobile || list.objects[object].disabled_mask != 0 {
+        return Ok(());
     }
     if intercept_command(list, ctx, object, module, AiCommand::MoveTo(pos), source)? {
         return Ok(());
@@ -236,7 +326,8 @@ pub fn ai_move_to_position_even_if_sleeping(
         // Generated internally, perhaps by the state itself, which may not
         // take kindly to being booted out: it moves for 20 seconds.
         wake_up_now(list, ctx, object, module);
-        machine(list, object, module).goal_position = pos;
+        machine(list, object, module).goal_position =
+            set_goal_position_clipped(list, ctx, object, module, pos, source);
         let state = ai_mut(list, object, module);
         state.blocked_frames = 0;
         state.is_blocked = false;
@@ -251,8 +342,9 @@ pub fn ai_move_to_position_even_if_sleeping(
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
     wake_up_now(list, ctx, object, module);
-    // setGoalPositionClipped, from the AI or a script, as given.
-    machine(list, object, module).goal_position = pos;
+    // setGoalPositionClipped.
+    machine(list, object, module).goal_position =
+        set_goal_position_clipped(list, ctx, object, module, pos, source);
     let state = ai_mut(list, object, module);
     state.blocked_frames = 0;
     state.is_blocked = false;

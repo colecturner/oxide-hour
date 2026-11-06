@@ -218,7 +218,8 @@ fn their_physics_of(list: &mut ObjectList, other: usize, module: usize) -> &mut 
 /// accelerates (by the push start, then its acceleration, up to its top
 /// speed), brakes toward a station and waits there, the train a wall on
 /// the pathfinder until it leaves; a train stopped to let its riders off
-/// tells them, which is not ported. A car unpulled long enough leads.
+/// tells every car's riders, down the train, to leave. A car unpulled
+/// long enough leads.
 /// The lead coasts (by its friction) unless it is the locomotive,
 /// advances along the track (wrapping a looping one), finds its hitch's
 /// position there, is pulled to it and pulls its trailer ([`get_pulled`]);
@@ -277,18 +278,46 @@ fn make_a_wall(
     }
 }
 
-/// `RailroadBehavior::disembark`, down the train: its riders ordered out
-/// of each car, which is not ported, so an empty train alone stops here.
-fn disembark(list: &ObjectList, object: usize, r: &Railroad) -> io::Result<()> {
+/// `RailroadBehavior::disembark`, down the train: each car with a contain
+/// module orders all its riders to leave through their AI (`CMD_FROM_AI`,
+/// not instantly); then its trailer does the same.
+fn disembark(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    r: &Railroad,
+) -> io::Result<()> {
     let mut car = Some(object);
     let mut trailer = r.trailer_id;
     while let Some(c) = car {
-        if list.objects.iter().any(|o| o.contained_by == Some(c)) {
-            return Err(unsupported("a train's riders disembarking is not ported"));
+        if crate::contain::has_contain(list, ctx, c) {
+            match crate::contain::contain_module_data(list, ctx, c) {
+                Some(
+                    ModuleData::TransportContain(_)
+                    | ModuleData::RiderChangeContain(_)
+                    | ModuleData::InternetHackContain(_)
+                    | ModuleData::HelixContain(_)
+                    | ModuleData::OverlordContain(_)
+                    | ModuleData::GarrisonContain(_)
+                    | ModuleData::TunnelContain(_)
+                    | ModuleData::CaveContain(_),
+                ) => crate::contain::order_all_passengers_to_exit(list, ctx, c, false)?,
+                _ => {
+                    return Err(unsupported(
+                        "a train's riders leaving a container other than a transport is not ported",
+                    ))
+                }
+            }
         }
         car = list.find(trailer);
         if let Some(next) = car {
-            trailer = trailer_of(list, next);
+            let Some(module) = railroad_module(list, next) else {
+                break;
+            };
+            let ModuleState::Railroad(next) = &list.objects[next].modules[module].state else {
+                unreachable!("a RailroadBehavior module");
+            };
+            trailer = next.trailer_id;
         }
     }
     Ok(())
@@ -321,7 +350,7 @@ fn update_car(
                     r.conductor_state = ConductorState::WaitAtStation;
                     make_a_wall(list, ctx, object, r, true);
                     if r.disembark {
-                        disembark(list, object, r)?;
+                        disembark(list, ctx, object, r)?;
                         r.disembark = false;
                     }
                 }

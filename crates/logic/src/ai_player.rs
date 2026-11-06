@@ -24,9 +24,9 @@ use crate::module::{
 };
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::{self, handle_partition_cell_maintenance};
+use crate::partition::{self, handle_partition_cell_maintenance, HUGE_DIST};
 use crate::pathfind::destination::client_safe_quick_does_path_exist;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, remove_object_from_pathfind_map};
@@ -90,6 +90,8 @@ pub struct AiPlayer {
     pub team_ready_queue: Vec<TeamInQueue>,
     /// `m_skillsetSelector`: none until it first has points to spend.
     pub skillset_selector: Option<usize>,
+    /// `m_frameToCheckEnemy`: the frame the skirmish AI next looks for one.
+    pub frame_to_check_enemy: u32,
 }
 
 /// `WorkOrder`.
@@ -141,6 +143,7 @@ impl AiPlayer {
             team_build_queue: Vec::new(),
             team_ready_queue: Vec::new(),
             skillset_selector: None,
+            frame_to_check_enemy: 0,
         }
     }
 }
@@ -161,26 +164,268 @@ pub(crate) fn base_center(ctx: &NewObjectContext<'_>, player: usize) -> Option<[
 /// `SUPPLY_CENTER_CLOSE_DIST`.
 const SUPPLY_CENTER_CLOSE_DIST: f32 = 20.0 * PATHFIND_CELL_SIZE_F;
 
+/// `Player::getRelationship(curPlayer->getDefaultTeam())`: a player's team
+/// override for the player's default team, then its player override, then
+/// its ordinary relationship.
+fn relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) -> Relationship {
+    let Some(team) = ctx.players.players[to].default_team else {
+        return Relationship::Neutral;
+    };
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    ctx.players.players[from]
+        .team_relations
+        .get(&team)
+        .copied()
+        .or_else(|| ctx.players.players[from].relations.get(&owner).copied())
+        .unwrap_or(Relationship::Neutral)
+}
+
+/// `Team::hasAnyBuildFacility` needs `ThingTemplate::isBuildFacility`, which
+/// the original calculates once from every template's prerequisite objects
+/// and from `KINDOF_COMMANDCENTER`.
+fn build_facility_templates(ctx: &NewObjectContext<'_>) -> Vec<bool> {
+    let mut facilities = vec![false; ctx.things.templates.len()];
+    for (index, thing) in ctx.things.templates.iter().enumerate() {
+        if is_kind_of(thing, "COMMANDCENTER") {
+            facilities[index] = true;
+        }
+        for prerequisite in &thing.prerequisites {
+            for unit in &prerequisite.units {
+                if let Some(facility) = ctx.things.find_index(unit) {
+                    facilities[facility] = true;
+                }
+            }
+        }
+    }
+    facilities
+}
+
+/// `Team::hasAnyUnits`: a living member that is not a structure, projectile
+/// or mine.
+fn player_has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[prototype].instances {
+            for &member in &ctx.teams.teams[team].members {
+                let object = &list.objects[member];
+                let thing = &ctx.things.templates[object.template];
+                if !object.effectively_dead
+                    && object.status & OBJECT_STATUS_DESTROYED == 0
+                    && !is_kind_of(thing, "STRUCTURE")
+                    && !is_kind_of(thing, "PROJECTILE")
+                    && !is_kind_of(thing, "MINE")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `Team::hasAnyObjects`: a living member that is not a projectile, inert or
+/// mine.
+fn player_has_any_objects(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[prototype].instances {
+            for &member in &ctx.teams.teams[team].members {
+                let object = &list.objects[member];
+                let thing = &ctx.things.templates[object.template];
+                if !object.effectively_dead
+                    && object.status & OBJECT_STATUS_DESTROYED == 0
+                    && !is_kind_of(thing, "PROJECTILE")
+                    && !is_kind_of(thing, "INERT")
+                    && !is_kind_of(thing, "MINE")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `Team::hasAnyBuildFacility`: any member's template is a build facility,
+/// whether or not the object is alive.
+fn player_has_any_build_facility(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    facilities: &[bool],
+) -> bool {
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[prototype].instances {
+            for &member in &ctx.teams.teams[team].members {
+                if facilities[list.objects[member].template] {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `AIPlayer::getPlayerStructureBounds`: the low and high corners of every
+/// structure on the player's teams, both at zero when it has none.
+fn player_structure_bounds(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [0.0; 2];
+    let mut hi = [0.0; 2];
+    let mut first = true;
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[prototype].instances {
+            for &member in &ctx.teams.teams[team].members {
+                let object = &list.objects[member];
+                if !is_kind_of(&ctx.things.templates[object.template], "STRUCTURE") {
+                    continue;
+                }
+                let [x, y, _] = object.position;
+                if first {
+                    lo = [x, y];
+                    hi = [x, y];
+                    first = false;
+                } else {
+                    if lo[0] > x {
+                        lo[0] = x;
+                    }
+                    if lo[1] > y {
+                        lo[1] = y;
+                    }
+                    if hi[0] < x {
+                        hi[0] = x;
+                    }
+                    if hi[1] < y {
+                        hi[1] = y;
+                    }
+                }
+            }
+        }
+    }
+    (lo, hi)
+}
+
+fn is_skirmish_ai(ctx: &NewObjectContext<'_>, player: usize) -> bool {
+    ctx.players.players[player]
+        .ai
+        .as_ref()
+        .is_some_and(|ai| ai.kind == AiKind::Skirmish)
+}
+
+/// `AISkirmishPlayer::acquireEnemy`: keep a healthy current enemy, otherwise
+/// take the nearest enemy player by its structure bounds' center, with the
+/// fudge for a crippled enemy and the penalties for what the other skirmish
+/// AIs already target.
+fn acquire_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) {
+    let current_enemy = ctx.players.players[player].current_enemy;
+    let facilities = build_facility_templates(ctx);
+    if let Some(current) = current_enemy {
+        let in_bad_shape = !player_has_any_units(list, ctx, current)
+            || !player_has_any_build_facility(list, ctx, current, &facilities);
+        if !in_bad_shape {
+            return;
+        }
+    }
+
+    let player_count = ctx.players.player_count;
+    let base = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a skirmish computer player")
+        .base_center;
+    let mut best_enemy = None;
+    let mut best_distance_sqr = HUGE_DIST * HUGE_DIST;
+    for i in 0..player_count {
+        if relationship_to_default_team(ctx, player, i) != Relationship::Enemies {
+            continue;
+        }
+        if !player_has_any_objects(list, ctx, i) {
+            continue;
+        }
+        let in_bad_shape = !player_has_any_units(list, ctx, i)
+            || !player_has_any_build_facility(list, ctx, i, &facilities);
+        let (lo, hi) = player_structure_bounds(list, ctx, i);
+        let enemy_center = [lo[0] + (hi[0] - lo[0]) / 2.0, lo[1] + (hi[1] - lo[1]) / 2.0];
+        let (dx, dy) = (enemy_center[0] - base[0], enemy_center[1] - base[1]);
+        let mut distance_sqr = dx * dx + dy * dy;
+        if in_bad_shape {
+            distance_sqr = HUGE_DIST * HUGE_DIST * 0.5;
+        }
+        for k in 0..player_count {
+            if k == i {
+                continue;
+            }
+            if !is_skirmish_ai(ctx, k) {
+                continue;
+            }
+            let other_enemy = get_ai_enemy(list, ctx, k);
+            if other_enemy == Some(i) {
+                distance_sqr += 500.0 * 500.0;
+            }
+            if other_enemy == Some(player) {
+                distance_sqr -= 25.0 * 25.0;
+                if distance_sqr < 0.0 {
+                    distance_sqr = 0.0;
+                }
+            }
+        }
+        if distance_sqr < best_distance_sqr {
+            best_enemy = Some(i);
+            best_distance_sqr = distance_sqr;
+        }
+    }
+    if let Some(best) = best_enemy {
+        if current_enemy != Some(best) {
+            ctx.players.players[player].current_enemy = Some(best);
+        }
+    }
+}
+
+/// `AISkirmishPlayer::getAiEnemy`: look again every five seconds.
+fn get_ai_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> Option<usize> {
+    let frame = ctx.frame;
+    let frame_to_check = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a skirmish computer player")
+        .frame_to_check_enemy;
+    if frame >= frame_to_check {
+        ctx.players.players[player]
+            .ai
+            .as_mut()
+            .expect("a skirmish computer player")
+            .frame_to_check_enemy = frame.wrapping_add(5 * LOGICFRAMES_PER_SECOND as u32);
+        acquire_enemy(list, ctx, player);
+    }
+    ctx.players.players[player].current_enemy
+}
+
 /// `AIPlayer::findSupplyCenter`: the friendly warehouse with the cash that is
 /// closest to the base and has no supply center of the player's near it,
 /// asking half as much until the cash wanted is 100 or less. A skirmish
-/// player's enemy, whose supplies it would rather not go near, is not ported.
+/// player's enemy makes a warehouse nearer to the enemy's structure center
+/// than 60/40 to ours unsuitable.
 fn find_supply_center(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
     mut minimum_cash: i32,
+    enemy: Option<usize>,
 ) -> io::Result<Option<usize>> {
     let ai = ctx.players.players[player]
         .ai
         .as_ref()
         .expect("a computer player");
-    if ai.kind == AiKind::Skirmish {
-        return Err(unsupported(
-            "the enemy a skirmish computer finds is not ported",
-        ));
-    }
     let base = ai.base_center;
+    let enemy_center = enemy.map(|enemy| {
+        let (lo, hi) = player_structure_bounds(list, ctx, enemy);
+        [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5]
+    });
     loop {
         let mut best: Option<(usize, f32)> = None;
         for object in (0..list.objects.len()).rev() {
@@ -227,6 +472,15 @@ fn find_supply_center(
             }
             let (dx, dy) = (center[0] - base[0], center[1] - base[1]);
             let dist_sqr = dx * dx + dy * dy;
+            if let Some(enemy_center) = enemy_center {
+                // The original multiplies by the double literal 0.4 on the
+                // left and the float literal 0.6f on the right.
+                let (ex, ey) = (center[0] - enemy_center[0], center[1] - enemy_center[1]);
+                let enemy_dist_sqr = ex * ex + ey * ey;
+                if f64::from(dist_sqr) * 0.4 > f64::from(enemy_dist_sqr * 0.6_f32) {
+                    continue;
+                }
+            }
             if best.is_none_or(|(_, closest)| closest > dist_sqr) {
                 best = Some((object, dist_sqr));
             }
@@ -272,18 +526,63 @@ fn is_location_safe(
     Ok(enemy.is_none())
 }
 
+/// A context a caller can borrow either way. Scripts evaluate conditions with
+/// a mutable context, so a skirmish AI can acquire and remember its enemy;
+/// older immutable callers can ask a campaign AI's question but cannot acquire
+/// a skirmish enemy.
+pub trait AiContext<'b> {
+    fn context(&self) -> &NewObjectContext<'b>;
+    fn context_mut(&mut self) -> Option<&mut NewObjectContext<'b>>;
+}
+
+impl<'b> AiContext<'b> for &NewObjectContext<'b> {
+    fn context(&self) -> &NewObjectContext<'b> {
+        self
+    }
+
+    fn context_mut(&mut self) -> Option<&mut NewObjectContext<'b>> {
+        None
+    }
+}
+
+impl<'b> AiContext<'b> for &mut NewObjectContext<'b> {
+    fn context(&self) -> &NewObjectContext<'b> {
+        self
+    }
+
+    fn context_mut(&mut self) -> Option<&mut NewObjectContext<'b>> {
+        Some(&mut **self)
+    }
+}
+
 /// `Player::isSupplySourceSafe`: only a computer player asks; a warehouse
 /// that does not exist is safe.
-pub fn is_supply_source_safe(
+pub fn is_supply_source_safe<'b, C: AiContext<'b>>(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    mut context: C,
     player: usize,
     min_supplies: i32,
 ) -> io::Result<bool> {
-    if ctx.players.players[player].ai.is_none() {
+    if context.context().players.players[player].ai.is_none() {
         return Ok(true);
     }
-    let Some(warehouse) = find_supply_center(list, ctx, player, min_supplies)? else {
+    let skirmish = context.context().players.players[player]
+        .ai
+        .as_ref()
+        .expect("a computer player")
+        .kind
+        == AiKind::Skirmish;
+    let enemy = if !skirmish {
+        None
+    } else if let Some(ctx) = context.context_mut() {
+        get_ai_enemy(list, ctx, player)
+    } else {
+        return Err(unsupported(
+            "a skirmish computer's supply query needs a mutable game context",
+        ));
+    };
+    let ctx = context.context();
+    let Some(warehouse) = find_supply_center(list, ctx, player, min_supplies, enemy)? else {
         return Ok(true);
     };
     let o = &list.objects[warehouse];

@@ -14,7 +14,9 @@ use crate::object::{NewObjectContext, Object, ObjectList};
 use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData};
-use iron_dunes_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
+use iron_dunes_data::thing::{
+    ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES, WEAPON_SET_NAMES,
+};
 use std::io;
 
 /// `BodyDamageType`.
@@ -738,9 +740,11 @@ fn hive_taker(
 /// a human one with retaliation on, which a message from the client turns
 /// on after the game starts). If it dies, its killer scores it and its die
 /// modules run; a body that has none takes unresistable damage as that. A hive's and an undead
-/// body's own handling is ported (below); killing a pilot, status damage and damage
+/// body's own handling is ported (below); status damage and damage
 /// modifiers from battle plans are not ported. A clear-building weapon kills
 /// the garrisoned riders it can and leaves the building's own health alone.
+/// A hit that leaves a pilot dead kills the rider of a bike or disables
+/// another vehicle without hurting it.
 /// Subdual damage, for a body
 /// with a cap, adds to its subdual damage instead of taking health (the
 /// rest goes on as for damage), and subdues it once that reaches its
@@ -888,6 +892,148 @@ fn kill_garrisoned(
     Ok(())
 }
 
+/// `ActiveBody::attemptDamage`'s `DAMAGE_KILLPILOT`: a vehicle's pilot dies,
+/// not the vehicle. A combat bike (`RiderChangeContain`) is scuttled by
+/// sending its rider out at once, or destroyed with its rider if it was
+/// moving. Any other vehicle is left unmanned: disabled, idle, on the
+/// neutral player's team and without veterancy; a carbomb blows itself up
+/// instead. The client's deselection, sounds and academy statistics, and
+/// `setDisabled`'s rider/slave/special-power propagation, are not ported.
+fn kill_pilot(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if !is_kind_of(thing, "VEHICLE") {
+        return Ok(());
+    }
+    let bike = (0..list.objects[object].modules.len()).any(|module| {
+        matches!(
+            crate::upgrade::module_data(list, ctx, object, module),
+            Some(ModuleData::RiderChangeContain(_))
+        )
+    });
+    if bike {
+        let riders: Vec<usize> = list.objects[object]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Transport(contain) => Some(contain.contained.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let Some(&rider) = riders.first() else {
+            return Ok(());
+        };
+        let moving = crate::pathfind::ai_module(list, object).is_some_and(|module| {
+            matches!(
+                &list.objects[object].modules[module].state,
+                ModuleState::Ai(ai) if ai.is_moving()
+            )
+        });
+        if moving {
+            // The bike blows up with its rider still on it.
+            if let Some(damager) = info.source {
+                crate::death::score_the_kill(list, ctx, damager, object)?;
+            }
+            crate::death::kill(list, ctx, object)?;
+        } else {
+            // `AIUpdateInterface::aiEvacuateInstantly(TRUE, CMD_FROM_AI)`:
+            // subdued objects stay shut, and stealth riders are exposed.
+            if list.objects[object].disabled_mask & (1 << DISABLED_SUBDUED) == 0 {
+                let stealth: Vec<usize> = riders
+                    .iter()
+                    .copied()
+                    .filter(|&rider| {
+                        is_kind_of(
+                            &ctx.things.templates[list.objects[rider].template],
+                            "STEALTH_GARRISON",
+                        )
+                    })
+                    .collect();
+                for rider in stealth {
+                    crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
+                }
+                crate::contain::order_all_passengers_to_exit(list, ctx, object, true)?;
+            }
+            if let Some(damager) = info.source {
+                crate::death::score_the_kill(list, ctx, damager, rider)?;
+            }
+            crate::death::kill(list, ctx, rider)?;
+        }
+        return Ok(());
+    }
+    let disabled = crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize;
+    crate::properties::set_disabled(list, object, disabled, ctx);
+    // `Object::setDisabledUntil(DISABLED_UNMANNED)` on a non-drone: a
+    // carbomb has a dead-man's trigger; otherwise the vehicle loses its
+    // veterancy and any auto-heal upgrade.
+    if !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "DRONE",
+    ) {
+        let carbomb = 1u32
+            << WEAPON_SET_NAMES
+                .iter()
+                .position(|&name| name == "CARBOMB")
+                .expect("a weapon set");
+        let thing = &ctx.things.templates[list.objects[object].template];
+        let is_carbomb = crate::object::find_weapon_template_set(thing, carbomb)
+            .is_some_and(|set| thing.weapon_sets[set].conditions & u128::from(carbomb) != 0);
+        if is_carbomb {
+            let last_source = match list.objects[object]
+                .body
+                .map(|module| &list.objects[object].modules[module].state)
+            {
+                Some(ModuleState::ActiveBody(body)) => body.last_damage_source,
+                _ => crate::object::INVALID_ID,
+            };
+            if let Some(sniper) = list.find(last_source) {
+                crate::death::score_the_kill(list, ctx, sniper, object)?;
+            }
+            crate::death::kill(list, ctx, object)?;
+        } else {
+            // `ExperienceTracker::setExperienceAndLevel(0, FALSE)` clears
+            // the points even when the vehicle is already at the first
+            // level; an untrainable one ignores the request. The level
+            // helper keeps a level's minimum experience, so zero the points
+            // around it to match the original's unconditional assignment.
+            if ctx.things.templates[list.objects[object].template].is_trainable {
+                list.objects[object].experience = 0;
+                crate::object::set_veterancy_level(list, object, 0, ctx)?;
+                list.objects[object].experience = 0;
+            }
+            // `AutoHealBehavior::undoUpgrade`: the first one stops being
+            // active and its next heal is unbounded.
+            let auto_heal = list.objects[object]
+                .modules
+                .iter()
+                .position(|m| matches!(m.state, ModuleState::AutoHeal { .. }));
+            if let Some(module) = auto_heal {
+                let m = &mut list.objects[object].modules[module];
+                if let ModuleState::AutoHeal {
+                    soonest_heal_frame, ..
+                } = &mut m.state
+                {
+                    *soonest_heal_frame = 0;
+                }
+                if let Some(upgrade) = m.upgrade.as_mut() {
+                    upgrade.executed = false;
+                }
+            }
+        }
+    }
+    if crate::pathfind::ai_module(list, object).is_some() {
+        crate::ai_player::ai_idle(list, ctx, object)?;
+    }
+    if let Some(team) = ctx.players.players[0].default_team {
+        crate::capture::set_team(list, ctx, object, team)?;
+    }
+    Ok(())
+}
+
 fn attempt_damage_out(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -967,10 +1113,12 @@ fn attempt_damage_out(
             kill_garrisoned(list, ctx, object, info)?;
             already_handled = true;
         }
-        "KILL_PILOT" | "STATUS" => {
-            return Err(unsupported(
-                "killing a pilot or status damage is not ported",
-            ));
+        "KILL_PILOT" => {
+            kill_pilot(list, ctx, object, info)?;
+            already_handled = true;
+        }
+        "STATUS" => {
+            return Err(unsupported("status damage is not ported"));
         }
         _ => {}
     }
@@ -1443,9 +1591,9 @@ fn set_damage_state(
 
 /// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
 /// or Helix's rider or portable structure follows its state, short of
-/// rubble; a garrison empties when really damaged, which is not ported with
-/// anyone in it, unless it stays garrisonable until destroyed. A bridge's
-/// and a warehouse's are not ported.
+/// rubble; a garrison orders its riders out when really damaged, unless it
+/// stays garrisonable until destroyed. A bridge's and a warehouse's are not
+/// ported.
 fn on_body_damage_state_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1493,9 +1641,7 @@ fn on_body_damage_state_change(
                     && !is_kind_of(thing, "GARRISONABLE_UNTIL_DESTROYED")
                     && !riders().is_empty()
                 {
-                    return Err(not_ported(
-                        "a damaged garrison's passengers leaving is not ported",
-                    ));
+                    crate::contain::order_all_passengers_to_exit(list, ctx, object, false)?;
                 }
             }
             name => {

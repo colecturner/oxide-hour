@@ -260,6 +260,20 @@ position aim, location special-power buttons, a Helix portable structure's
 entry and automatic attack, and active overcharge and spy vision remain
 unported. The remaining limitations are the ones listed in `COMPATIBILITY.md`
 and the handoff below.
+Round 022 ports more of the AI, the frame and scripting without claiming a new milestone:
+a garrison's riders ordered out when it is really damaged and a pilot's
+`KILL_PILOT` death, infantry capture through `SpecialAbilityUpdate`,
+`PassengersInTurret` fire points, `TEAM_KILL`/`TEAM_DELETE` container
+evacuation, `FireOCLAfterWeaponCooldownUpdate`, the neutron blast's and flight
+deck's die callbacks, `CostModifierUpgrade`'s on-delete refund, a player's
+clipped move goal with its dozer task cancellation, the mood search's spawner
+and disguise weapon rules and its occupied-garrison damage estimate, the
+skirmish AI's enemy acquisition and supply-center rejection, visible payloads
+and dive strafing, the partition's container and disguise filters, the scripted
+exit actions, a player's combat-drop gate, `NAMED_HAS_FREE_CONTAINER_SLOTS`, a
+reinforcement joining a busy team, and a train's riders disembarking. The
+remaining limitations are the ones listed in `COMPATIBILITY.md` and the handoff
+below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

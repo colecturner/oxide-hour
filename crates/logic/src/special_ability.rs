@@ -4,12 +4,12 @@
 // See LICENSE.md.
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
-//! powers, a bomb truck's disguise, Black Lotus's capture of a building and
-//! the mine-clearing charges (TNT, timed, booby trap and remote) are ported;
-//! the rest stop by name when ordered, as does persistent preparation. A
-//! targetless remote trigger blows the charges already placed without
-//! revealing a saboteur that loses stealth on triggering. Sounds and the
-//! capture's laser and flashing are the client's.
+//! powers, a bomb truck's disguise, Black Lotus's and the infantry's capture
+//! of a building and the mine-clearing charges (TNT, timed, booby trap and
+//! remote) are ported; the rest stop by name when ordered, as does persistent
+//! preparation. A targetless remote trigger blows the charges already placed
+//! without revealing a saboteur that loses stealth on triggering. Sounds and
+//! the capture's laser and flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -29,6 +29,9 @@ const HUGE_DISTANCE: f32 = 10_000_000.0;
 /// `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING`.
 const BLACKLOTUS_CAPTURE: &str = "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING";
 
+/// `SPECIAL_INFANTRY_CAPTURE_BUILDING`.
+const INFANTRY_CAPTURE: &str = "SPECIAL_INFANTRY_CAPTURE_BUILDING";
+
 /// The abilities that place a sticky-bomb special object on a target.
 const CHARGE_ABILITIES: [&str; 4] = [
     "SPECIAL_TANKHUNTER_TNT_ATTACK",
@@ -44,7 +47,7 @@ const EXCLUSIVE_ABILITIES: [&str; 7] = [
     BLACKLOTUS_CAPTURE,
     "SPECIAL_REMOTE_CHARGES",
     "SPECIAL_TIMED_CHARGES",
-    "SPECIAL_INFANTRY_CAPTURE_BUILDING",
+    INFANTRY_CAPTURE,
     "SPECIAL_BOOBY_TRAP",
 ];
 
@@ -189,7 +192,7 @@ fn power_type(
 /// for the power: the target is taken, and the unit goes idle, packed unless
 /// it has no unpacking to do, and wakes. The original's other mutually
 /// exclusive abilities on the object are told to stop; its list leaves
-/// disguise alone. Disguise, the building capture and the charge abilities
+/// disguise alone. Disguise, both building captures and the charge abilities
 /// are the powers this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
@@ -205,6 +208,7 @@ pub(crate) fn initiate_intent(
     };
     if kind != "SPECIAL_DISGUISE_AS_VEHICLE"
         && kind != BLACKLOTUS_CAPTURE
+        && kind != INFANTRY_CAPTURE
         && !CHARGE_ABILITIES.contains(&kind)
     {
         return Err(unsupported(format!(
@@ -471,29 +475,39 @@ fn start_facing(
 }
 
 /// `continuePreparation`: within its abort range, if it has one, and a
-/// captured building is still an enemy's to take. (The other powers' own
-/// tests are of powers not ported.)
+/// captured building is still an enemy's to take; an infantry capture keeps
+/// restarting its power's recharge every preparation frame. (The other
+/// powers' own tests are of powers not ported.)
 fn continue_preparation(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
-) -> bool {
+) -> io::Result<bool> {
     if data.ability_abort_range < HUGE_DISTANCE
         && !dist_sqr_to_target(list, object, module)
             .is_none_or(|d| d <= data.ability_abort_range * data.ability_abort_range)
     {
-        return false;
+        return Ok(false);
     }
-    if power_type(ctx, data) != Some(BLACKLOTUS_CAPTURE) {
-        return true;
+    let kind = power_type(ctx, data);
+    if kind != Some(BLACKLOTUS_CAPTURE) && kind != Some(INFANTRY_CAPTURE) {
+        return Ok(true);
     }
     let target = state(list, object, module).target;
     let Some(target) = list.find(target) else {
-        return false;
+        return Ok(false);
     };
-    crate::contain::relationship(list, ctx, object, target) != Relationship::Allies
+    if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
+        return Ok(false);
+    }
+    // Only infantry capture resets here; Black Lotus resets when its
+    // preparation starts and again in `triggerAbilityEffect`.
+    if kind == Some(INFANTRY_CAPTURE) {
+        start_power_recharge(list, ctx, object, data)?;
+    }
+    Ok(true)
 }
 
 /// `approachTarget`: toward its target, ignoring it as an obstacle, or its
@@ -527,8 +541,9 @@ fn approach_target(
 }
 
 /// `startPreparation`: the time starts, the power's timer with it, and the
-/// unit is idle and using the ability. Black Lotus's capture gives up on a
-/// building that is already an ally's before it starts.
+/// unit is idle and using the ability. Both building captures give up on a
+/// building already their own. An infantry capture raises its flag; a mined
+/// target may go off first, cancelling the capture if it was killed.
 fn start_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -537,15 +552,33 @@ fn start_preparation(
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
     state(list, object, module).prep_frames = data.preparation_frames;
-    if power_type(ctx, data) == Some(BLACKLOTUS_CAPTURE) {
-        let target = state(list, object, module).target;
-        if let Some(target) = list.find(target) {
-            if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
-                return Ok(());
+    match power_type(ctx, data) {
+        Some(BLACKLOTUS_CAPTURE) => {
+            let target = state(list, object, module).target;
+            if let Some(target) = list.find(target) {
+                if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
+                    return Ok(());
+                }
+                clear_conditions(list, object, &["UNPACKING"]);
+                list.objects[object].module_conditions |= condition_bit("FIRING_A");
+            }
+        }
+        Some(INFANTRY_CAPTURE) => {
+            let target = state(list, object, module).target;
+            if let Some(target) = list.find(target) {
+                if list.objects[target].team == list.objects[object].team {
+                    return Ok(());
+                }
+                if crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?
+                    && list.objects[target].effectively_dead
+                {
+                    return Ok(());
+                }
             }
             clear_conditions(list, object, &["UNPACKING"]);
-            list.objects[object].module_conditions |= condition_bit("FIRING_A");
+            list.objects[object].module_conditions |= condition_bit("RAISING_FLAG");
         }
+        _ => {}
     }
     if let Some(power) = data.special_power.as_deref() {
         crate::special_power::mark_triggered(list, ctx, object, power)?;
@@ -629,7 +662,7 @@ fn trigger_ability_effect(
     // that reveals the user, unlike placing one.
     let mut ok_to_lose_stealth = true;
     match kind {
-        Some(BLACKLOTUS_CAPTURE) => {
+        Some(BLACKLOTUS_CAPTURE | INFANTRY_CAPTURE) => {
             let Some(target) = list.find(target) else {
                 return Ok(());
             };
@@ -657,7 +690,11 @@ fn trigger_ability_effect(
                 if let Some(team) = ctx.players.players[player].default_team {
                     crate::capture::defect_with_detection(list, ctx, target, team, 1)?;
                 }
-                start_power_recharge(list, ctx, object, data)?;
+                // Only Black Lotus restarts its recharge here; an infantry
+                // capture has been restarting it every preparation frame.
+                if kind == Some(BLACKLOTUS_CAPTURE) {
+                    start_power_recharge(list, ctx, object, data)?;
+                }
             }
         }
         Some("SPECIAL_DISGUISE_AS_VEHICLE") => {
@@ -852,7 +889,8 @@ pub(crate) fn update(
     }
     // Capture is broken by movement just as by a direct command. Facing the
     // target counts as being in use but not yet started, so it may move.
-    let capture = power_type(ctx, data) == Some(BLACKLOTUS_CAPTURE);
+    let kind = power_type(ctx, data);
+    let capture = kind == Some(BLACKLOTUS_CAPTURE) || kind == Some(INFANTRY_CAPTURE);
     if capture {
         let s = state(list, object, module);
         let in_use = s.packing != PackingState::None && s.within_start_ability_range;
@@ -907,7 +945,7 @@ pub(crate) fn update(
             trigger_ability_effect(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
-        } else if !continue_preparation(list, ctx, object, module, data) {
+        } else if !continue_preparation(list, ctx, object, module, data)? {
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
         }

@@ -1,0 +1,388 @@
+//! `OpenContain::putObjAtNextFirePoint` with `PassengersInTurret`: each
+//! rider goes to `FIREPOINTnn` on `TURRET_MAIN`, turned about the turret's
+//! pristine position by the turret's logic angle, through the container's
+//! transform. Without the flag the bone is used directly, and without art
+//! the rider falls back to the container's position.
+
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_core::random::Random;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::moving::ai_enter;
+use iron_dunes_logic::art::ArtLibrary;
+use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::{CommandSource, ModuleState};
+use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+use std::cell::RefCell;
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Locomotor Legs
+  MinSpeed = 0
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
+Locomotor Tracks
+  MinSpeed = 0
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TREADS
+End
+Object Rider
+  KindOf = PORTABLE_STRUCTURE
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object Carrier
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = TANK
+      Turret = TURRET_MAIN
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = Yes
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object CarrierDirect
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = TANK
+      Turret = TURRET_MAIN
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = No
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+";
+
+struct Game {
+    data: GameData,
+    keys: NameKeyGenerator,
+    players: PlayerList,
+    teams: TeamFactory,
+    random: Random,
+}
+
+impl Game {
+    fn new() -> Self {
+        let mut data = GameData::default();
+        data.init_upgrade_center();
+        data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut sides = SidesList::default();
+        for name in ["", "Player_1"] {
+            let mut dict = Dict::default();
+            let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+            set(b"playerName", DictValue::AsciiString(name.into()));
+            set(
+                b"playerFaction",
+                DictValue::AsciiString("FactionAmerica".into()),
+            );
+            sides.sides.push(SidesInfo {
+                dict,
+                ..SidesInfo::default()
+            });
+        }
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut ctx = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        Self {
+            data,
+            keys,
+            players,
+            teams,
+            random: Random::new(1),
+        }
+    }
+
+    fn run<'a>(
+        &'a mut self,
+        art: Option<&'a RefCell<ArtLibrary>>,
+        f: impl FnOnce(&mut ObjectList, &mut NewObjectContext<'a>),
+    ) {
+        let mut list = ObjectList::default();
+        let mut ctx = NewObjectContext {
+            things: &self.data.things,
+            locomotors: &self.data.locomotors,
+            players: &mut self.players,
+            teams: &mut self.teams,
+            name_keys: &mut self.keys,
+            random: &mut self.random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 1000,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &self.data.upgrades,
+            commands: &self.data.commands,
+            ai_data: &self.data.ai_data,
+            weapons: &self.data.weapons,
+            ocls: &self.data.ocls,
+            fx_lists: &self.data.fx_lists,
+            crates: &self.data.crates,
+            ranks: &self.data.ranks,
+            special_powers: &self.data.special_powers,
+            sciences: &self.data.sciences,
+            armors: &self.data.armor,
+            player_templates: &self.data.player_templates,
+            body: BodyGlobals::new(&self.data.global_data),
+            minefield: MinefieldGlobals::new(&self.data.global_data),
+            terrain: None,
+            art,
+        };
+        pathfind::new_map(&mut list, &ctx);
+        f(&mut list, &mut ctx);
+    }
+}
+
+/// A W3D file of one model and its tree: a root, then each bone with its
+/// parent, translation and quaternion.
+fn w3d_model(model: &str, bones: &[(&str, u32, [f32; 3], [f32; 4])]) -> Vec<u8> {
+    fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_le_bytes().to_vec();
+        out.extend((data.len() as u32 | if sub { 0x8000_0000 } else { 0 }).to_le_bytes());
+        out.extend(data);
+        out
+    }
+    fn name(s: &str, len: usize) -> Vec<u8> {
+        let mut out = s.as_bytes().to_vec();
+        out.resize(len, 0);
+        out
+    }
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let pivot = |n: &str, parent: u32, t: [f32; 3], q: [f32; 4]| {
+        let mut out = name(n, 16);
+        out.extend(parent.to_le_bytes());
+        out.extend(floats(&t));
+        out.extend(floats(&[0.0; 3]));
+        out.extend(floats(&q));
+        out
+    };
+    let mut pivots = vec![pivot(
+        "ROOTTRANSFORM",
+        u32::MAX,
+        [0.0; 3],
+        [0.0, 0.0, 0.0, 1.0],
+    )];
+    for &(n, parent, t, q) in bones {
+        pivots.push(pivot(n, parent, t, q));
+    }
+    let mut header = (4u32 << 16).to_le_bytes().to_vec();
+    header.extend(name(model, 16));
+    header.extend((pivots.len() as u32).to_le_bytes());
+    header.extend(floats(&[0.0; 3]));
+    let mut tree = chunk(0x101, false, &header);
+    tree.extend(chunk(0x102, false, &pivots.concat()));
+    let mut file = chunk(0x100, true, &tree);
+    let mut header = (1u32 << 16).to_le_bytes().to_vec();
+    header.extend(0u32.to_le_bytes());
+    header.extend(name(model, 16));
+    header.extend(name(model, 16));
+    file.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
+    file
+}
+
+/// `Art\W3D\TANK.w3d`: `TURRET_MAIN` at local (0, 0, 10) and its child
+/// `FIREPOINT01` at (0, 2, 0) relative to it, so (0, 2, 10) in the model.
+fn tank_art() -> RefCell<ArtLibrary> {
+    let w3d = w3d_model(
+        "TANK",
+        &[
+            ("TURRET_MAIN", 0, [0.0, 0.0, 10.0], [0.0, 0.0, 0.0, 1.0]),
+            ("FIREPOINT01", 1, [0.0, 2.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        ],
+    );
+    let file = "Art\\W3D\\TANK.w3d".to_owned();
+    let art = RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(file.as_bytes())
+            .then(|| w3d.clone()))
+    }));
+    art.borrow_mut().standard_public_bones = vec![b"FirePoint".to_vec(), b"TURRET_MAIN".to_vec()];
+    art
+}
+
+fn ai_module(object: &iron_dunes_logic::object::Object) -> usize {
+    object
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .expect("an AI module")
+}
+
+fn set_turret_angle(list: &mut ObjectList, object: usize, angle: f32) {
+    let module = ai_module(&list.objects[object]);
+    let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    ai.turrets[0].as_mut().expect("a main turret").angle = angle;
+}
+
+/// Make a carrier at (100, 100, 0), enter one rider, and return both.
+fn enter_one(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    carrier_name: &[u8],
+    angle: f32,
+) -> (usize, usize) {
+    let carrier = ctx.things.find_index(carrier_name).unwrap();
+    let rider = ctx.things.find_index(b"Rider").unwrap();
+    let team = ctx.players.players[1].default_team;
+    let carrier = new_object(list, ctx, carrier, team, 0).unwrap();
+    let rider = new_object(list, ctx, rider, team, 0).unwrap();
+    set_position(list, ctx, carrier, [100.0, 100.0, 0.0]).unwrap();
+    set_position(list, ctx, rider, [100.0, 100.0, 0.0]).unwrap();
+    set_turret_angle(list, carrier, angle);
+    // Past the first frame, when an idle AI snaps to its pathfinder goal
+    // cell; the acceptance coordinates are the container's exact position.
+    ctx.frame = 2;
+    let module = ai_module(&list.objects[rider]);
+    ai_enter(list, ctx, rider, module, carrier, CommandSource::Script).unwrap();
+    for _ in 0..30 {
+        update_objects(list, ctx).unwrap();
+        if list.objects[rider].contained_by == Some(carrier) {
+            break;
+        }
+    }
+    (carrier, rider)
+}
+
+fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
+}
+
+#[test]
+fn a_turret_rider_turns_with_the_turret() {
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", std::f32::consts::FRAC_PI_2);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        assert!(close(o.position, [98.0, 100.0, 10.0]), "{:?}", o.position);
+        assert!(
+            (o.orientation - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "{:?}",
+            o.orientation
+        );
+    });
+}
+
+#[test]
+fn a_turret_rider_with_no_turn_sits_on_the_bone() {
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", 0.0);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        assert!(close(o.position, [100.0, 102.0, 10.0]), "{:?}", o.position);
+        assert!(o.orientation.abs() < 1e-5, "{:?}", o.orientation);
+    });
+}
+
+#[test]
+fn without_passengers_in_turret_the_fire_point_is_used_directly() {
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"CarrierDirect", std::f32::consts::FRAC_PI_2);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        // The same bone in model space, without the turret's quarter turn.
+        assert!(close(o.position, [100.0, 102.0, 10.0]), "{:?}", o.position);
+        assert!(o.orientation.abs() < 1e-5, "{:?}", o.orientation);
+    });
+}
+
+#[test]
+fn without_art_a_turret_rider_falls_back_to_the_container() {
+    let mut game = Game::new();
+    game.run(None, |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", std::f32::consts::FRAC_PI_2);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        assert!(close(o.position, [100.0, 100.0, 0.0]), "{:?}", o.position);
+    });
+}

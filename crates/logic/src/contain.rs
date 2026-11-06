@@ -12,7 +12,9 @@ use crate::ai::locomotion::{current_locomotor_surfaces, valid_movement_terrain};
 use crate::ai::moving::{ai_follow_path, ai_move_to_position};
 use crate::ai::{apply_motive_force, layer_height};
 use crate::art::{condition_bit, model_condition};
-use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::art::{
+    object_transform, pristine_bone_transforms, single_logical_bone_position_on_turret, Matrix3D,
+};
 use crate::body::{attempt_damage, DamageInfo};
 use crate::death::{is_die_applicable, kill};
 use crate::destroy::destroy_object;
@@ -807,9 +809,11 @@ const MAX_FIRE_POINTS: usize = 32;
 /// the art's `FIREPOINT01` onward through the transform), then each
 /// rider, the last in first, goes to the next one in turn
 /// (`putObjAtNextFirePoint`): set to its position if the container
-/// encloses it, otherwise to its whole transform. Without fire points a
-/// rider goes to the container's position. Riders in the turret are not
-/// ported.
+/// encloses it, otherwise to its whole transform. With `PassengersInTurret`
+/// each rider instead goes to that `FIREPOINTnn` bone turned by the
+/// turret's logic angle (`getSingleLogicalBonePositionOnTurret`). Without
+/// fire points, or when the turret bone is unavailable, a rider goes to
+/// the container's position.
 pub(crate) fn redeploy_occupants(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -841,17 +845,33 @@ pub(crate) fn redeploy_occupants(
         }
         return Ok(());
     }
-    if data.passengers_in_turret {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "riders in a turret are not ported",
-        ));
-    }
+    // `m_firePointSize`: the number of `FIREPOINTnn` bones, which the
+    // turret branch still wraps its own names by.
     let bones = pristine_bone_transforms(list, ctx, container, b"FIREPOINT", 1, MAX_FIRE_POINTS)?;
     if bones.is_empty() {
         let pos = list.objects[container].position;
         for &rider in riders.iter().rev() {
             set_position(list, ctx, rider, pos)?;
+        }
+        return Ok(());
+    }
+    if data.passengers_in_turret {
+        let mut next = 0;
+        for &rider in riders.iter().rev() {
+            let name = format!("FIREPOINT{:02}", next + 1).into_bytes();
+            let enclosing = is_enclosing_container_for(list, container, module, rider);
+            match single_logical_bone_position_on_turret(list, ctx, container, 0, &name)? {
+                Some(m) if enclosing => set_position(list, ctx, rider, m.translation())?,
+                Some(m) => set_transform_matrix(list, ctx, rider, &m)?,
+                None => {
+                    let pos = list.objects[container].position;
+                    set_position(list, ctx, rider, pos)?;
+                }
+            }
+            next += 1;
+            if next >= bones.len() {
+                next = 0;
+            }
         }
         return Ok(());
     }
@@ -1814,20 +1834,72 @@ pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, objec
         .unwrap_or(0)
 }
 
-/// `Team::evacuateTeam`, and `removeAllContained` of a default team's: not
-/// yet for anything holding riders.
+/// `Team::evacuateTeam`: record every live member holding riders first, then
+/// empty each container through its own removal path (never exposing stealth
+/// riders). Collecting first keeps a removal that changes an object's team
+/// from shifting the list under the walk. (`Team::deleteTeam`'s default-team
+/// snapshot records dead and destroyed containers too; only the
+/// `evacuateTeam` form is implemented here.)
 pub(crate) fn evacuate_all(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     objects: &[usize],
 ) -> io::Result<()> {
-    if objects.iter().any(|&o| contain_count(list, ctx, o) > 0) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "emptying a team's containers is not ported",
-        ));
+    let containers: Vec<usize> = objects
+        .iter()
+        .copied()
+        .filter(|&object| {
+            let o = &list.objects[object];
+            o.status & crate::object::OBJECT_STATUS_DESTROYED == 0
+                && !o.effectively_dead
+                && contain_count(list, ctx, object) > 0
+        })
+        .collect();
+    for container in containers {
+        empty_contain(list, ctx, container)?;
     }
     Ok(())
+}
+
+/// `removeAllContained` of whichever container a team member has: a tunnel's
+/// or cave's shared system, a heal pad's `contained_by` riders, a redirected
+/// overlord's rider's own container, or the plain `OpenContain` list.
+fn empty_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let overlord_module = (0..list.objects[container].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, container, module),
+            Some(ModuleData::OverlordContain(_))
+        )
+    });
+    if let Some(module) = overlord_module {
+        if has_redirected_contain(list, ctx, container, module) {
+            let rider = overlord(list, container, module).contained[0];
+            return empty_contain(list, ctx, rider);
+        }
+    }
+    if has_tunnel_contain(list, ctx, container) {
+        let riders = tunnel_system(list, ctx, container)
+            .map(|tunnels| tunnels.contained.clone())
+            .unwrap_or_default();
+        for rider in riders {
+            remove_from_contain(list, ctx, container, rider)?;
+        }
+        return Ok(());
+    }
+    if matches!(
+        contain_module_data(list, ctx, container),
+        Some(ModuleData::HealContain(_))
+    ) {
+        for rider in heal_riders(list, container) {
+            remove_from_contain(list, ctx, container, rider)?;
+        }
+        return Ok(());
+    }
+    crate::capture::remove_all_contained(list, ctx, container, false)
 }
 
 /// `getPlayerWhoEntered`.
@@ -2077,7 +2149,12 @@ pub(crate) fn is_valid_for_entering(
             garrison_is_valid(list, ctx, container, rider, d, check_capacity)
         }
         ModuleData::HealContain(d) => open_is_valid_for_rider(list, ctx, container, rider, &d.open),
-        ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
+        ModuleData::OverlordContain(d) => {
+            if has_redirected_contain(list, ctx, container, module) {
+                return Err(not_enterable("an overlord redirecting to its rider"));
+            }
+            transport(&d.transport, Kind::Overlord(d))
+        }
         // HelixContain::isValidContainerFor: it carries no portable structure
         // yet, so would take one.
         ModuleData::HelixContain(d) => {
@@ -2155,7 +2232,7 @@ pub(crate) fn get_contain_max(
     ctx: &NewObjectContext<'_>,
     container: usize,
 ) -> io::Result<i32> {
-    let Some((_, data)) = enterable(list, ctx, container)? else {
+    let Some((module, data)) = enterable(list, ctx, container)? else {
         return Ok(0);
     };
     Ok(match data {
@@ -2164,7 +2241,12 @@ pub(crate) fn get_contain_max(
         ModuleData::RiderChangeContain(d) => d.transport.slot_capacity,
         ModuleData::GarrisonContain(d) => d.open.contain_max,
         ModuleData::HealContain(d) => d.open.contain_max,
-        ModuleData::OverlordContain(_) => return Err(not_enterable("an overlord")),
+        ModuleData::OverlordContain(d) => {
+            if has_redirected_contain(list, ctx, container, module) {
+                return Err(not_enterable("an overlord redirecting to its rider"));
+            }
+            d.transport.slot_capacity
+        }
         ModuleData::HelixContain(d) => d.transport.slot_capacity,
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => ctx.max_tunnel_capacity,
         _ => return Err(not_enterable("this kind of container")),
@@ -2221,6 +2303,20 @@ pub(crate) fn add_entering(
         }
         ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
         ModuleData::HealContain(_) => add_to_heal(list, ctx, container, rider),
+        ModuleData::OverlordContain(d) => {
+            if has_redirected_contain(list, ctx, container, module) {
+                return Err(not_enterable("an overlord redirecting to its rider"));
+            }
+            add_to_contain(
+                list,
+                container,
+                module,
+                rider,
+                &d.transport,
+                Kind::Overlord(d),
+                ctx,
+            )
+        }
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             add_to_tunnel(list, ctx, container, rider)
         }

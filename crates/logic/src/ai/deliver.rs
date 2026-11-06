@@ -13,6 +13,7 @@
 use super::locomotion::{max_speed, max_turn_rate};
 use super::moving::{ai_move_to_position, enter_idle, exit_state_to_clear, machine, wake_up_now};
 use super::{ai, ai_mut, unsupported};
+use crate::art::{object_transform, pristine_bone_transforms};
 use crate::body;
 use crate::contain::{
     contain_module_data, contained_items, exit_object_via_door, is_exit_busy,
@@ -20,13 +21,19 @@ use crate::contain::{
 };
 use crate::locomotor::{ALLOW_INVALID_POSITION, PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{AiStateId, CommandSource, ModuleState};
-use crate::object::{set_orientation, set_position, NewObjectContext, ObjectId, ObjectList};
+use crate::object::{
+    set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+};
 use crate::partition::{register_object, unregister_object};
 use crate::pathfind::ai_module;
-use crate::physics::{apply_force, physics_module, unit_direction_2d};
+use crate::physics::{
+    apply_force, physics_module, set_has_pitch_roll_yaw, unit_direction_2d, INVALID_VEL_MAG,
+};
+use crate::projectile::normalize;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
+use crate::weapon::{fire_current_weapon_at_position, set_weapon_lock, WeaponLock};
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::ocl::DeliverPayloadData;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
@@ -229,8 +236,9 @@ pub(crate) fn reset_dynamic_physics(
 }
 
 /// `deliverPayload`: from an object creation list. Its machine starts at
-/// once, in its first state.
-pub(crate) fn deliver_payload(
+/// once, in its first state. The visible sub-objects the original shows
+/// here are the drawable's.
+pub fn deliver_payload(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -239,14 +247,6 @@ pub(crate) fn deliver_payload(
     target: [f32; 3],
     data: &DeliverPayloadData,
 ) -> io::Result<()> {
-    if data.visible_num_bones > 0 {
-        return Err(unsupported(
-            "a delivered payload carried in view is not ported",
-        ));
-    }
-    if data.strafing_weapon_slot != -1 {
-        return Err(unsupported("a delivery's strafing is not ported"));
-    }
     let dive_state = if data.dive_start_distance <= 0.0 {
         DiveState::Post
     } else {
@@ -303,9 +303,53 @@ pub(crate) fn update(
         Some(d) if d.dive_state == DiveState::Diving => {
             let (target, end) = (d.target, d.data.dive_end_distance);
             let z = list.objects[object].position[2] - target[2];
-            if distance_sqr_2d(list, object, target) + z * z <= end * end {
+            let current_sqr = distance_sqr_2d(list, object, target) + z * z;
+            if current_sqr <= end * end {
                 deliver(list, object, module).dive_state = DiveState::Post;
                 set_flags(list, object, module, 0, PRECISE_Z_POS);
+            }
+            // The original strafes in this branch too, so the dive's last
+            // frame still fires.
+            let slot = deliver(list, object, module).data.strafing_weapon_slot;
+            if slot != -1 {
+                let velocity = physics_module(list, ctx, object).and_then(|p| {
+                    match &list.objects[object].modules[p].state {
+                        ModuleState::Physics(physics) => Some(physics.vel),
+                        _ => None,
+                    }
+                });
+                // `getVelocity` is never null on a delivery aircraft.
+                let velocity = velocity.unwrap_or([0.0; 3]);
+                if velocity[2] < 5.0 {
+                    let d = deliver(list, object, module);
+                    let start_distance = d.data.dive_start_distance;
+                    let end_distance = end.abs();
+                    let current_distance = current_sqr.sqrt();
+                    let dive_ratio =
+                        (start_distance - current_distance) / (start_distance - end_distance);
+                    let mut planar = velocity;
+                    planar[2] = 0.0;
+                    let planar = normalize(planar).map(|v| v * (dive_ratio * 100.0));
+                    // `backwards = velocity * 0.33`, then
+                    // `strafePoint = target - backwards + velocity`.
+                    let backwards = planar.map(|v| v * 0.33);
+                    let mut strafe = [
+                        target[0] - backwards[0] + planar[0],
+                        target[1] - backwards[1] + planar[1],
+                        target[2] - backwards[2] + planar[2],
+                    ];
+                    strafe[2] = ground_height(ctx.terrain, strafe[0], strafe[1]);
+                    // The weapon set is loaded lazily in this port; the
+                    // original's constructor loaded it before any lock.
+                    crate::ai::attack::update_weapon_set(list, ctx, object);
+                    set_weapon_lock(
+                        &mut list.objects[object].weapon_set,
+                        slot as usize,
+                        WeaponLock::Temporarily,
+                    );
+                    fire_current_weapon_at_position(list, ctx, object, strafe)?;
+                    // `FXList::doFXPos` of `m_strafeFX` is the client's.
+                }
             }
         }
         Some(_) => {}
@@ -513,7 +557,8 @@ fn state_update(
 }
 
 /// `DeliveringState::update`: after the doors' delay, kick one out every
-/// so often until out of range or empty.
+/// so often until out of range or empty: the contained payload first, then
+/// the visible one.
 fn update_delivering(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -531,75 +576,335 @@ fn update_delivering(
     if !is_close_enough_to_target(list, object, module) {
         return Ok(Status::Failure);
     }
-    let Some(&item) = contained_items(list, object).and_then(|items| items.first()) else {
-        // Nothing is ever carried in view yet.
+    let items_empty = contained_items(list, object).is_none_or(|items| items.is_empty());
+    let visible_done = {
+        let d = deliver(list, object, module);
+        d.visible_items_delivered == d.data.visible_num_bones
+    };
+    if items_empty && visible_done {
+        // Out of contained payload AND visible payload. A deliverer may
+        // have one, the other or both.
         return Ok(Status::Success);
-    };
-    let fire = {
-        let d = deliver(list, object, module);
-        d.data.fire_weapon
-    };
-    if fire {
-        let d = deliver(list, object, module);
-        let (target, offset) = (d.target, d.data.drop_offset);
-        let pos = [
-            target[0] + offset.x,
-            target[1] + offset.y,
-            target[2] + offset.z,
-        ];
-        crate::weapon::fire_current_weapon_at_position(list, ctx, object, pos)?;
-        crate::destroy::destroy_object(list, ctx, item)?;
-    } else {
-        let item_ai = ai_module(list, item);
-        if let Some(item_ai) = item_ai {
-            ai_exit(list, ctx, item, item_ai)?;
-        }
-        let d = deliver(list, object, module);
-        let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
-        let (directly, move_to, target) = (d.data.is_parachute_directly, d.move_to, d.target);
-        let inherit = d.data.inherit_transport_velocity;
-        let mut pos = list.objects[item].position;
-        for (at, v) in pos.iter_mut().zip([variance.x, variance.y, variance.z]) {
-            if v > 0.0 {
-                *at += ctx.random.real_f32(-v, v);
+    }
+    if let Some(&item) = contained_items(list, object).and_then(|items| items.first()) {
+        let fire = {
+            let d = deliver(list, object, module);
+            d.data.fire_weapon
+        };
+        if fire {
+            let d = deliver(list, object, module);
+            let (target, offset) = (d.target, d.data.drop_offset);
+            let pos = [
+                target[0] + offset.x,
+                target[1] + offset.y,
+                target[2] + offset.z,
+            ];
+            fire_current_weapon_at_position(list, ctx, object, pos)?;
+            crate::destroy::destroy_object(list, ctx, item)?;
+        } else {
+            let item_ai = ai_module(list, item);
+            if let Some(item_ai) = item_ai {
+                ai_exit(list, ctx, item, item_ai)?;
             }
-        }
-        pos[0] += offset.x;
-        pos[1] += offset.y;
-        pos[2] += offset.z;
-        set_position(list, ctx, item, pos)?;
-        if directly && contain_module_data(list, ctx, item).is_some() {
-            if let Some((chute, _)) = crate::parachute::parachute_module(list, ctx, item) {
-                crate::parachute::set_override_destination(list, item, chute, target);
+            let d = deliver(list, object, module);
+            let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
+            let (directly, move_to, target) = (d.data.is_parachute_directly, d.move_to, d.target);
+            let inherit = d.data.inherit_transport_velocity;
+            let mut pos = list.objects[item].position;
+            for (at, v) in pos.iter_mut().zip([variance.x, variance.y, variance.z]) {
+                if v > 0.0 {
+                    *at += ctx.random.real_f32(-v, v);
+                }
             }
-        } else if let Some(item_ai) = item_ai {
-            // Most likely ignored, as it is still inside, and so held.
-            ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
-        }
-        for at in 0..list.objects[item].modules.len() {
-            match module_data(list, ctx, item, at) {
-                Some(ModuleData::GenerateMinefieldBehavior(_)) => {
-                    return Err(unsupported("a delivered minefield's target is not ported"));
+            pos[0] += offset.x;
+            pos[1] += offset.y;
+            pos[2] += offset.z;
+            set_position(list, ctx, item, pos)?;
+            if directly && contain_module_data(list, ctx, item).is_some() {
+                if let Some((chute, _)) = crate::parachute::parachute_module(list, ctx, item) {
+                    crate::parachute::set_override_destination(list, item, chute, target);
                 }
-                Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
-                    return Err(unsupported("a delivered smart bomb is not ported"));
-                }
-                _ => {}
+            } else if let Some(item_ai) = item_ai {
+                // Most likely ignored, as it is still inside, and so held.
+                ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
             }
-        }
-        if inherit {
-            let velocity = physics_module(list, ctx, object).and_then(|p| {
-                match &list.objects[object].modules[p].state {
-                    ModuleState::Physics(physics) => Some(physics.vel),
-                    _ => None,
+            for at in 0..list.objects[item].modules.len() {
+                match module_data(list, ctx, item, at) {
+                    Some(ModuleData::GenerateMinefieldBehavior(_)) => {
+                        return Err(unsupported("a delivered minefield's target is not ported"));
+                    }
+                    Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
+                        return Err(unsupported("a delivered smart bomb is not ported"));
+                    }
+                    _ => {}
                 }
-            });
-            if let (Some(velocity), Some(p)) = (velocity, physics_module(list, ctx, item)) {
-                apply_force(list, ctx, item, p, velocity);
+            }
+            if inherit {
+                let velocity = physics_module(list, ctx, object).and_then(|p| {
+                    match &list.objects[object].modules[p].state {
+                        ModuleState::Physics(physics) => Some(physics.vel),
+                        _ => None,
+                    }
+                });
+                if let (Some(velocity), Some(p)) = (velocity, physics_module(list, ctx, item)) {
+                    apply_force(list, ctx, item, p, velocity);
+                }
             }
         }
     }
+    drop_visible_payloads(list, ctx, object, module)?;
     Ok(Status::Continue)
+}
+
+/// The visible-payload loop of `DeliveringState::update`: up to
+/// `VisibleItemsDroppedPerInterval` payloads, numbered by how many have
+/// been delivered so far, each at its numbered drop bone or the aircraft's
+/// position.
+fn drop_visible_payloads(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let (visible, num_bones, data, target, move_to) = {
+        let d = deliver(list, object, module);
+        (
+            d.visible_items_delivered,
+            d.data.visible_num_bones,
+            d.data.clone(),
+            d.target,
+            d.move_to,
+        )
+    };
+    if visible >= num_bones {
+        return Ok(());
+    }
+    let mut delivered = visible;
+    let mut attempt_drops = data.visible_items_dropped_per_interval;
+    while attempt_drops != 0 && delivered < num_bones {
+        create_visible_payload(list, ctx, object, delivered, &data, target, move_to)?;
+        delivered += 1;
+        attempt_drops -= 1;
+        deliver(list, object, module).visible_items_delivered = delivered;
+    }
+    Ok(())
+}
+
+/// One visible payload: its template on the owner's player's default team,
+/// made by the owner, at its numbered drop bone (or the owner's position),
+/// with the owner's orientation, perhaps inheriting its velocity; then a
+/// projectile is fired or the bomb's exit pitch and move are set.
+fn create_visible_payload(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    owner: usize,
+    delivered: i32,
+    data: &DeliverPayloadData,
+    target: [f32; 3],
+    move_to: [f32; 3],
+) -> io::Result<()> {
+    if data.visible_payload_template_name.is_empty() {
+        return Ok(());
+    }
+    let Some(template) = ctx.things.find_index(&data.visible_payload_template_name) else {
+        return Ok(());
+    };
+    let player = crate::upgrade::controlling_player(list, ctx, owner);
+    let team = ctx.players.players[player].default_team;
+    let payload = crate::object::new_object(list, ctx, template, team, 0)?;
+    list.objects[payload].producer = list.objects[owner].id;
+    let pos = visible_payload_position(list, ctx, owner, delivered, &data.visible_drop_bone_name);
+    set_position(list, ctx, payload, pos)?;
+    set_orientation(list, ctx, payload, list.objects[owner].orientation)?;
+    if data.inherit_transport_velocity {
+        inherit_visible_velocity(list, ctx, owner, payload)?;
+    }
+    let mut projectile_fired = false;
+    if let Some(key) = data.visible_payload_weapon_template {
+        if let Some(weapon) = ctx.weapons.get(key) {
+            if crate::projectile::pui(list, ctx, payload).is_some() {
+                fire_visible_projectile(list, ctx, payload, target, weapon)?;
+                projectile_fired = true;
+            }
+        }
+    }
+    if !projectile_fired {
+        if data.exit_pitch_rate != 0.0 {
+            if let Some(module) = physics_module(list, ctx, payload) {
+                let offset = match module_data(list, ctx, payload, module) {
+                    Some(ModuleData::PhysicsBehavior(physics)) => physics.center_of_mass_offset,
+                    _ => 0.0,
+                };
+                if let ModuleState::Physics(physics) =
+                    &mut list.objects[payload].modules[module].state
+                {
+                    physics.pitch_rate = offset * data.exit_pitch_rate;
+                    set_has_pitch_roll_yaw(physics);
+                }
+            }
+        }
+        // A payload that can move itself is ordered on; many bombs have no
+        // locomotor, in which case nothing follows.
+        if let Some(payload_ai) = ai_module(list, payload) {
+            ai_move_to_position(list, ctx, payload, payload_ai, move_to, CommandSource::Ai)?;
+        }
+    }
+    Ok(())
+}
+
+/// `getPristineBonePositions` of the numbered drop bone, converted to the
+/// world; without art or a found bone, the owner's position.
+fn visible_payload_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    owner: usize,
+    delivered: i32,
+    bone_name: &[u8],
+) -> [f32; 3] {
+    let position = list.objects[owner].position;
+    if bone_name.is_empty() || ctx.art.is_none() {
+        return position;
+    }
+    let bones = pristine_bone_transforms(list, ctx, owner, bone_name, delivered as usize + 1, 1)
+        .unwrap_or_default();
+    bones.first().map_or(position, |bone| {
+        object_transform(list, owner).transform_vector(bone.translation())
+    })
+}
+
+/// The visible payload's share of `InheritTransportVelocity`:
+/// `velocity * mass` as a motive force, then back up by the velocity, as
+/// the original leaves the payload behind its old spot.
+fn inherit_visible_velocity(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    owner: usize,
+    payload: usize,
+) -> io::Result<()> {
+    let velocity = physics_module(list, ctx, owner).and_then(|p| {
+        match &list.objects[owner].modules[p].state {
+            ModuleState::Physics(physics) => Some(physics.vel),
+            _ => None,
+        }
+    });
+    let Some(velocity) = velocity else {
+        return Ok(());
+    };
+    let Some(module) = physics_module(list, ctx, payload) else {
+        return Ok(());
+    };
+    let mass = match &list.objects[payload].modules[module].state {
+        ModuleState::Physics(physics) => physics.mass,
+        _ => return Ok(()),
+    };
+    crate::ai::apply_motive_force(list, ctx, payload, module, velocity.map(|v| v * mass));
+    let pos = list.objects[payload].position;
+    set_position(
+        list,
+        ctx,
+        payload,
+        [
+            pos[0] - velocity[0],
+            pos[1] - velocity[1],
+            pos[2] - velocity[2],
+        ],
+    )
+}
+
+/// `ProjectileUpdateInterface::projectileFireAtObjectOrPosition` of a
+/// visible payload. The port launches an existing projectile through the
+/// normal launch helpers, which also push it out of a launcher; those
+/// launcher-only side effects are undone so the payload behaves as the
+/// original's in-place fire does.
+fn fire_visible_projectile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    payload: usize,
+    target: [f32; 3],
+    weapon: &iron_dunes_data::weapon::WeaponTemplate,
+) -> io::Result<()> {
+    let Some(module) = crate::projectile::pui(list, ctx, payload) else {
+        return Ok(());
+    };
+    let transform = object_transform(list, payload);
+    let (velocity, ignore) = match physics_module(list, ctx, payload) {
+        Some(p) => match &list.objects[payload].modules[p].state {
+            ModuleState::Physics(physics) => (Some(physics.vel), physics.ignore_collisions_with),
+            _ => (None, INVALID_ID),
+        },
+        None => (None, INVALID_ID),
+    };
+    let experience_sink = list.objects[payload].experience_sink;
+    match module_data(list, ctx, payload, module) {
+        Some(ModuleData::MissileAiUpdate(data)) => {
+            let saved = {
+                let missile = crate::ai::ai(list, payload, module)
+                    .missile
+                    .as_ref()
+                    .expect("a missile");
+                (missile.launcher, missile.extra_bonus_flags, missile.victim)
+            };
+            crate::ai::missile::launch(
+                list, ctx, payload, module, data, None, target, payload, weapon, &transform,
+            )?;
+            let missile = crate::ai::ai_mut(list, payload, module)
+                .missile
+                .as_mut()
+                .expect("a missile");
+            missile.launcher = saved.0;
+            missile.extra_bonus_flags = saved.1;
+            missile.victim = saved.2;
+        }
+        Some(ModuleData::DumbProjectileBehavior(data)) => {
+            // The original's fire-only entry point uses the weapon for the
+            // flight path but leaves the launcher, bonus flags, victim,
+            // detonation weapon and lifespan at the constructor's values;
+            // only `projectileLaunchAtObjectOrPosition` sets them, and a
+            // visible payload is never launched through it.
+            let saved = match &list.objects[payload].modules[module].state {
+                ModuleState::DumbProjectile(projectile) => (
+                    projectile.launcher,
+                    projectile.extra_bonus_flags,
+                    projectile.victim,
+                    projectile.detonation_weapon,
+                    projectile.lifespan_frame,
+                ),
+                _ => unreachable!("a dumb projectile"),
+            };
+            crate::projectile::launch(
+                list, ctx, payload, module, data, None, target, payload, weapon, &transform,
+            )?;
+            let ModuleState::DumbProjectile(projectile) =
+                &mut list.objects[payload].modules[module].state
+            else {
+                unreachable!("a dumb projectile");
+            };
+            projectile.launcher = saved.0;
+            projectile.extra_bonus_flags = saved.1;
+            projectile.victim = saved.2;
+            projectile.detonation_weapon = saved.3;
+            projectile.lifespan_frame = saved.4;
+            // A null detonation weapon needs `projectile.rs`'s
+            // object-collision branch to stop explicitly instead of
+            // expecting a weapon; that file is outside this task.
+        }
+        _ => {
+            return Err(unsupported(
+                "a delivered visible payload projectile is not ported",
+            ));
+        }
+    }
+    if let Some(p) = physics_module(list, ctx, payload) {
+        if let ModuleState::Physics(physics) = &mut list.objects[payload].modules[p].state {
+            if let Some(velocity) = velocity {
+                physics.vel = velocity;
+            }
+            physics.vel_mag = INVALID_VEL_MAG;
+            physics.ignore_collisions_with = ignore;
+        }
+    }
+    list.objects[payload].experience_sink = experience_sink;
+    Ok(())
 }
 
 /// `aiExit`, by the AI, with `privateExit`: the rider's own container

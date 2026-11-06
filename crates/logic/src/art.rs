@@ -964,6 +964,77 @@ pub(crate) fn projectile_launch_offset(
     Ok(None)
 }
 
+/// `Object::getSingleLogicalBonePositionOnTurret`: the named bone's pristine
+/// transform in model space, turned about the turret's logic position by the
+/// turret's logic angle, then through the object's transform. `None` when
+/// there is no drawable or AI, or the art's state has no such bone (the
+/// original returns false). The turret position is the turret angle bone of
+/// the same state, zero when it names none or the art lacks it, as
+/// `getProjectileLaunchOffset` leaves it when called with no launch transform.
+pub(crate) fn single_logical_bone_position_on_turret(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    which_turret: usize,
+    bone_name: &[u8],
+) -> io::Result<Option<Matrix3D>> {
+    let Some(library) = ctx.art else {
+        return Ok(None);
+    };
+    if crate::pathfind::ai_module(list, object).is_none() {
+        return Ok(None);
+    }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let condition = model_condition(list, ctx, object)?;
+    let lower = bone_name.to_ascii_lowercase();
+    for nugget in &thing.draw_modules {
+        let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
+            continue;
+        };
+        let Some(state) = find_best_info(draw, condition) else {
+            continue;
+        };
+        let bones = state_bones(&mut library.borrow_mut(), thing.asset_scale, draw, state)?;
+        let Some((_, bone)) = bones.iter().find(|(n, _)| *n == lower) else {
+            continue;
+        };
+        let turret_position = state
+            .turrets
+            .get(which_turret)
+            .and_then(|info| ctx.name_keys.key_to_name(info.angle_key))
+            .and_then(|name| {
+                let name = name.to_ascii_lowercase();
+                bones
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, m)| m.translation())
+            })
+            .unwrap_or([0.0; 3]);
+        let turret_angle = crate::pathfind::ai_module(list, object)
+            .and_then(|module| match &list.objects[object].modules[module].state {
+                ModuleState::Ai(ai) => ai
+                    .turrets
+                    .get(which_turret)
+                    .and_then(Option::as_ref)
+                    .map(|turret| turret.angle),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+        let mut bone_offset = Matrix3D::IDENTITY;
+        bone_offset.translate(bone.translation());
+        let mut turn = Matrix3D::IDENTITY;
+        turn.translate(turret_position);
+        turn.pre_rotate_z(turret_angle);
+        turn.translate(turret_position.map(|c| -c));
+        let bone_logic = Matrix3D::multiply(&turn, &bone_offset);
+        return Ok(Some(Matrix3D::multiply(
+            &object_transform(list, object),
+            &bone_logic,
+        )));
+    }
+    Ok(None)
+}
+
 /// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.
 pub(crate) fn condition_bit(name: &str) -> u128 {
     let index = MODEL_CONDITION_NAMES

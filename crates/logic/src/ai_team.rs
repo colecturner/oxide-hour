@@ -15,7 +15,9 @@ use crate::capture::set_team;
 use crate::contain::is_equivalent_to;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
+use crate::module::{
+    AiStateId, CommandSource, ModuleState, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
+};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
 use crate::player::{AiKind, Relationship};
@@ -36,10 +38,6 @@ const SUPPLY_CENTER_CLOSE_DIST: f32 = 20.0 * PATHFIND_CELL_SIZE_F;
 const DISABLED_HELD: u32 = 1 << 3;
 /// `OBJECT_STATUS_DESTROYED`.
 const OBJECT_STATUS_DESTROYED: u128 = crate::object::OBJECT_STATUS_DESTROYED;
-
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_string())
-}
 
 fn ai_of<'a>(
     ctx: &'a mut NewObjectContext<'_>,
@@ -1123,9 +1121,28 @@ fn reinforcement(list: &ObjectList, id: ObjectId) -> Option<(usize, usize)> {
     ai_module(list, object).map(|module| (object, module))
 }
 
+/// `AIUpdateInterface::getGoalObject`: `StateMachine::getGoalObject` returns
+/// the object the machine's goal was set to. The port keeps it in the state
+/// for an attack, an exit, an enter and a dock; every other state keeps it on
+/// the machine.
+fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
+    let machine = crate::ai::ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine");
+    match &machine.state {
+        AiStateId::Attack(attack) => attack.goal,
+        AiStateId::Exit { goal } => *goal,
+        AiStateId::Enter(enter) => enter.goal,
+        AiStateId::Dock(dock) => dock.goal,
+        _ => machine.goal_object,
+    }
+}
+
 /// `AIUpdateInterface::joinTeam`: it goes where the first other member able to
-/// stands, if that one is idle. Taking on the state of one that is busy stops
-/// the map by name.
+/// stands, if that one is idle. Otherwise it adopts the busy member's goal
+/// object (or its goal position, when it has none) and command source, and
+/// enters the state machine's default state.
 fn join_team(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1142,6 +1159,18 @@ fn join_team(
     }
     choose_locomotor_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
     exit_state_to_clear(list, ctx, object, module)?;
+    // `AIStateMachine::clear`: `StateMachine::clear` leaves no current state
+    // and `internalClear` forgets the goal object and position; the goal path
+    // is cleared too.
+    {
+        let machine = crate::ai::ai_mut(list, object, module)
+            .machine
+            .as_mut()
+            .expect("a machine");
+        machine.goal_object = INVALID_ID;
+        machine.goal_position = [0.0; 3];
+        machine.goal_path.clear();
+    }
     let team = list.objects[object].team;
     let other = ctx.teams.teams[team]
         .members
@@ -1157,9 +1186,43 @@ fn join_team(
     };
     let their_module = ai_module(list, other).expect("an AI");
     if !crate::ai::ai(list, other, their_module).is_idle() {
-        return Err(unsupported(
-            "a reinforcement taking on what its busy team is doing is not ported",
-        ));
+        // `if (ai->getGoalObject()) setGoalObject(...) else
+        // setGoalPosition(ai->getGoalPosition())`. `getGoalObject` resolves
+        // the ID now, so a goal that is gone leaves the position branch;
+        // `setGoalObject` also takes the object's position with its ID.
+        let their_goal_object = goal_object(list, other, their_module);
+        let their_goal_position = crate::ai::ai(list, other, their_module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .goal_position;
+        let goal_object_position = list
+            .find(their_goal_object)
+            .map(|goal| list.objects[goal].position);
+        let state = crate::ai::ai_mut(list, object, module);
+        let machine = state.machine.as_mut().expect("a machine");
+        if let Some(goal_position) = goal_object_position {
+            machine.goal_object = their_goal_object;
+            machine.goal_position = goal_position;
+        } else {
+            machine.goal_position = their_goal_position;
+        }
+        state.last_command_source = CommandSource::Ai;
+        // `StateID state = getCurrentStateID();` reads the joining machine
+        // after `clear()`, so it is invalid; `setState(state)` therefore
+        // enters the machine's default state, `AI_IDLE`, and `AIIdleState`
+        // resets the mood check and draws its sleep offset.
+        let now = ctx.frame;
+        let force_idle_frames = ctx.force_idle_frames;
+        let offset = ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+        let state = crate::ai::ai_mut(list, object, module);
+        state.reset_next_mood_check_time(now, force_idle_frames);
+        let machine = state.machine.as_mut().expect("a machine");
+        machine.sleep_till = 0;
+        machine.state = AiStateId::Idle;
+        machine.idle_inited = true;
+        machine.idle_initial_sleep_offset = offset as u16;
+        return Ok(());
     }
     let position = list.objects[other].position;
     ai_move_to_position(list, ctx, object, module, position, CommandSource::Ai)

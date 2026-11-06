@@ -21,24 +21,20 @@ use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     DieModuleData, DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData,
+    NeutronBlastBehaviorModuleData, RiderChangeContainModuleData, TransportContainModuleData,
 };
 use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::thing::USE_EXP_VALUE_FOR_SKILL_VALUE;
+use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 12] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 7] = [
     b"BunkerBusterBehavior",
-    b"EMPUpdate",
-    b"FlightDeckBehavior",
-    b"HijackerUpdate",
     b"InternetHackContain",
     b"MobNexusContain",
-    b"NeutronBlastBehavior",
     b"NeutronMissileSlowDeathBehavior",
-    b"NeutronMissileUpdate",
     b"OpenContain",
     b"SpecialPowerCompletionDie",
     b"StructureCollapseUpdate",
@@ -49,6 +45,9 @@ const UNPORTED_DIE_MODULES_2: [&[u8]; 2] = [b"StructureToppleUpdate", b"UpgradeD
 
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
 const DISABLED_DEFAULT: usize = 0;
+
+/// `DISABLED_UNMANNED`'s index, which `setDisabled` takes.
+const DISABLED_UNMANNED_INDEX: usize = 5;
 
 fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -260,6 +259,424 @@ fn dam_on_die(
     Ok(())
 }
 
+/// `WEAPONBONUSCONDITION_GARRISONED`'s bit in the weapon bonus condition.
+const WEAPONBONUSCONDITION_GARRISONED: u32 = 1 << 0;
+
+/// `AIUpdateInterface::m_attitude`'s `ATTITUDE_AGGRESSIVE`.
+const ATTITUDE_AGGRESSIVE: i32 = 2;
+
+/// `Object::getContain()->getContainedItemsList`, as a copy: a cave's or a
+/// tunnel's riders are their shared system's, a chute's is its one rider,
+/// and the rest keep their own list. A heal container's riders name it, and
+/// an overlord's list is not its contain list once it redirects; both are
+/// handled before reaching here.
+fn contained_riders(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Vec<usize> {
+    if crate::contain::has_tunnel_contain(list, ctx, object) {
+        if let Some(index) = list.objects[object]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Cave(state) => Some(state.cave_index),
+                _ => None,
+            })
+        {
+            return usize::try_from(index)
+                .ok()
+                .and_then(|index| list.cave_trackers.get(index))
+                .and_then(|tracker| tracker.as_ref())
+                .map_or(Vec::new(), |tracker| tracker.contained.clone());
+        }
+        let player = controlling_player(list, ctx, object);
+        return ctx.players.players[player]
+            .tunnel_system
+            .as_ref()
+            .map_or(Vec::new(), |tracker| tracker.contained.clone());
+    }
+    // A chute does not keep an `OpenContain` list.
+    if let Some(rider) = crate::parachute::rider_of(list, object) {
+        return vec![rider];
+    }
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) => Some(contain.contained.clone()),
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// `OpenContain::killAllContained`: each rider is erased from the contain
+/// list and killed where it stands, between `onRemoving` and
+/// `Object::onRemovedFrom`. `OverlordContain` redirects to the contain on
+/// its first rider, and kills none of its own; a transport's riders are
+/// erased directly rather than taking the exit path, which would put them
+/// back in the world at the container first.
+fn kill_all_contained(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    if let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Overlord(_)))
+    {
+        let (activated, first) = match &list.objects[object].modules[module].state {
+            ModuleState::Overlord(contain) => (
+                contain.redirection_activated,
+                contain.contained.first().copied(),
+            ),
+            _ => unreachable!("an OverlordContain module"),
+        };
+        if !activated {
+            return Ok(());
+        }
+        let Some(rider) = first else {
+            return Ok(());
+        };
+        // `getRedirectedContain` is none when the rider has no contain.
+        if crate::contain::contain_module_data(list, ctx, rider).is_none() {
+            return Ok(());
+        }
+        return kill_all_contained(list, ctx, rider);
+    }
+    if let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Transport(_)))
+    {
+        loop {
+            let rider = match &list.objects[object].modules[module].state {
+                ModuleState::Transport(contain) => contain.contained.first().copied(),
+                _ => None,
+            };
+            let Some(rider) = rider else {
+                break;
+            };
+            remove_transport_rider_for_kill(list, ctx, object, module, rider)?;
+            kill(list, ctx, rider)?;
+        }
+        return Ok(());
+    }
+    // A heal container's `onRemoving` is the base one's, which does nothing
+    // to the object; `killAllContained` erases each rider in place.
+    if list.objects[object]
+        .modules
+        .iter()
+        .any(|m| matches!(m.state, ModuleState::OpenContain { .. }))
+        && !crate::contain::has_tunnel_contain(list, ctx, object)
+    {
+        let riders: Vec<usize> = (0..list.objects.len())
+            .filter(|&rider| list.objects[rider].contained_by == Some(object))
+            .collect();
+        for rider in riders {
+            on_removed_from_for_kill(list, ctx, rider);
+            kill(list, ctx, rider)?;
+        }
+        return Ok(());
+    }
+    // A garrison's, a chute's, a cave's and a tunnel's own removal is their
+    // `onRemoving`; a tunnel's `killAllContained` takes that path too.
+    for rider in contained_riders(list, ctx, object) {
+        crate::contain::remove_from_contain(list, ctx, object, rider)?;
+        kill(list, ctx, rider)?;
+    }
+    Ok(())
+}
+
+/// `Object::onRemovedFrom`, which `killAllContained` calls just before the
+/// kill.
+fn on_removed_from_for_kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider: usize) {
+    let o = &mut list.objects[rider];
+    o.status &= !(status_bit("MASKED") | status_bit("UNSELECTABLE"));
+    o.contained_by = None;
+    o.contained_by_frame = 0;
+    handle_partition_cell_maintenance(list, ctx, rider);
+}
+
+/// `TransportContain::onRemoving`, without the world, position and layer
+/// bookkeeping that `OpenContain::removeFromContainViaIterator` does first.
+fn transport_on_removing_for_kill(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    d: &TransportContainModuleData,
+) -> io::Result<()> {
+    crate::properties::clear_disabled(list, rider, crate::properties::DISABLED_HELD, ctx);
+    if !d.exit_bone.is_empty() {
+        let bones = crate::art::pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
+        if let Some(bone) = bones.first() {
+            let transform = crate::art::object_transform(list, container);
+            let world = transform.transform_vector(bone.translation());
+            crate::object::set_position(list, ctx, rider, world)?;
+        }
+    }
+    if d.orient_like_container_on_exit {
+        let angle = list.objects[container].orientation;
+        crate::object::set_orientation(list, ctx, rider, angle)?;
+    }
+    if d.keep_container_velocity_on_exit {
+        crate::contain::take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
+    }
+    let slots = crate::contain::get_transport_slot_count(list, ctx, rider);
+    if let ModuleState::Transport(contain) = &mut list.objects[container].modules[module].state {
+        contain.extra_slots_in_use -= slots - 1;
+    }
+    let [x, y, z] = list.objects[container].position;
+    if z - crate::terrain::ground_height(ctx.terrain, x, y) > 0.0 {
+        if let Some(p) = crate::physics::physics_module(list, ctx, rider) {
+            if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
+                physics.flags |= crate::physics::ALLOW_TO_FALL;
+            }
+        }
+    }
+    let ai = crate::pathfind::ai_module(list, rider);
+    if d.go_aggressive_on_exit {
+        if let Some(ai) = ai {
+            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                state.attitude = ATTITUDE_AGGRESSIVE;
+            }
+        }
+    }
+    // A container that is already dead scatters its riders first; a neutron
+    // blast only ever empties a live one, so that is not reachable here.
+    if d.reset_mood_check_time_on_exit {
+        if let Some(ai) = ai {
+            let now = ctx.frame;
+            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                if state.is_idle() {
+                    state.next_mood_check_time = now;
+                    state.randomly_offset_mood_check = true;
+                }
+            }
+        }
+    }
+    let exit_not_busy = ctx.frame.wrapping_add(d.exit_delay);
+    if let ModuleState::Transport(contain) = &mut list.objects[container].modules[module].state {
+        contain.frame_exit_not_busy = exit_not_busy;
+    }
+    if d.armed_riders_upgrade_weapon_set {
+        let_riders_upgrade_weapon_set(list, ctx, container, module);
+    }
+    // HelixContain::onRemoving gives the regular weapon back too.
+    if matches!(
+        module_data(list, ctx, container, module),
+        Some(ModuleData::HelixContain(_))
+    ) {
+        list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
+    }
+    Ok(())
+}
+
+/// `TransportContain::letRidersUpgradeWeaponSet`: the container takes the
+/// `PLAYER_UPGRADE` weapon set while an infantry rider has a weapon that
+/// reaches past contact and does damage.
+fn let_riders_upgrade_weapon_set(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) {
+    let riders = match &list.objects[container].modules[module].state {
+        ModuleState::Transport(contain) => contain.contained.clone(),
+        _ => Vec::new(),
+    };
+    let viable = riders.iter().any(|&rider| {
+        let thing = &ctx.things.templates[list.objects[rider].template];
+        if !is_kind_of(thing, "INFANTRY") {
+            return false;
+        }
+        let Some(set) =
+            crate::object::find_weapon_template_set(thing, list.objects[rider].weapon_set_flags)
+        else {
+            return false;
+        };
+        thing.weapon_sets[set]
+            .weapons
+            .iter()
+            .flatten()
+            .filter_map(|&key| ctx.weapons.get(key))
+            .any(|w| !crate::contain::is_contact_weapon(w) && crate::contain::is_damage_weapon(w))
+    });
+    let bit = 1
+        << WEAPON_SET_NAMES
+            .iter()
+            .position(|&n| n == "PLAYER_UPGRADE")
+            .expect("a weapon set");
+    let o = &mut list.objects[container];
+    if viable {
+        o.weapon_set_flags |= bit;
+    } else {
+        o.weapon_set_flags &= !bit;
+    }
+}
+
+/// `RiderChangeContain::onRemoving`: a rider of a dead bike is destroyed;
+/// otherwise the bike gives up the rider's condition, weapon set and status,
+/// hands over its experience and is scuttled.
+fn rider_change_on_removing_for_kill(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bike: usize,
+    module: usize,
+    rider: usize,
+    d: &RiderChangeContainModuleData,
+) -> io::Result<()> {
+    if list.objects[bike].effectively_dead {
+        return destroy_object(list, ctx, rider);
+    }
+    let payload_created = match &list.objects[bike].modules[module].state {
+        ModuleState::Transport(contain) => contain.payload_created,
+        _ => false,
+    };
+    if payload_created {
+        transport_on_removing_for_kill(list, ctx, bike, module, rider, &d.transport)?;
+    }
+    let rider_template = list.objects[rider].template;
+    let info = d
+        .riders
+        .iter()
+        .find(|info| {
+            ctx.things
+                .find_index(&info.template_name)
+                .is_some_and(|t| crate::contain::is_equivalent_to(ctx, t, rider_template))
+        })
+        .map(|info| (info.weapon_set_flag, info.object_status));
+    if let Some((weapon_set, object_status)) = info {
+        let level = {
+            let o = &mut list.objects[bike];
+            o.weapon_set_flags &= !(1 << weapon_set);
+            o.status &= !(1 << object_status);
+            o.veterancy_level
+        };
+        crate::object::set_veterancy_level(list, rider, level, ctx)?;
+        if ctx.things.templates[list.objects[bike].template].is_trainable {
+            crate::object::set_veterancy_level(list, bike, 0, ctx)?;
+            list.objects[bike].experience = 0;
+        }
+    }
+    // Not replacing a rider: the bike is scuttled, unselectable and immobile
+    // if it was not already moving.
+    let now = ctx.frame;
+    let moving = crate::pathfind::ai_module(list, bike).is_some_and(
+        |m| matches!(&list.objects[bike].modules[m].state, ModuleState::Ai(ai) if ai.is_moving()),
+    );
+    if let ModuleState::Transport(contain) = &mut list.objects[bike].modules[module].state {
+        contain.frame_exit_not_busy = now;
+    }
+    let o = &mut list.objects[bike];
+    o.status |= status_bit("UNSELECTABLE");
+    if !moving {
+        o.status |= status_bit("IMMOBILE");
+    }
+    Ok(())
+}
+
+/// `OpenContain::killAllContained` of a `TransportContain` or one of its
+/// descendants: erase the rider from the list in place, then its
+/// `onRemoving` and `onRemovedFrom`, without the exit path's re-registering
+/// or positioning.
+fn remove_transport_rider_for_kill(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let data = module_data(list, ctx, container, module).cloned();
+    if let ModuleState::Transport(contain) = &mut list.objects[container].modules[module].state {
+        contain.contained.retain(|&r| r != rider);
+    }
+    match &data {
+        Some(ModuleData::RiderChangeContain(d)) => {
+            rider_change_on_removing_for_kill(list, ctx, container, module, rider, d)?;
+        }
+        Some(ModuleData::TransportContain(d)) => {
+            transport_on_removing_for_kill(list, ctx, container, module, rider, d)?;
+        }
+        Some(ModuleData::InternetHackContain(d)) => {
+            transport_on_removing_for_kill(list, ctx, container, module, rider, &d.transport)?;
+        }
+        Some(ModuleData::HelixContain(d)) => {
+            transport_on_removing_for_kill(list, ctx, container, module, rider, &d.transport)?;
+        }
+        _ => {}
+    }
+    on_removed_from_for_kill(list, ctx, rider);
+    Ok(())
+}
+
+/// `NeutronBlastBehavior::onDie`: the live objects of its map status in
+/// 2D range, but for the aircraft and the airborne targets it does not
+/// affect, take the blast.
+fn neutron_blast_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &NeutronBlastBehaviorModuleData,
+) -> io::Result<()> {
+    let pos = list.objects[object].position;
+    let off_map = list.objects[object].off_map;
+    let targets =
+        crate::partition::objects_in_range_of_position(list, pos, d.blast_radius, |other| {
+            Ok(!list.objects[other].effectively_dead && list.objects[other].off_map == off_map)
+        })?;
+    for target in targets {
+        let thing = &ctx.things.templates[list.objects[target].template];
+        if !d.is_affect_airborne
+            && (is_kind_of(thing, "AIRCRAFT")
+                || list.objects[target].status & status_bit("AIRBORNE_TARGET") != 0)
+        {
+            continue;
+        }
+        neutron_blast_to_object(list, ctx, object, target, d)?;
+    }
+    Ok(())
+}
+
+/// `NeutronBlastBehavior::neutronBlastToObject`: dead infantry and every
+/// rider it holds; a vehicle's non-drone crew, or a combat bike whole. The
+/// vehicle whose crew is gone stays, unmanned, idle and neutral. Selection
+/// and the terrain decal it loses are the client's.
+fn neutron_blast_to_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    self_object: usize,
+    object: usize,
+    d: &NeutronBlastBehaviorModuleData,
+) -> io::Result<()> {
+    if object == self_object {
+        return Ok(());
+    }
+    if !d.affect_allies && relationship(list, ctx, self_object, object) == Relationship::Allies {
+        return Ok(());
+    }
+    if is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "INFANTRY",
+    ) {
+        kill(list, ctx, object)?;
+    }
+    kill_all_contained(list, ctx, object)?;
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "VEHICLE") && !is_kind_of(thing, "DRONE") {
+        if is_kind_of(thing, "CLIFF_JUMPER") {
+            kill(list, ctx, object)?;
+        } else {
+            crate::properties::set_disabled(list, object, DISABLED_UNMANNED_INDEX, ctx);
+            crate::ai_player::ai_idle(list, ctx, object)?;
+            if let Some(team) = ctx.players.players[0].default_team {
+                crate::capture::set_team(list, ctx, object, team)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `Object::onDie`: the die modules, in order, then the spawner hears of
 /// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
@@ -408,6 +825,19 @@ pub(crate) fn on_die(
         if name == b"DamDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {
                 dam_on_die(list, ctx, object, d, info)?;
+            }
+        }
+        if name == b"NeutronBlastBehavior" {
+            if let Some(ModuleData::NeutronBlastBehavior(d)) =
+                module_data(list, ctx, object, module)
+            {
+                neutron_blast_on_die(list, ctx, object, d)?;
+            }
+        }
+        if name == b"FlightDeckBehavior" {
+            if let Some(ModuleData::FlightDeckBehavior(d)) = module_data(list, ctx, object, module)
+            {
+                crate::flight_deck::on_die(list, ctx, object, module, d)?;
             }
         }
         if name == b"DestroyDie" {

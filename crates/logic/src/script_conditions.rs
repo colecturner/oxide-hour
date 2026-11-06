@@ -544,6 +544,34 @@ fn player_has_units_in_area(
     Ok(answer)
 }
 
+/// `OverlordContain::getContainCount` and `getContainMax` of an activated
+/// overlord both forward to the contain on its first rider; the condition
+/// asks that same pair. A container kind whose accessors are not ported yet
+/// has no answer, which the condition reads as false.
+fn contain_count_and_max(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<(u32, u32)> {
+    let redirected = list.objects[container].modules.iter().find_map(|module| {
+        match &module.state {
+            crate::module::ModuleState::Overlord(contain) if contain.redirection_activated => {
+                let rider = *contain.contained.first()?;
+                // `getRedirectedContain` is null when its rider has none.
+                crate::contain::contain_module_data(list, ctx, rider).map(|_| rider)
+            }
+            _ => None,
+        }
+    });
+    if let Some(rider) = redirected {
+        return contain_count_and_max(list, ctx, rider);
+    }
+    let max = crate::contain::get_contain_max(list, ctx, container).ok()?;
+    let count = crate::contain::contain_count(list, ctx, container);
+    // The original reads both as `UnsignedInt` before comparing.
+    Some((count as u32, max as u32))
+}
+
 /// `ScriptConditions::evaluateCondition`.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn evaluate_condition(
@@ -1226,6 +1254,15 @@ pub(crate) fn evaluate_condition(
             let safe = crate::ai_player::is_supply_source_safe(list, ctx, player, p[1].int)?;
             store_answer(list, c, safe, frame + 2 * 30);
             safe
+        }
+        // `evaluateNamedHasFreeContainerSlots`: `getContainCount()` is below
+        // `getContainMax()`. A container kind whose accessors this port has
+        // not written has no free-slot answer rather than an error, as the
+        // original's virtual accessors never fail.
+        condition::NAMED_HAS_FREE_CONTAINER_SLOTS => {
+            unit_named(list, &p[0].string).is_some_and(|unit| {
+                contain_count_and_max(list, ctx, unit).is_some_and(|(count, max)| count < max)
+            })
         }
         _ => return Err(not_ported(c)),
     })

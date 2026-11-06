@@ -28,6 +28,8 @@ const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
 /// `DISABLED_HELD` and `DISABLED_UNMANNED`.
 const DISABLED_HELD: usize = 3;
 const DISABLED_UNMANNED: usize = 5;
+/// `DISABLED_SUBDUED`.
+const DISABLED_SUBDUED: usize = 10;
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
 
 /// `AttackPriorityInfo`'s default and the relation a script gives as a number.
@@ -222,6 +224,130 @@ fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
         .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+/// `OpenContain::orderAllPassengersToExit` with the command source the
+/// script gives. The shared `ai_exit` is written for AI callers and marks
+/// its orders AI, so the riders it has just ordered out are marked with the
+/// script's source here.
+fn order_passengers_out(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let id = list.objects[container].id;
+    crate::contain::order_all_passengers_to_exit(list, ctx, container, false)?;
+    for rider in 0..list.objects.len() {
+        if list.objects[rider].contained_by != Some(container) {
+            continue;
+        }
+        let Some(module) = ai_module_of(list, rider) else {
+            continue;
+        };
+        let ModuleState::Ai(state) = &mut list.objects[rider].modules[module].state else {
+            continue;
+        };
+        if state.machine.as_ref().is_some_and(|machine| {
+            matches!(machine.state, crate::module::AiStateId::Exit { goal } if goal == id)
+        }) {
+            state.last_command_source = CommandSource::Script;
+        }
+    }
+    Ok(())
+}
+
+/// `AIUpdateInterface::privateEvacuate`: a subdued container keeps its
+/// riders, and each rider with an AI is told to leave through its own AI
+/// exit order.
+fn evacuate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    if list.objects[container].disabled_mask & (1 << DISABLED_SUBDUED) != 0 {
+        return Ok(());
+    }
+    order_passengers_out(list, ctx, container)
+}
+
+/// `AIUpdateInterface::privateExit` with no object: out of whatever
+/// contains the unit. `aiExit` uses the rider's own container when the
+/// command names none, and the script's command source becomes the last
+/// command source of the exit state.
+fn exit_contained(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    unit: usize,
+    module: usize,
+) -> io::Result<()> {
+    if list.objects[unit].effectively_dead {
+        return Ok(());
+    }
+    let Some(goal) = list.objects[unit].contained_by else {
+        return Ok(());
+    };
+    if list.objects[goal].disabled_mask & (1 << DISABLED_SUBDUED) != 0 {
+        return Ok(());
+    }
+    crate::ai::deliver::ai_exit(list, ctx, unit, module)?;
+    let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
+        return Ok(());
+    };
+    state.last_command_source = CommandSource::Script;
+    Ok(())
+}
+
+/// `AIGroup::groupEvacuate`: an airborne aircraft drops its riders where it
+/// arrives, everyone else evacuates now, and a structure without an AI
+/// module orders its passengers out directly.
+fn group_evacuate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+) -> io::Result<()> {
+    for member in ctx.teams.teams[team].members.clone() {
+        let Some(module) = ai_module_of(list, member) else {
+            if crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[member].template],
+                "STRUCTURE",
+            ) {
+                order_passengers_out(list, ctx, member)?;
+            }
+            continue;
+        };
+        let aircraft = crate::game_logic::is_kind_of(
+            &ctx.things.templates[list.objects[member].template],
+            "AIRCRAFT",
+        ) && list.objects[member].status & crate::ai::OBJECT_STATUS_AIRBORNE_TARGET
+            != 0;
+        if aircraft {
+            let pos = list.objects[member].position;
+            let layer = crate::ai::highest_layer_for_destination(list, ctx, pos)?;
+            let destination = [
+                pos[0],
+                pos[1],
+                crate::ai::clipped_layer_height(
+                    &list.bridges,
+                    &list.pathfinder,
+                    ctx,
+                    pos[0],
+                    pos[1],
+                    layer,
+                )?,
+            ];
+            crate::ai::evacuate::ai_move_to_and_evacuate(
+                list,
+                ctx,
+                member,
+                module,
+                destination,
+                false,
+            )?;
+        } else {
+            evacuate(list, ctx, member)?;
+        }
+    }
+    Ok(())
 }
 
 /// `ScriptActions::doNamedSetUnmanned`: disabled, and gone to the neutral team so
@@ -968,6 +1094,87 @@ pub(crate) fn execute_action(
             let goal = unit_named(list, &p[1].string);
             if let (Some(team), Some(goal)) = (team, goal) {
                 group_enter(list, ctx, team, goal)?;
+            }
+            Ok(())
+        }
+        action::NAMED_EXIT_ALL => {
+            // `doNamedExitAll`; `leaveGroup` has no effect as groups are
+            // not kept.
+            if let Some(transport) = unit_named(list, &p[0].string) {
+                if let Some(module) = ai_module_of(list, transport) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        transport,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    evacuate(list, ctx, transport)?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_EXIT_ALL => {
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                group_evacuate(list, ctx, team)?;
+            }
+            Ok(())
+        }
+        action::TEAM_EXIT_ALL_BUILDINGS => {
+            // `doTeamExitAllBuildings`: every member with an AI leaves what
+            // contains it, by the AI exit state.
+            if let Some(team) = team_named(list, ctx, &p[0].string) {
+                for member in ctx.teams.teams[team].members.clone() {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::spawn::choose_locomotor_set(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            LOCOMOTORSET_NORMAL,
+                        );
+                        exit_contained(list, ctx, member, module)?;
+                    }
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_EXIT_BUILDING => {
+            // `doUnitExitBuilding`, which is `doNamedExitAll`'s exit without
+            // the evacuation.
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    exit_contained(list, ctx, unit, module)?;
+                }
+            }
+            Ok(())
+        }
+        action::PLAYER_EXIT_ALL_BUILDINGS => {
+            // `doPlayerExitAllBuildings` calls `Player::ungarrisonAllUnits`:
+            // structures only, so transports stay loaded.
+            if let Some(player) = player_named(list, ctx, &p[0].string) {
+                for proto in ctx.players.players[player].team_prototypes.clone() {
+                    for team in ctx.teams.prototypes[proto].instances.clone() {
+                        for member in ctx.teams.teams[team].members.clone() {
+                            if ai_module_of(list, member).is_none() {
+                                continue;
+                            }
+                            if crate::game_logic::is_kind_of(
+                                &ctx.things.templates[list.objects[member].template],
+                                "STRUCTURE",
+                            ) {
+                                evacuate(list, ctx, member)?;
+                            }
+                        }
+                    }
+                }
             }
             Ok(())
         }

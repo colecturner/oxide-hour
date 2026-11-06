@@ -19,21 +19,33 @@ use super::moving::{
 use super::{ai, ai_mut, highest_layer_for_destination, layer_height, unsupported};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::collide::max_height_above_position;
-use crate::contain::contained_items;
+use crate::contain::{contained_items, has_contain};
 use crate::game_logic::is_kind_of;
 use crate::locomotor::ULTRA_ACCURATE;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState, FAST_AS_POSSIBLE};
-use crate::object::{set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::partition::is_fogged_for;
 use crate::physics::physics_module;
+use crate::player::PlayerType;
 use crate::properties::DISABLED_HELD;
 use crate::terrain::ground_height;
-use crate::upgrade::module_data;
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{ChinookAiUpdateModuleData, ModuleData};
 use std::io;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+
+/// `DISABLED_SUBDUED` and `DISABLED_UNMANNED`, as the bit indices
+/// `Object::isDisabledByType` uses.
+const DISABLED_SUBDUED: u32 = 10;
+const DISABLED_UNMANNED: u32 = 5;
 
 /// `ChinookMoveToBldgState`'s own: the preferred heights it changes between
 /// and the height it must reach.
@@ -124,9 +136,85 @@ pub(crate) fn ai_combat_drop(
     private_combat_drop(list, ctx, object, module, target, pos, source)
 }
 
+/// `ActionManager::canEnterObject` in its `COMBATDROP_INTO` mode: the usual
+/// enter checks up to the container, including a human's order at a fogged
+/// target, then only that the building is not a faction structure. Unlike an
+/// ordinary enter, a combat drop does not ask whether the container would
+/// accept the Chinook or has room for it.
+fn can_combat_drop_into(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+) -> io::Result<bool> {
+    let (o, pad) = (&list.objects[object], &list.objects[target]);
+    let (thing, pad_thing) = (
+        &ctx.things.templates[o.template],
+        &ctx.things.templates[pad.template],
+    );
+    if object == target || pad.effectively_dead {
+        return Ok(false);
+    }
+    // `isObjectShroudedForAction`: what is fogged or worse for a human's
+    // player cannot be acted on, before anything else is looked at.
+    if ctx.players.players[controlling_player(list, ctx, object)].player_type == PlayerType::Human
+        && is_fogged_for(list, ctx, object, target)
+    {
+        return Ok(false);
+    }
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
+        || is_kind_of(thing, "IGNORED_IN_GUI")
+        || is_kind_of(thing, "MOB_NEXUS")
+        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
+        || pad.disabled_mask & (1u32 << DISABLED_SUBDUED) != 0
+        || is_kind_of(thing, "STRUCTURE")
+        || is_kind_of(thing, "IMMOBILE")
+    {
+        return Ok(false);
+    }
+    // Any infantry may take over an unmanned vehicle.
+    if is_kind_of(thing, "INFANTRY")
+        && pad.disabled_mask & (1u32 << DISABLED_UNMANNED) != 0
+        && !is_kind_of(thing, "REJECT_UNMANNED")
+    {
+        return Ok(true);
+    }
+    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
+        return Err(unsupported(
+            "an aircraft entering an airfield is not ported",
+        ));
+    }
+    if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
+        return Ok(true);
+    }
+    if !has_contain(list, ctx, target) {
+        return Ok(false);
+    }
+    let is_heal = (0..pad.modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, target, m),
+            Some(ModuleData::HealContain(_))
+        )
+    });
+    if is_heal {
+        if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body),
+            _ => None,
+        }) {
+            if body.current_health == body.max_health {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(!super::moving::FACTION_STRUCTURES
+        .iter()
+        .any(|kind| is_kind_of(pad_thing, kind)))
+}
+
 /// `ChinookAIUpdate::privateCombatDrop`: a player's order into a building
-/// must be one it could carry out (not ported); dropping at a place moves the
-/// place clear of structures. Then `setMyState(MOVE_TO_COMBAT_DROP)`.
+/// must be one it could carry out; dropping at a place moves the place clear
+/// of structures. Then `setMyState(MOVE_TO_COMBAT_DROP)`.
 pub(crate) fn private_combat_drop(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -136,10 +224,12 @@ pub(crate) fn private_combat_drop(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    if target.is_some() && source == CommandSource::Player {
-        return Err(unsupported(
-            "asking whether a player's combat drop can go into a building is not ported",
-        ));
+    if source == CommandSource::Player {
+        if let Some(target) = target {
+            if !can_combat_drop_into(list, ctx, object, target)? {
+                return Ok(());
+            }
+        }
     }
     let mut local = pos;
     if target.is_none() {

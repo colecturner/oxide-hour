@@ -1905,7 +1905,7 @@ pub(crate) fn find_closest_enemy(
             && relationship(list, ctx, object, other) == Relationship::Enemies
             && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE")
             && !rejects_building(list, ctx, object, other)?
-            && !stealthed_and_undetected(list, ctx, other)?)
+            && !stealthed_and_undetected(list, ctx, object, other)?)
     })
 }
 
@@ -1934,16 +1934,131 @@ fn has_contain(ctx: &NewObjectContext<'_>, object: &crate::object::Object) -> bo
         .any(|m| m.name.ends_with(b"Contain"))
 }
 
-/// Whether anything is inside the object.
-fn holds_riders(list: &ObjectList, object: usize) -> bool {
-    list.objects.iter().any(|o| o.contained_by == Some(object))
+/// The object's `GarrisonContain` state, if its contain module is one.
+fn garrison_state(list: &ObjectList, object: usize) -> Option<&crate::contain::GarrisonState> {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Garrison(state) => Some(&**state),
+            _ => None,
+        })
+}
+
+/// `TeamPrototype::getControllingPlayer`: the team's owning player.
+fn team_controlling_player(ctx: &NewObjectContext<'_>, team: usize) -> Option<usize> {
+    let team = ctx.teams.teams.get(team)?;
+    ctx.teams.prototypes.get(team.prototype).map(|p| p.owner)
+}
+
+/// `Player::getRelationship(const Team*)`: the player's own override of that
+/// team first, then its override of the team's controlling player, else
+/// neutral. Only the player's maps are consulted; its team's overrides are
+/// not ([`team_relationship_to_default_team`]).
+fn player_relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) -> Relationship {
+    let Some(to_team) = ctx.players.players.get(to).and_then(|p| p.default_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(to_owner) = ctx
+        .teams
+        .teams
+        .get(to_team)
+        .and_then(|team| ctx.teams.prototypes.get(team.prototype))
+        .map(|p| p.owner)
+    else {
+        return Relationship::Neutral;
+    };
+    let player = &ctx.players.players[from];
+    player
+        .team_relations
+        .get(&to_team)
+        .or_else(|| player.relations.get(&to_owner))
+        .copied()
+        .unwrap_or(Relationship::Neutral)
+}
+
+/// `GarrisonContain::getApparentControllingPlayer`: None for a container
+/// that is not a garrison, whose base `OpenContain` returns NULL. A garrison
+/// whose riders are all stealthed (the `STEALTH_GARRISON` kind, as
+/// `getStealthUnitsContained` counts them) with the first undetected hides
+/// its current controller from players it is not allied with and shows the
+/// team it had before its first rider instead.
+fn apparent_controlling_player(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    observing: usize,
+) -> Option<usize> {
+    let state = garrison_state(list, object)?;
+    let current = controlling_player(list, ctx, object);
+    let hidden = !state.contain.contained.is_empty()
+        && state.contain.stealth_units_contained == state.contain.contained.len() as i32
+        && state
+            .contain
+            .contained
+            .first()
+            .is_some_and(|&first| list.objects[first].status & OBJECT_STATUS_DETECTED == 0);
+    if hidden
+        && player_relationship_to_default_team(ctx, current, observing) != Relationship::Allies
+    {
+        // The original returns `m_originalTeam->getControllingPlayer()`
+        // even if that is NULL; the callers fall back as the original does.
+        if let Some(original_team) = state.original_team {
+            return team_controlling_player(ctx, original_team);
+        }
+    }
+    Some(current)
+}
+
+/// `Team::getRelationship` toward the default team of a player: the team's
+/// overrides toward that team and its player, then its controlling player's
+/// overrides toward the team, before that player's view of the other. This
+/// is `m_self->getTeam()->getRelationship(otherPlayer->getDefaultTeam())`,
+/// not `Player::getRelationship` ([`player_relationship_to_default_team`]).
+fn team_relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from_team: usize,
+    to: usize,
+) -> Relationship {
+    let Some(to_team) = ctx.players.players.get(to).and_then(|p| p.default_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(team) = ctx.teams.teams.get(from_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(owner) = ctx.teams.prototypes.get(team.prototype).map(|p| p.owner) else {
+        return Relationship::Neutral;
+    };
+    // `Team::getRelationship` asks the other team's controlling player.
+    let Some(to_owner) = ctx
+        .teams
+        .teams
+        .get(to_team)
+        .and_then(|team| ctx.teams.prototypes.get(team.prototype))
+        .map(|p| p.owner)
+    else {
+        return Relationship::Neutral;
+    };
+    if let Some(&relation) = team
+        .team_relations
+        .get(&to_team)
+        .or_else(|| team.player_relations.get(&to_owner))
+    {
+        return relation;
+    }
+    player_relationship_to_default_team(ctx, owner, to)
 }
 
 /// `PartitionFilterRejectBuildings`, rejecting: only structures. A
 /// computer player acquires its enemies' buildings; anyone else only base
-/// defenses and garrisons able to attack. A building with riders, whose
-/// apparent controller may differ, or a garrison that may be able to
-/// attack, is not ported.
+/// defenses and garrisons able to attack. A garrison appears to be
+/// controlled by its original team while its riders are hidden
+/// ([`apparent_controlling_player`]), and a garrison holding anyone is able
+/// to attack (`Object::isAbleToAttack`).
 fn rejects_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1955,14 +2070,10 @@ fn rejects_building(
     if !is_kind_of(thing, "STRUCTURE") {
         return Ok(false);
     }
-    if has_contain(ctx, o) && holds_riders(list, other) {
-        return Err(unsupported(
-            "the apparent controller of a building with riders is not ported",
-        ));
-    }
     let mine = controlling_player(list, ctx, object);
-    let theirs = controlling_player(list, ctx, other);
-    if crate::partition::relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
+    let theirs = apparent_controlling_player(list, ctx, other, mine)
+        .unwrap_or_else(|| controlling_player(list, ctx, other));
+    if player_relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
         return Ok(true);
     }
     if ctx.players.players[mine].player_type == PlayerType::Computer
@@ -1970,20 +2081,23 @@ fn rejects_building(
     {
         return Ok(false);
     }
-    if has_contain(ctx, o) {
-        return Err(unsupported("whether a garrison can attack is not ported"));
+    if has_contain(ctx, o) && mood::is_able_to_attack(list, ctx, other)? {
+        return Ok(false);
     }
     Ok(true)
 }
 
 /// `PartitionFilterStealthedAndUndetected`, of the objects it hides: a
-/// stealthed and undetected one, not a disguiser. (A disguiser not
-/// disguised is not hidden; one disguised, and a container's stealthed
-/// riders, are not ported.) The original reads past the end of an empty
-/// container's list, taken as nothing, so an empty one is not hidden.
+/// stealthed and undetected one, not a disguiser; a disguiser is hidden
+/// unless its look is an enemy's; and a container is hidden when all its
+/// riders are stealthed (`getStealthUnitsContained`) with the first
+/// undetected and its apparent controller is an enemy. The original reads
+/// past the end of an empty container's list, taken as nothing, so an empty
+/// one is not hidden.
 fn stealthed_and_undetected(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
+    object: usize,
     other: usize,
 ) -> io::Result<bool> {
     let o = &list.objects[other];
@@ -1992,16 +2106,47 @@ fn stealthed_and_undetected(
             return Ok(true);
         }
         if o.status & OBJECT_STATUS_DISGUISED != 0 {
-            return Err(unsupported(
-                "whether a disguised unit is hidden is not ported",
-            ));
+            let disguise = o.modules.iter().find_map(|m| match &m.state {
+                ModuleState::Stealth {
+                    disguise_as_template,
+                    disguise_as_player_index,
+                    ..
+                } => Some((disguise_as_template.is_some(), *disguise_as_player_index)),
+                _ => None,
+            });
+            if let Some((true, index)) = disguise {
+                // `StealthUpdate::isDisguised` is whether a template is set;
+                // the player list lookup is NULL for an index out of range.
+                if let Ok(index) = usize::try_from(index) {
+                    if index < ctx.players.players.len() {
+                        let ours = controlling_player(list, ctx, object);
+                        return Ok(player_relationship_to_default_team(ctx, ours, index)
+                            != Relationship::Enemies);
+                    }
+                }
+            }
         }
         return Ok(false);
     }
-    if has_contain(ctx, o) && holds_riders(list, other) {
-        return Err(unsupported(
-            "whether a container's riders are hidden is not ported",
-        ));
+    if let Some(state) = garrison_state(list, other) {
+        let contained = &state.contain.contained;
+        if state.contain.stealth_units_contained == contained.len() as i32 {
+            if let Some(&first) = contained.first() {
+                if list.objects[first].status & OBJECT_STATUS_DETECTED == 0 {
+                    let ours = controlling_player(list, ctx, object);
+                    if let Some(apparent) = apparent_controlling_player(list, ctx, other, ours) {
+                        if team_relationship_to_default_team(
+                            ctx,
+                            list.objects[object].team,
+                            apparent,
+                        ) == Relationship::Enemies
+                        {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(false)
 }
