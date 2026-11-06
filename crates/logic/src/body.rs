@@ -45,7 +45,7 @@ const ARMORSET_VETERANCY: [u32; 3] = [1 << 0, 1 << 1, 1 << 2];
 /// `ARMORSET_SECOND_LIFE`.
 const ARMORSET_SECOND_LIFE: u32 = 1 << 5;
 
-/// The `GlobalData` values bodies read.
+/// The `GlobalData` values bodies and their damage callbacks read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyGlobals {
     pub unit_damaged_thresh: f32,
@@ -53,6 +53,9 @@ pub struct BodyGlobals {
     pub default_structure_rubble_height: f32,
     /// Indexed by veterancy level.
     pub health_bonus: [f32; 4],
+    /// `GlobalData::m_baseRegenDelay`, which `BaseRegenerateUpdate`'s
+    /// damage callback wakes after.
+    pub base_regen_delay: u32,
 }
 
 impl BodyGlobals {
@@ -62,6 +65,7 @@ impl BodyGlobals {
             unit_really_damaged_thresh: global.unit_really_damaged_thresh,
             default_structure_rubble_height: global.default_structure_rubble_height,
             health_bonus: global.health_bonus,
+            base_regen_delay: global.base_regen_delay,
         }
     }
 }
@@ -522,8 +526,7 @@ pub struct DamageInfo {
     pub kill: bool,
 }
 
-/// Damage modules whose damage callback does something, which is not
-/// ported.
+/// Damage modules whose damage callback does something, ported or not.
 const ON_DAMAGE_MODULES: [&[u8]; 10] = [
     b"AutoHealBehavior",
     b"BridgeBehavior",
@@ -580,8 +583,14 @@ fn damage_callbacks(
 /// The damage modules' `onDamage`: `AutoHealBehavior` healing itself,
 /// active and with a start delay, restarts it, and without one wakes
 /// if ready to heal; `PoisonedBehavior` takes poison; a mine follows its
-/// health; `FireWeaponWhenDamagedBehavior` reacts. The others are not ported.
-fn on_damage(
+/// health; `FireWeaponWhenDamagedBehavior` reacts; a warehouse suppresses
+/// its self-heal for `SelfHealSupression` frames; a base regenerator wakes
+/// after `BaseRegenDelay` for non-healing damage and sleeps forever for
+/// healing damage. The others are not ported. A healing hit normally takes
+/// the body's `onHealing` path instead, so only a module's own defensive
+/// case reaches this with `DAMAGE_HEALING` (the regression test feeds it
+/// directly).
+pub fn on_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -641,6 +650,21 @@ fn on_damage(
             }
             Some(ModuleData::BridgeBehavior(_)) => {
                 crate::bridge::on_damage(list, ctx, object, info)?;
+            }
+            Some(ModuleData::SupplyWarehouseCripplingBehavior(d)) => {
+                // `resetSelfHealSupression` then `setWakeFrame` for the
+                // suppressed interval.
+                wake_module(list, ctx, object, module, d.self_heal_supression);
+            }
+            _ if name == b"BaseRegenerateUpdate" => {
+                let delay = if ctx.base_regen_health_percent_per_second > 0.0
+                    && DAMAGE_TYPE_NAMES[info.damage_type] != "HEALING"
+                {
+                    ctx.body.base_regen_delay
+                } else {
+                    crate::update::UPDATE_SLEEP_FOREVER
+                };
+                wake_module(list, ctx, object, module, delay);
             }
             _ if name == b"BridgeTowerBehavior" => {
                 crate::bridge::tower_on_damage(list, ctx, object, info)?;
@@ -1477,6 +1501,35 @@ pub fn attempt_healing(
     Ok(())
 }
 
+/// `SupplyWarehouseCripplingBehavior::update`: the suppression has already
+/// passed by sleeping the module, so heal `SelfHealAmount` now, then sleep
+/// `SelfHealDelay` before the next heal; once at full health, sleep
+/// forever until damaged again.
+pub(crate) fn update_supply_warehouse_crippling(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let (amount, delay) = match crate::upgrade::module_data(list, ctx, object, module) {
+        Some(ModuleData::SupplyWarehouseCripplingBehavior(d)) => {
+            (d.self_heal_amount, d.self_heal_delay)
+        }
+        _ => unreachable!("a SupplyWarehouseCripplingBehavior"),
+    };
+    attempt_healing(list, ctx, object, amount, None)?;
+    let o = &list.objects[object];
+    let (health, max) = match o.body.map(|m| &o.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => (body.current_health, body.max_health),
+        _ => (0.0, 0.0),
+    };
+    Ok(if health == max {
+        crate::update::UPDATE_SLEEP_FOREVER
+    } else {
+        delay
+    })
+}
+
 fn not_ported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
@@ -1592,8 +1645,8 @@ fn set_damage_state(
 /// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
 /// or Helix's rider or portable structure follows its state, short of
 /// rubble; a garrison orders its riders out when really damaged, unless it
-/// stays garrisonable until destroyed. A bridge's and a warehouse's are not
-/// ported.
+/// stays garrisonable until destroyed; a warehouse's dock is crippled
+/// while really damaged.
 fn on_body_damage_state_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1635,6 +1688,15 @@ fn on_body_damage_state_change(
                 )?;
             }
             b"BridgeTowerBehavior" => {}
+            b"SupplyWarehouseCripplingBehavior" => {
+                // `startCrippledEffects` on entering REALLY_DAMAGED, and
+                // `stopCrippledEffects` on leaving it.
+                if new_state == REALLY_DAMAGED {
+                    crate::dock::set_crippled(list, object, true);
+                } else if old_state == REALLY_DAMAGED {
+                    crate::dock::set_crippled(list, object, false);
+                }
+            }
             b"GarrisonContain" => {
                 let thing = &ctx.things.templates[list.objects[object].template];
                 if new_state == REALLY_DAMAGED

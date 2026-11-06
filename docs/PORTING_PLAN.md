@@ -306,6 +306,22 @@ and the table rebuilt as the clip reloads or auto-reloads), and a
 matching `UpgradeMoneyAmount` or `MoneyAmount` stolen from the target's player).
 The remaining limitations are the ones listed in `COMPATIBILITY.md` and the
 handoff below.
+Round 026 ports more of the frame, AI, collision and scripting without claiming a new milestone:
+a garrison rider ordered out leaves through `GarrisonContain::exitObjectViaDoor`
+(no exit bones, door countdown or path cycling; the default burst starts an
+enclosing rider at the building's center and shifts a cliff-bunker rider by its
+major radius), a really damaged `SupplyWarehouseCripplingBehavior` cripples its
+warehouse dock and self-heals while non-healing damage wakes
+`BaseRegenerateUpdate` after its delay, a computer player's `LINEBUILD` entry
+builds instantly at its point with the dozer as producer, a flight deck's
+parking rule gives up or keeps a jet's space, purges a pending entry or any
+pending command on a deck ordered to idle, and records the deck's designated
+command, a car bomb or hijacker collides without an AI, a delivered
+`GenerateMinefieldBehavior` takes the delivery's move-to position, a Chinook
+keeps a move-and-evacuate order given during a flight or combat drop pending
+until idle, and a member's death runs its team prototype's
+`teamOnUnitDestroyedScript`. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

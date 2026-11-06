@@ -57,6 +57,23 @@ Object Bunker
   GeometryMajorRadius = 20
   GeometryHeight = 20
 End
+Object EnclosedBunker
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = GarrisonContain ModuleTag_Contain
+    ContainMax = 2
+    AllowInsideKindOf = INFANTRY
+    IsEnclosingContainer = Yes
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 20
+  GeometryHeight = 20
+End
 Object BunkerUntilDestroyed
   KindOf = STRUCTURE IMMOBILE GARRISONABLE_UNTIL_DESTROYED
   Body = ActiveBody ModuleTag_Body
@@ -231,6 +248,15 @@ fn enter_garrison(
     panic!("the rider did not enter the garrison");
 }
 
+/// Make the ground cell under a place impassable to a legs locomotor, as a
+/// cliff cell is: `Pathfinder::validMovementTerrain` checks the cell's type.
+fn set_ground_cell(list: &mut ObjectList, pos: [f32; 3], kind: pathfind::CellType) {
+    let x = (pos[0] / pathfind::PATHFIND_CELL_SIZE_F).floor() as i32;
+    let y = (pos[1] / pathfind::PATHFIND_CELL_SIZE_F).floor() as i32;
+    let at = (x * (list.pathfinder.extent_hi[1] + 1) + y) as usize;
+    list.pathfinder.cells[at].kind = kind;
+}
+
 fn contained_riders(list: &ObjectList, building: usize) -> Vec<usize> {
     let ModuleState::Garrison(state) = &list.objects[building]
         .modules
@@ -331,12 +357,9 @@ fn a_really_damaged_garrison_orders_its_riders_out_and_spares_them() {
 }
 
 // The AI exit order above is the body's whole job; the following updates
-// dispatch through `AIExitState` -> `is_exit_busy`/`exitObjectViaDoor`,
-// which still reject a `GarrisonContain` in `contain.rs`. Until that
-// module's garrison door path is ported, this records the expected result
-// without letting an out-of-scope stop pass as green.
+// dispatch through `AIExitState` -> `is_exit_busy`/`exitObjectViaDoor` and
+// the garrison's own door path takes the rider out.
 #[test]
-#[ignore = "contain.rs isExitBusy/exitObjectViaDoor reject GarrisonContain"]
 fn a_garrison_rider_leaves_after_the_exit_order() {
     with_game(|list, ctx, human, computer| {
         let _ = (human, computer);
@@ -355,6 +378,76 @@ fn a_garrison_rider_leaves_after_the_exit_order() {
             }
         }
         assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(health(&list.objects[rider]), 100.0);
+    });
+}
+
+// An enclosing garrison's rider is out of the world while held; its exit
+// puts it back at the building's center, on the ground.
+#[test]
+fn an_enclosing_garrison_rider_leaves_on_the_ground() {
+    with_game(|list, ctx, human, computer| {
+        let _ = (human, computer);
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let bunker = spawn(
+            list,
+            ctx,
+            b"EnclosedBunker",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let rider = spawn(list, ctx, b"Rifleman", computer_team, [150.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        // Put the building above the ground, as on a hill: the exit copies
+        // its centre but takes the terrain's height there.
+        set_position(list, ctx, bunker, [150.0, 100.0, 50.0]).unwrap();
+
+        really_damage(list, ctx, bunker);
+        assert!(ai_state_is_exit(list, rider));
+
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+            if list.objects[rider].contained_by.is_none() {
+                break;
+            }
+        }
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(list.objects[rider].position, [150.0, 100.0, 0.0]);
+        assert_eq!(health(&list.objects[rider]), 100.0);
+    });
+}
+
+// A cliff bunker's own cell is not terrain the rider's locomotor can stand
+// on. `GarrisonContain::exitObjectViaDoor` still lets it out, starting one
+// major radius back along the building's orientation.
+#[test]
+fn a_garrison_rider_leaves_when_its_container_is_not_standable() {
+    with_game(|list, ctx, human, computer| {
+        let _ = (human, computer);
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let bunker = spawn(
+            list,
+            ctx,
+            b"EnclosedBunker",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let rider = spawn(list, ctx, b"Rifleman", computer_team, [150.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        set_ground_cell(list, [150.0, 100.0, 0.0], pathfind::CellType::Cliff);
+
+        really_damage(list, ctx, bunker);
+        assert!(ai_state_is_exit(list, rider));
+
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+            if list.objects[rider].contained_by.is_none() {
+                break;
+            }
+        }
+        assert_eq!(list.objects[rider].contained_by, None);
+        // Major radius 20, orientation 0: one step back is (150 - 20, 100).
+        assert_eq!(list.objects[rider].position, [130.0, 100.0, 0.0]);
         assert_eq!(health(&list.objects[rider]), 100.0);
     });
 }

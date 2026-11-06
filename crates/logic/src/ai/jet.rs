@@ -20,9 +20,9 @@ use crate::flight_deck;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{ALLOW_INVALID_POSITION, BIGNUM, PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{
-    AiCommand, AiStateId, CommandSource, HeliFlightState, JetFlightState, LocomotorGoalType,
-    ModuleState, PauseBeforeTakeoffState, TaxiMode, TaxiState, LOCOMOTORSET_NORMAL,
-    LOCOMOTORSET_TAXIING,
+    AiCommand, AiStateId, CommandSource, GuardTarget, HeliFlightState, JetFlightState,
+    LocomotorGoalType, ModuleState, PauseBeforeTakeoffState, TaxiMode, TaxiState,
+    LOCOMOTORSET_NORMAL, LOCOMOTORSET_TAXIING,
 };
 use crate::object::{
     set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -507,7 +507,8 @@ pub(crate) fn on_delete(
 /// command to itself. Taking off or landing it waits; so does an order to
 /// idle while reloading. An order to idle in the air sends it back to base.
 /// Parked, it keeps the command for after it takes off, unless it is to
-/// idle or leave a factory. The caller has asked
+/// idle or leave a factory. A flight deck is a stump: it keeps the order
+/// it would propagate and never runs the base AI. The caller has asked
 /// `isAllowedToRespondToAiCommands`.
 pub(crate) fn intercept_command(
     list: &mut ObjectList,
@@ -522,6 +523,29 @@ pub(crate) fn intercept_command(
     }
     if ai(list, object, module).chinook.is_some() {
         return super::chinook::intercept_command(list, ctx, object, module, command, source);
+    }
+    if ai(list, object, module).flight_deck.is_some() {
+        // `FlightDeckBehavior::aiDoCommand`: only a command from outside
+        // the AI changes the deck's designated command, and the base class
+        // AI is never extended. Of the commands the original records, only
+        // a guard position, an attack position, an object attack, an
+        // attack move and idle keep one; anything else resets it.
+        if source != CommandSource::Ai {
+            let recorded = matches!(
+                &command,
+                AiCommand::Idle
+                    | AiCommand::AttackMove(_)
+                    | AiCommand::AttackObject { .. }
+                    | AiCommand::Guard(GuardTarget::Position(_), _)
+            );
+            let designated = if recorded { Some(command) } else { None };
+            ai_mut(list, object, module)
+                .flight_deck
+                .as_mut()
+                .expect("a flight deck's state")
+                .designated_command = designated;
+        }
+        return Ok(true);
     }
     if ai(list, object, module).jet.is_none() {
         return Ok(false);

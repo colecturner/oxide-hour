@@ -971,7 +971,7 @@ pub(crate) fn run_script(
     name: &[u8],
     team: usize,
 ) -> io::Result<()> {
-    if name.is_empty() || name == NONE_STRING {
+    if list.scripts.is_none() || name.is_empty() || name == NONE_STRING {
         return Ok(());
     }
     let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;

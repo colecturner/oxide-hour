@@ -628,10 +628,25 @@ fn update_delivering(
                 // Most likely ignored, as it is still inside, and so held.
                 ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
             }
+            // `findUpdateModule` returns the first module of the name.
+            let mut minefield_target_set = false;
             for at in 0..list.objects[item].modules.len() {
                 match module_data(list, ctx, item, at) {
+                    // `GenerateMinefieldBehavior::setMinefieldTarget(getMoveToPos())`:
+                    // the stock ClusterMinesBomb then lays its mines where the
+                    // delivery was ordered, not where the bomb itself lands.
                     Some(ModuleData::GenerateMinefieldBehavior(_)) => {
-                        return Err(unsupported("a delivered minefield's target is not ported"));
+                        if minefield_target_set {
+                            continue;
+                        }
+                        let ModuleState::GenerateMinefield(state) =
+                            &mut list.objects[item].modules[at].state
+                        else {
+                            unreachable!("a GenerateMinefieldBehavior module");
+                        };
+                        state.has_target = true;
+                        state.target = move_to;
+                        minefield_target_set = true;
                     }
                     Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
                         return Err(unsupported("a delivered smart bomb is not ported"));

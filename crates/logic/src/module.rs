@@ -684,6 +684,28 @@ pub struct Jet {
     pub landing_pos_for_helipad: [f32; 3],
 }
 
+impl Jet {
+    /// `JetAIUpdate::friend_getPendingCommandType`: the command most
+    /// recently given while `HAS_PENDING_COMMAND` is set, or none for
+    /// `AICMD_NO_COMMAND`. The stored `m_mostRecentCommand` is always
+    /// updated, pending or not, so the flag gates it exactly as the
+    /// original does.
+    pub fn pending_command(&self) -> Option<&AiCommand> {
+        if self.has_pending_command {
+            self.most_recent_command
+                .as_ref()
+                .map(|(command, _source)| command)
+        } else {
+            None
+        }
+    }
+
+    /// `JetAIUpdate::friend_purgePendingCommand`.
+    pub fn purge_pending_command(&mut self) {
+        self.has_pending_command = false;
+    }
+}
+
 /// `AICommandParms`, of the commands a jet may have to keep for later.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiCommand {
@@ -1155,7 +1177,8 @@ pub struct FlightDeckSpace {
 
 /// `FlightDeckBehavior`'s `RunwayInfo`, from its bones: its takeoff and
 /// landing strips, the points it taxis over, the points from a creation on
-/// (the first where a replacement appears) and the way that one faces.
+/// (the first where a replacement appears) and the way that one faces,
+/// and who holds it for takeoff or landing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlightDeckRunway {
     pub start: [f32; 3],
@@ -1165,13 +1188,17 @@ pub struct FlightDeckRunway {
     pub taxi: Vec<[f32; 3]>,
     pub creation: Vec<[f32; 3]>,
     pub start_orient: f32,
+    /// `m_inUseByForTakeoff` and `m_inUseByForLanding`. Nothing reserves a
+    /// flight deck's runway yet, so they stay `INVALID_ID`; a jet that is
+    /// reserved for takeoff may not give up its space.
+    pub in_use_by_for_takeoff: crate::object::ObjectId,
+    pub in_use_by_for_landing: crate::object::ObjectId,
 }
 
 /// `FlightDeckBehavior`'s own state: whether its spaces are built and
 /// its payload's template found, the spaces, and its cleanup and
-/// production frames, and who it heals. Its launch timers and designated
-/// command, and who holds a runway, are not kept: nothing reserves a runway
-/// or orders a launch yet.
+/// production frames, and who it heals. Its launch timers are not kept:
+/// nothing orders a launch yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlightDeck {
     pub got_info: bool,
@@ -1185,6 +1212,9 @@ pub struct FlightDeck {
     /// `m_nextHealFrame`.
     pub healing: Vec<crate::object::ObjectId>,
     pub next_heal_frame: u32,
+    /// `m_designatedCommand`: the deck's own order, `None` for
+    /// `AICMD_NO_COMMAND`. Only `IDLE` is read, by the parking rule.
+    pub designated_command: Option<AiCommand>,
 }
 
 /// `RailedTransportAIUpdate`'s own state: its waypoint paths (start and
@@ -1925,6 +1955,7 @@ impl Module {
                         next_allowed_production_frame: 0,
                         healing: Vec::new(),
                         next_heal_frame: UPDATE_SLEEP_FOREVER,
+                        designated_command: None,
                     });
                 }
                 if let ModuleData::RailedTransportAiUpdate(_) = data {

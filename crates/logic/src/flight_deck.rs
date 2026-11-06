@@ -5,7 +5,7 @@
 //! Its own AI is a stump: the base AI update never runs.
 
 use crate::ai::{ai, ai_mut, OBJECT_STATUS_AIRBORNE_TARGET};
-use crate::module::{FlightDeck, FlightDeckRunway, FlightDeckSpace};
+use crate::module::{AiCommand, FlightDeck, FlightDeckRunway, FlightDeckSpace};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -120,6 +120,8 @@ fn build_info(
                 .collect::<io::Result<_>>()?,
             creation,
             start_orient,
+            in_use_by_for_takeoff: INVALID_ID,
+            in_use_by_for_landing: INVALID_ID,
         });
     }
     let deck = deck(list, object, module);
@@ -159,12 +161,24 @@ pub(crate) fn has_available_space_for(list: &ObjectList, object: usize, module: 
             .any(|space| live(list, space.object_in_space).is_none())
 }
 
-/// `purgeDead`, of the spaces.
+/// `purgeDead`, of the spaces and of the runways' reservations.
 fn purge_dead(list: &mut ObjectList, object: usize, module: usize) {
     for at in 0..deck(list, object, module).spaces.len() {
         let id = deck(list, object, module).spaces[at].object_in_space;
         if id != INVALID_ID && live(list, id).is_none() {
             deck(list, object, module).spaces[at].object_in_space = INVALID_ID;
+        }
+    }
+    for at in 0..deck(list, object, module).runways.len() {
+        let (takeoff, landing) = {
+            let runway = &deck(list, object, module).runways[at];
+            (runway.in_use_by_for_takeoff, runway.in_use_by_for_landing)
+        };
+        if takeoff != INVALID_ID && live(list, takeoff).is_none() {
+            deck(list, object, module).runways[at].in_use_by_for_takeoff = INVALID_ID;
+        }
+        if landing != INVALID_ID && live(list, landing).is_none() {
+            deck(list, object, module).runways[at].in_use_by_for_landing = INVALID_ID;
         }
     }
 }
@@ -381,34 +395,57 @@ pub(crate) fn release_space(
 }
 
 /// `FlightDeckBehavior::isAbleToGiveUpParkingSpace`: a missing or
-/// airborne jet can; an idle one cannot. A busy jet on the deck (taxiing
-/// to its space, landing, or waiting to take off) is not ported.
-fn is_able_to_give_up_parking_space(list: &ObjectList, jet: Option<usize>) -> io::Result<bool> {
+/// airborne jet can; an idle one cannot, nor one taxiing to its space. A
+/// busy jet whose pending command is to enter, or on a deck ordered to
+/// idle, has that command purged and cannot; one reserved for takeoff
+/// cannot; any other busy jet can.
+pub fn is_able_to_give_up_parking_space(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    jet: Option<usize>,
+) -> io::Result<bool> {
     let Some(jet) = jet else {
         return Ok(true);
     };
     if list.objects[jet].status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
         return Ok(true);
     }
-    match ai_module(list, jet) {
-        Some(m)
-            if !ai(list, jet, m).is_idle()
-                && !crate::ai::jet::is_taxiing_to_parking(list, jet, m) =>
-        {
-            if ai(list, jet, m)
-                .jet
-                .as_ref()
-                .is_some_and(|j| j.has_pending_command)
-            {
-                return Err(unsupported(
-                    "a flight deck jet's pending order is not ported",
-                ));
-            }
-            // No runway is held for its takeoff, which nothing orders yet.
-            Ok(true)
-        }
-        _ => Ok(false),
+    let Some(jet_module) = ai_module(list, jet) else {
+        return Ok(false);
+    };
+    if ai(list, jet, jet_module).is_idle()
+        || crate::ai::jet::is_taxiing_to_parking(list, jet, jet_module)
+    {
+        return Ok(false);
     }
+    let id = list.objects[jet].id;
+    let (pending_enter, designated_idle, reserved) = {
+        let deck = ai(list, object, module)
+            .flight_deck
+            .as_ref()
+            .expect("a flight deck's state");
+        let pending_enter = ai(list, jet, jet_module)
+            .jet
+            .as_ref()
+            .and_then(|jet| jet.pending_command())
+            .is_some_and(|command| matches!(command, AiCommand::Enter(_)));
+        let designated_idle = deck.designated_command.as_ref() == Some(&AiCommand::Idle);
+        (
+            pending_enter,
+            designated_idle,
+            deck.runways
+                .iter()
+                .any(|runway| runway.in_use_by_for_takeoff == id),
+        )
+    };
+    if pending_enter || designated_idle {
+        if let Some(jet) = ai_mut(list, jet, jet_module).jet.as_mut() {
+            jet.purge_pending_command();
+        }
+        return Ok(false);
+    }
+    Ok(!reserved)
 }
 
 /// `FlightDeckBehavior::isAbleToMoveForward`: an idle or reloading jet on
@@ -499,15 +536,17 @@ pub(crate) fn on_die(
 }
 
 /// `FlightDeckBehavior::update`, every frame: the spaces are built
-/// ([`build_info`]) and their dead jets purged (`purgeDead`; no runway
-/// is reserved yet, so their list stays empty), and those due a heal
+/// ([`build_info`]), their dead jets purged along with any runway
+/// reservation left by a dead jet (`purgeDead`), and those due a heal
 /// healed. Each cleanup period, a space whose
 /// jet is gone or can give it up takes the first jet of its runway
 /// behind it that can move forward (`isAbleToMoveForward`), swapping
 /// their assignments and taxiing it forward; one jet moves up per runway
-/// per cleanup, which then waits the human follow period. A carrier with
-/// an empty space and a production queue, not producing and past its
-/// delay, queues a replacement. With no jet it may not attack.
+/// per cleanup, which then waits the human follow period. A busy jet with
+/// a pending entry command (or a deck ordered to idle) has it purged by
+/// the parking rule, and a jet reserved for takeoff keeps its space. A
+/// carrier with an empty space and a production queue, not producing and
+/// past its delay, queues a replacement. With no jet it may not attack.
 /// No order to take off has been given (only a player's or script's
 /// command designates one), so no wave is launched and no ramp raised;
 /// the catapult's steam is a particle effect.
@@ -550,7 +589,7 @@ pub(crate) fn update(
         let mut complete = vec![false; cols];
         for i in 0..spaces.len() {
             let jet = live(list, spaces[i].object_in_space);
-            if !is_able_to_give_up_parking_space(list, jet)? {
+            if !is_able_to_give_up_parking_space(list, object, module, jet)? {
                 continue;
             }
             let runway = spaces[i].runway;
@@ -627,7 +666,7 @@ pub(crate) fn update(
     for space in spaces.iter().take(data.num_cols.max(0) as usize) {
         let jet = live(list, space.object_in_space);
         if jet.is_some() {
-            is_able_to_give_up_parking_space(list, jet)?;
+            is_able_to_give_up_parking_space(list, object, module, jet)?;
         }
     }
     deck(list, object, module).spaces = spaces;

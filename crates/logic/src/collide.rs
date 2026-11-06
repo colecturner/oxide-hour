@@ -10,7 +10,7 @@
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
-use crate::module::{ModuleKind, ModuleState};
+use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, NewObjectContext, ObjectList};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
@@ -415,8 +415,8 @@ fn crate_data(data: &ModuleData) -> Option<&CrateCollideModuleData> {
     })
 }
 
-/// `CrateCollide::isValidToExecute`: who may pick the crate up. The
-/// derived crates' further checks and what they do are not ported.
+/// `CrateCollide::isValidToExecute`: who may pick the crate up. The derived
+/// crates' further checks are in [`module_would_like_to_collide_with`].
 fn crate_is_valid_to_execute(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -462,6 +462,14 @@ fn crate_is_valid_to_execute(
     !is_kind_of(template, "PARACHUTE")
 }
 
+/// `WEAPONSET_CARBOMB`, indexed by `WEAPON_SET_NAMES`.
+fn car_bomb_weapon_set() -> u32 {
+    1 << WEAPON_SET_NAMES
+        .iter()
+        .position(|&n| n == "CARBOMB")
+        .expect("a weapon set")
+}
+
 /// `CollideModuleInterface::wouldLikeToCollideWith`, which only a crate's module
 /// answers, by its `isValidToExecute`: what `canEnterObject` asks of a unit that
 /// would convert, hijack, sabotage, salvage or promote what it is going for.
@@ -505,11 +513,7 @@ fn module_would_like_to_collide_with(
     }
     match name {
         b"ConvertToCarBombCrateCollide" => {
-            let car_bomb = 1u32
-                << WEAPON_SET_NAMES
-                    .iter()
-                    .position(|&n| n == "CARBOMB")
-                    .expect("a weapon set");
+            let car_bomb = car_bomb_weapon_set();
             !kind("AIRCRAFT")
                 && !kind("BOAT")
                 && !status("IS_CARBOMB")
@@ -620,6 +624,155 @@ fn execute_veterancy_crate(
     Ok(true)
 }
 
+/// The goal object `AIUpdateInterface::getGoalObject` reports: the enter
+/// state keeps its own, and the attack states and the machine their own.
+fn crate_goal_object(list: &ObjectList, object: usize, module: usize) -> crate::object::ObjectId {
+    let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        return crate::object::INVALID_ID;
+    };
+    match ai.machine.as_ref().map(|machine| &machine.state) {
+        Some(crate::module::AiStateId::Enter(enter)) => enter.goal,
+        _ => crate::ai::attack::goal_object(list, object, module),
+    }
+}
+
+/// `ConvertToCarBombCrateCollide::executeCrateBehavior`: only its AI's goal
+/// object (any valid target without an AI). A booby trap on the target goes
+/// off first and cancels the conversion if either then dies. The target takes
+/// the car bomb weapon set flag, defects to the terrorist's default team with
+/// no detection time, gets the terrorist's script name, vision and shroud
+/// range (which relooks when it changes), takes the `IS_CARBOMB` status bit,
+/// and takes the terrorist's veterancy level. The crate is used up unless it
+/// returns false.
+/// The FX and the radar's remove and add are the client's.
+fn execute_car_bomb_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    if crate::sticky_bomb::check_and_detonate(list, ctx, other, Some(object))?
+        && (list.objects[other].effectively_dead || list.objects[object].effectively_dead)
+    {
+        return Ok(false);
+    }
+    list.objects[other].weapon_set_flags |= car_bomb_weapon_set();
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player].default_team.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "converting a car bomb for a player without a default team is not ported",
+        )
+    })?;
+    crate::capture::defect(list, ctx, other, team)?;
+    let name = list.objects[object].name.clone();
+    crate::script_engine::transfer_object_name(list, &name, other);
+    let vision = list.objects[object].vision_range;
+    let shroud = list.objects[object].shroud_clearing_range;
+    list.objects[other].vision_range = vision;
+    // `Object::setShroudClearingRange`: a changed range relooks, unless the
+    // object is still at the origin.
+    if shroud != list.objects[other].shroud_clearing_range {
+        list.objects[other].shroud_clearing_range = shroud;
+        if list.objects[other].position != [0.0; 3] {
+            crate::partition::handle_partition_cell_maintenance(list, ctx, other);
+        }
+    }
+    list.objects[other].status |= status_bit("IS_CARBOMB");
+    let level = list.objects[object].veterancy_level;
+    crate::object::set_veterancy_level(list, other, level, ctx)?;
+    Ok(true)
+}
+
+/// `ConvertToHijackedVehicleCrateCollide::executeCrateBehavior`: only its AI's
+/// goal object (any valid target without an AI). The target changes to the
+/// hijacker's default team, takes the `HIJACKED` status bit, has its AI move
+/// to its own position and then idle, and has every pending dozer task
+/// cancelled. The hijacker's script name goes to the target and the greater of
+/// their two veterancy levels is put on both. With no `EjectPilotDie` on the
+/// target the hijacker is destroyed and the crate used up; the original's
+/// HijackerUpdate ride in a vehicle that can eject is not ported, and is
+/// refused before any of the target's state changes.
+fn execute_hijack_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    // The original reads this after converting, but its ejection branch rides
+    // along in the vehicle through `HijackerUpdate`, which is not ported.
+    // Refuse the case before changing the target instead of leaving it half
+    // converted.
+    let target_can_eject = ctx.things.templates[list.objects[other].template]
+        .behavior_modules
+        .iter()
+        .any(|module| {
+            matches!(
+                ctx.things.module_data[module.data].data,
+                ModuleData::EjectPilotDie(_)
+            )
+        });
+    if target_can_eject {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a hijacker riding in a vehicle that can eject its pilot is not ported",
+        ));
+    }
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player].default_team.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "hijacking for a player without a default team is not ported",
+        )
+    })?;
+    crate::capture::set_team(list, ctx, other, team)?;
+    list.objects[other].status |= status_bit("HIJACKED");
+
+    let Some(target_ai) = crate::pathfind::ai_module(list, other) else {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "hijacking a target without an AI is not ported",
+        ));
+    };
+    let position = list.objects[other].position;
+    crate::ai::moving::ai_move_to_position(
+        list,
+        ctx,
+        other,
+        target_ai,
+        position,
+        CommandSource::Ai,
+    )?;
+    crate::ai_player::ai_idle_from(list, ctx, other, CommandSource::Ai)?;
+    let has_dozer = match &list.objects[other].modules[target_ai].state {
+        ModuleState::Ai(ai) => ai.dozer.is_some(),
+        _ => false,
+    };
+    if has_dozer {
+        crate::ai::dozer::cancel_build_task(list, ctx, other)?;
+        crate::ai::dozer::cancel_repair_task(list, ctx, other)?;
+    }
+    let name = list.objects[object].name.clone();
+    crate::script_engine::transfer_object_name(list, &name, other);
+    let level = list.objects[object]
+        .veterancy_level
+        .max(list.objects[other].veterancy_level);
+    crate::object::set_veterancy_level(list, object, level, ctx)?;
+    crate::object::set_veterancy_level(list, other, level, ctx)?;
+    crate::destroy::destroy_object(list, ctx, object)?;
+    Ok(true)
+}
+
 /// Whether a behavior module of this name has a collide interface: the
 /// crate collides, every contain, physics (and railroads), toppling,
 /// minefields, prisons and POW trucks, and the weapon and squish
@@ -727,23 +880,30 @@ pub(crate) fn on_collide(
             }
         }
         // ConvertToCarBombCrateCollide::executeCrateBehavior and
-        // ConvertToHijackedVehicleCrateCollide's convert only the AI's goal
-        // object, which a unit idle or moving to a position (the only
-        // states ported) has none of, so the crate is not used up whatever
-        // its own checks; the animation it may play is the client's. Without
-        // an AI it would convert any valid vehicle, which is not ported.
+        // ConvertToHijackedVehicleCrateCollide::executeCrateBehavior: their
+        // own isValidToExecute comes first. With an AI only its goal object is
+        // converted; without one any valid target is. A true result consumes
+        // the crate through the base CrateCollide::onCollide path.
         if name == b"ConvertToCarBombCrateCollide"
             || name == b"ConvertToHijackedVehicleCrateCollide"
         {
-            let has_ai = list.objects[object]
-                .modules
-                .iter()
-                .any(|m| matches!(m.state, ModuleState::Ai(_)));
-            if !has_ai {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "converting a car bomb or hijacking without an AI is not ported",
-                ));
+            if !module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) {
+                continue;
+            }
+            let used_up = if name == b"ConvertToCarBombCrateCollide" {
+                execute_car_bomb_crate(list, ctx, object, other)?
+            } else {
+                execute_hijack_crate(list, ctx, object, other)?
+            };
+            if used_up {
+                crate::destroy::destroy_object(list, ctx, object)?;
             }
             continue;
         }

@@ -11,15 +11,13 @@
 //! `TAKEOFF_AND_EXIT` then `HEAD_OFF_MAP`; those are ordinary unlocked states,
 //! so a command ends them (`end_chinook_leg_for_command`).
 
-use super::ai_mut;
-use super::chinook::{
-    begin_flight, clear_evac_markers, mark_evac, set_flight_state, EVAC_EXIT_MARKER,
-};
+use super::chinook::{begin_flight, clear_evac_markers, mark_evac, set_flight_state};
 use super::deliver::ai_exit;
 use super::moving::{
     ai_move_to_position, clear_for_command, ending_move, enter_idle, internal_move_status,
     internal_on_enter, machine, new_move_to, wake_up_now, MoveStatus,
 };
+use super::{ai, ai_mut};
 use crate::contain::contained_items;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::ALLOW_INVALID_POSITION;
@@ -45,6 +43,12 @@ fn dist_sqr(a: [f32; 3], b: [f32; 3]) -> f32 {
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
+/// Second `goal_path` entry of a pending evacuation that leaves. The machine's
+/// goal object cannot carry it: a combat drop uses that field for the building
+/// its remaining rappellers go into, and an evacuation run in progress uses it
+/// for its own state. `goal_path` is otherwise empty during a flight or drop.
+const EVAC_EXIT_PATH_MARKER: [f32; 3] = [f32::MAX; 3];
+
 /// `aiMoveToAndEvacuate` or `aiMoveToAndEvacuateAndExit` as a script gives it,
 /// the private call and the state's `onEnter`. A Chinook takes its own state
 /// machine sequence; anything else keeps `AIMoveAndEvacuateState`.
@@ -57,10 +61,15 @@ pub fn ai_move_to_and_evacuate(
     and_exit: bool,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "IMMOBILE") || list.objects[object].disabled_mask != 0 {
+    let chinook = super::ai(list, object, module).chinook.is_some();
+    // `ChinookAIUpdate::aiDoCommand` handles this command itself, before the
+    // base private call's `isMobile()` test, so a held combat-dropping Chinook
+    // still stores it. Other transports go through `privateMoveToAndEvacuate`,
+    // whose `isMobile()` is false while disabled.
+    if is_kind_of(thing, "IMMOBILE") || (!chinook && list.objects[object].disabled_mask != 0) {
         return Ok(());
     }
-    if super::ai(list, object, module).chinook.is_some() {
+    if chinook {
         return chinook_move_to_and_evacuate(list, ctx, object, module, destination, and_exit);
     }
     clear_for_command(list, ctx, object, module, CommandSource::Script)?;
@@ -80,9 +89,11 @@ pub fn ai_move_to_and_evacuate(
 }
 
 /// `ChinookAIUpdate::aiDoCommand` for `AICMD_MOVE_TO_POSITION_AND_EVACUATE`
-/// and `_AND_EXIT`: landed farther than three units, it takes off first and
-/// keeps the command pending; otherwise it enters `MOVE_TO_AND_EVAC` and the
-/// machine records the origin `MOVE_TO_AND_EVAC_AND_EXIT_INIT` keeps.
+/// and `_AND_EXIT`: taking off, landing or combat dropping, it stores the
+/// command pending and leaves the flight alone; landed farther than three
+/// units, it takes off first and keeps the command pending; otherwise it
+/// enters `MOVE_TO_AND_EVAC` and the machine records the origin
+/// `MOVE_TO_AND_EVAC_AND_EXIT_INIT` keeps.
 fn chinook_move_to_and_evacuate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -93,32 +104,65 @@ fn chinook_move_to_and_evacuate(
 ) -> io::Result<()> {
     let origin = list.objects[object].position;
     let status = super::ai(list, object, module).chinook.expect("a Chinook");
-    // `aiDoCommand` keeps the command pending through an in-progress take-off,
-    // landing or rappel; that deferred evacuation order is not ported.
+    // The original checks the flight status before the command switch, so no
+    // `THRESH` test applies: the order waits for the flight leg to finish.
     if matches!(
         status,
         ChinookFlightStatus::TakingOff
             | ChinookFlightStatus::Landing
             | ChinookFlightStatus::DoingCombatDrop
     ) {
-        return Err(super::unsupported(
-            "a Chinook ordered to move to and evacuate while taking off, landing or dropping is not ported",
-        ));
+        store_pending_evac(list, object, module, destination, and_exit);
+        return Ok(());
     }
     if status == ChinookFlightStatus::Landed && dist_sqr(origin, destination) > THRESH_SQR {
         // "gotta take off first!" The pending command is a move to the
         // destination; `chinook_pending` carries it until the take-off ends.
         set_flight_state(list, ctx, object, module, false)?;
-        let id = list.objects[object].id;
-        let m = machine(list, object, module);
-        m.goal_position = origin;
-        m.goal_object = if and_exit { EVAC_EXIT_MARKER } else { id };
-        m.goal_path = vec![destination];
-        ai_mut(list, object, module).chinook_pending =
-            Some((AiCommand::MoveTo(destination), CommandSource::Script));
+        store_pending_evac(list, object, module, destination, and_exit);
         return Ok(());
     }
     start_chinook_move_and_evacuate(list, ctx, object, module, destination, origin, and_exit)
+}
+
+/// `AICommandParms::store` of a move-and-evacuate order that must wait. The
+/// pending slot has only the command and its source; `goal_path` marks the
+/// destination so the idle update knows to enter `MOVE_TO_AND_EVAC` rather
+/// than run it as an ordinary move, with a second entry when `and_exit` sets
+/// it. The machine's goal object and position are left alone: an in-progress
+/// combat drop still needs its target there, and an evacuation run in
+/// progress keeps its own marker and origin.
+fn store_pending_evac(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    destination: [f32; 3],
+    and_exit: bool,
+) {
+    machine(list, object, module).goal_path = if and_exit {
+        vec![destination, EVAC_EXIT_PATH_MARKER]
+    } else {
+        vec![destination]
+    };
+    ai_mut(list, object, module).chinook_pending =
+        Some((AiCommand::MoveTo(destination), CommandSource::Script));
+}
+
+/// The destination and `and_exit` of a pending evacuation order, if the
+/// pending command is one: `goal_path` carries both, so the machine's goal
+/// object and position stay whatever the state in progress needs.
+pub(super) fn pending_evac(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+    destination: [f32; 3],
+) -> Option<bool> {
+    let m = ai(list, object, module).machine.as_ref()?;
+    match m.goal_path.as_slice() {
+        [goal] if *goal == destination => Some(false),
+        [goal, marker] if *goal == destination && *marker == EVAC_EXIT_PATH_MARKER => Some(true),
+        _ => None,
+    }
 }
 
 /// `MOVE_TO_AND_EVAC`'s `onEnter`: `AIMoveToState` moving to the destination.
@@ -150,18 +194,19 @@ fn start_chinook_move_and_evacuate(
     Ok(())
 }
 
-/// A take-off-first evacuation run, now airborne: the pending command's
-/// destination and the origin kept in the machine's goal fields.
+/// A deferred evacuation order taken by the idle update: the original
+/// reconstitutes its pending command and runs `aiDoCommand` again, so it
+/// re-checks the flight status and distance and records the origin where the
+/// evacuation state actually starts.
 pub(super) fn resume_chinook_move_and_evacuate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     destination: [f32; 3],
-    origin: [f32; 3],
     and_exit: bool,
 ) -> io::Result<()> {
-    start_chinook_move_and_evacuate(list, ctx, object, module, destination, origin, and_exit)
+    chinook_move_to_and_evacuate(list, ctx, object, module, destination, and_exit)
 }
 
 /// `AIMoveAndEvacuateState::update`: on arrival, or failing to, its riders are

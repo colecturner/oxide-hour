@@ -753,6 +753,25 @@ fn build_object_now(
 ) -> io::Result<usize> {
     clear_removable_for_construction(list, ctx, plan, location, angle)?;
     move_objects_for_construction(list, ctx, player, plan, location, angle)?;
+    instantiate_object(list, ctx, player, None, plan, location, angle)
+}
+
+/// The else branch of `BuildAssistant::buildObjectNow` (a line build with
+/// a dozer, or a script's build with no constructor): a structure is made
+/// under construction, the constructor its producer when there is one,
+/// placed on the ground and oriented, and registered on the pathfinder.
+/// Its completion callbacks are simulated (the footprint again, and the
+/// AI's delays restarted), its create modules are told it is built, and it
+/// looks at once. A unit's creation is not ported.
+fn instantiate_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    constructor: Option<usize>,
+    plan: usize,
+    location: [f32; 3],
+    angle: f32,
+) -> io::Result<usize> {
     let thing = &ctx.things.templates[plan];
     let structure = is_kind_of(thing, "STRUCTURE");
     let status = if structure {
@@ -762,6 +781,9 @@ fn build_object_now(
     };
     let team = ctx.players.players[player].default_team;
     let made = new_object(list, ctx, plan, team, status)?;
+    if let Some(constructor) = constructor {
+        list.objects[made].producer = list.objects[constructor].id;
+    }
     let ground = [
         location[0],
         location[1],
@@ -1284,8 +1306,9 @@ fn build_structure_with_dozer(
 
 /// `BuildAssistant::buildObjectNow` with a dozer: it must be able to make
 /// the thing (a computer player ignores whether what it moved moved), and
-/// stops what it does to construct it. A line of walls, built at once,
-/// is not ported.
+/// stops what it does to construct it. A line build is made at once
+/// instead: one object at the spot, the dozer its producer. The separate
+/// multi-object `buildObjectLineNow` is not used here.
 fn build_object_now_with_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1301,9 +1324,7 @@ fn build_object_now_with_dozer(
     clear_removable_for_construction(list, ctx, plan, pos, angle)?;
     move_objects_for_construction(list, ctx, player, plan, pos, angle)?;
     if is_kind_of(&ctx.things.templates[plan], "LINEBUILD") {
-        return Err(unsupported(
-            "a computer player's dozer building a line is not ported",
-        ));
+        return instantiate_object(list, ctx, player, Some(dozer), plan, pos, angle).map(Some);
     }
     ai_idle(list, ctx, dozer)?;
     construct(list, ctx, player, dozer, plan, pos, angle, false).map(Some)

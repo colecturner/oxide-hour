@@ -138,6 +138,14 @@ pub(crate) fn dock_mut(list: &mut ObjectList, object: usize, module: usize) -> &
     }
 }
 
+/// `DockUpdateInterface::setDockCrippled`: a crippled dock lets no docker
+/// in until the flag is cleared.
+pub(crate) fn set_crippled(list: &mut ObjectList, object: usize, crippled: bool) {
+    if let Some(module) = dock_module(list, object) {
+        dock_mut(list, object, module).dock_crippled = crippled;
+    }
+}
+
 /// `DockUpdate::update`, every frame: a dock with no active docker, and
 /// not crippled, lets in the first docker to have reached its approach
 /// position.

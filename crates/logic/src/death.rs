@@ -682,8 +682,10 @@ fn neutron_blast_to_object(
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
 /// worker list are the client's, and `KeepObjectDie` does nothing; the
 /// slow deaths are `SlowDeathBehavior`'s. A team's script on the unit's death
-/// is not ported. A lost reconstruction tells its surviving hole to rebuild
-/// and hands it the attackers, if the producer is still there.
+/// runs after the spawner notification and partition maintenance, as that
+/// team, and is a no-op without a script engine. A lost reconstruction tells
+/// its surviving hole to rebuild and hands it the attackers, if the producer
+/// is still there.
 pub(crate) fn on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -861,16 +863,22 @@ pub(crate) fn on_die(
         }
     }
     handle_partition_cell_maintenance(list, ctx, object);
-    let o = &list.objects[object];
-    let proto = ctx.teams.teams[o.team].prototype;
-    if !ctx.teams.prototypes[proto]
-        .template
-        .script_on_unit_destroyed
-        .is_empty()
-    {
-        return Err(unsupported(
-            "a team's script on a unit's death is not ported".to_owned(),
-        ));
+    // `Team::notifyTeamOfObjectDeath`: each member's death runs its
+    // prototype's script, as that team, when it names one. No script engine
+    // holds no scripts, so that is a no-op rather than an error.
+    let (team, script) = {
+        let o = &list.objects[object];
+        let proto = ctx.teams.teams[o.team].prototype;
+        (
+            o.team,
+            ctx.teams.prototypes[proto]
+                .template
+                .script_on_unit_destroyed
+                .clone(),
+        )
+    };
+    if !script.is_empty() {
+        crate::script_engine::run_script(list, ctx, &script, team)?;
     }
     // When a GLA hole's reconstruction is lost, whoever was attacking it
     // attacks the surviving hole again. The hole restarts its rebuild

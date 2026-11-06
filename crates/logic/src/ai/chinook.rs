@@ -85,6 +85,15 @@ pub(super) fn clear_evac_markers(list: &mut ObjectList, object: usize, module: u
     m.goal_path.clear();
 }
 
+/// Forget the flight's own evacuation marker but keep a pending evacuation
+/// order's destination and `and_exit`, which `goal_path` carries. A flight leg
+/// that the original succeeds into `AI_IDLE` may still have such an order.
+fn clear_active_evac_markers(list: &mut ObjectList, object: usize, module: usize) {
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
+}
+
 /// Whether the current flight belongs to an evacuation run, and whether it
 /// leaves afterwards.
 pub(super) fn evac_and_exit(list: &ObjectList, object: usize, module: usize) -> Option<bool> {
@@ -114,11 +123,10 @@ pub(super) fn intercept_command(
 ) -> io::Result<bool> {
     let status = ai(list, object, module).chinook.expect("a Chinook");
     let store = |list: &mut ObjectList, command| {
-        // A command during the take-off of an evacuation run replaces its
-        // pending run, as `m_pendingCommand` is overwritten.
-        if !machine(list, object, module).goal_path.is_empty() {
-            clear_evac_markers(list, object, module);
-        }
+        // A command replaces any pending command, as `m_pendingCommand` is
+        // overwritten, and the pending evacuation marker goes with it. A
+        // state in progress keeps its own goal marker.
+        machine(list, object, module).goal_path.clear();
         ai_mut(list, object, module).chinook_pending = Some((command, source));
     };
     if matches!(
@@ -228,12 +236,12 @@ pub(super) fn begin_flight(
 }
 
 /// `ChinookTakeoffOrLandingState::update`: within three units of its place, or
-/// dead, it goes on. A landing of `LAND_AND_EVAC` empties the container and
-/// sets the team active (`EVAC_AND_TAKEOFF`), then `TAKING_OFF` starts; a
-/// take-off of `TAKING_OFF` goes idle, of `TAKEOFF_AND_EXIT` heads off the
-/// map. A take-off with a pending evacuation run (`MOVE_TO_AND_EVAC` after a
-/// landing farther than three units) goes idle first, as the original's
-/// pending command is taken on the next update.
+/// dead, it goes on. A landing of `LAND_AND_EVAC(_AND_EXIT)` empties the
+/// container and sets the team active (`EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT`),
+/// then `TAKING_OFF`/`TAKEOFF_AND_EXIT` starts; a take-off of `TAKING_OFF`
+/// goes idle, of `TAKEOFF_AND_EXIT` heads off the map. `AI_IDLE` is the only
+/// state that takes a pending command, so one given during an evacuation leg
+/// waits for the take-off that follows rather than short-circuiting it.
 pub(super) fn update_flight(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -255,50 +263,50 @@ pub(super) fn update_flight(
     }
     exit_flight(list, ctx, object, module)?;
     let dead = list.objects[object].effectively_dead;
-    let evac = evac_and_exit(list, object, module);
-    if dead || evac.is_none() {
+    if dead {
         clear_evac_markers(list, object, module);
         enter_idle(list, ctx, object, module);
         return Ok(());
     }
-    let and_exit = evac.expect("an evacuation run");
+    let Some(and_exit) = evac_and_exit(list, object, module) else {
+        // A plain `TAKING_OFF` or `LANDING` succeeds into `AI_IDLE`, where a
+        // move-and-evacuate order given during the flight is reconstituted
+        // and checks the status and distance again.
+        clear_active_evac_markers(list, object, module);
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    };
     let origin = ai(list, object, module)
         .machine
         .as_ref()
         .expect("a machine")
         .goal_position;
     if landing {
-        // `EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT` then `TAKING_OFF`/`TAKEOFF_AND_EXIT`.
+        // `LAND_AND_EVAC`/`LAND_AND_EVAC_AND_EXIT` succeed into
+        // `EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT`, which empty the container and
+        // set the team active, then `TAKING_OFF`; a pending command waits for
+        // that take-off rather than skipping the evacuation. `begin_flight`
+        // clears the flight's goal path; keep the pending evacuation marker
+        // that `goal_path` carries, as `m_pendingCommand` survives the state
+        // change in the original.
+        let pending = machine(list, object, module).goal_path.clone();
         remove_all_contained(list, ctx, object, false)?;
         let team = list.objects[object].team;
         ctx.teams.teams[team].set_active();
         begin_flight(list, ctx, object, module, false)?;
         mark_evac(list, object, module, origin, and_exit);
-        return Ok(());
-    }
-    // A pending evacuation run takes off first and goes on next update.
-    let resuming = {
-        let m = ai(list, object, module)
-            .machine
-            .as_ref()
-            .expect("a machine");
-        match (
-            ai(list, object, module).chinook_pending.as_ref(),
-            m.goal_path.as_slice(),
-        ) {
-            (Some((AiCommand::MoveTo(destination), _)), [goal]) => destination == goal,
-            _ => false,
-        }
-    };
-    if resuming {
-        enter_idle(list, ctx, object, module);
+        machine(list, object, module).goal_path = pending;
         return Ok(());
     }
     if and_exit {
+        // `TAKEOFF_AND_EXIT` succeeds into `HEAD_OFF_MAP`, so a pending
+        // command is never reconstituted: the Chinook leaves the map.
         clear_evac_markers(list, object, module);
         return evacuate::enter_chinook_head_off_map(list, ctx, object, module, origin);
     }
-    clear_evac_markers(list, object, module);
+    // `EVAC_AND_TAKEOFF` succeeds into `TAKING_OFF`, then `AI_IDLE`: a pending
+    // command is taken by the next idle update.
+    clear_active_evac_markers(list, object, module);
     enter_idle(list, ctx, object, module);
     Ok(())
 }
@@ -373,33 +381,25 @@ pub(crate) fn update(
             let status = ai(list, object, module).chinook.expect("a Chinook");
             let pending = ai_mut(list, object, module).chinook_pending.take();
             if let Some((command, source)) = pending {
-                // A take-off first for a landing farther than three units
-                // leaves `MOVE_TO_AND_EVAC` pending; the original's
-                // `aiDoCommand` would run it now.
-                let resume = match (&command, evac_and_exit(list, object, module)) {
-                    (AiCommand::MoveTo(destination), Some(and_exit)) => {
-                        let m = ai(list, object, module)
-                            .machine
-                            .as_ref()
-                            .expect("a machine");
-                        (m.goal_path.len() == 1 && m.goal_path[0] == *destination)
-                            .then_some((*destination, and_exit))
+                // A move-and-evacuate order that waited for a flight leg, or
+                // for the take-off a far landing needed, is reconstituted
+                // here; the original's `aiDoCommand` would run it now. Its
+                // pending marker is in `goal_path`, not the machine's goal
+                // object, which a combat drop or evacuation run keeps using.
+                let resume = match &command {
+                    AiCommand::MoveTo(destination) => {
+                        evacuate::pending_evac(list, object, module, *destination)
+                            .map(|and_exit| (*destination, and_exit))
                     }
                     _ => None,
                 };
                 if let Some((destination, and_exit)) = resume {
-                    let origin = ai(list, object, module)
-                        .machine
-                        .as_ref()
-                        .expect("a machine")
-                        .goal_position;
                     evacuate::resume_chinook_move_and_evacuate(
                         list,
                         ctx,
                         object,
                         module,
                         destination,
-                        origin,
                         and_exit,
                     )?;
                 } else {

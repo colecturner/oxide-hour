@@ -213,6 +213,11 @@ fn update_module(
         Some(ModuleData::SupplyWarehouseDockUpdate(_) | ModuleData::SupplyCenterDockUpdate(_)) => {
             Ok(crate::dock::update(list, at.object, at.module))
         }
+        // SupplyWarehouseCripplingBehavior.cpp: damage sleeps it for the
+        // suppression interval; then it heals and sleeps a delay at a time.
+        Some(ModuleData::SupplyWarehouseCripplingBehavior(_)) => {
+            crate::body::update_supply_warehouse_crippling(list, ctx, at.object, at.module)
+        }
         // Nothing docks at a repair dock yet; a railed transport's dock
         // (RailedTransportDockUpdate.cpp) unloads only once told to, which
         // nothing does yet.

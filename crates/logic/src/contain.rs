@@ -1334,6 +1334,13 @@ pub(crate) fn is_specific_rider_free_to_exit(
     container: usize,
     rider: usize,
 ) -> io::Result<bool> {
+    // `GarrisonContain` does not override `OpenContain::reserveDoorForExit`,
+    // which answers `DOOR_1` without asking this question. A garrison rider
+    // may therefore leave even where no locomotor can stand (a cliff bunker),
+    // because `exitObjectViaDoor` moves its start point to one that can.
+    if garrison_module(list, ctx, container).is_some() {
+        return Ok(true);
+    }
     let thing = &ctx.things.templates[list.objects[container].template];
     if let Some(ai) = ai_module(list, container) {
         let ModuleKind::Behavior(i) = list.objects[container].modules[ai].kind else {
@@ -1928,7 +1935,8 @@ pub(crate) fn has_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
 }
 
 /// `TransportContain::isExitBusy`: exits are spaced out, and some wait to
-/// be down. Riders leave nothing else this way yet.
+/// be down. A garrison, a bike and a tunnel inherit `OpenContain`'s false;
+/// other containers are not ported.
 pub(crate) fn is_exit_busy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1944,6 +1952,11 @@ pub(crate) fn is_exit_busy(
             Some(ModuleData::RiderChangeContain(_))
         )
     }) {
+        return Ok(false);
+    }
+    // `GarrisonContain` does not override `OpenContain::isExitBusy`, which
+    // always answers FALSE: every rider may leave on its next update.
+    if garrison_module(list, ctx, container).is_some() {
         return Ok(false);
     }
     let Some((module, d)) = transport_module(list, ctx, container) else {
@@ -1981,6 +1994,11 @@ pub(crate) fn exit_object_via_door(
             .expect("a tunnel's module");
         return exit_tunnel(list, ctx, container, module, rider);
     }
+    // `GarrisonContain::exitObjectViaDoor` is its own path: no exit bones,
+    // door countdown or exit path cycling.
+    if let Some((module, d)) = garrison_module(list, ctx, container) {
+        return exit_garrison_via_door(list, ctx, container, module, rider, d);
+    }
     let Some((module, d)) = exit_transport_module(list, ctx, container) else {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -2009,6 +2027,83 @@ pub(crate) fn exit_object_via_door(
         (b"ExitStart".to_vec(), b"ExitEnd".to_vec())
     };
     leave_by_exit_path(list, ctx, container, rider, &start, &end)
+}
+
+/// `GarrisonContain::exitObjectViaDoor`: unlike the base class, the rider
+/// does not use art's exit bones, door countdown or exit paths. It leaves
+/// the contain (off its garrison or station point), then starts at the
+/// building's center — moved forward or back by its major radius when the
+/// rider's locomotor cannot stand there, as for a cliff bunker — and walks
+/// to that place from there. Only `EVAC_BURST_FROM_CENTER` is reachable:
+/// the script action that selects `EVAC_TO_LEFT`/`EVAC_TO_RIGHT` is not
+/// ported, and the disposition has no other setter.
+fn exit_garrison_via_door(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    let enclosing = d.is_enclosing_container;
+    // `removeFromContain(exitObj)`, which is `removeFromContainViaIterator`
+    // plus `GarrisonContain::onRemoving`: off its point, held flags clear,
+    // and the building's apparent controlling player recalculated.
+    remove_from_garrison(list, ctx, container, module, rider)?;
+
+    let mut start = list.objects[container].position;
+    let angle = list.objects[container].orientation;
+
+    // A rider coming out of a cliff bunker may start inside the cliff.
+    // `AIUpdateInterface::getCurLocomotor` is null before the AI has one.
+    if let Some(ai) = ai_module(list, rider) {
+        if let Some(surfaces) = current_locomotor_surfaces(list, ctx, rider, ai) {
+            if !valid_movement_terrain(list, surfaces, start) {
+                let offset = list.objects[container].geometry.major_radius;
+                start[0] -= offset * angle.cos();
+                start[1] -= offset * angle.sin();
+                if !valid_movement_terrain(list, surfaces, start) {
+                    start[0] += 2.0 * offset * angle.cos();
+                    start[1] += 2.0 * offset * angle.sin();
+                    if !valid_movement_terrain(list, surfaces, start) {
+                        start = list.objects[container].position;
+                    }
+                }
+            }
+        }
+    }
+
+    // The enclosing case is `EVAC_BURST_FROM_CENTER`'s position set: the
+    // center, on the ground rather than at a station point's height. A
+    // non-enclosing garrison already put its rider on the ground at its
+    // station in `onRemoving`, and this path leaves it there.
+    if enclosing {
+        let ground = ground_height(ctx.terrain, start[0], start[1]);
+        set_position(list, ctx, rider, [start[0], start[1], ground])?;
+    }
+    set_orientation(list, ctx, rider, angle)?;
+    add_object_to_pathfind_map(list, ctx, rider);
+    let mut end = start;
+    if let Some(ai) = ai_module(list, rider) {
+        let _ = adjust_to_possible_destination(list, ctx, rider, &mut end)?;
+        let id = list.objects[container].id;
+        ai_follow_path(
+            list,
+            ctx,
+            rider,
+            ai,
+            vec![end],
+            id,
+            CommandSource::Ai,
+            false,
+        )?;
+        let layer = crate::object::layer_for_destination(list, ctx, end)?;
+        update_goal(list, ctx, rider, end, layer)?;
+    }
+    // `GarrisonContain::exitObjectViaDoor` recalculates once more after
+    // sending the rider out.
+    recalc_apparent_controlling_player(list, ctx, container, module)?;
+    Ok(())
 }
 
 /// The end of `OpenContain::exitObjectViaDoor` with exit paths: the object
