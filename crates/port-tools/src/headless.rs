@@ -1,0 +1,655 @@
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! A reusable, read-only headless skirmish scenario over a Zero Hour
+//! installation.
+//!
+//! The setup is the stock-map gate's: the engine's startup INIs, the
+//! standard skirmish scripts, a two-slot America skirmish, the replay
+//! observer, `VICTORY_NOBUILDINGS`, object placement, each occupied slot's
+//! starting network buildings and units, the initial partition update and
+//! `PlayerList::newMap`. The caller's callback runs at the start of each
+//! requested frame, before `frame::update_objects`.
+
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_core::random::Random;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::big::Archive;
+use iron_dunes_formats::compression::read_chunk_file;
+use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
+use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_logic::ai_player;
+use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
+use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::game_logic::{
+    add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
+};
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
+use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::partition;
+use iron_dunes_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::logical::LogicalMap;
+use iron_dunes_map::script::ScriptTemplateKeys;
+use iron_dunes_map::terrain_logic::TerrainLogic;
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The game and optional base-game directories of an installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPaths {
+    pub game: PathBuf,
+    pub base: Option<PathBuf>,
+}
+
+impl InstallPaths {
+    /// A pair of install directories, in the order `FileSystem::open` takes.
+    pub fn new(game: impl Into<PathBuf>, base: Option<PathBuf>) -> Self {
+        Self {
+            game: game.into(),
+            base,
+        }
+    }
+
+    /// The pair named by `IRON_DUNES_INSTALL` and the optional
+    /// `IRON_DUNES_BASE_INSTALL`.
+    pub fn from_env() -> io::Result<Self> {
+        let game = env_path("IRON_DUNES_INSTALL").ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "IRON_DUNES_INSTALL is not set to a Zero Hour 1.04 directory",
+            )
+        })?;
+        Ok(Self {
+            game,
+            base: env_path("IRON_DUNES_BASE_INSTALL"),
+        })
+    }
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The map a run should load when the caller did not name one.
+fn requested_map(requested: Option<&str>) -> (String, Option<String>) {
+    match requested {
+        Some(name) => (name.to_owned(), None),
+        None => match std::env::var("IRON_DUNES_MAP") {
+            Ok(name) => (name.clone(), Some(name)),
+            Err(_) => ("Tournament Desert".to_owned(), None),
+        },
+    }
+}
+
+/// One archive's entry names, in the archive's own order.
+///
+/// The index is separate from the archive file so callers can build one
+/// synthetically without a BIG archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveIndex {
+    pub path: PathBuf,
+    pub entries: Vec<String>,
+}
+
+impl ArchiveIndex {
+    pub fn new(path: impl Into<PathBuf>, entries: Vec<String>) -> Self {
+        Self {
+            path: path.into(),
+            entries,
+        }
+    }
+}
+
+fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
+    // `Win32BIGFileSystem::init` loads the Zero Hour directory's archives
+    // first, then the base game's (`reference/ea-BIGFileSystem.cpp:61,73`);
+    // each directory's `getFileListInDirectory` is in `_stricmp` order, and
+    // earlier archives win (`reference/ea-ArchiveFileSystem.cpp:162-168`).
+    // Do not sort across the two roots: that would reverse the engine's
+    // game-before-base precedence.
+    let mut archive_paths = find_archives(&paths.game)?;
+    if let Some(base) = &paths.base {
+        archive_paths.extend(find_archives(base)?);
+    }
+    let mut seen = HashSet::new();
+    archive_paths.retain(|path| seen.insert(path.clone()));
+    Ok(archive_paths)
+}
+
+/// The archive names the engine would load: the game directory's archives
+/// in `_stricmp` order, then the base game's, with duplicate paths kept once.
+pub fn archive_index(paths: &InstallPaths) -> io::Result<Vec<ArchiveIndex>> {
+    let mut index = Vec::new();
+    for path in archive_paths(paths)? {
+        let archive = Archive::open(std::fs::File::open(&path)?)?;
+        index.push(ArchiveIndex {
+            path,
+            entries: archive
+                .entries()
+                .iter()
+                .map(|entry| entry.escaped_name())
+                .collect(),
+        });
+    }
+    Ok(index)
+}
+
+/// `StockMapIndex`'s display spelling: the archive's escaped name with its
+/// escaped separators restored. The map gate displays `Tournament Desert`
+/// with single separators.
+fn display_name(name: &str) -> String {
+    name.replace("\\\\", "\\")
+}
+
+fn is_map_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".map")
+}
+
+/// Every `.map` entry in the index: case-insensitively sorted and
+/// deduplicated, keeping the spelling of the first archive that has it.
+pub fn stock_maps_in(index: &[ArchiveIndex]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for archive in index {
+        for entry in &archive.entries {
+            let name = display_name(entry);
+            if !is_map_name(&name) {
+                continue;
+            }
+            if seen.insert(name.to_ascii_lowercase()) {
+                names.push(name);
+            }
+        }
+    }
+    names.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    names
+}
+
+/// Every stock `.map` the installation's archives contain, sorted and
+/// deduplicated.
+pub fn stock_maps(paths: &InstallPaths) -> io::Result<Vec<String>> {
+    Ok(stock_maps_in(&archive_index(paths)?))
+}
+
+/// The first `.map` whose name contains `requested` case-insensitively.
+///
+/// `None` uses `IRON_DUNES_MAP`, or `Tournament Desert` when that is unset.
+/// Archives are searched in engine load order: the game directory's, then the
+/// base game's. The returned name is the archive's display spelling and the
+/// bytes are the decompressed chunk file.
+pub fn find_stock_map(
+    paths: &InstallPaths,
+    requested: Option<&str>,
+) -> io::Result<(String, Vec<u8>)> {
+    // The gate opens one archive at a time and returns on the first usable
+    // match, so a later unreadable archive does not hide an earlier map.
+    for path in archive_paths(paths)? {
+        let archive = Archive::open(std::fs::File::open(&path)?)?;
+        let one = [ArchiveIndex {
+            path,
+            entries: archive
+                .entries()
+                .iter()
+                .map(|entry| entry.escaped_name())
+                .collect(),
+        }];
+        match find_stock_map_in(&one, requested, &paths.game) {
+            Ok(found) => return Ok(found),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    find_stock_map_in(&[], requested, &paths.game)
+}
+
+/// [`find_stock_map`] over an already-built archive index. An empty index is
+/// the non-install case: the search reports the missing map without touching
+/// the filesystem.
+pub fn find_stock_map_in(
+    index: &[ArchiveIndex],
+    requested: Option<&str>,
+    search_root: &Path,
+) -> io::Result<(String, Vec<u8>)> {
+    let (requested, from_env) = requested_map(requested);
+    let wanted = requested.to_ascii_lowercase();
+    for archive in index {
+        let mut opened: Option<Archive<std::fs::File>> = None;
+        for (entry, raw_name) in archive.entries.iter().enumerate() {
+            let name = display_name(raw_name);
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".map") || !lower.contains(&wanted) {
+                continue;
+            }
+            if opened.is_none() {
+                opened = Some(Archive::open(std::fs::File::open(&archive.path)?)?);
+            }
+            let mut stored = Vec::new();
+            opened
+                .as_mut()
+                .expect("the archive was opened above")
+                .copy_stored(entry, &mut stored)?;
+            // A non-map chunk file is not a usable map, as in the gate.
+            if let Ok(bytes) = read_chunk_file(stored) {
+                return Ok((name, bytes));
+            }
+        }
+    }
+    let mut message = format!(
+        "no stock map matching {requested:?} in {}",
+        search_root.display()
+    );
+    if let Some(from_env) = from_env {
+        message.push_str(&format!(" (IRON_DUNES_MAP={from_env})"));
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, message))
+}
+
+fn ini_error(name: &[u8], error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{}: {error}", String::from_utf8_lossy(name)),
+    )
+}
+
+/// The engine's startup game data: every file of the INI CRC in its order,
+/// with the upgrade center initialized before `Default\Upgrade.ini`, then
+/// the stock command button and command set overrides.
+pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
+    let mut data = GameData::default();
+    for name in engine_ini_crc(fs)?.files {
+        if name.eq_ignore_ascii_case(b"Data\\INI\\Default\\Upgrade.ini") {
+            data.init_upgrade_center();
+        }
+        let mut bytes = Vec::new();
+        if fs.copy(&name, &mut bytes)?.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("cannot open {}", String::from_utf8_lossy(&name)),
+            ));
+        }
+        data.load_ini(&bytes, LoadType::Overwrite, None)
+            .map_err(|error| ini_error(&name, error))?;
+    }
+    for name in [
+        &b"Data\\INI\\Default\\CommandButton.ini"[..],
+        b"Data\\INI\\CommandButton.ini",
+        b"Data\\INI\\CommandSet.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if fs.copy(name, &mut bytes)?.is_some() {
+            data.load_ini(&bytes, LoadType::Overwrite, None)
+                .map_err(|error| ini_error(name, error))?;
+        }
+    }
+    Ok(data)
+}
+
+/// What to run: a stock map (or the environment's fallback), the logic
+/// random seed, a warmup frame count and the number of callback frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioOptions {
+    pub map: Option<String>,
+    pub seed: u32,
+    pub start_frame: u32,
+    pub frames: u32,
+}
+
+impl Default for ScenarioOptions {
+    fn default() -> Self {
+        Self {
+            map: None,
+            seed: 0,
+            start_frame: 0,
+            frames: 1,
+        }
+    }
+}
+
+/// The state after a scenario: the map's display name, the created object
+/// slots, the player count, the callback frames attempted, and the first
+/// `update_objects` stop (frame and error), if the scenario stopped.
+#[derive(Debug)]
+pub struct ScenarioSummary {
+    pub map_name: String,
+    pub object_count: usize,
+    pub player_count: usize,
+    pub frames_run: u32,
+    pub stop: Option<(u32, io::Error)>,
+}
+
+fn set_text(keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: &[u8]) {
+    dict.set(
+        keys.name_to_key(name),
+        DictValue::AsciiString(value.to_vec()),
+    );
+}
+
+/// One occupied skirmish slot's dictionary, as `startNewGame` builds it.
+fn slot(
+    keys: &mut NameKeyGenerator,
+    data: &GameData,
+    index: usize,
+    name: &[u8],
+    human: bool,
+    enemy: &[u8],
+    color: usize,
+) -> io::Result<Dict> {
+    let mut dict = Dict::default();
+    set_text(keys, &mut dict, b"playerName", name);
+    set_text(keys, &mut dict, b"playerFaction", b"FactionAmerica");
+    dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(human));
+    // Both occupied slots of a skirmish game are marked, not only the
+    // computer's (`reference/ea-GameLogic.cpp:1400-1440`).
+    dict.set(keys.name_to_key(b"playerIsSkirmish"), DictValue::Bool(true));
+    dict.set(
+        keys.name_to_key(b"playerDisplayName"),
+        DictValue::UnicodeString(format!("Player {index}").encode_utf16().collect()),
+    );
+    set_text(keys, &mut dict, b"playerAllies", b"");
+    set_text(keys, &mut dict, b"playerEnemies", enemy);
+    let color = data.multiplayer.colors.get(color).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the multiplayer settings have no color {color}"),
+        )
+    })?;
+    dict.set(
+        keys.name_to_key(b"playerColor"),
+        DictValue::Int(color.color as i32),
+    );
+    dict.set(
+        keys.name_to_key(b"playerNightColor"),
+        DictValue::Int(color.color_night as i32),
+    );
+    dict.set(
+        keys.name_to_key(b"multiplayerStartIndex"),
+        DictValue::Int(index as i32),
+    );
+    dict.set(
+        keys.name_to_key(b"multiplayerIsLocal"),
+        DictValue::Bool(human),
+    );
+    Ok(dict)
+}
+
+fn player_with_name(
+    players: &PlayerList,
+    keys: &mut NameKeyGenerator,
+    name: &[u8],
+) -> io::Result<usize> {
+    let key = keys.name_to_key(name);
+    players.find_player_with_name_key(key).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("no player named {}", String::from_utf8_lossy(name)),
+        )
+    })
+}
+
+/// Assemble a two-slot America skirmish on a stock map and run its first
+/// frames. `on_frame` is called with the live object list, the object
+/// context and `ctx.frame` immediately before that frame's
+/// `frame::update_objects`; its error ends the run and is returned
+/// unchanged. An `update_objects` error is recorded in the summary instead.
+pub fn run_scenario<F>(
+    paths: &InstallPaths,
+    options: &ScenarioOptions,
+    mut on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut ObjectList, &mut NewObjectContext<'_>, u32) -> io::Result<()>,
+{
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut data = load_game_data(&mut fs)?;
+
+    let mut standard_scripts = Vec::new();
+    if fs
+        .copy(b"Data\\Scripts\\SkirmishScripts.scb", &mut standard_scripts)?
+        .is_none()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the installation has no Data\\Scripts\\SkirmishScripts.scb",
+        ));
+    }
+
+    let (archive_name, bytes) = find_stock_map(paths, options.map.as_deref())?;
+    let map_name = archive_name.replace("\\\\", "\\");
+
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let templates = ScriptTemplateKeys::new(&mut keys);
+    let mut map = LogicalMap::new(keys, templates);
+    map.load(&bytes).map_err(|error| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("{map_name}: {error}"))
+    })?;
+    let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+
+    // The occupied slots of a two-player skirmish: player0 is the human,
+    // player1 the computer, both America (`reference/ea-GameLogic.cpp:
+    // 1400-1480`). Their order is the slot order.
+    let player0_slot = slot(
+        &mut map.name_keys,
+        &data,
+        0,
+        b"player0",
+        true,
+        b"player1",
+        0,
+    )?;
+    let player1_slot = slot(
+        &mut map.name_keys,
+        &data,
+        1,
+        b"player1",
+        false,
+        b"player0",
+        1,
+    )?;
+    let slots = [player0_slot, player1_slot];
+
+    let mut force_skirmish_ai = data.ai_data.force_skirmish_ai;
+    {
+        let mut ctx = NewGameContext {
+            name_keys: &mut map.name_keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: data.global_data.default_starting_cash,
+            game_info_starting_cash: None,
+            force_skirmish_ai,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &logic.waypoints,
+        };
+        prepare_skirmish_game_sides(
+            &mut map.sides,
+            &slots,
+            Some(&standard_scripts),
+            &map.script_templates,
+            &mut ctx,
+        )?;
+        force_skirmish_ai = ctx.force_skirmish_ai;
+    }
+
+    // Retail adds the observer after the occupied slots and before
+    // `validateSides` (`reference/ea-GameLogic.cpp:1460-1490`).
+    add_replay_observer(
+        &mut map.sides,
+        &mut map.name_keys,
+        &mut data.player_templates,
+        &data.multiplayer,
+    )?;
+    map.sides.validate_sides(&mut map.name_keys)?;
+
+    let mut players = PlayerList::new(&mut map.name_keys);
+    let mut teams = TeamFactory::default();
+    {
+        let mut ctx = NewGameContext {
+            name_keys: &mut map.name_keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: data.global_data.default_starting_cash,
+            game_info_starting_cash: None,
+            force_skirmish_ai,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &logic.waypoints,
+        };
+        players.new_game(&mut teams, &mut map.sides, &mut ctx)?;
+    }
+    // `startNewGame` caches the players and sets the multiplayer victory
+    // conditions (`reference/ea-GameLogic.cpp:1629-1630`).
+    players.set_victory_conditions(VICTORY_NOBUILDINGS);
+
+    // The client's height map, then the terrain logic's and terrain's
+    // new-map setup.
+    let height_map = WorldHeightMap::load(&bytes, 1)?;
+    let mut weather = data.global_data.weather;
+    if let Some(w) = map.world_info.as_ref().and_then(|w| w.weather) {
+        weather = w as usize;
+    }
+    let mut time_of_day = data.global_data.time_of_day;
+    if let Some(lighting) = &height_map.lighting {
+        time_of_day = lighting.time_of_day as usize;
+    }
+    logic.new_map(&height_map);
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        let mut out = Vec::new();
+        Ok(fs.copy(name, &mut out)?.map(|_| out))
+    }));
+    art.borrow_mut().standard_public_bones = data.global_data.standard_public_bones.clone();
+    art.borrow_mut().time_and_weather = time_and_weather(
+        time_of_day,
+        weather,
+        data.global_data.force_models_to_follow_time_of_day,
+        data.global_data.force_models_to_follow_weather,
+    );
+    let mut terrain = Terrain::new(
+        &height_map,
+        &map.polygon_triggers.triggers,
+        logic.water_grid_enabled,
+    );
+    terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
+    terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+    terrain.terrain_types = Some(&data.terrain);
+    terrain.waypoints = &logic.waypoints;
+
+    // `ScriptEngine::newMap`, from the sides the skirmish preparation left.
+    let mut random = Random::new(options.seed);
+    let scripts = iron_dunes_logic::script_engine::new_map_for_players(
+        &teams,
+        &mut map.name_keys,
+        &mut random,
+        &map.sides,
+        &players,
+    );
+
+    let observer = player_with_name(&players, &mut map.name_keys, b"ReplayObserver")?;
+    let player0 = player_with_name(&players, &mut map.name_keys, b"player0")?;
+    // The occupied computer slot is start index 1; the map's own civilian
+    // side is also a computer, so find the slot by its start index.
+    let computer = (0..players.player_count)
+        .find(|&player| players.players[player].mp_start_index == 1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no computer slot"))?;
+
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    list.partition.reveal_map_for_player_permanently(observer);
+    list.scripts = Some(scripts);
+    let options_for_placement = PlacementOptions {
+        use_trees: data.global_data.use_trees,
+        force_fluff_to_prop: false,
+    };
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut map.name_keys,
+        random: &mut random,
+        enable_repulsors: data.ai_data.enable_repulsors,
+        frame: 0,
+        base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
+        force_idle_frames: data.ai_data.force_idle_frames_count,
+        base_value_per_supply_box: data.global_data.base_value_per_supply_box,
+        max_tunnel_capacity: data.global_data.max_tunnel_capacity,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: Some(&art),
+    };
+
+    place_map_objects(&mut map.objects, &mut list, &mut ctx, options_for_placement)?;
+
+    // `startNewGame` places every occupied slot's starting network building
+    // and units after the map's objects and before the initial partition
+    // update and `PlayerList::newMap` (`reference/ea-GameLogic.cpp:
+    // 1935-2002`, `:2084`, `:2095`).
+    let start_slots = [
+        NetworkStartSlot::from_player(&ctx, 0, player0)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "player0 has no template"))?,
+        NetworkStartSlot::from_player(&ctx, 1, computer).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "the computer has no template")
+        })?,
+    ];
+    for &start_slot in &start_slots {
+        place_network_buildings_for_player(&mut list, &mut ctx, &logic.waypoints, start_slot)?;
+    }
+
+    let mut stop = partition::update(&mut list, &mut ctx)
+        .and_then(|()| ai_player::new_map(&mut list, &mut ctx))
+        .err()
+        .map(|error| (ctx.frame, error));
+
+    if stop.is_none() {
+        for _ in 0..options.start_frame {
+            if let Err(error) = update_objects(&mut list, &mut ctx) {
+                stop = Some((ctx.frame, error));
+                break;
+            }
+        }
+    }
+
+    let mut frames_run = 0;
+    if stop.is_none() {
+        for _ in 0..options.frames {
+            let frame = ctx.frame;
+            on_frame(&mut list, &mut ctx, frame)?;
+            frames_run += 1;
+            if let Err(error) = update_objects(&mut list, &mut ctx) {
+                stop = Some((ctx.frame, error));
+                break;
+            }
+        }
+    }
+
+    Ok(ScenarioSummary {
+        map_name,
+        object_count: list.objects.len(),
+        player_count: ctx.players.player_count,
+        frames_run,
+        stop,
+    })
+}

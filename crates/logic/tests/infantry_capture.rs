@@ -1,8 +1,6 @@
 // `SPECIAL_INFANTRY_CAPTURE_BUILDING`: the flag-raising preparation, the
 // every-frame recharge that only infantry capture does, the capture itself
 // and the abort paths, through the real `SpecialAbilityUpdate` lifecycle.
-use std::io;
-
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::module::{ModuleData, SpecialAbilityUpdateModuleData, MODEL_CONDITION_NAMES};
@@ -645,7 +643,7 @@ fn a_garrisoned_target_is_emptied_and_a_riderless_one_defects() {
 }
 
 #[test]
-fn stock_ranger_times_parse_and_the_hacker_disable_stays_unported() {
+fn stock_ranger_times_parse_and_the_hacker_disable_is_admitted() {
     with_game(|list, ctx, human, _computer| {
         // `target/ini_dump/Data_INI_Object_americainfantry.ini:1032-1041`:
         // PreparationTime = 20000, and
@@ -660,8 +658,8 @@ fn stock_ranger_times_parse_and_the_hacker_disable_stays_unported() {
             "SPECIAL_INFANTRY_CAPTURE_BUILDING"
         );
 
-        // `SPECIAL_HACKER_DISABLE_BUILDING` is not ported and still stops by
-        // name when ordered.
+        // `SPECIAL_HACKER_DISABLE_BUILDING` is admitted now; its own test
+        // covers the data stream, the trigger and the abort paths.
         let human_team = ctx.players.players[human].default_team.unwrap();
         let hacker = spawn(list, ctx, b"Hacker", human_team, [200.0, 400.0, 0.0]);
         let target = spawn(
@@ -671,12 +669,9 @@ fn stock_ranger_times_parse_and_the_hacker_disable_stays_unported() {
             neutral_team(ctx),
             [250.0, 400.0, 0.0],
         );
-        let error =
-            do_special_power_at_object(list, ctx, hacker, b"HackerDisable", target).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert!(error
-            .to_string()
-            .contains("the special ability SPECIAL_HACKER_DISABLE_BUILDING is not ported"));
-        assert!(!ability(list, hacker).active);
+        do_special_power_at_object(list, ctx, hacker, b"HackerDisable", target)
+            .expect("the hacker's building disable is admitted");
+        assert!(ability(list, hacker).active);
+        assert_eq!(ability(list, hacker).prep_frames, 0);
     });
 }

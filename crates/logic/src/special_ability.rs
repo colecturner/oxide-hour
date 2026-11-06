@@ -4,15 +4,17 @@
 // See LICENSE.md.
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
-//! powers, a bomb truck's disguise, Black Lotus's cash theft and capture of a
-//! building, the infantry's capture of a building, the mine-clearing charges
-//! (TNT, timed, booby trap and remote), the Helix's napalm bomb and the Missile
-//! Defender's laser-guided missiles are ported; the rest stop by name when
-//! ordered. Persistent preparation repeats its trigger, holding the countdown
-//! until the power recharges when the data asks it to. A targetless remote
-//! trigger blows the charges already placed without revealing a saboteur that
-//! loses stealth on triggering. Sounds, the laser drawables and the capture's
-//! flashing are the client's.
+//! powers, a bomb truck's disguise, Black Lotus's cash theft, capture of a
+//! building and vehicle disable, the infantry's capture of a building, the
+//! mine-clearing charges (TNT, timed, booby trap and remote), the Helix's
+//! napalm bomb and the Missile Defender's laser-guided missiles are ported;
+//! the rest stop by name when ordered. Persistent preparation repeats its
+//! trigger, holding the countdown until the power recharges when the data asks
+//! it to. A targetless remote trigger blows the charges already placed without
+//! revealing a saboteur that loses stealth on triggering. Sounds, the laser
+//! drawables, the capture's flashing and the disable particle systems
+//! themselves are the client's; their offset still draws from the logic
+//! stream.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -22,8 +24,10 @@ use crate::object::{
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
+use iron_dunes_core::random::Random;
 use iron_dunes_data::module::{ModuleData, SpecialAbilityUpdateModuleData};
 use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX};
 use std::io;
 
 /// `SPECIAL_ABILITY_HUGE_DISTANCE`.
@@ -34,6 +38,15 @@ const BLACKLOTUS_CAPTURE: &str = "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING";
 
 /// `SPECIAL_BLACKLOTUS_STEAL_CASH_HACK`.
 const BLACKLOTUS_STEAL_CASH: &str = "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK";
+
+/// `SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK`.
+const BLACKLOTUS_DISABLE_VEHICLE: &str = "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK";
+
+/// `SPECIAL_HACKER_DISABLE_BUILDING`.
+const HACKER_DISABLE: &str = "SPECIAL_HACKER_DISABLE_BUILDING";
+
+/// `DISABLED_HACKED`, the second entry of `DISABLED_NAMES`.
+const DISABLED_HACKED: usize = 1;
 
 /// `SPECIAL_INFANTRY_CAPTURE_BUILDING`.
 const INFANTRY_CAPTURE: &str = "SPECIAL_INFANTRY_CAPTURE_BUILDING";
@@ -79,7 +92,7 @@ pub enum PackingState {
 }
 
 /// `SpecialAbilityUpdate`'s state.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SpecialAbility {
     pub active: bool,
     pub prep_frames: u32,
@@ -91,8 +104,30 @@ pub struct SpecialAbility {
     pub facing_initiated: bool,
     pub facing_complete: bool,
     pub within_start_ability_range: bool,
+    /// `m_doDisableFXParticles`: starts true, as the original's constructor
+    /// does; a small structure toggles it on each disable trigger.
+    pub do_disable_fx_particles: bool,
     /// `m_specialObjectIDList`: the objects this ability made, in order.
     pub special_object_ids: Vec<ObjectId>,
+}
+
+impl Default for SpecialAbility {
+    fn default() -> Self {
+        Self {
+            active: false,
+            prep_frames: 0,
+            anim_frames: 0,
+            target: INVALID_ID,
+            target_pos: [0.0; 3],
+            no_target_command: false,
+            packing: PackingState::None,
+            facing_initiated: false,
+            facing_complete: false,
+            within_start_ability_range: false,
+            do_disable_fx_particles: true,
+            special_object_ids: Vec::new(),
+        }
+    }
 }
 
 fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut SpecialAbility {
@@ -156,8 +191,8 @@ fn end_preparation(
             Ok(())
         }
         Some(
-            "SPECIAL_HACKER_DISABLE_BUILDING"
-            | "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK"
+            HACKER_DISABLE
+            | BLACKLOTUS_DISABLE_VEHICLE
             | BLACKLOTUS_CAPTURE
             | BLACKLOTUS_STEAL_CASH
             | INFANTRY_CAPTURE,
@@ -207,6 +242,36 @@ fn create_special_object(
     Ok(Some(made))
 }
 
+/// `GeometryInfo::getFootprintArea`: a box's four quadrants, otherwise the
+/// circle of its bounding radius.
+fn footprint_area(geometry: &GeometryInfo) -> f32 {
+    if geometry.geometry_type == GEOMETRY_BOX {
+        4.0 * geometry.major_radius * geometry.minor_radius
+    } else {
+        std::f32::consts::PI * geometry.major_radius * geometry.major_radius
+    }
+}
+
+/// `GeometryInfo::makeRandomOffsetWithinFootprint`, from the logic stream:
+/// a box draws each axis once; a circle rejection-samples the square until
+/// inside its radius. The particle system itself is the client's, but retail
+/// consumes these draws before creating it.
+fn draw_random_offset_within_footprint(geometry: &GeometryInfo, random: &mut Random) {
+    if geometry.geometry_type == GEOMETRY_BOX {
+        random.real_f32(-geometry.major_radius, geometry.major_radius);
+        random.real_f32(-geometry.minor_radius, geometry.minor_radius);
+    } else {
+        let max_dist_sqr = geometry.major_radius * geometry.major_radius;
+        loop {
+            let x = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            let y = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            if x * x + y * y <= max_dist_sqr {
+                break;
+            }
+        }
+    }
+}
+
 fn calc_sleep_time(
     list: &mut ObjectList,
     object: usize,
@@ -240,10 +305,10 @@ fn power_type(
 /// for the power: the target is taken, and the unit goes idle, packed unless
 /// it has no unpacking to do, and wakes. The original's other mutually
 /// exclusive abilities on the object are told to stop; its list leaves
-/// disguise alone. Disguise, Black Lotus's cash theft and building capture,
-/// the infantry's building capture, the charge abilities, the Helix's
-/// napalm bomb and the Missile Defender's laser-guided missiles are the
-/// powers this module admits.
+/// disguise alone. Disguise, Black Lotus's cash theft, building capture and
+/// vehicle disable, the hacker's building disable, the infantry's building
+/// capture, the charge abilities, the Helix's napalm bomb and the Missile
+/// Defender's laser-guided missiles are the powers this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -259,6 +324,8 @@ pub(crate) fn initiate_intent(
     if kind != "SPECIAL_DISGUISE_AS_VEHICLE"
         && kind != BLACKLOTUS_CAPTURE
         && kind != BLACKLOTUS_STEAL_CASH
+        && kind != BLACKLOTUS_DISABLE_VEHICLE
+        && kind != HACKER_DISABLE
         && kind != INFANTRY_CAPTURE
         && kind != HELIX_NAPALM_BOMB
         && kind != MISSILE_DEFENDER
@@ -272,12 +339,15 @@ pub(crate) fn initiate_intent(
     let pos = target.is_none().then_some(target_pos).flatten();
     let s = state(list, object, module);
     // The special objects already made outlive an intent (remote charges
-    // are detonated by a later, targetless one).
+    // are detonated by a later, targetless one). The disable-particle toggle
+    // is constructor state the original's intent does not reset.
     let special_object_ids = std::mem::take(&mut s.special_object_ids);
+    let do_disable_fx_particles = s.do_disable_fx_particles;
     *s = SpecialAbility {
         target: id,
         target_pos: pos.unwrap_or([0.0; 3]),
         packing: PackingState::Packed,
+        do_disable_fx_particles,
         special_object_ids,
         ..SpecialAbility::default()
     };
@@ -542,10 +612,10 @@ fn start_facing(
 }
 
 /// `continuePreparation`: within its abort range, if it has one, and a
-/// captured building is still an enemy's to take; a Missile Defender's target
-/// must still exist and not be an ally, and an infantry capture keeps
-/// restarting its power's recharge every preparation frame. (The other
-/// powers' own tests are of powers not ported.)
+/// captured building is still an enemy's to take; a Missile Defender's or
+/// Black Lotus vehicle-disable target must still exist and not be an ally, and
+/// an infantry capture keeps restarting its power's recharge every preparation
+/// frame. (The other powers' own tests are of powers not ported.)
 fn continue_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -560,7 +630,7 @@ fn continue_preparation(
         return Ok(false);
     }
     let kind = power_type(ctx, data);
-    if kind == Some(MISSILE_DEFENDER) {
+    if kind == Some(MISSILE_DEFENDER) || kind == Some(BLACKLOTUS_DISABLE_VEHICLE) {
         let target = state(list, object, module).target;
         let Some(target) = list.find(target) else {
             return Ok(false);
@@ -653,7 +723,7 @@ fn start_preparation(
             clear_conditions(list, object, &["UNPACKING"]);
             list.objects[object].module_conditions |= condition_bit("RAISING_FLAG");
         }
-        Some(BLACKLOTUS_STEAL_CASH) => {
+        Some(BLACKLOTUS_STEAL_CASH | BLACKLOTUS_DISABLE_VEHICLE | HACKER_DISABLE) => {
             let target = state(list, object, module).target;
             if let Some(target) = list.find(target) {
                 if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
@@ -807,6 +877,44 @@ fn trigger_ability_effect(
     // that reveals the user, unlike placing one.
     let mut ok_to_lose_stealth = true;
     match kind {
+        Some(HACKER_DISABLE | BLACKLOTUS_DISABLE_VEHICLE) => {
+            let Some(target) = list.find(target) else {
+                return Ok(());
+            };
+            if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
+                return Ok(());
+            }
+            // `setDisabledUntil(DISABLED_HACKED, frame + EffectDuration)`.
+            // `properties` already ports the whole finite form: the pause
+            // count, the mask's `frame > now` test, the rider and the
+            // `SPAWNS_ARE_THE_WEAPONS` slaves.
+            let until = ctx.frame.wrapping_add(data.effect_duration);
+            crate::properties::set_disabled_until(list, ctx, target, DISABLED_HACKED, until)?;
+            // `Object::checkDisabledStatus` clears the bit at `until`; that
+            // pass is still an explicit stop in `frame.rs`, so the ignored
+            // clearing test documents the gap.
+            // A small structure toggles the particle effect off and on; the
+            // system is the client's, but its offset draw comes from the
+            // logic stream.
+            let geometry = list.objects[target].geometry;
+            if footprint_area(&geometry) < 300.0
+                && crate::game_logic::is_kind_of(
+                    &ctx.things.templates[list.objects[target].template],
+                    "STRUCTURE",
+                )
+            {
+                let s = state(list, object, module);
+                s.do_disable_fx_particles = !s.do_disable_fx_particles;
+            }
+            if state(list, object, module).do_disable_fx_particles
+                && !data.disable_fx_particle_system.is_empty()
+                && !data
+                    .disable_fx_particle_system
+                    .eq_ignore_ascii_case(b"None")
+            {
+                draw_random_offset_within_footprint(&geometry, ctx.random);
+            }
+        }
         Some(BLACKLOTUS_CAPTURE | INFANTRY_CAPTURE) => {
             let Some(target) = list.find(target) else {
                 return Ok(());
@@ -1101,14 +1209,16 @@ pub(crate) fn update(
         && list
             .find(target)
             .is_some_and(|t| list.objects[t].effectively_dead);
-    let target_allied = capture
+    // The hacker's building disable falls through the capture team check.
+    let target_allied = (capture || kind == Some(HACKER_DISABLE))
         && target != INVALID_ID
         && list
             .find(target)
             .is_some_and(|t| list.objects[t].team == list.objects[object].team);
     // The Missile Defender aborts on a structure outright and on a hidden
-    // target even once preparation is complete; the capture powers and cash
-    // theft only lose a hidden target before the preparation completes.
+    // target even once preparation is complete; the capture powers, the
+    // hacker's disable and cash theft only lose a hidden target before the
+    // preparation completes, while Black Lotus's vehicle disable always does.
     let target_structure = missile_defender
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
@@ -1117,9 +1227,11 @@ pub(crate) fn update(
                 "STRUCTURE",
             )
         });
-    let target_hidden = ((capture || kind == Some(BLACKLOTUS_STEAL_CASH))
-        && state(list, object, module).prep_frames != 0
-        || missile_defender)
+    let hidden_before_complete =
+        capture || kind == Some(BLACKLOTUS_STEAL_CASH) || kind == Some(HACKER_DISABLE);
+    let target_hidden = ((hidden_before_complete && state(list, object, module).prep_frames != 0)
+        || missile_defender
+        || kind == Some(BLACKLOTUS_DISABLE_VEHICLE))
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
             let o = &list.objects[t];

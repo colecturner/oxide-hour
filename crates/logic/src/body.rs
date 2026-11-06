@@ -769,10 +769,11 @@ fn hive_taker(
 
 /// `Object::attemptDamage` with `ActiveBody::attemptDamage`: an inactive
 /// body has no health, and an indestructible or dead one takes none. The
-/// armor scales the amount; healing is passed on; subdual damage on a body
-/// that cannot be subdued does nothing. A positive amount lowers the
-/// health and is remembered as the last damage (within a frame of the
-/// last, only one from a known attacker that is a unit or faction
+/// armor scales the amount; healing is passed on, and an inactive body
+/// swallows it without a health change or a module callback; subdual
+/// damage on a body that cannot be subdued does nothing. A positive amount
+/// lowers the health and is remembered as the last damage (within a frame
+/// of the last, only one from a known attacker that is a unit or faction
 /// structure replaces another's), its attacker's player attacks the
 /// object's. Damage modules hear of it. A quarter-health drop draws for the
 /// fear sound. Any damage at all scares a repulsable object. The
@@ -1112,7 +1113,11 @@ fn attempt_damage_out(
     let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
     let ModuleState::ActiveBody(state) = &o.modules[module].state else {
         if type_name == "HEALING" {
-            return Err(unsupported("healing through damage is not ported"));
+            // `InactiveBody::attemptDamage` hands healing to its
+            // `attemptHealing`, which has no health to raise: the healing
+            // is swallowed and no damage or healing modules hear of it.
+            return attempt_healing(list, ctx, object, info.amount, info.source)
+                .map(|()| Default::default());
         }
         // InactiveBody: no health, but unresistable damage runs the die
         // modules, once.

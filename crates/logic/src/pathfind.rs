@@ -877,14 +877,16 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     list.pathfinder.map_ready = true;
 }
 
-/// `Pathfinder::findBrokenBridge`: the bridge whose repair would join the
-/// two points for these surfaces, if the terrain does not already. The
-/// zones are compared as terrain and back through the surfaces, so an
-/// obstacle at either end does not hide a joined terrain; then a destroyed
-/// layer joins the two zones if the ground cells its entry points lead to
-/// are in both. The layer's bridge object is returned, or none if no
-/// destroyed bridge spans them.
-pub fn find_broken_bridge(
+/// `Pathfinder::findBrokenBridge` for a repair: the bridge whose repair
+/// would join the two points for these surfaces, if the terrain does not
+/// already. The zones are compared as terrain and back through the
+/// surfaces, so an obstacle at either end does not hide a joined terrain;
+/// then a destroyed layer joins the two zones if the ground cells its entry
+/// points lead to are in both. `None` means no destroyed bridge joins them;
+/// `Some(INVALID_ID)` means one does but has no bridge object, as the
+/// original returns true with an invalid id; otherwise it is the bridge's
+/// object.
+pub fn find_broken_bridge_for_repair(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     surfaces: u32,
@@ -921,13 +923,33 @@ pub fn find_broken_bridge(
     for index in 0..=layer::LAYER_LAST {
         let layer = &list.pathfinder.layers[index];
         if layer.destroyed && layer_connects_zones(list, surfaces, zone1, zone2, layer) {
-            let Some(bridge) = layer.bridge else {
-                continue;
-            };
-            return Ok(list.bridges[bridge].object);
+            // `getBridgeID` reads the layer's bridge object id, which is
+            // invalid when the bridge has no object.
+            let bridge = layer
+                .bridge
+                .and_then(|bridge| list.bridges[bridge].object)
+                .unwrap_or(INVALID_ID);
+            return Ok(Some(bridge));
         }
     }
     Ok(None)
+}
+
+/// `Pathfinder::findBrokenBridge`, for callers that only want a bridge
+/// object: a destroyed connecting layer with no bridge object reads as no
+/// bridge, while [`find_broken_bridge_for_repair`] distinguishes it with
+/// `INVALID_ID`.
+pub fn find_broken_bridge(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    surfaces: u32,
+    from: [f32; 3],
+    to: [f32; 3],
+) -> io::Result<Option<ObjectId>> {
+    Ok(
+        find_broken_bridge_for_repair(list, ctx, surfaces, from, to)?
+            .filter(|&bridge| bridge != INVALID_ID),
+    )
 }
 
 /// `PathfindLayer::connectsZones`: whether the layer's ground-connected

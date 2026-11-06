@@ -14,7 +14,7 @@ use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
     NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::pathfind::{ai_module, CellType, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::{add_object_to_pathfind_map, ai_module, CellType, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
     apply_force, physics_module, set_pitch_yaw_roll_rates, Physics, ALLOW_BOUNCE, ALLOW_TO_FALL,
 };
@@ -744,9 +744,8 @@ fn really_create(
     Ok(first)
 }
 
-/// `doStuffToObj`, as the logic sees it. Flattening the terrain for a
-/// structure made where its source stands and containing it in the source
-/// are not ported.
+/// `doStuffToObj`, as the logic sees it. Containing it in the source is
+/// not ported.
 #[allow(clippy::too_many_arguments)]
 fn do_stuff_to_obj(
     list: &mut ObjectList,
@@ -822,9 +821,26 @@ fn do_stuff_to_obj(
         }
         let thing = &ctx.things.templates[list.objects[object].template];
         if is_kind_of(thing, "STRUCTURE") {
-            return Err(unsupported(
-                "a structure from an object creation list is not ported",
-            ));
+            // `TerrainLogic::flattenTerrain(obj)`: the object has just
+            // been placed, so its footprint is at the created position.
+            if let Some(terrain) = ctx.terrain {
+                terrain.flatten_terrain(
+                    &list.objects[object].geometry,
+                    list.objects[object].position,
+                    list.objects[object].orientation,
+                )?;
+            }
+            // The original reads the creation point, not the object's
+            // offset position, for the height above the flattened ground.
+            let adjusted = [
+                list.objects[object].position[0],
+                list.objects[object].position[1],
+                ground_height(ctx.terrain, pos[0], pos[1]),
+            ];
+            set_position(list, ctx, object, adjusted)?;
+            // After flattening, as the original notes: the footprint uses
+            // the lowered height.
+            add_object_to_pathfind_map(list, ctx, object);
         }
     }
     if disposition(ON_GROUND_ALIGNED) {

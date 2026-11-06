@@ -492,6 +492,11 @@ fn update_module(
         // which is not ported) flags it for updating, so until then it
         // does nothing, every frame.
         Some(ModuleData::HijackerUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
+        // BunkerBusterBehavior.cpp: every frame it would record the AI's
+        // current victim and, on the crash-through frequency, play the
+        // crashing FX on the client. The port takes the AI's current victim
+        // at death instead, so there is no logic state to keep here.
+        Some(ModuleData::BunkerBusterBehavior(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::MobMemberSlavedUpdate(_)) => {
             spawn::update_mob_member(list, ctx, at.object, at.module)
         }
@@ -693,15 +698,24 @@ pub fn update_sleepy_modules(
 }
 
 /// `Object::checkDisabledStatus` of each disabled object, in the object
-/// list's order: a disabledness whose frame has come is cleared. Clearing
-/// is not ported yet; nothing a new game disables ends.
-pub fn check_disabled_status(list: &ObjectList, now: u32) -> io::Result<()> {
-    for object in list.objects.iter() {
-        for (i, &till) in object.disabled_till_frame.iter().enumerate() {
-            if object.disabled_mask & 1 << i != 0 && now >= till {
-                return Err(unsupported(
-                    "ending a disabledness is not ported".to_owned(),
-                ));
+/// list's order: a disabledness whose frame has come is cleared through
+/// [`crate::properties::clear_disabled`], which unpauses the special powers,
+/// clears a forever disabledness from the first rider, clears a weapons
+/// spawner's slaves, and runs the no-disabledness edge.
+pub fn check_disabled_status(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    for object in 0..list.objects.len() {
+        if list.objects[object].disabled_mask == 0 {
+            continue;
+        }
+        for disabled in 0..list.objects[object].disabled_till_frame.len() {
+            if list.objects[object].disabled_mask & (1 << disabled) != 0
+                && now >= list.objects[object].disabled_till_frame[disabled]
+            {
+                crate::properties::clear_disabled(list, object, disabled, ctx);
             }
         }
     }
@@ -844,9 +858,9 @@ pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
 
 /// The objects' part of one `GameLogic::update`: the sleepy updates, the
 /// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
-/// partition manager, the disabledness check, the destroy list, the weapon
-/// store and the victory conditions, and the next frame. The terrain, CRC,
-/// recorder, commands, the rest of the build assistant and the locomotor
+/// partition manager, the destroy list, the weapon store, the victory
+/// conditions and the disabledness check, and the next frame. The terrain,
+/// CRC, recorder, commands, the rest of the build assistant and the locomotor
 /// store that run around them are not ported yet.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     crate::script_engine::update(list, ctx)?;
@@ -865,10 +879,10 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     // partition manager.
     crate::sell::update_sell_list(list, ctx)?;
     partition::update(list, ctx)?;
-    check_disabled_status(list, ctx.frame)?;
     crate::destroy::process_destroy_list(list, ctx)?;
     crate::weapon::update_delayed_damage(list, ctx)?;
     update_victory(list, ctx)?;
+    check_disabled_status(list, ctx)?;
     ctx.frame += 1;
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! `JetAIUpdate` (JetAIUpdate.cpp): a jet's or helicopter's own update and
 //! commands, its machine of returning to an airfield, landing, taxiing,
-//! reloading and taking off. A flight deck's parking is not ported past
-//! holding, healing and replacing its jets. Guarding, docking and the jet's
-//! lockon are not ported, nor are its attackers made to miss.
+//! reloading and taking off. A flight deck's parking and its takeoff and
+//! landing runways are ported; guarding, docking and the jet's lockon are
+//! not, nor are its attackers made to miss.
 
 use super::locomotion::{scrub_velocity_2d, std_angle_diff};
 use super::mood::current_weapons;
@@ -197,12 +197,150 @@ fn reserve_space(
     }
 }
 
-/// An airfield's runways. A flight deck's are not ported.
-fn airfield_of(pp: ParkingPlace) -> io::Result<(usize, usize)> {
+/// `ParkingPlaceBehaviorInterface::getRunwayCount`.
+fn runway_count(list: &ObjectList, pp: ParkingPlace) -> usize {
     match pp {
-        ParkingPlace::FlightDeck(..) => Err(unsupported("a flight deck's runway is not ported")),
-        ParkingPlace::Airfield(a, m) => Ok((a, m)),
+        ParkingPlace::FlightDeck(deck, module) => ai(list, deck, module)
+            .flight_deck
+            .as_ref()
+            .expect("a flight deck's state")
+            .runways
+            .len(),
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::runway_count(list, airfield, module)
+        }
     }
+}
+
+/// `ParkingPlaceBehaviorInterface::getRunwayReservation`.
+fn runway_reservation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlace,
+    runway: usize,
+) -> io::Result<ObjectId> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => flight_deck::runway_reservation(
+            list,
+            ctx,
+            deck,
+            module,
+            runway,
+            flight_deck::RunwayReservationType::Takeoff,
+        ),
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::runway_reservation(list, ctx, airfield, module, runway)
+        }
+    }
+}
+
+/// `ParkingPlaceBehaviorInterface::reserveRunway`.
+fn reserve_runway(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+    landing: bool,
+) -> io::Result<bool> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => {
+            flight_deck::reserve_runway(list, ctx, deck, module, id, landing)
+        }
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::reserve_runway(list, ctx, airfield, module, id, landing)
+        }
+    }
+}
+
+/// `ParkingPlaceBehaviorInterface::releaseRunway`.
+fn release_runway(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+) -> io::Result<()> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => {
+            flight_deck::release_runway(list, ctx, deck, module, id)
+        }
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::release_runway(list, ctx, airfield, module, id)
+        }
+    }
+}
+
+/// `ParkingPlaceBehaviorInterface::transferRunwayReservationToNextInLineForTakeoff`.
+fn transfer_runway_reservation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+) -> io::Result<()> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => {
+            flight_deck::transfer_runway_reservation_to_next_in_line_for_takeoff(
+                list, ctx, deck, module, id,
+            )
+        }
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::transfer_runway_reservation(list, ctx, airfield, module, id)
+        }
+    }
+}
+
+/// `ParkingPlaceBehaviorInterface::releaseSpace`, for a jet leaving a deck
+/// as well as an airfield.
+fn release_parking_space(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+) -> io::Result<()> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => {
+            flight_deck::release_space(list, deck, module, id);
+            Ok(())
+        }
+        ParkingPlace::Airfield(airfield, module) => {
+            parking_place::release_space(list, ctx, airfield, module, id)
+        }
+    }
+}
+
+/// `ParkingPlaceBehaviorInterface::calcPPInfo` of either kind. A flight
+/// deck builds and purges its info through `reserveSpace`, which is
+/// idempotent for a jet that already holds a space.
+fn pp_info(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlace,
+    id: ObjectId,
+    offset: f32,
+) -> io::Result<Option<PpInfo>> {
+    match pp {
+        ParkingPlace::FlightDeck(deck, module) => {
+            flight_deck::reserve_space(list, ctx, deck, module, id, offset)
+        }
+        ParkingPlace::Airfield(airfield, module) => {
+            Ok(parking_place::calc_pp_info(list, ctx, airfield, module, id))
+        }
+    }
+}
+
+/// The landing strip of a deck's space, when the jet has one.
+fn deck_landing_points(
+    list: &ObjectList,
+    deck: usize,
+    module: usize,
+    id: ObjectId,
+) -> Option<([f32; 3], [f32; 3])> {
+    let deck = ai(list, deck, module).flight_deck.as_ref()?;
+    let space = deck
+        .spaces
+        .iter()
+        .find(|space| space.object_in_space == id)?;
+    let runway = deck.runways.get(space.runway)?;
+    Some((runway.landing_start, runway.landing_end))
 }
 
 fn jet_data<'a>(
@@ -485,22 +623,19 @@ fn get_producer_location(
     choose_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
 }
 
-/// `JetAIUpdate::onDelete`: its place at its airfield is given up. A flight
-/// deck's is not ported.
+/// `JetAIUpdate::onDelete`: its place and any runway it held at its
+/// airfield or flight deck are given up.
 pub(crate) fn on_delete(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
     let id = list.objects[object].id;
-    match get_pp(list, ctx, list.objects[object].producer) {
-        Some(ParkingPlace::Airfield(a, m)) => parking_place::release_space(list, ctx, a, m, id),
-        Some(ParkingPlace::FlightDeck(deck, module)) => {
-            crate::flight_deck::release_space(list, deck, module, id);
-            Ok(())
-        }
-        None => Ok(()),
+    if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
+        release_parking_space(list, ctx, pp, id)?;
+        release_runway(list, ctx, pp, id)?;
     }
+    Ok(())
 }
 
 /// `aiDoCommand` before the base's, for a jet: whether the jet took the
@@ -1004,7 +1139,7 @@ pub(super) fn update_state(
 /// Each state's `onExit`, the machine left idle by its caller.
 pub(super) fn on_exit(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -1041,15 +1176,18 @@ pub(super) fn on_exit(
             let pp = get_pp(list, ctx, list.objects[object].producer);
             let keeps = jet_data(list, ctx, object, module).keeps_parking_space_when_airborne;
             if !landing && !keeps {
-                if let Some(ParkingPlace::Airfield(a, m)) = pp {
-                    parking_place::release_space(list, ctx, a, m, id)?;
+                if let Some(pp) = pp {
+                    release_parking_space(list, ctx, pp, id)?;
                 }
             }
+            // Only `JetTakeoffOrLandingState::onExit` releases the runway;
+            // `HeliTakeoffOrLandingState::onExit` never does.
             if needs_runway {
-                if let Some(ParkingPlace::Airfield(a, m)) = pp {
-                    parking_place::release_runway(list, ctx, a, m, id)?;
+                if let Some(pp) = pp {
+                    release_runway(list, ctx, pp, id)?;
                 }
-            } else if landing {
+            }
+            if !needs_runway && landing {
                 let jet = jet_state_mut(list, object, module);
                 jet.allow_air_loco = false;
                 jet.choose_taxi_set = true;
@@ -1197,7 +1335,9 @@ fn update_circling(
 
 /// `JetAwaitingRunwayState::update`: with no airfield it goes on, the
 /// retail way. It needs a space to reserve a runway; without a runway it
-/// waits.
+/// waits. A deck jet taking off that cannot get a runway moves forward to
+/// the best space its carrier offers, as the front row is the only place a
+/// takeoff may start.
 fn update_awaiting(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1216,9 +1356,37 @@ fn update_awaiting(
     if reserve_space(list, ctx, pp, id, offset)?.is_none() {
         return Ok(Step::Failure);
     }
-    let (a, m) = airfield_of(pp)?;
-    if parking_place::reserve_runway(list, ctx, a, m, id, landing)? {
+    if reserve_runway(list, ctx, pp, id, landing)? {
         return Ok(Step::Success);
+    }
+    let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+    if on_deck && !landing {
+        if let ParkingPlace::FlightDeck(deck, deck_module) = pp {
+            if let Some(best) =
+                flight_deck::calc_best_parking_assignment(list, deck, deck_module, id)?
+            {
+                // `calcBestParkingAssignment` only does anything, and only
+                // returns true, when the jet is actually promoted forward.
+                if best.promoted {
+                    let producer = list.objects[object].producer;
+                    let jet = jet_state_mut(list, object, module);
+                    jet.taxi_in_progress = true;
+                    jet.allow_air_loco = false;
+                    choose_set(list, ctx, object, module, LOCOMOTORSET_TAXIING);
+                    let pos = list.objects[object].position;
+                    super::moving::destroy_path(ai_mut(list, object, module));
+                    ai_mut(list, object, module).path = Some(taxi_path(pos, &[best.pos]));
+                    set_locomotor_flags(
+                        list,
+                        object,
+                        module,
+                        PRECISE_Z_POS | ULTRA_ACCURATE | ALLOW_INVALID_POSITION,
+                        0,
+                    );
+                    ai_mut(list, object, module).ignore_obstacle = producer;
+                }
+            }
+        }
     }
     set_locomotor_goal_none(list, object, module);
     Ok(Step::Continue)
@@ -1279,12 +1447,24 @@ fn enter_jet_flight(
     let Some(info) = reserve_space(list, ctx, pp, id, offset)? else {
         return Ok(Step::Failure);
     };
-    let (a, m) = airfield_of(pp)?;
-    if landing && !parking_place::reserve_runway(list, ctx, a, m, id, landing)? {
+    if landing && !reserve_runway(list, ctx, pp, id, landing)? {
         return Ok(Step::Failure);
     }
     let path = if landing {
-        vec![info.runway_approach, info.runway_end, info.runway_start]
+        // A deck-height jet lands down its carrier's separate landing strip;
+        // a land airfield lands the way it took off, in reverse.
+        let on_deck =
+            list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+        let landing_points = match pp {
+            ParkingPlace::FlightDeck(deck, deck_module) if on_deck => {
+                deck_landing_points(list, deck, deck_module, id)
+            }
+            _ => None,
+        };
+        match landing_points {
+            Some((start, end)) => vec![info.runway_approach, start, end],
+            None => vec![info.runway_approach, info.runway_end, info.runway_start],
+        }
     } else {
         let mut end = info.runway_end;
         end[2] = info.runway_approach[2];
@@ -1305,9 +1485,9 @@ fn enter_jet_flight(
 }
 
 /// `JetTakeoffOrLandingState::update`: landing it has all its lift; taking
-/// off it gives up its runway to the next in line, and its lift grows, by
-/// the square, as it nears the end of the runway. The wheels' screech is the
-/// client's.
+/// off it asks its parking place to hand the runway to the next in line (a
+/// carrier has none), and its lift grows, by the square, as it nears the end
+/// of the runway. The wheels' screech is the client's.
 fn update_jet_flight(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1326,9 +1506,8 @@ fn update_jet_flight(
     } else {
         let id = list.objects[object].id;
         if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
-            let (a, m) = airfield_of(pp)?;
-            parking_place::transfer_runway_reservation(list, ctx, a, m, id)?;
-            if let Some(info) = parking_place::calc_pp_info(list, ctx, a, m, id) {
+            transfer_runway_reservation(list, ctx, pp, id)?;
+            if let Some(info) = pp_info(list, ctx, pp, id, 0.0)? {
                 let pos = list.objects[object].position;
                 let d = [0, 1, 2].map(|i| info.runway_end[i] - pos[i]);
                 let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -1701,17 +1880,16 @@ fn update_face(list: &mut ObjectList, object: usize, module: usize, can_turn: bo
 /// first of which is noted as waited for.
 fn find_waiter(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
     let Some(pp) = get_pp(list, ctx, list.objects[object].producer) else {
         return Ok(false);
     };
-    let (a, m) = airfield_of(pp)?;
     let own = list.objects[object].id;
-    for runway in 0..parking_place::runway_count(list, a, m) {
-        let id = parking_place::runway_reservation(list, ctx, a, m, runway)?;
+    for runway in 0..runway_count(list, pp) {
+        let id = runway_reservation(list, ctx, pp, runway)?;
         let Some(other) = list.find(id) else {
             continue;
         };
@@ -1745,7 +1923,7 @@ fn find_waiter(
 /// giving up its runway on the way. The afterburners are the client's.
 fn update_pause(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Step> {
@@ -1780,8 +1958,7 @@ fn update_pause(
     let (when_takeoff, when_transfer) = (pause.when_takeoff, pause.when_transfer);
     if now >= when_transfer {
         if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
-            let (a, m) = airfield_of(pp)?;
-            parking_place::transfer_runway_reservation(list, ctx, a, m, id)?;
+            transfer_runway_reservation(list, ctx, pp, id)?;
         }
     }
     if now >= when_takeoff && faced {

@@ -237,9 +237,10 @@ fn compute_aggregate_states(
 /// starts empty and is assigned only after a search, and every non-empty
 /// template name differs from it, so even a spawner with
 /// `CanReclaimOrphans` makes a new object. Only the spawn-point exit (a
-/// Stinger site's), the supply center's and a tunnel's doors are ported (a
-/// tunnel's exit makes its slaves selectable again), and leaving by
-/// budding ([`exit_by_budding`], a mob's).
+/// Stinger site's), the supply center's, the default production exit's, a
+/// parking place's, a tunnel's and a flight deck's doors are ported (a
+/// tunnel's exit makes its slaves selectable again), and leaving by budding
+/// ([`exit_by_budding`], a mob's).
 /// `Player::onUnitCreated`'s score is not kept (nor read by the logic).
 fn create_spawn(
     list: &mut ObjectList,
@@ -249,9 +250,6 @@ fn create_spawn(
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<bool> {
     let exit = object_exit(list, ctx, object)?;
-    if !reserve_via(list, ctx, object, exit)? {
-        return Ok(false);
-    }
     let names = &data.spawn_template_names;
     let s = spawn(list, object, module);
     let name = names
@@ -261,6 +259,10 @@ fn create_spawn(
         .things
         .find_index(name)
         .ok_or_else(|| unsupported("a spawner's missing template is not ported"))?;
+    let reserved = reserve_via(list, ctx, object, exit, template)?;
+    if reserved == ExitReservation::NoneAvailable {
+        return Ok(false);
+    }
     let team = list.objects[object].team;
     let made = new_object(list, ctx, template, Some(team), 0)?;
     let player = controlling_player(list, ctx, made);
@@ -278,7 +280,7 @@ fn create_spawn(
     if data.exit_by_budding {
         exit_by_budding(list, ctx, object, module, exit, made)?;
     } else {
-        exit_via(list, ctx, object, exit, made)?;
+        exit_via(list, ctx, object, exit, made, reserved)?;
     }
     let s = spawn(list, object, module);
     if data.is_one_shot {
@@ -292,34 +294,70 @@ fn create_spawn(
     Ok(true)
 }
 
-/// The exit's `reserveDoorForExit`.
+/// What `reserveDoorForExit` gave an exit: a parking place's space, that
+/// none is needed (`DOOR_NONE_NEEDED`, or an exit with one always-free
+/// door), or that none is free (`DOOR_NONE_AVAILABLE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExitReservation {
+    Door(usize),
+    NoneNeeded,
+    NoneAvailable,
+}
+
+/// The exit's `reserveDoorForExit`, for a unit template.
 fn reserve_via(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     exit: Exit,
-) -> io::Result<bool> {
-    match exit {
-        Exit::SpawnPoint(exit) => reserve_door(list, ctx, object, exit),
-        Exit::Queue(exit) => Ok(is_free_to_exit(list, object, exit)),
+    unit: usize,
+) -> io::Result<ExitReservation> {
+    Ok(match exit {
+        Exit::SpawnPoint(exit) => {
+            if reserve_door(list, ctx, object, exit)? {
+                ExitReservation::NoneNeeded
+            } else {
+                ExitReservation::NoneAvailable
+            }
+        }
+        Exit::Queue(exit) => {
+            if is_free_to_exit(list, object, exit) {
+                ExitReservation::NoneNeeded
+            } else {
+                ExitReservation::NoneAvailable
+            }
+        }
+        Exit::ParkingPlace(module) => {
+            // Retail passes a null unit type here, which a parking place
+            // cannot read; the template being made answers its
+            // `PRODUCED_AT_HELIPAD` question.
+            match crate::parking_place::reserve_door_for_exit(list, ctx, object, module, unit)? {
+                crate::parking_place::ParkingExitDoor::Door(door) => ExitReservation::Door(door),
+                crate::parking_place::ParkingExitDoor::NoneNeeded => ExitReservation::NoneNeeded,
+                crate::parking_place::ParkingExitDoor::NoneAvailable => {
+                    ExitReservation::NoneAvailable
+                }
+            }
+        }
         // "Uses the same door for all production."
         Exit::FlightDeck(_) | Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Tunnel(_) => {
-            Ok(true)
+            ExitReservation::NoneNeeded
         }
-    }
+    })
 }
 
-/// `reserveDoorForExit` on the object's exit, for its production.
+/// `reserveDoorForExit` on the object's exit, for a unit leaving it.
 pub(crate) fn reserve_door_for_exit(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
+    unit: usize,
 ) -> io::Result<bool> {
     let exit = object_exit(list, ctx, object)?;
-    reserve_via(list, ctx, object, exit)
+    Ok(reserve_via(list, ctx, object, exit, unit)? != ExitReservation::NoneAvailable)
 }
 
-/// `exitObjectViaDoor` on the object's exit, for its production.
+/// `exitObjectViaDoor` on the object's exit, for a unit leaving it.
 pub(crate) fn exit_object_via_door(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -327,7 +365,11 @@ pub(crate) fn exit_object_via_door(
     made: usize,
 ) -> io::Result<()> {
     let exit = object_exit(list, ctx, object)?;
-    exit_via(list, ctx, object, exit, made)
+    let reserved = reserve_via(list, ctx, object, exit, list.objects[made].template)?;
+    if reserved == ExitReservation::NoneAvailable {
+        return Ok(());
+    }
+    exit_via(list, ctx, object, exit, made, reserved)
 }
 
 /// The exit's `exitObjectViaDoor`.
@@ -337,6 +379,7 @@ fn exit_via(
     object: usize,
     exit: Exit,
     made: usize,
+    reserved: ExitReservation,
 ) -> io::Result<()> {
     match exit {
         Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made),
@@ -346,6 +389,17 @@ fn exit_via(
         Exit::Default(exit) => exit_default(list, ctx, object, exit, made),
         Exit::FlightDeck(exit) => {
             crate::flight_deck::exit_object_via_door(list, ctx, object, exit, made)
+        }
+        Exit::ParkingPlace(module) => {
+            let door = match reserved {
+                ExitReservation::Door(door) => Some(door),
+                ExitReservation::NoneNeeded => None,
+                // The original calls the exit with `DOOR_NONE_AVAILABLE`
+                // after a failed budding reservation; it finds no space and
+                // leaves the new object where it is.
+                ExitReservation::NoneAvailable => return Ok(()),
+            };
+            crate::production::exit_parking(list, ctx, object, module, made, door)
         }
     }
 }
@@ -378,8 +432,14 @@ fn exit_by_budding(
                     // The original reserves the producer's door but does not
                     // test whether one was free; the exit itself is asked to
                     // put the slave out and the burst counts down regardless.
-                    let _free = reserve_via(list, ctx, barracks, producer_exit)?;
-                    exit_via(list, ctx, barracks, producer_exit, made)?;
+                    let reserved = reserve_via(
+                        list,
+                        ctx,
+                        barracks,
+                        producer_exit,
+                        list.objects[made].template,
+                    )?;
+                    exit_via(list, ctx, barracks, producer_exit, made, reserved)?;
                     // Let the parent's producer exit him, but he thinks it
                     // was the spawner.
                     let producer = list.objects[object].id;
@@ -492,6 +552,8 @@ enum Exit {
     Tunnel(usize),
     Queue(usize),
     FlightDeck(usize),
+    /// A `ParkingPlaceBehavior`'s, whose door reserves a space.
+    ParkingPlace(usize),
 }
 
 /// `Object::getObjectExitInterface`'s first behavior with an update exit.
@@ -513,7 +575,7 @@ fn behavior_exit(
             }
             Some(ModuleData::FlightDeckBehavior(_)) => return Ok(Some(Exit::FlightDeck(module))),
             Some(ModuleData::ParkingPlaceBehavior(_)) => {
-                return Err(unsupported("leaving by a parking place is not ported"))
+                return Ok(Some(Exit::ParkingPlace(module)))
             }
             Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Some(Exit::Queue(module))),
             _ => {}
@@ -533,8 +595,8 @@ fn tunnel_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> 
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
-/// exit, else the contain's. A flight deck's and parking place's exits and
-/// other contains' are not ported.
+/// exit, else the contain's. Only a tunnel's contain exit is ported; other
+/// contains' are not.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     if let Some(exit) = behavior_exit(list, ctx, object)? {
         return Ok(exit);

@@ -67,6 +67,9 @@ const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: u32 = 30;
 
+/// `SECONDS_PER_LOGICFRAME_REAL`.
+const SECONDS_PER_LOGICFRAME_REAL: f32 = 1.0 / 30.0;
+
 /// A `TransportContain`'s state, with its `OpenContain` part, and an
 /// `OverlordContain`'s redirection.
 #[derive(Debug, Clone, PartialEq)]
@@ -963,9 +966,10 @@ fn kill_toppled(
 /// payload is already made) and the containers built on a transport.
 /// The first update makes the initial payload (a hacker's is not
 /// ported: its riders start hacking as they enter). With a health regen,
-/// each rider in the list (its end is read as a rider, taken to be
-/// none) below its maximum health would heal a share of it this frame
-/// (`attemptHealing`), which is not ported; riders at full health are
+/// each rider in `getContainedItemsList` (an activated overlord's first
+/// rider's contain, when it has one) below its maximum health heals
+/// `maxHealth * healthRegen / 100 * SECONDS_PER_LOGICFRAME_REAL` this
+/// frame from the container (`attemptHealing`); riders at full health are
 /// left alone. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
 /// the drawable's condition changed (`monitorConditionChanges`); no door
@@ -1000,14 +1004,14 @@ pub(crate) fn update_transport(
         }
     }
     if data.health_regen != 0.0 {
-        let riders = overlord(list, object, module).contained.clone();
+        // `getObject()->getContain()->getContainedItemsList()`: an activated
+        // overlord answers with its first rider's contain, if it has one.
+        let riders = crate::ai::group::rider_list(list, ctx, object);
         for rider in riders {
-            let o = &list.objects[rider];
-            if crate::body::health(o) < crate::body::max_health(o) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "healing a transport's hurt rider is not ported",
-                ));
+            let max = crate::body::max_health(&list.objects[rider]);
+            if crate::body::health(&list.objects[rider]) < max {
+                let regen = max * data.health_regen / 100.0 * SECONDS_PER_LOGICFRAME_REAL;
+                crate::body::attempt_healing(list, ctx, rider, regen, Some(object))?;
             }
         }
     }
@@ -3096,8 +3100,9 @@ fn remove_from_garrison(
 /// and the door closes, and the dead leave. Riders are matched to stations or
 /// fire points (whose positions are loaded on first need rather than as the
 /// first rider enters; they depend only on the building's art). Redeploying
-/// them as the model changes is not ported.
-/// Healing them and a garrison on the move are not ported.
+/// them as the model changes is not ported. A healing garrison heals each
+/// rider from no source, and a mobile garrison whose object is mobile moves
+/// each rider to the container's position.
 pub(crate) fn update_garrison(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -3119,22 +3124,65 @@ pub(crate) fn update_garrison(
     } else {
         match_objects_to_garrison_points(list, ctx, object, module)?;
     }
-    if !riders.is_empty() {
-        let thing = &ctx.things.templates[list.objects[object].template];
-        if d.heal_objects {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a garrison healing its riders is not ported",
-            ));
-        }
-        if d.mobile_garrison && !is_kind_of(thing, "IMMOBILE") {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a garrison on the move is not ported",
-            ));
-        }
+    if d.heal_objects {
+        heal_garrison_objects(list, ctx, object, module, d.frames_for_full_heal)?;
+    }
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let mobile = !is_kind_of(thing, "IMMOBILE") && list.objects[object].disabled_mask == 0;
+    if d.mobile_garrison && mobile {
+        move_objects_with_me(list, ctx, object, module)?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `GarrisonContain::healObjects`.
+fn heal_garrison_objects(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    frames_for_full_heal: f32,
+) -> io::Result<()> {
+    for rider in garrison(list, container, module).contain.contained.clone() {
+        heal_single_object(list, ctx, rider, frames_for_full_heal)?;
+    }
+    Ok(())
+}
+
+/// `GarrisonContain::healSingleObject`: before the rider has been inside
+/// `framesForFullHeal` frames it gains `maxHealth / framesForFullHeal`
+/// each frame; from then on its health is set to max to be sure. The
+/// healing source is unset in this path (unlike a transport's regen).
+fn heal_single_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    rider: usize,
+    frames_for_full_heal: f32,
+) -> io::Result<()> {
+    let o = &list.objects[rider];
+    let max = crate::body::max_health(o);
+    let elapsed = ctx.frame.wrapping_sub(o.contained_by_frame) as f32;
+    let amount = if elapsed >= frames_for_full_heal {
+        max
+    } else {
+        max / frames_for_full_heal
+    };
+    crate::body::attempt_healing(list, ctx, rider, amount, None)
+}
+
+/// `GarrisonContain::moveObjectsWithMe`: each rider goes to the container's
+/// position.
+fn move_objects_with_me(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> io::Result<()> {
+    let position = list.objects[container].position;
+    for rider in garrison(list, container, module).contain.contained.clone() {
+        set_position(list, ctx, rider, position)?;
+    }
+    Ok(())
 }
 
 /// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says

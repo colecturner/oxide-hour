@@ -1346,7 +1346,7 @@ interface are not.
    slots; the caller supplies placeable, non-observer slots (the original
    also skips locked generals and old factions). The general
    `GameLogic::startNewGame` call site is not wired yet; the headless gate
-   calls the per-player helper.
+   and scenario core call the per-player helper.
 8b. Script sides and players: `ScriptEngine::new_map_for_players` resolves
    each side's `playerName` through `PlayerList::find_player_with_name_key`.
    This is a deliberate compatibility deviation from retail, which sets
@@ -1359,7 +1359,8 @@ interface are not.
    matching player runs with no current player. Side order, script, action,
    condition and random-draw order are unchanged. `script_engine::new_map`
    keeps retail's side-index mapping for callers whose sides are built in
-   player order. The headless gate uses `new_map_for_players`;
+   player order. The headless gate and scenario core use
+   `new_map_for_players`;
    `GameLogic::startNewGame`'s own script-engine creation is still not
    ported, so production does not use the side-to-player mapping yet.
 9. The community tree matches these, except that `createInactiveTeam`
@@ -1650,9 +1651,11 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     its ratio) and clipped. A veterancy change scales the maximum by the
     ratio of the levels' `HealthBonus` values and replaces the level's
     armor set flag. An `InactiveBody` has no health, ignores these, and
-    marks the object effectively dead in its constructor. Damage,
-    healing, subdual, the armor and damage FX chosen, and the pathfinder
-    and radar updates are not ported yet.
+    marks the object effectively dead in its constructor. It passes
+    `DAMAGE_HEALING` received through `attemptDamage` to `attemptHealing`,
+    which has no health to raise: there is no health change, no damage or
+    healing module callback, and no damage FX; `DAMAGE_UNRESISTABLE` still
+    runs its die modules exactly once.
 16. Map properties (`updateObjValuesFromMapProperties`), after
     positioning bridges and objects: the script name; `objectMaxHPs`
     (unless negative) as the body's maximum, keeping the current health;
@@ -2013,7 +2016,12 @@ same order.
    their `OpenContain` part counts down its door (when it runs out the
    drawable's `DOOR_1_OPENING` becomes `DOOR_1_CLOSING`), has no one
    waiting to enter or exit, and a model condition change redeploys only occupants
-   (the station points they would take come from the art's bones). The
+   (the station points they would take come from the art's bones). A
+   garrison with `HealObjects` heals each rider by
+   `maxHealth / TimeForFullHeal` a frame from no source, or by its maximum
+   once `frame - containedByFrame >= TimeForFullHeal`; a `MobileGarrison`
+   whose object is mobile (`!IMMOBILE` and not disabled) moves each rider
+   to its position. The
    supply docks (`SupplyWarehouseDockUpdate` and
    `SupplyCenterDockUpdate`) update every frame, letting in the first
    docker to reach an approach position unless crippled; docking is
@@ -2212,9 +2220,12 @@ same order.
    made) makes its initial payload on its first update
    (`createPayload`): the template, that many times, on the controlling
    player's default team, each taken in as an overlord's is (above) if
-   it fits. Healing riders is not ported (an error with riders and a
-   regeneration rate; its loop also reads the list's end as a rider,
-   taken to be none). Then it forgets who entered and, when the
+   it fits. With `HealthRegen%PerSec` it heals each rider in
+   `getContainedItemsList` below its maximum by
+   `maxHealth * healthRegen / 100 * SECONDS_PER_LOGICFRAME_REAL` a frame
+   with the container as source, skipping full-health riders; an
+   activated overlord's list is its first rider's contain when that has
+   one, else its own. Then it forgets who entered and, when the
    drawable's condition (as the logic keeps it) differs from the last
    check, redeploys its riders; no door closes and no one waits to enter
    or exit. Every frame. `RiderChangeContain` (a combat bike)
@@ -2284,8 +2295,12 @@ same order.
    spawn-point exit (`SpawnPointProductionExitUpdate`) with a point
    free, or a queue exit (`QueueProductionExitUpdate`) while it bursts
    or once its delay is over, a default exit
-   (`DefaultProductionExitUpdate`) or a flight deck's (`FlightDeckBehavior`);
-   an exit through a parking place is an error; with none, through a tunnel's
+   (`DefaultProductionExitUpdate`), a flight deck's (`FlightDeckBehavior`)
+   or a parking place's (`ParkingPlaceBehavior`), whose
+   `reserveDoorForExit` holds the first empty, unreserved space's door,
+   answers `DOOR_NONE_NEEDED` without reserving anything for a
+   `PRODUCED_AT_HELIPAD` slave, and answers `DOOR_NONE_AVAILABLE` when
+   no space is free, refusing the spawn; with none, through a tunnel's
    (`TunnelContain`'s `OpenContain` exit, its one door always free; another
    contain's is an error). The original's `reclaimOrphanSpawn` never
    searches: `prevName` starts empty and is assigned only after a search,
@@ -2294,7 +2309,14 @@ same order.
    exit finds its points once, the art's `<SpawnPointBone>01` onward
    (at most ten) through the object's transform, and frees those whose
    occupier is gone. The next template in the list is made on the
-   spawner's team, its producer the spawner. For an AI player
+   spawner's team, its producer the spawner. Out of a parking place, the
+   space reserved for the door takes the slave; it stands on the hangar's
+   internal bone, or on `HeliPark01` for a `PRODUCED_AT_HELIPAD` unit (the
+   airfield's transform without the bone), joins the pathfinder's map and
+   follows the exit production path to its parking space (a helipad unit
+   moves there). The spawn template answers the helipad question where
+   retail passes a null unit type that a parking place dereferences.
+   For an AI player
    (`AIPlayer::onUnitProduced`), no work order is kept, so none is found,
    and the team delay restarts; for a dozer, the original reads
    `supplyTruck` uninitialized when no order is found, which is taken as
@@ -2306,8 +2328,10 @@ same order.
    `StealthUpdate` stealth (active, with no granted frames; a slave
    without one takes nothing). `MobMemberSlavedUpdate` takes the slaver.
    Leaving by budding (a mob's), while the initial burst lasts a spawner a structure produced
-   leaves through that structure's exit (a map object has no producer,
-   and a structure without an exit buds); otherwise the slave buds from
+   leaves through that structure's exit (a parking place's included; a
+   map object has no producer, and a structure without an exit buds),
+   and the spawner's own reserved parking space stays held; otherwise the
+   slave buds from
    the other slave
    closest to the spawner (their centers across the ground, closer than
    999,999.9), or none: only the queue exit does anything, putting it
@@ -2378,8 +2402,8 @@ same order.
    with an empty space and a production queue queues a replacement; with
    no jets it may not attack. No order has designated
    a launch, so no ramp is raised; the catapult's steam is a particle
-   effect. The runways and the healing of docked jets are kept; no
-   launch order is. `RailroadBehavior`
+   effect. The runways, their takeoff and landing reservations and the
+   healing of docked jets are kept; no launch order is. `RailroadBehavior`
    (`RailroadGuideAIUpdate.cpp`), every frame, replaces its
    `PhysicsBehavior` part's update (a railroad is not the object's
    physics, which only a module named `PhysicsBehavior` is). A
@@ -2532,10 +2556,10 @@ same order.
    its laser templates and sleeps forever. `ParkingPlaceBehavior`
    wakes next frame and updates every frame: once built and not sold
    it makes its empty spaces (rows by columns, a door each) and runways
-   (one a column, if it has them); their places, the art's bones, are
-   not ported, as nothing reads them until an aircraft parks. Nothing
-   parks, lands or takes off yet, so none are purged, and no one is
-   healed. `PointDefenseLaserUpdate`, every frame until dead: while its
+   (one a column, if it has them); their places are the art's bones,
+   which the parking, landing and takeoff states read. Its spaces and
+   runways are reserved and released by the jet and parking states below,
+   and docked jets are healed. `PointDefenseLaserUpdate`, every frame until dead: while its
    scan count runs down it would fire at its tracked target (it tracks
    none, so only its shot timer runs down), then it scans again for the
    closest enemy of its primary, else secondary, target kinds in its
@@ -2588,11 +2612,10 @@ same order.
    down), heals no one in the system and has no attacker to remember,
    every frame. `JetAIUpdate`,
    every frame: the first time it keeps its
-   producer's location (its own without one) and, with no airfield
-   parking place (an error if its producer is one), may fly, choosing
+   producer's location (its own without one) and may fly, choosing
    its normal locomotors for the cell it stands on; idle and allowed to
    fly, it starts the return to base timer of its `ReturnToBaseIdleTime`
-   and when it is up returns to land (an error). Its weapons start with
+   and when it is up returns to land. Its weapons start with
    full clips, so none is out of the ammo it returns to reload. The AI
    update runs last, its sleep ignored; the engines' sound, the minimum
    height drawn and the exhaust and lockon drawables are client effects.
@@ -2624,7 +2647,9 @@ same order.
    update is an error naming the module, so
    a frame either matches as far as it goes or stops.
 3. `checkDisabledStatus` is checked: ending a disabledness is an error,
-   and nothing a new game disables ends (all until `FOREVER`).
+   so the finite `DISABLED_HACKED` frame the hacker or Black Lotus sets
+   stops the map when it comes due; nothing else a new game disables
+   ends (all until `FOREVER`).
 4. The partition manager (`crates/logic/src/partition.rs`) is ported
    as far as its cells: `init` makes cells of `PartitionCellSize` over
    the map's first boundary, counted with the original's ceiling, which
@@ -3427,9 +3452,9 @@ body is not line-verified.
 
 Flying units' quick paths are ported with the jogs around tall buildings (`getAircraftPath`), the flight distance and hover movement; a winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`), which does not read the ignored building. A Chinook in `MOVE_TO_COMBAT_DROP` or `DO_COMBAT_DROP` tells the path not to path around its goal object (`getBuildingToNotPathAround`), and `segmentIntersectsTallBuilding` skips that building's cells, but the combat-drop command requests its first path before entering `ChinookMoveToBuilding`, so that path still jogs.
 
-Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. A build or dozer-construct button queueing a unit follows the same `queueCreateUnit`: `requestUniqueUnitID` is taken before `queueCreateUnit`'s checks, so a refused press still consumes a production id. The queue, multiple-factory timing and parking gate are ported: a parking place reserves a space for a unit that uses one, a flight deck its one door, and each refuses a queue for such a unit while it has no free space or before its info is built. At the head of the queue, a unit the player is no longer allowed to build (`Player::allowedToBuild`: `can_build_base` for a structure, `can_build_units` for anything else) is cancelled and refunded unless it is a dozer; `cancelUnitCreate` refunds one template's current cost for the whole entry, releases a parking place's reserved space (a flight deck's unreserve is a no-op), removes the entry and lets no later entry advance that frame. That check is not `Player::canBuild`, so buildable overrides and status, prerequisites and limits stay at queue time; upgrade entries hold `PRODUCTIONID_INVALID` and are never matched. The factory exits are ported, including a parking place's: a queued unit reserves a parking space's door (a helipad unit is left `DOOR_NONE_AVAILABLE` at queue time and becomes `DOOR_NONE_NEEDED` at completion), and at completion the unit leaves by its reserved space or, with none free, waits and retries. Door animation waits for the door to be waiting open before the unit appears, while `DOOR_NONE_NEEDED` bypasses it; a jet appears on its hangar's internal bone and follows the exit production path to its parking space, and a helipad unit appears on `HeliPark01` (or the airfield's transform without it) and moves to its parking space. The generic `behavior_exit` query still stops by name for a parking place outside the production path. A factory's current energy supply scales its build time each frame, as `calcTimeToBuild` does, so a brownout delays completion.
+Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. A build or dozer-construct button queueing a unit follows the same `queueCreateUnit`: `requestUniqueUnitID` is taken before `queueCreateUnit`'s checks, so a refused press still consumes a production id. The queue, multiple-factory timing and parking gate are ported: a parking place reserves a space for a unit that uses one, a flight deck its one door, and each refuses a queue for such a unit while it has no free space or before its info is built. At the head of the queue, a unit the player is no longer allowed to build (`Player::allowedToBuild`: `can_build_base` for a structure, `can_build_units` for anything else) is cancelled and refunded unless it is a dozer; `cancelUnitCreate` refunds one template's current cost for the whole entry, releases a parking place's reserved space (a flight deck's unreserve is a no-op), removes the entry and lets no later entry advance that frame. That check is not `Player::canBuild`, so buildable overrides and status, prerequisites and limits stay at queue time; upgrade entries hold `PRODUCTIONID_INVALID` and are never matched. The factory exits are ported, including a parking place's: a queued unit reserves a parking space's door (a helipad unit is left `DOOR_NONE_AVAILABLE` at queue time and becomes `DOOR_NONE_NEEDED` at completion), and at completion the unit leaves by its reserved space or, with none free, waits and retries. Door animation waits for the door to be waiting open before the unit appears, while `DOOR_NONE_NEEDED` bypasses it; a jet appears on its hangar's internal bone and follows the exit production path to its parking space, and a helipad unit appears on `HeliPark01` (or the airfield's transform without it) and moves to its parking space. The generic `behavior_exit` query also answers a parking place, so a spawner or another non-production exit reserves and uses its space. A factory's current energy supply scales its build time each frame, as `calcTimeToBuild` does, so a brownout delays completion.
 
-`GameLogic::destroyObject` and `processDestroyList` are ported: a removed object's slot stays behind without an ID or modules, as other objects hold indices. Destroying an object runs its ported `onDelete` work — an AI stops with its path gone, a container destroys its riders, an executed `CostModifierUpgrade` gives its `(EffectKindOf, Percentage)` production-cost change back to its controlling player and clears `executed`, a dozer or worker cancels its queued task, and a jet gives up its airfield's or flight deck's place — while an upgraded `PowerPlantUpgrade`, `PropagandaCenterBehavior`, `PrisonBehavior`, `NeutronMissileUpdate` and `POWTruckAIUpdate` still stop by name; an unupgraded `PowerPlantUpgrade` and `BattlePlanUpdate` have nothing to take back. Money crates pay and vanish, computer players clear their sites of trees and the like, and the original's function `static` in `getUpgradedSupplyBoost` is kept: the first upgrade looked up is used for every later one.
+`GameLogic::destroyObject` and `processDestroyList` are ported: a removed object's slot stays behind without an ID or modules, as other objects hold indices. Destroying an object runs its ported `onDelete` work — an AI stops with its path gone, a container destroys its riders, an executed `CostModifierUpgrade` gives its `(EffectKindOf, Percentage)` production-cost change back to its controlling player and clears `executed`, a dozer or worker cancels its queued task, and a jet gives up its airfield's or flight deck's place and any runway it held — while an upgraded `PowerPlantUpgrade`, `PropagandaCenterBehavior`, `PrisonBehavior`, `NeutronMissileUpdate` and `POWTruckAIUpdate` still stop by name; an unupgraded `PowerPlantUpgrade` and `BattlePlanUpdate` have nothing to take back. Money crates pay and vanish, computer players clear their sites of trees and the like, and the original's function `static` in `getUpgradedSupplyBoost` is kept: the first upgrade looked up is used for every later one.
 
 `moveObjectsForConstruction` sends allied and neutral units to a random place around a computer player's site with `aiMoveToPositionEvenIfSleeping`.
 
@@ -3473,7 +3498,9 @@ into `ObjectList::sell_percentage`, which defaults to 1.0.
 
 Dozers and workers obey moves from the AI; a move part of the way along a clear line takes a quick path.
 
-An object's death runs its die modules. `DamDie` clears `DISABLED_DEFAULT` on every `KINDOF_WAVEGUIDE` object and leaves its other disabled types, and `TechBuildingBehavior` clears the captured model condition and puts the dead building on the neutral player's default team without a die-mux check. `DestroyDie` was the first ported; objects killed by weapons, by resting on the ground or by losing their mob die now reach the ported die modules. A neutron blast (`NeutronBlastBehavior::onDie`) takes the live objects of its map status within `BlastRadius` (center to center in 2D), except itself, aircraft and airborne targets when `AffectAirborne=No` and allies when `AffectAllies=No`: infantry die; every rider of every container is killed through `killAllContained` (an Overlord only through the contain on its first rider, and none when it is not redirecting; a transport's, heal pad's or `InternetHackContain`'s riders are erased and killed in place, without the exit path's re-registration or positioning, while a garrison's, cave's and tunnel's riders take those containers' own removal path); and each non-drone vehicle is left `DISABLED_UNMANNED`, idle and on the neutral player's default team, while a `CLIFF_JUMPER` bike is killed whole. `FlightDeckBehavior::onDie` kills each live jet in one of its spaces unless it is above the terrain and not taking off or landing. `HijackerUpdate` and `EMPUpdate` never implemented `DieModuleInterface`, and `NeutronMissileUpdate::onDie` clears only a client decal, so their deaths run their other die modules. After the die modules, the spawner notification and partition maintenance, a member's death runs its team prototype's `teamOnUnitDestroyedScript` as that team, with the prototype's controlling player current (`Team::notifyTeamOfObjectDeath` → `ScriptEngine::runScript`), before the rebuild-hole restart. An empty or `<none>` name, a missing or non-subroutine script, or no loaded script engine is a no-op. The remaining die modules are not ported.
+An object's death runs its die modules. `DamDie` clears `DISABLED_DEFAULT` on every `KINDOF_WAVEGUIDE` object and leaves its other disabled types, and `TechBuildingBehavior` clears the captured model condition and puts the dead building on the neutral player's default team without a die-mux check. `DestroyDie` was the first ported; objects killed by weapons, by resting on the ground or by losing their mob die now reach the ported die modules. A neutron blast (`NeutronBlastBehavior::onDie`) takes the live objects of its map status within `BlastRadius` (center to center in 2D), except itself, aircraft and airborne targets when `AffectAirborne=No` and allies when `AffectAllies=No`: infantry die; every rider of every container is killed through `killAllContained` (an Overlord only through the contain on its first rider, and none when it is not redirecting; a transport's, heal pad's or `InternetHackContain`'s riders are erased and killed in place, without the exit path's re-registration or positioning, while a garrison's and tunnel's riders take those containers' own removal path and a cave's riders stay, because `CaveContain` keeps them on the cave tracker rather than the base list `killAllContained` walks); and each non-drone vehicle is left `DISABLED_UNMANNED`, idle and on the neutral player's default team, while a `CLIFF_JUMPER` bike is killed whole. `FlightDeckBehavior::onDie` kills each live jet in one of its spaces unless it is above the terrain and not taking off or landing. `HijackerUpdate` and `EMPUpdate` never implemented `DieModuleInterface`, and `NeutronMissileUpdate::onDie` clears only a client decal, so their deaths run their other die modules. After the die modules, the spawner notification and partition maintenance, a member's death runs its team prototype's `teamOnUnitDestroyedScript` as that team, with the prototype's controlling player current (`Team::notifyTeamOfObjectDeath` → `ScriptEngine::runScript`), before the rebuild-hole restart. An empty or `<none>` name, a missing or non-subroutine script, or no loaded script engine is a no-op. The remaining die modules (`MobNexusContain`, `NeutronMissileSlowDeathBehavior` and `OpenContain`) are not ported.
+
+`BunkerBusterBehavior::onDie` checks its `UpgradeRequired` against the buster's controlling player's completed upgrades and busts the AI's current victim (the original records `m_victimID` in `update`; the port reads the AI's current victim at death): a `GarrisonContain` or `TunnelContain` removes each rider and gives it `OccupantDamageWeaponTemplate`'s damage and death types at 100, or runs `killAllContained` when no occupant weapon is named; a cave's riders stay, because `CaveContain` keeps them on the cave tracker, not the base list those methods walk. `ShockwaveWeaponTemplate` fires at the victim's position, or the buster's with no victim, even when the victim has no bustable contain. `DetonationFX`, `CrashThroughBunkerFX` at its frequency and the seismic simulation are the client's; the update arm keeps the module awake every frame.
 
 `StructureToppleUpdate`'s die side checks its die mux, marks an existing AI dead, draws the topple delay from the logic stream, aims away from the attacker with a random `-PI/8` to `PI/8` spread (or a full random angle with no attacker), applies a scripted named-object topple direction when the engine has one, puts the delay-burst point at 90 percent of the average major and minor radius on the ground and runs the INITIAL phase's OCLs, then enters `WaitingForToppleStart`; the burst point uses the pre-script angle, a second death after the module has started is a no-op, and an OCL count above a nonempty phase's list is rejected as invalid data rather than reproducing the original's endless loop. Its falling update waits for the drawn topple frame, runs the DELAY phase's OCLs on each burst interval (the interval uses `MinToppleBurstDelay` as the deterministic stand-in for the client random stream), then accelerates by `0.02 * sin(angle) * (1 - structural integrity)` while multiplying the integrity by `StructuralDecay` and clamping it at zero. Once `PI/2 - accumulatedAngle` is at most `PI/6` it fires `CrushingWeaponName` without a target at 25-unit spacing across each damage line and runs that line's FINAL phase OCLs, then clamps the accumulated angle to `PI/2`, applies a final crushing pass and the FINAL phase once more, stops the BoneFX timers, stands the rubble upright at its current z rotation and turns it about z to the topple direction, and sleeps forever on that same update. The model conditions, body particle systems, FX lists, particle systems, deselection and client random stream are not modelled. `UpgradeDie` removes its producer's named object upgrade when its die mux applies: it looks up the producer and the `UpgradeToRemove` name, and a missing producer, unknown name or producer without the upgrade is a no-op. Removing the upgrade clears the producer's completed bit and resets each triggered upgrade module's mux without undoing the upgrade's effects.
 
@@ -3505,7 +3532,7 @@ A computer player's hurt, idle infantry enters the closest heal pad it may (`can
 
 The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination.
 
-`Pathfinder::find_broken_bridge` resolves both ends' layers and clipped cells, compares their effective zones as terrain and again through the locomotor set, and returns none when they match. It then walks the layers from the ground up; a destroyed layer whose ground-connected entry cells reach both zones returns that bridge's object. A connecting destroyed layer with no bridge object is skipped; if none remains, the result is none, where retail returns true with an invalid id. `AISkirmishPlayer::checkBridges`, which would repair the returned object, is not ported, and the function has no in-tree caller outside its tests yet.
+`Pathfinder::find_broken_bridge_for_repair` resolves both ends' layers and clipped cells, compares their effective zones as terrain and again through the locomotor set, and returns none when they match. It then walks the layers from the ground up; a destroyed layer whose ground-connected entry cells reach both zones returns that bridge's object, or `INVALID_ID` when the layer has no bridge object, as retail returns true with an invalid id. `find_broken_bridge` delegates to it and keeps its object-only result, so a connecting destroyed layer with no bridge object reads as none there. `AISkirmishPlayer::checkBridges`, which would repair the returned object, is not ported, and neither function has an in-tree caller outside tests yet.
 
 Computer players buy the sciences of a skill set from frame 2 on (`doUpgradesAndSkills`): a skirmish player picks one of its side's sets at random, and others take the first. A science wakes the special powers of the player's objects that need it, ready at once (`Player::addScience`, `onSpecialPowerCreation`), and powers sharing a timer use the player's (`getOrStartSpecialPowerReadyFrame`). The module constructor has the new object's controlling player, so a shared power that starts paused calls `pauseCountdown(TRUE)`, whose `getPercentReady`/`isReady` starts the player's ready frame at the construction frame; its paused percent is 1.0 as in the original. A query with no controlling player at hand falls back to the module's own `paused_count`, `available_on_frame` and `paused_on_frame`. The player's science addition is noted for `PLAYER_ACQUIRED_SCIENCE` once scripts run.
 
@@ -3523,7 +3550,7 @@ The mood target search (`getNextMoodTarget`) sets the next mood check at the uni
 
 A dozer's task machine now builds and repairs. `DozerActionPickActionPosState` to `DozerActionDoActionState` take it to its dock on the site; every frame a build adds percent and health, and finishing it clears its status, remakes its footprint, counts its power, tells the AI (`onStructureProduced`) and runs the create and upgrade modules. A repair heals `maxHealth * repairHealthPercentPerSecond / 30` a frame through the target's sole healing benefactor, finishing at full health or when the heal is refused; a worker uses the same machine at its own rate. The AI player resumes unfinished structures, rebuilds lost ones after their delay, and adopts a lost building's hole by matching the lost spawner ID, scanning newest-first and keeping the last match; a captured building skips hole matching, and no matching hole keeps the rebuild delay. If a finished structure is not a direct build-list match, `onStructureProduced` instead finds the first entry of an equivalent template whose live rebuild hole's reconstructed building ID matches, and replaces that entry's object ID; this fallback does not run the direct match's property, status or upgrade work. A rebuild hole now spawns its worker when its delay runs out: `WorkerObjectName` is resolved once, the worker is made on the hole's team at the hole's position, and the worker either starts a free reconstruction (`DozerAIUpdate::construct`/`WorkerAIUpdate::construct` with `isRebuild`, so it carries `UNDER_CONSTRUCTION | RECONSTRUCTING` and skips `Money::withdraw`) or resumes the existing one (`aiResumeConstruction`). Attackers transfer to the reconstruction before the hole is masked, the reconstruction's producer is the hole, the worker becomes `UNSELECTABLE`, masking only sets `MASKED` and deselects (it does not unregister the partition), and mines' sticky bombs retarget from the hole to the reconstruction. A lost worker waits again and resumes the same reconstruction; a lost reconstruction kills its worker, restarts the wait and builds a new one. Completion transfers the hole's name and destroys the hole and worker. When a `RECONSTRUCTING` building dies, `Object::onDie` now finds its producer hole, calls `startRebuildProcess` again (restarting the wait, clearing any tracked worker and unmasking the hole) and transfers attackers back to the hole; a producer missing from the list does nothing, and a producer without `RebuildHoleBehavior` still receives the attackers. Deleting a hole without a death destroys the worker it tracks when the hole leaves the list at the end of the frame (`RebuildHoleBehavior::~RebuildHoleBehavior`), after which the worker is processed in the same destroy-list pass. `Energy` keeps each player's production and consumption, browning out powered objects and the radar, and its shortage slows production, as in `calcTimeToBuild`. Each adjustment runs `onPowerBrownOutChange` before the powered-object pass: a brownout calls `disableRadar` and sufficient power calls `enableRadar`, which only set or clear `radarDisabled`. `hasRadar` requires `radarCount > 0` and is false under a brownout unless `disableProofRadarCount > 0`; a disable-proof radar is also in the normal count. Radar edge sounds and the client's radar state are not logical.
 
-A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet whose airfield is gone searches for the closest allied built airfield or flight deck with a space (`findSuitableAirfield`), reserving a space at each candidate it allows as it goes, so one further off may keep a space it never uses; with none it goes back to where it first stood once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`). A fixed-wing jet's landing on a flight deck still stops by name at its runway.
+A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet whose airfield is gone searches for the closest allied built airfield or flight deck with a space (`findSuitableAirfield`), reserving a space at each candidate it allows as it goes, so one further off may keep a space it never uses; with none it goes back to where it first stood once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`). A fixed-wing jet landing on a flight deck reserves its landing strip and follows the carrier's separate landing bones when `DECK_HEIGHT_OFFSET` is set; taking off it reserves its runway from the front row. A carrier's `transferRunwayReservationToNextInLineForTakeoff` is a no-op.
 
 A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`). Standing, when the nexus's last command came from the AI, it has spawned members and fewer than its `Squirrelliness` share (clamped to `[0, 1]`) of them self task, a member last ordered by anything but the AI takes its next mood target; one different from its victim starts a 999-shot AI attack and marks it self tasking, and the mark clears only when the member has no victim. The original's remembered master victim (`m_primaryVictim`) is not kept, so the member does not re-attack it when it has none. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
 
@@ -3555,6 +3582,8 @@ Damage modules now hear of a new damage state: bone effects restart their timers
 
 Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. An `Attack` nugget with a secondary position temporarily locks the primary object's `WeaponSlot` (`PRIMARY` and one shot unless the block says otherwise) and has its AI attack that position with `NumberOfShots` shots from the AI command source; the stock GLA Scud Storm's list locks `PRIMARY` for nine shots, and its `DeliveryDecal`/`DeliveryDecalRadius` are the client's. With no secondary position or no AI module it does nothing. A continue-range weapon's position attack and a turret's aim at a position still stop with an error, and such a failed attack restores the primary's weapon set and AI state. The stock Scud Storm is `IMMOBILE`; when its position is in range and in view, `ai_attack_position` enters the position aim after the failed approach, so it aims and fires the stock nine-shot clip through the pre-attack and clip-reload delays and releases the temporary lock. Out-of-range or view-blocked immobile positions still end idle; continue-range and turret position attacks still stop by name. A delivery's delayed start still stops with an unsupported error. A transport's `SpecialPowerCompletionDie` is ported: the first formation member records the primary as creator and later members record `INVALID_ID`, so only the first notes the completed power on death; a payload's or put-in container's die, and a projectile's source notification, still stop with an unsupported error, while a projectile's own `SpecialPowerCompletionDie` records the firing object as creator.
 
+A `LIKE_EXISTING` structure is placed with its source transform and then, as `doStuffToObj` does, has the terrain under its made footprint flattened, stands at the creation point's ground height, and is added to the pathfinder map after that flattening, before `ON_GROUND_ALIGNED` and `SEND_IT_OUT`. The stock GLA sneak attack tunnel-start list uses this branch.
+
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers. A fogged enemy building stays fogged once the player has seen it (`m_everSeenByPlayer`, forced off when every cell is shrouded or it is off the map), a neutral immobile object in fog stays fogged, an enemy mine in fog is shrouded even once seen, and an `ALWAYS_VISIBLE` object is clear; the path no longer stops with an unsupported error. A `MAP_SWITCH_BORDER` reset keeps each object's seen flags, though the port has no ghost/snapshot state, so retail's restore of a previous status (which marks a never-seen fogged ghost seen) is not reproduced.
 
 A Chinook gathers supplies as a truck does when `ChinookAIUpdate::isAvailableForSupplying` allows it: its container exists, holds nobody, has nobody wanting to enter or leave it (the snapshot kept by its last update), and is not an Overlord- or Helix-style container; its Upgrade_AmericaSupplyLines boost applies. Its landing, evacuation and combat-drop states are described below.
@@ -3577,7 +3606,7 @@ A factory finishing a unit reserves a door and opens it, makes the unit on its p
 
 A dying object's `EjectPilotDie` runs its air or ground list. A toppled object or its stump dies with `DEATH_TOPPLED`. A vehicle falling onto something immobile crashes, and whatever falls onto a building is destroyed. A stealthed supply center grants its dockers temporary stealth, and a combat bike forwards that grant to its first rider's stealth.
 
-An airfield now keeps real parking places: its spaces and runways come from the art's bones, jets reserve them, the dead are purged, it heals those parked, and it kills those on the ground as it dies. A jet (`JetAIUpdate`) runs its whole machine: returning for landing, awaiting a runway, landing down the runway, taxiing to its space, turning to it, reloading, and, when told to do anything parked, taking off first with the command kept for after. Helicopters land straight down and take off once healed. Jets out of ammo return to reload, circle a dead airfield taking damage, and attack on their attack locomotors. A flight deck's space reservations, cleanup promotion, reassign-parking taxi path and parking give-up rule (`isAbleToGiveUpParkingSpace`) are ported: a missing or airborne jet gives its space up; an idle jet or one taxiing to parking keeps it; a busy jet whose pending command is to enter, or on a deck designated idle, has that pending command purged and keeps it; one reserved for takeoff on any runway keeps it; any other busy jet gives it up. Its parking place also exposes the production exit's door and position half: `reserveDoorForExit` builds its info, purges the dead, returns `DOOR_NONE_NEEDED` for a `PRODUCED_AT_HELIPAD` unit, and otherwise reserves the first empty, unreserved space and returns its door (or `DOOR_NONE_AVAILABLE`); `unreserveDoorForExit` frees the space with that door. `getExitPosition` and `getNaturalRallyPoint` return the `HeliPark01` bone in the world, or no point when the art lacks it, and ignore the rally offset. The production queue uses these parking-place accessors: it reserves a space's door when a non-helipad unit is queued and again at completion if needed (`DOOR_NONE_NEEDED` for a helipad unit), and releases a held space on cancellation or removal. A jet leaving by its parking place appears on the hangar's internal bone (a helipad unit on `HeliPark01`, or the airfield's transform without it), is added to the pathfinder, and then follows the exit production path to its parking space (a helipad unit moves there).
+An airfield now keeps real parking places: its spaces and runways come from the art's bones, jets reserve them, the dead are purged, it heals those parked, and it kills those on the ground as it dies. A jet (`JetAIUpdate`) runs its whole machine: returning for landing, awaiting a runway, landing down the runway, taxiing to its space, turning to it, reloading, and, when told to do anything parked, taking off first with the command kept for after. Helicopters land straight down and take off once healed. Jets out of ammo return to reload, circle a dead airfield taking damage, and attack on their attack locomotors. A flight deck's space reservations, cleanup promotion, reassign-parking taxi path and parking give-up rule (`isAbleToGiveUpParkingSpace`) are ported: a missing or airborne jet gives its space up; an idle jet or one taxiing to parking keeps it; a busy jet whose pending command is to enter, or on a deck designated idle, has that pending command purged and keeps it; one reserved for takeoff on any runway keeps it; any other busy jet gives it up. Its runways also reserve takeoff and landing clearances: takeoff looks only at the front row of spaces, landing at every space, a carrier's transfer is a no-op, and a jet releases its runway when it leaves the takeoff or landing state or is deleted. Its parking place also exposes the production exit's door and position half: `reserveDoorForExit` builds its info, purges the dead, returns `DOOR_NONE_NEEDED` for a `PRODUCED_AT_HELIPAD` unit, and otherwise reserves the first empty, unreserved space and returns its door (or `DOOR_NONE_AVAILABLE`); `unreserveDoorForExit` frees the space with that door. `getExitPosition` and `getNaturalRallyPoint` return the `HeliPark01` bone in the world, or no point when the art lacks it, and ignore the rally offset. The production queue and a spawner's exit use these parking-place accessors: the queue reserves a space's door when a non-helipad unit is queued and again at completion if needed (`DOOR_NONE_NEEDED` for a helipad unit), and releases a held space on cancellation or removal. A jet leaving by its parking place appears on the hangar's internal bone (a helipad unit on `HeliPark01`, or the airfield's transform without it), is added to the pathfinder, and then follows the exit production path to its parking space (a helipad unit moves there).
 
 A unit moving to attack (`AIAttackMoveToState`) stops for what its mood finds, in its own attack machine, then finds its path anew and goes on, and one short of its goal sleeps and paths again.
 
@@ -3665,8 +3694,8 @@ rider's player until the last rider leaves. A garrison that dies follows
 `killRidersWhoAreNotFreeToExit` is the base's empty one, and
 `GarrisonContain::removeAllContained` then empties it without exposing stealth
 riders (its rally-point validation is not modelled). These stop the map by name:
-healing a garrison's riders, moving a mobile garrison, entering an Overlord that
-redirects to its rider, and putting a portable structure into a Helix.
+entering an Overlord that redirects to its rider, and putting a portable
+structure into a Helix.
 
 Scripted units wander along a path or panic along it (`TEAM_WANDER`,
 `TEAM_PANIC`), mill around where they stand (`TEAM_WANDER_IN_PLACE`), and follow
@@ -3978,7 +4007,7 @@ answer from this. The scaffolding of a dozer's repair is not ported, so none is 
 A carrier with an empty space queues a replacement jet, which its player pays for at the full
 cost when `BuildAssistant::canMakeUnit` allows it. The jet appears at its runway's first creation
 point and taxis from the hangar to its space. A flight deck reads its runways' bones and reserves
-spaces (building that info on demand for a reservation before its first update), and its parking give-up rule is ported (above). A command from outside the AI records one of idle, attack-move, attack-object or guard-position as the deck's designated command and any other clears it; the deck never runs its base AI, and propagating a changed deck order to its planes at once is not ported. `findSuitableAirfield` now accepts an allied built flight deck, reserving a space at each candidate it allows as it searches, and a helipad craft landing on one uses its `ApproachHeight` and `LandingDeckHeightOffset`. A deck-height jet's taxi state is ported: to parking on a deck it appends its runway's taxi bones then its best parking assignment; leaving parking it appends the runway start unless that is its prep point (a takeoff reservation makes `calcPPInfo` use the prep point); from the hangar it follows its runway's creation points; and a taxi update appends a forward space as it opens. `calcBestParkingAssignment`'s promotion, blocking and space-swap rules are ported. A fixed-wing deck takeoff or landing still stops by name when it asks for the deck's runway (its runway reservation is not ported), and a deck-height jet whose producer is a land airfield still stops in its `TO_PARKING` and `FROM_HANGAR` taxi branches.
+spaces (building that info on demand for a reservation before its first update), and its parking give-up rule is ported (above). A command from outside the AI records one of idle, attack-move, attack-object or guard-position as the deck's designated command and any other clears it; the deck never runs its base AI, and propagating a changed deck order to its planes at once is not ported. `findSuitableAirfield` now accepts an allied built flight deck, reserving a space at each candidate it allows as it searches, and a helipad craft landing on one uses its `ApproachHeight` and `LandingDeckHeightOffset`. A deck-height jet's taxi state is ported: to parking on a deck it appends its runway's taxi bones then its best parking assignment; leaving parking it appends the runway start unless that is its prep point (a takeoff reservation makes `calcPPInfo` use the prep point); from the hangar it follows its runway's creation points; and a taxi update appends a forward space as it opens. `calcBestParkingAssignment`'s promotion, blocking and space-swap rules are ported. A fixed-wing deck takeoff or landing now reserves its carrier's runway: takeoff only from the front row, landing from any space. Awaiting a runway reserves the space first; a takeoff that cannot get the runway moves forward only when the carrier actually promotes it. The takeoff pause asks for the transfer (a carrier's is a no-op), and takeoff/landing exit and deletion release the runway. A deletion releases it at once rather than at the next dead purge, a land airfield with `LandingDeckHeightOffset` still uses its normal reverse runway path, and a deck-height jet whose producer is a land airfield still stops in its `TO_PARKING` and `FROM_HANGAR` taxi branches.
 
 `CleanupHazardUpdate` is whole: a unit near a hazard attacks it, and a `CleanupAreaPower` at a
 location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the area, busy while it
@@ -4039,7 +4068,9 @@ A unit told to do a special ability at an object now does what
 `SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
 triggers, packs and finishes, and gives up when told anything else. A bomb
 truck's disguise, Black Lotus's `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` capture
-and the infantry's `SPECIAL_INFANTRY_CAPTURE_BUILDING` capture are ported.
+and `SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK` vehicle disable, the hacker's
+`SPECIAL_HACKER_DISABLE_BUILDING`, and the infantry's
+`SPECIAL_INFANTRY_CAPTURE_BUILDING` capture are ported.
 Disguise, over its transition, takes on the look of its target, or whatever its
 target is disguised as, and being detected takes the look off for good, as does
 coming within its reveal distance of what it attacks. Black Lotus's capture
@@ -4053,12 +4084,33 @@ it when preparation starts and again at the trigger. At the trigger both
 detonate a target's booby trap first, empty a garrisonable building instead of
 changing its team, and otherwise defect the target to the controller's default
 team with one frame of `UNDETECTED_DEFECTOR`; only Black Lotus restarts the
-recharge at that point. The defected building and its parked units carry the
+recharge at that point. Black Lotus's capture still sets `FIRING_A` without
+making its stock `SpecialObject`, a pre-existing difference. The defected
+building and its parked units carry the
 private `UNDETECTED_DEFECTOR` status for one frame: its own relationship is
 neutral and everyone else's is allied, and the status clears on the next frame
 through the object's `ObjectDefectionHelper` timer (or at once if it fires),
-not through the ability. `SPECIAL_HACKER_DISABLE_BUILDING` and the other
-unported abilities still stop by name.
+not through the ability.
+`SPECIAL_HACKER_DISABLE_BUILDING` and
+`SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK` start preparation by making their
+`SpecialObject` (the stock `BinaryDataStream`) at the user's position and
+orientation, on its team, and clear `UNPACKING` and set `FIRING_A` only when
+it was made; an allied target returns before either. Both abort on a dead
+target, and the hacker aborts on a same-team target and on an undetected
+stealthed target before preparation completes; the vehicle disable aborts on
+a hidden target at any time and on a gone or allied target through
+`continuePreparation`. At the trigger, after the same ally and existence
+checks, `Object::setDisabledUntil(DISABLED_HACKED, frame + EffectDuration)`
+sets the target's finite frame; the pause count, the container's
+`friend_getRider` and a `SPAWNS_ARE_THE_WEAPONS` spawner's live slaves take
+the same frame, and a second trigger replaces the frame rather than stacking
+a duration. A zero `EffectDuration` stores the current frame but leaves the
+mask bit clear, as the original does. `endPreparation` kills the data stream.
+The particle systems are the client's; a structure whose footprint area is
+below 300 toggles the particle flag, and the footprint offset still comes
+from the logic random stream. `checkDisabledStatus`'s expiry clearing is not ported
+yet, so a finite hack ends in an explicit unsupported error when its frame
+is reached; the other unported abilities still stop by name.
 The client's laser, capture flashing, EVA and audio
 are not ported. A ported ability turns to face its target first when its data
 asks, by the AI's facing state. A finishing ability flees as its
@@ -4323,16 +4375,39 @@ default `Tournament Desert` and 900), assembles a two-slot America skirmish
 through `prepare_skirmish_game_sides`, adds the replay observer, sets
 `VICTORY_NOBUILDINGS` at `startNewGame`'s point, places the map objects,
 runs the initial partition update and `PlayerList::newMap`, then calls
-`frame::update_objects` until the first error. It reports that error and
-frame without hard-coding them; `Tournament Desert` in this setup currently
-stops at frame 0 on `SKIRMISH_BUILD_BUILDING`, whose dispatch is not ported. The staged helper
-still sets `NewGameContext::force_skirmish_ai`, which gives every computer,
-including the map's civilian, an `AISkirmishPlayer`; retail marks only the
-occupied slot (`reference/ea-Player.cpp:780,889`;
-`reference/ea-GameLogic.cpp:1427`; `reference/ea-AI.cpp:927` keeps
-`ForceSkirmishAI` false). The gate asserts exactly one `AiKind::Skirmish`
-and fails until the helper and `Player::initFromDict` carry the per-slot
-mark.
+`frame::update_objects` until the first error, reporting that error and
+frame without hard-coding them. The real `Tournament Desert` run advances
+60,000 frames without a stop (above). The staged helper marks each occupied
+slot's side as skirmish, so only the occupied computer gets an
+`AISkirmishPlayer`; the map's civilian stays a campaign computer
+(`reference/ea-Player.cpp:780,889`; `reference/ea-GameLogic.cpp:1427`;
+`reference/ea-AI.cpp:927` keeps `ForceSkirmishAI` false). The gate asserts
+no stop, frame progress, starting buildings and dozer, build-list growth,
+exactly one `AiKind::Skirmish`, and the civilian's campaign AI.
+
+A reusable headless scenario core, `crates/port-tools/src/headless.rs`,
+performs the same two-slot America skirmish assembly: the startup INI CRC
+files (with the upgrade center initialized before `Default\Upgrade.ini`),
+the command-button/set overrides and `Data\Scripts\SkirmishScripts.scb`, a
+stock map selected from the archives, `LogicalMap`/`TerrainLogic`/
+`WorldHeightMap`, `prepare_skirmish_game_sides`, the replay observer,
+`VICTORY_NOBUILDINGS`, terrain and art, `script_engine::new_map_for_players`
+for the staged sides, map and starting-network object placement, the initial
+partition update and `PlayerList::newMap`. `ScenarioOptions` names the map,
+seed, warm-up frames simulated without the callback, and callback frames;
+`run_scenario` calls the callback with the live object list and context
+immediately before each `frame::update_objects`, returns a callback error
+unchanged, and records the first partition, `ai_player::new_map` or
+object-update error in `ScenarioSummary.stop`. `stock_maps` lists sorted
+unique `.map` archive names and `find_stock_map` selects the first
+case-insensitive substring match, defaulting to `IRON_DUNES_MAP` and then
+`Tournament Desert` when no map is named. Both search the Zero Hour
+directory's archives in `_stricmp` order before the base game's, with the
+first archive winning, matching the engine's mount order; the tool never
+writes into an installation. A missing starting waypoint leaves that slot
+without a starting building instead of reproducing the gate's assertion. The
+crate declares `ai_crc` and `crc_report` companion modules whose files are
+absent from this tree, so `iron-dunes-tools` does not build until they land.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

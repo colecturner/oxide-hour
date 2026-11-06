@@ -1,0 +1,819 @@
+// `BunkerBusterBehavior::onDie` and `bustTheBunker`: an upgraded buster
+// empties its AI's current victim when that victim is a bustable garrison,
+// cave or tunnel, damaging each rider with the occupant weapon's own types
+// at 100 (or killing them when no weapon is named), then fires the shockwave
+// weapon where the victim is.
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_logic::upgrade::on_build_complete;
+use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Locomotor Legs
+  MinSpeed = 0
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
+Upgrade Upgrade_Bunker
+  Type = PLAYER
+End
+Weapon OccupantWeapon
+  AttackRange = 1000.0
+  PrimaryDamage = 0.0
+  DamageType = EXPLOSION
+  DeathType = BURNED
+  WeaponSpeed = 99999.0
+End
+Weapon ShockwaveWeapon
+  AttackRange = 1000.0
+  PrimaryDamage = 10.0
+  PrimaryDamageRadius = 20.0
+  DamageType = EXPLOSION
+  DeathType = NORMAL
+  WeaponSpeed = 99999.0
+  RadiusDamageAffects = ENEMIES
+End
+ObjectCreationList OCL_BurnedMarker
+  CreateObject
+    ObjectNames = BurnedMarker
+  End
+End
+Object Buster
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+    UpgradeRequired = Upgrade_Bunker
+    OccupantDamageWeaponTemplate = OccupantWeapon
+    ShockwaveWeaponTemplate = ShockwaveWeapon
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
+Object BusterOccupantOnly
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+    OccupantDamageWeaponTemplate = OccupantWeapon
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
+Object BusterKillAll
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
+Object BusterShockwaveOnly
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+    ShockwaveWeaponTemplate = ShockwaveWeapon
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
+Object UpgradeLab
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = GrantUpgradeCreate ModuleTag_Grant
+    UpgradeToGrant = Upgrade_Bunker
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+End
+Object Garrison
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = GarrisonContain ModuleTag_Contain
+    ContainMax = 4
+    AllowInsideKindOf = INFANTRY
+    IsEnclosingContainer = No
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 20
+  GeometryHeight = 20
+End
+Object Tunnel
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = TunnelContain ModuleTag_Contain
+    TimeForFullHeal = 5000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 5
+End
+Object Cave
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = CaveContain ModuleTag_Contain
+    CaveIndex = 0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 5
+End
+Object Transport
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
+Object Rider
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 150
+    InitialHealth = 150
+  End
+  Behavior = CreateObjectDie ModuleTag_Die
+    DeathTypes = NONE +BURNED
+    CreationList = OCL_BurnedMarker
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object FragileRider
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = CreateObjectDie ModuleTag_Die
+    DeathTypes = NONE +BURNED
+    CreationList = OCL_BurnedMarker
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object BurnedMarker
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1
+End
+Object Witness
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
+";
+
+fn with_game<F>(f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
+{
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let human = players
+        .players
+        .iter()
+        .position(|p| p.player_type == PlayerType::Human)
+        .expect("a human player");
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    players.players[human]
+        .relations
+        .insert(computer, Relationship::Enemies);
+    players.players[computer]
+        .relations
+        .insert(human, Relationship::Enemies);
+    data.global_data.partition_cell_size = 20.0;
+    let height_map = WorldHeightMap {
+        width: 101,
+        height: 101,
+        data: vec![0; 101 * 101],
+        boundaries: vec![(100, 100)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    new_map(&mut list, &mut ctx).unwrap();
+    f(&mut list, &mut ctx, human, computer);
+}
+
+fn template(ctx: &NewObjectContext<'_>, name: &[u8]) -> usize {
+    ctx.things.find_index(name).expect("a template")
+}
+
+fn spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    team: usize,
+    pos: [f32; 3],
+) -> usize {
+    let object = new_object(list, ctx, template(ctx, name), Some(team), 0).unwrap();
+    set_position(list, ctx, object, pos).unwrap();
+    object
+}
+
+/// Two real frame-loop updates: the first advances to frame 1, the second
+/// wakes the modules a fresh object schedules for frame 1, including
+/// `BunkerBusterBehavior`.
+fn run_frames(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
+    update_objects(list, ctx).unwrap();
+    update_objects(list, ctx).unwrap();
+}
+
+fn lethal(death: &str) -> DamageInfo {
+    DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|name| *name == "UNRESISTABLE")
+            .expect("a damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|name| *name == death)
+            .expect("a death type"),
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    }
+}
+
+fn damage_type(name: &str) -> usize {
+    DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&n| n == name)
+        .expect("a damage type")
+}
+
+fn set_current_victim(list: &mut ObjectList, object: usize, victim: usize) {
+    let id = list.objects[victim].id;
+    let ai = list.objects[object]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::Ai(state) => Some(state),
+            _ => None,
+        })
+        .expect("an AI module");
+    ai.current_victim = id;
+}
+
+fn garrison_riders(list: &ObjectList, building: usize) -> Vec<usize> {
+    list.objects[building]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+        .expect("a garrison")
+}
+
+fn transport_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+    list.objects[container]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(state) => Some(state.contained.clone()),
+            _ => None,
+        })
+        .expect("a transport")
+}
+
+fn tunnel_riders(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
+    ctx.players.players[player]
+        .tunnel_system
+        .as_ref()
+        .map_or(Vec::new(), |tunnels| tunnels.contained.clone())
+}
+
+fn contain_in_garrison(list: &mut ObjectList, building: usize, riders: &[usize]) {
+    let module = list.objects[building]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Garrison(_)))
+        .expect("a garrison");
+    for &rider in riders {
+        if let ModuleState::Garrison(state) = &mut list.objects[building].modules[module].state {
+            state.contain.contained.push(rider);
+        }
+        list.objects[rider].contained_by = Some(building);
+    }
+}
+
+fn contain_in_transport(list: &mut ObjectList, container: usize, riders: &[usize]) {
+    let module = list.objects[container]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Transport(_)))
+        .expect("a transport");
+    for &rider in riders {
+        if let ModuleState::Transport(state) = &mut list.objects[container].modules[module].state {
+            state.contained.push(rider);
+        }
+        list.objects[rider].contained_by = Some(container);
+    }
+}
+
+fn contain_in_tunnel(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    tunnel: usize,
+    rider: usize,
+) {
+    list.objects[rider].contained_by = Some(tunnel);
+    ctx.players.players[player]
+        .tunnel_system
+        .as_mut()
+        .expect("a tunnel system")
+        .contained
+        .push(rider);
+}
+
+fn contain_in_cave(list: &mut ObjectList, cave: usize, rider: usize) {
+    let index = list.objects[cave]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Cave(state) => Some(state.cave_index),
+            _ => None,
+        })
+        .expect("a cave");
+    let index = usize::try_from(index).expect("a cave index");
+    list.objects[rider].contained_by = Some(cave);
+    list.cave_trackers[index]
+        .as_mut()
+        .expect("a cave tracker")
+        .contained
+        .push(rider);
+}
+
+fn last_damage_type(list: &ObjectList, object: usize) -> usize {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::ActiveBody(body) => Some(body.last_damage_type),
+            _ => None,
+        })
+        .expect("an active body")
+}
+
+fn made_of_template(
+    ctx: &NewObjectContext<'_>,
+    list: &ObjectList,
+    from: usize,
+    name: &[u8],
+) -> Option<usize> {
+    (from..list.objects.len())
+        .find(|&object| ctx.things.templates[list.objects[object].template].name == name)
+}
+
+#[test]
+fn an_occupied_garrison_takes_the_occupant_weapons_types_at_100() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        let fragile = spawn(
+            list,
+            ctx,
+            b"FragileRider",
+            computer_team,
+            [151.0, 100.0, 0.0],
+        );
+        contain_in_garrison(list, garrison, &[rider, fragile]);
+        let before = list.objects.len();
+        set_current_victim(list, buster, garrison);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        // The riders left the garrison, and the weapon's own damage type and
+        // 100 damage were applied, not its PrimaryDamage of 0.
+        assert!(garrison_riders(list, garrison).is_empty());
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(health(&list.objects[rider]), 50.0);
+        assert_eq!(last_damage_type(list, rider), damage_type("EXPLOSION"));
+        // Its own death type (BURNED) ran the rider's CreateObjectDie.
+        assert!(list.objects[fragile].effectively_dead);
+        assert_eq!(list.objects.len(), before + 1);
+        let marker = made_of_template(ctx, list, before, b"BurnedMarker")
+            .expect("the BURNED death's marker");
+        assert!(!list.objects[marker].effectively_dead);
+        // The victim's body is not itself a bustable contain.
+        assert_eq!(health(&list.objects[garrison]), 200.0);
+        assert!(!list.objects[garrison].effectively_dead);
+    });
+}
+
+#[test]
+fn a_bunker_buster_updates_through_the_frame_loop_before_it_dies() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_garrison(list, garrison, &[rider]);
+        set_current_victim(list, buster, garrison);
+
+        // The object's update modules wake on frame 1; the second frame
+        // runs BunkerBusterBehavior's update, which must not be Unsupported.
+        update_objects(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert_eq!(ctx.frame, 2);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+        assert!(garrison_riders(list, garrison).is_empty());
+        assert_eq!(health(&list.objects[rider]), 50.0);
+    });
+}
+
+#[test]
+fn the_upgrade_gates_busting_and_the_shockwave_fires_at_the_victim() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
+        let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_garrison(list, garrison, &[rider]);
+        let near = spawn(list, ctx, b"Witness", human_team, [150.0, 100.0, 0.0]);
+        let far = spawn(list, ctx, b"Witness", human_team, [20.0, 20.0, 0.0]);
+        set_current_victim(list, buster, garrison);
+        run_frames(list, ctx);
+
+        // Without the player's upgrade, the buster dies without busting or
+        // firing its shockwave.
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+        assert_eq!(garrison_riders(list, garrison), vec![rider]);
+        assert_eq!(health(&list.objects[rider]), 150.0);
+        assert_eq!(health(&list.objects[near]), 100.0);
+        assert_eq!(health(&list.objects[far]), 100.0);
+
+        // A completed GrantUpgradeCreate gives the controlling player the
+        // upgrade through the real player-upgrade path.
+        let lab = spawn(list, ctx, b"UpgradeLab", human_team, [80.0, 80.0, 0.0]);
+        on_build_complete(list, lab, ctx).unwrap();
+        let upgraded = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
+        set_current_victim(list, upgraded, garrison);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, upgraded, &lethal("NORMAL")).unwrap();
+
+        // The rider is emptied and takes 100; the shockwave hits the enemy
+        // witness at the victim's position but not the one far away.
+        assert!(garrison_riders(list, garrison).is_empty());
+        assert_eq!(health(&list.objects[rider]), 50.0);
+        assert_eq!(health(&list.objects[near]), 90.0);
+        assert_eq!(health(&list.objects[far]), 100.0);
+    });
+}
+
+#[test]
+fn an_occupied_tunnel_is_busted_through_its_shared_tracker() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let tunnel = spawn(list, ctx, b"Tunnel", computer_team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_tunnel(list, ctx, computer, tunnel, rider);
+        set_current_victim(list, buster, tunnel);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        assert!(tunnel_riders(ctx, computer).is_empty());
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(health(&list.objects[rider]), 50.0);
+        assert_eq!(health(&list.objects[tunnel]), 200.0);
+    });
+}
+
+#[test]
+fn an_occupied_cave_keeps_its_riders_because_its_base_list_is_empty() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let cave = spawn(list, ctx, b"Cave", computer_team, [150.0, 100.0, 0.0]);
+        on_build_complete(list, cave, ctx).unwrap();
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_cave(list, cave, rider);
+        set_current_victim(list, buster, cave);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        // `CaveContain` is bustable, but it inherits the base
+        // `harmAndForceExitAllContained`/`killAllContained`, whose
+        // `m_containList` a cave leaves empty (its riders are on the cave
+        // tracker).
+        assert_eq!(
+            list.cave_trackers[0]
+                .as_ref()
+                .expect("a cave tracker")
+                .contained,
+            vec![rider]
+        );
+        assert_eq!(list.objects[rider].contained_by, Some(cave));
+        assert_eq!(health(&list.objects[rider]), 150.0);
+        assert_eq!(health(&list.objects[cave]), 200.0);
+    });
+}
+
+#[test]
+fn a_cave_keeps_its_riders_when_killed_in_place_too() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(list, ctx, b"BusterKillAll", human_team, [100.0, 100.0, 0.0]);
+        let cave = spawn(list, ctx, b"Cave", computer_team, [150.0, 100.0, 0.0]);
+        on_build_complete(list, cave, ctx).unwrap();
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_cave(list, cave, rider);
+        set_current_victim(list, buster, cave);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        assert_eq!(
+            list.cave_trackers[0]
+                .as_ref()
+                .expect("a cave tracker")
+                .contained,
+            vec![rider]
+        );
+        assert_eq!(list.objects[rider].contained_by, Some(cave));
+        assert!(!list.objects[rider].effectively_dead);
+        assert_eq!(health(&list.objects[rider]), 150.0);
+    });
+}
+
+#[test]
+fn without_an_occupant_weapon_each_rider_is_killed_in_place() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(list, ctx, b"BusterKillAll", human_team, [100.0, 100.0, 0.0]);
+        let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_garrison(list, garrison, &[rider]);
+        set_current_victim(list, buster, garrison);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        assert!(garrison_riders(list, garrison).is_empty());
+        assert!(list.objects[rider].effectively_dead);
+    });
+}
+
+#[test]
+fn a_victimless_shockwave_fires_at_the_buster() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterShockwaveOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let near = spawn(list, ctx, b"Witness", computer_team, [100.0, 100.0, 0.0]);
+        let far = spawn(list, ctx, b"Witness", computer_team, [20.0, 20.0, 0.0]);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        assert_eq!(health(&list.objects[near]), 90.0);
+        assert_eq!(health(&list.objects[far]), 100.0);
+    });
+}
+
+#[test]
+fn no_victim_without_a_shockwave_is_a_no_op() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+
+        let no_victim = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let witness = spawn(list, ctx, b"Witness", computer_team, [100.0, 100.0, 0.0]);
+        run_frames(list, ctx);
+        attempt_damage(list, ctx, no_victim, &lethal("NORMAL")).unwrap();
+        assert_eq!(health(&list.objects[witness]), 100.0);
+    });
+}
+
+#[test]
+fn a_non_bustable_victim_keeps_its_riders_but_still_takes_the_shockwave() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let lab = spawn(list, ctx, b"UpgradeLab", human_team, [80.0, 80.0, 0.0]);
+        on_build_complete(list, lab, ctx).unwrap();
+
+        // A transport's riders are not bustable, but retail still fires the
+        // shockwave at the target it was aimed at.
+        let transport_buster = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
+        let transport = spawn(list, ctx, b"Transport", computer_team, [150.0, 100.0, 0.0]);
+        let transport_rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
+        contain_in_transport(list, transport, &[transport_rider]);
+        let near = spawn(list, ctx, b"Witness", human_team, [150.0, 100.0, 0.0]);
+        let far = spawn(list, ctx, b"Witness", human_team, [20.0, 20.0, 0.0]);
+        set_current_victim(list, transport_buster, transport);
+        run_frames(list, ctx);
+        attempt_damage(list, ctx, transport_buster, &lethal("NORMAL")).unwrap();
+        assert_eq!(transport_riders(list, transport), vec![transport_rider]);
+        assert_eq!(health(&list.objects[transport_rider]), 150.0);
+        assert_eq!(health(&list.objects[near]), 90.0);
+        assert_eq!(health(&list.objects[far]), 100.0);
+
+        // A plain body has no contain to bust, but takes the shockwave too.
+        let body_buster = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
+        let plain = spawn(list, ctx, b"Witness", computer_team, [200.0, 100.0, 0.0]);
+        let plain_near = spawn(list, ctx, b"Witness", human_team, [200.0, 100.0, 0.0]);
+        set_current_victim(list, body_buster, plain);
+        run_frames(list, ctx);
+        attempt_damage(list, ctx, body_buster, &lethal("NORMAL")).unwrap();
+        assert_eq!(health(&list.objects[plain]), 100.0);
+        assert!(!list.objects[plain].effectively_dead);
+        assert_eq!(health(&list.objects[plain_near]), 90.0);
+        assert_eq!(health(&list.objects[far]), 100.0);
+    });
+}

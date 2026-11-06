@@ -436,6 +436,19 @@ apparent-controller recalculation when a contained rider's detection changes,
 AI's asynchronous sale of a captured faction structure (a pure power plant is
 not a faction structure). The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 038 ports more of special abilities, containers, aircraft, creation
+lists and tooling without claiming a new milestone: the hacker's building
+disable and Black Lotus's vehicle disable with the finite `DISABLED_HACKED`
+frame (expiry clearing remains unported), the bunker buster's update arm and
+garrison/tunnel bust (caves keep their riders), garrison `HealObjects` and
+`MobileGarrison`, transport regeneration through an activated Overlord's
+redirected contain, parking-place spawn exits and reservations,
+`findBrokenBridge`'s invalid-id repair result, flight-deck runway
+reservations with the jet takeoff and landing states, a `LIKE_EXISTING`
+structure's terrain flatten and pathfinder footprint, inactive-body healing
+as a no-op, and a reusable headless skirmish scenario core that loads the
+game archives before the base game's. The remaining limitations are the ones
+listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

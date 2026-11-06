@@ -18,13 +18,13 @@ use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
 use crate::slow_death::DamageOut;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::{activation_masks, controlling_player, module_data};
+use crate::upgrade::{activation_masks, controlling_player, module_data, template_mask};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
-    DieModuleData, DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData,
-    NeutronBlastBehaviorModuleData, RiderChangeContainModuleData,
-    SpecialPowerCompletionDieModuleData, StructureCollapseUpdateModuleData,
-    TransportContainModuleData,
+    BunkerBusterBehaviorModuleData, DieModuleData, DieMuxData,
+    FireWeaponWhenDeadBehaviorModuleData, ModuleData, NeutronBlastBehaviorModuleData,
+    RiderChangeContainModuleData, SpecialPowerCompletionDieModuleData,
+    StructureCollapseUpdateModuleData, TransportContainModuleData,
 };
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
@@ -33,8 +33,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 4] = [
-    b"BunkerBusterBehavior",
+const UNPORTED_DIE_MODULES: [&[u8]; 3] = [
     b"MobNexusContain",
     b"NeutronMissileSlowDeathBehavior",
     b"OpenContain",
@@ -475,6 +474,15 @@ fn kill_all_contained(
         }
         return Ok(());
     }
+    // `CaveContain` inherits `OpenContain::killAllContained`, which walks
+    // the base `m_containList`; a cave keeps its riders on the cave tracker
+    // instead (`CaveContain::addToContainList`), so it finds none.
+    if matches!(
+        contain_data(list, ctx, object),
+        Some(ModuleData::CaveContain(_))
+    ) {
+        return Ok(());
+    }
     // A heal container's `onRemoving` is the base one's, which does nothing
     // to the object; `killAllContained` erases each rider in place.
     if list.objects[object]
@@ -497,6 +505,124 @@ fn kill_all_contained(
     for rider in contained_riders(list, ctx, object) {
         crate::contain::remove_from_contain(list, ctx, object, rider)?;
         kill(list, ctx, rider)?;
+    }
+    Ok(())
+}
+
+/// The data of the module `Object::getContain` returns: the last module with
+/// a contain interface.
+fn contain_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<&'a ModuleData> {
+    let things = ctx.things;
+    let o = &list.objects[object];
+    let nuggets = &things.templates[o.template].behavior_modules;
+    o.modules.iter().rev().find_map(|m| match m.kind {
+        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => {
+            Some(&things.module_data[nuggets[i].data].data)
+        }
+        _ => None,
+    })
+}
+
+/// `Object::getContain()->isBustable()`: only `GarrisonContain`,
+/// `CaveContain` and `TunnelContain` override it to true.
+fn is_bustable_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    matches!(
+        contain_data(list, ctx, object),
+        Some(
+            ModuleData::GarrisonContain(_)
+                | ModuleData::CaveContain(_)
+                | ModuleData::TunnelContain(_)
+        )
+    )
+}
+
+/// `BunkerBusterBehavior::onDie` and `bustTheBunker`: with the upgrade its
+/// controlling player has completed, the AI's current victim, if it is a
+/// bustable garrison or tunnel, is emptied. With an occupant damage weapon
+/// each rider leaves and takes that weapon's damage type and death type at
+/// 100; without one each rider is killed in place. A cave is bustable but
+/// keeps its riders off the base contain list, so its rider loop finds no
+/// one. Then the detonation FX (the client's) and the shockwave weapon at
+/// the victim's position, or the buster's when there is no victim. The
+/// original records `m_victimID` in `update`; the port has no module state
+/// for it and uses the AI's current victim at death, which differs only if
+/// the AI cleared its victim before the buster died.
+fn bunker_buster_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &BunkerBusterBehaviorModuleData,
+) -> io::Result<()> {
+    if let Some(upgrade) = ctx.upgrades.find(&data.upgrade_required, ctx.name_keys) {
+        let mask = template_mask(upgrade);
+        let player = controlling_player(list, ctx, object);
+        if ctx.players.players[player].upgrades_completed & mask == 0 {
+            return Ok(());
+        }
+    }
+    let target = crate::pathfind::ai_module(list, object).and_then(|module| {
+        match &list.objects[object].modules[module].state {
+            ModuleState::Ai(ai) => list.find(ai.current_victim),
+            _ => None,
+        }
+    });
+    let object_for_fx = target.unwrap_or(object);
+    if let Some(target) = target {
+        // `CaveContain` is bustable, but it inherits `OpenContain`'s
+        // `harmAndForceExitAllContained` and `killAllContained`, which walk
+        // the base `m_containList`; its riders are on the cave tracker
+        // (`CaveContain::addToContainList`), so both find no one. Only the
+        // detonation and the shockwave reach a cave.
+        let cave = matches!(
+            contain_data(list, ctx, target),
+            Some(ModuleData::CaveContain(_))
+        );
+        if !cave && is_bustable_contain(list, ctx, target) {
+            if let Some(key) = data.occupant_damage_weapon {
+                let weapons = ctx.weapons;
+                let template = weapons.get(key).expect("a weapon's template");
+                let info = DamageInfo {
+                    damage_type: template.damage_type,
+                    death_type: template.death_type,
+                    source: Some(object),
+                    amount: 100.0,
+                    kill: false,
+                };
+                // `harmAndForceExitAllContained` restarts from the front of
+                // the list after every rider (Patch 1.01/1.03), because a
+                // rider's death can recursively kill another buster.
+                // `removeFromContain(rider, true)` exposes a stealthed
+                // garrison rider; only a garrison's removal path acts on it.
+                let garrison = matches!(
+                    contain_data(list, ctx, target),
+                    Some(ModuleData::GarrisonContain(_))
+                );
+                while let Some(&rider) = contained_riders(list, ctx, target).first() {
+                    if garrison
+                        && is_kind_of(
+                            &ctx.things.templates[list.objects[rider].template],
+                            "STEALTH_GARRISON",
+                        )
+                    {
+                        crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
+                    }
+                    crate::contain::remove_from_contain(list, ctx, target, rider)?;
+                    body::attempt_damage(list, ctx, rider, &info)?;
+                }
+            } else {
+                kill_all_contained(list, ctx, target)?;
+            }
+        }
+    }
+    if let Some(key) = data.shockwave_weapon {
+        let weapons = ctx.weapons;
+        let template = weapons.get(key).expect("a weapon's template");
+        let position = list.objects[object_for_fx].position;
+        crate::weapon::fire_temp_weapon_at_position(list, ctx, object_for_fx, template, position)?;
     }
     Ok(())
 }
@@ -849,6 +975,9 @@ pub(crate) fn on_die(
             module_data(list, ctx, object, module)
         {
             fire_weapon_when_dead(list, ctx, object, module, d, info)?;
+        }
+        if let Some(ModuleData::BunkerBusterBehavior(d)) = module_data(list, ctx, object, module) {
+            bunker_buster_on_die(list, ctx, object, d)?;
         }
         if let Some(ModuleData::CreateObjectDie(d)) = module_data(list, ctx, object, module) {
             create_object_die(list, ctx, object, d, info)?;

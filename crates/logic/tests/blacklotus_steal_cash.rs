@@ -49,6 +49,10 @@ SpecialPower HackerDisable
   Enum = SPECIAL_HACKER_DISABLE_BUILDING
   ReloadTime = 0
 End
+SpecialPower UnportedPower
+  Enum = SPECIAL_CIA_INTELLIGENCE
+  ReloadTime = 0
+End
 Object BinaryDataStream
   KindOf = IMMOBILE
 End
@@ -139,6 +143,33 @@ Object Hacker
   End
   Behavior = SpecialAbilityUpdate ModuleTag_Ability
     SpecialPowerTemplate = HackerDisable
+    StartAbilityRange = 150.0
+    PreparationTime = 0
+    NeedToFaceTarget = No
+    ApproachRequiresLOS = No
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object UnportedUnit
+  KindOf = INFANTRY
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Legs
+  Behavior = SpecialAbility ModuleTag_Power
+    SpecialPowerTemplate = UnportedPower
+    UpdateModuleStartsAttack = Yes
+  End
+  Behavior = SpecialAbilityUpdate ModuleTag_Ability
+    SpecialPowerTemplate = UnportedPower
     StartAbilityRange = 150.0
     PreparationTime = 0
     NeedToFaceTarget = No
@@ -460,24 +491,29 @@ fn a_stealthed_undetected_target_aborts_before_the_trigger() {
 }
 
 #[test]
-fn other_unported_ability_kinds_still_stop_by_name() {
+fn hacker_disable_is_admitted_and_other_unported_kinds_still_stop_by_name() {
     with_game(|list, ctx, human, computer| {
-        let hacker = spawn(list, ctx, b"Hacker", human, [200.0, 200.0, 0.0]);
         let target = spawn(list, ctx, b"SupplyCenter", computer, [250.0, 200.0, 0.0]);
-        let error =
-            do_special_power_at_object(list, ctx, hacker, b"HackerDisable", target).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert!(
-            error
-                .to_string()
-                .contains("SPECIAL_HACKER_DISABLE_BUILDING"),
-            "{error}"
-        );
+        let hacker = spawn(list, ctx, b"Hacker", human, [200.0, 200.0, 0.0]);
+        do_special_power_at_object(list, ctx, hacker, b"HackerDisable", target)
+            .expect("the hacker's building disable is ported");
+        assert!(ability(list, hacker).active);
 
-        // Cash theft no longer reaches that stop.
+        // Cash theft no longer reaches that stop either.
         let lotus = spawn(list, ctx, b"Lotus", human, [200.0, 200.0, 0.0]);
         do_special_power_at_object(list, ctx, lotus, b"BlackLotusStealCash", target)
             .expect("cash theft is ported");
         assert!(ability(list, lotus).active);
+
+        // A power this module still does not implement stops by name.
+        let unported = spawn(list, ctx, b"UnportedUnit", human, [200.0, 200.0, 0.0]);
+        let error =
+            do_special_power_at_object(list, ctx, unported, b"UnportedPower", target).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(
+            error.to_string().contains("SPECIAL_CIA_INTELLIGENCE"),
+            "{error}"
+        );
+        assert!(!ability(list, unported).active);
     });
 }

@@ -642,13 +642,14 @@ fn parking_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) 
 }
 
 /// `ParkingPlaceBehavior::exitObjectViaDoor` for a unit leaving a
-/// factory's parking place. A space held for that door takes the unit;
+/// parking place (a factory's or a spawner's). A space held for that door
+/// takes the unit;
 /// `DOOR_NONE_NEEDED` (no door) holds none. The unit then stands on the
 /// hangar's internal bone, or on a helipad's `HeliPark01` bone, and its AI
 /// follows the exit production path to the parking space (a helipad's
 /// moves there instead). With no space to take, the original falls back to
 /// the airfield's own position and orientation.
-fn exit_parking(
+pub(crate) fn exit_parking(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -789,7 +790,7 @@ fn finish_unit(
                     ParkingExitDoor::NoneAvailable => continue,
                 }
             } else {
-                let reserved = reserve_door_for_exit(list, ctx, object)?;
+                let reserved = reserve_door_for_exit(list, ctx, object, unit)?;
                 let entry = &mut state(list, object, module).queue[0];
                 entry.exit_door = reserved.then_some(0);
                 entry.exit_door_none_needed = false;

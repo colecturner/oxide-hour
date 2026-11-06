@@ -483,6 +483,118 @@ pub(crate) fn release_space(
     }
 }
 
+/// `RunwayReservationType`: which of a runway's two reservations to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunwayReservationType {
+    /// `RESERVATION_TAKEOFF`.
+    Takeoff,
+    /// `RESERVATION_LANDING`.
+    Landing,
+}
+
+/// `FlightDeckBehavior::getRunwayReservation`: the jet holding the runway
+/// for takeoff or landing. Its info is built first and the dead purged, so
+/// a reservation left by a dead jet reads as none.
+pub fn runway_reservation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    runway: usize,
+    reservation_type: RunwayReservationType,
+) -> io::Result<crate::object::ObjectId> {
+    let data = module_data_of(list, ctx, object, module);
+    build_info(list, ctx, object, module, data)?;
+    purge_dead(list, object, module);
+    let runway = &deck(list, object, module).runways[runway];
+    Ok(match reservation_type {
+        RunwayReservationType::Takeoff => runway.in_use_by_for_takeoff,
+        RunwayReservationType::Landing => runway.in_use_by_for_landing,
+    })
+}
+
+/// `FlightDeckBehavior::transferRunwayReservationToNextInLineForTakeoff`:
+/// a carrier controls takeoff itself, so it has no next in line to hand the
+/// runway to.
+pub fn transfer_runway_reservation_to_next_in_line_for_takeoff(
+    _list: &mut ObjectList,
+    _ctx: &mut NewObjectContext<'_>,
+    _object: usize,
+    _module: usize,
+    _id: crate::object::ObjectId,
+) -> io::Result<()> {
+    Ok(())
+}
+
+/// `FlightDeckBehavior::reserveRunway`: a jet with a space may reserve its
+/// runway; one already its own for the same purpose is no change. Takeoff
+/// looks only at the front row of spaces, the first `NumRunways`, since a
+/// jet cannot take off from the back; landing looks at every space. A
+/// runway another jet already holds for the same purpose refuses.
+pub fn reserve_runway(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+    for_landing: bool,
+) -> io::Result<bool> {
+    let data = module_data_of(list, ctx, object, module);
+    build_info(list, ctx, object, module, data)?;
+    purge_dead(list, object, module);
+    let d = deck(list, object, module);
+    let spaces = if for_landing {
+        d.spaces.as_slice()
+    } else {
+        &d.spaces[..d.spaces.len().min(data.num_cols.max(0) as usize)]
+    };
+    let Some(runway) = spaces
+        .iter()
+        .find(|space| space.object_in_space == id)
+        .map(|space| space.runway)
+    else {
+        return Ok(false);
+    };
+    let info = &mut deck(list, object, module).runways[runway];
+    let in_use = if for_landing {
+        &mut info.in_use_by_for_landing
+    } else {
+        &mut info.in_use_by_for_takeoff
+    };
+    if *in_use == id {
+        return Ok(true);
+    }
+    if *in_use == INVALID_ID {
+        *in_use = id;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// `FlightDeckBehavior::releaseRunway`: every runway the jet held, for
+/// takeoff or landing, goes free. The deck's info is built and the dead
+/// purged first, as every reservation query does.
+pub fn release_runway(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) -> io::Result<()> {
+    let data = module_data_of(list, ctx, object, module);
+    build_info(list, ctx, object, module, data)?;
+    purge_dead(list, object, module);
+    for runway in &mut deck(list, object, module).runways {
+        if runway.in_use_by_for_takeoff == id {
+            runway.in_use_by_for_takeoff = INVALID_ID;
+        }
+        if runway.in_use_by_for_landing == id {
+            runway.in_use_by_for_landing = INVALID_ID;
+        }
+    }
+    Ok(())
+}
+
 /// `FlightDeckBehavior::isAbleToGiveUpParkingSpace`: a missing or
 /// airborne jet can; an idle one cannot, nor one taxiing to its space. A
 /// busy jet whose pending command is to enter, or on a deck ordered to
