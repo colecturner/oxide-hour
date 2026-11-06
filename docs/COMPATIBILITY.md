@@ -1653,9 +1653,9 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     list. Not ported:
     border-only, rectangular and footprint minefields (none in the stock
     data, which are all circular smart borders, and errors here), the
-    water grid's height (an error on maps with `WaveGuide1`), the
-    upgrade to the EMP mines, which the frame loop runs, and the
-    generation FX, a client effect. Cos and Sin are `cosf` and `sinf`
+    water grid's height (an error on maps with `WaveGuide1`) and the
+    generation FX, a client effect. The upgrade to the EMP mines is
+    ported (round 028, below). Cos and Sin are `cosf` and `sinf`
     here, as everywhere so far, so the mines' positions are provisional.
     The community tree divides the circumference safely (one mine for a
     zero diameter, as the retail arithmetic also gives) and otherwise
@@ -3701,6 +3701,27 @@ modules, 10,302 start with a current locomotor and 966 with none; the
 494 on the three water grid maps are unknown. 71 module types are due on
 frame 1 across the maps, most often physics (11,177), the AI (10,886),
 the weapon status helper (10,673) and garrisons (8,994).
+
+Round 028. Units attack a bridge through its two attack points, inset half
+the bridge's width from its ends: range checks, goal positions and attack
+paths use the nearer point in 2D, turrets aim at the nearer point in 3D, a
+contact weapon needs a collision, and a shot at a bridge uses the undersized
+minimum range while damaging the bridge itself. `StructureCollapseUpdate`
+runs its initial, burst and final phases with the height following gravity;
+an `InternetHackContain` dies as a transport contain does. An upgradable
+`GenerateMinefieldBehavior` field replaces its mines with the EMP mines on
+`Upgrade_ChinaEMPMines`; other fields ignore it. A garrison rider leaving an
+enclosing garrison exits at the container, one leaving a non-enclosing
+garrison keeps its station's x and y and drops to the ground, and a
+transport rider on a bridge exits on the container's layer. Deleting a
+structure runs its on-delete cleanup: an executed `PowerPlantUpgrade`
+removes its power bonus, neutron missiles delete with an empty callback.
+Black Lotus steals the hard-coded 1,000 (not the effect value), never more
+than the target player has, after the stock preparation; a target gone or
+stealthed and undetected before the trigger gives nothing. Construction adds
+the scaffold condition and suppresses damage conditions, awaiting
+construction at zero; sold objects keep theirs. `StructureToppleUpdate` and
+other special-ability kinds still stop by name.
 
 ## Evidence and limitations
 

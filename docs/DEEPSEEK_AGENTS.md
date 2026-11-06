@@ -67,29 +67,27 @@ are the available handoff record.
 ## Current handoff
 
 Claude supervised batches `claude-019a` to `claude-063` (logs under
-`.deepseek/batches/`), merging ten reviewed and validated waves into `main`.
-The pattern: implementers in an isolated worktree off `main`, one read-only
-reviewer per task, fix workers for confirmed findings, a rebase onto the
-latest `main` with a 3-way apply, then one validator and one docs worker.
-The last committed wave (wave-028: bridge attack points, structure collapse
-and the China EMP minefield, garrison and non-ground door exits, on-delete for
-power plants and missiles, Black Lotus cash stealing, construction and sold
-model conditions) was validated by the supervisor: fmt, Clippy with warnings
-denied, fixture regeneration with no diff, and debug and release workspace
-tests, **952 passed, 0 failed, 0 ignored**. Its `COMPATIBILITY.md` and
-`PORTING_PLAN.md` updates were not written; the proposed wording is in the
-worker submissions under `.deepseek/batches/claude-056`, `-057`, `-060` and
-`-061`.
+`.deepseek/batches/`), merging ten reviewed and validated waves into
+`main`, the last at 952 workspace tests passing in debug and release with
+none ignored. The pattern: implementers in an isolated worktree off `main`,
+one read-only reviewer per task, fix workers for confirmed findings, a
+rebase onto the latest `main` with a 3-way apply, then one validator and one
+docs worker. Any supervisor or sub-agent system can follow it; nothing in
+the repository depends on DeepSeek beyond the two launcher scripts.
 
-The DeepSeek account ran out of balance (`ACCOUNT_QUOTA: Insufficient
-Balance`) during wave-029. Its worktree `.deepseek/worktrees/wave-029` (base
-`dad35b2`) holds unreviewed, unvalidated work: script team priority and nearest
-capture, AI build-list unit creation, aircraft path goals without a current
-locomotor, water locomotors, demo-trap weapon slot and reinforcement
-containers, plus partial jet docking, carrier taxi and railroad end-of-line
-work whose workers stopped mid-task. Treat it as a draft: rebase onto `main`,
-review every task, then validate. Planned but unstarted tasks are in the
-`plan*` submissions of `claude-053` and `claude-058`.
+All merged worktrees have been removed. Each one's final diff against its
+base is kept in `.deepseek/archive/<wave>.patch` (ignored, for reference).
+
+Wave-029 was interrupted when the DeepSeek balance ran out and is pushed
+as the draft branch `claude/wave-029` (one WIP commit on `dad35b2`). It is
+unreviewed and unvalidated: script team priority and nearest capture, AI
+build-list unit creation, aircraft path goals without a current locomotor,
+water locomotors, the demo-trap weapon slot and reinforcement containers,
+plus partial jet docking, carrier taxi and railroad end-of-line work whose
+workers stopped mid-task. To resume, rebase it onto `main`, review every
+task, finish the partial ones and validate. Planned but unstarted tasks are
+in the `plan*` submissions of `.deepseek/batches/claude-053` and
+`claude-058`.
 
 Remaining explicit stops include `StructureToppleUpdate` and `UpgradeDie`
 death, parking-place production exits, and those listed in

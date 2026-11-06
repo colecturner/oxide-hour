@@ -332,6 +332,11 @@ mood target and self-tasking mark,
 that keeps a fogged enemy building fogged (a map-border switch keeps the seen
 flags rather than restoring a ghost snapshot). The remaining limitations are
 the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 028 ports bridge attack points, `StructureCollapseUpdate` and the
+internet-hack contain's death, the EMP minefield upgrade, garrison and
+off-ground door exits, structure on-delete cleanup (power plant upgrades,
+missiles), Black Lotus cash stealing and construction and sold model
+conditions, again without claiming a new milestone.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
