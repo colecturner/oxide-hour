@@ -64,6 +64,17 @@ understood before another writer touches those files. The prior Claude chat is
 not automatically imported: repository history, source and project documents
 are the available handoff record.
 
+## opencode workers
+
+`tools/opencode_batch.py` runs the same `tasks.json` batches through the
+opencode CLI (`opencode-go/deepseek-v4.1-flash#max` by default; override with
+`OPENCODE_MODEL`, and the binary with `OPENCODE_CLI`), writing the same
+`<name>.done.json` and `submissions.json`. Read-only tasks use opencode's
+`plan` agent and writers its `build` agent. Workers run with the scoped
+permissions in `tools/opencode_workers.json` rather than `--auto`: edits in
+the checkout, cargo and read-only shell commands only, no git writes, network
+or other directories.
+
 ## Current handoff
 
 Claude supervised batches `claude-019a` to `claude-063` (logs under
