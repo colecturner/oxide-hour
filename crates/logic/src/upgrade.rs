@@ -279,8 +279,8 @@ fn set_object_status(
 /// `upgradeImplementation`, for the ported modules: those that wake next
 /// frame, experience, max-health, science, status-bit and shroud-range
 /// changes, cost modifiers, radars, command sets, weapon sets, locomotor
-/// sets and minefields. The others' effects are not ported, though they
-/// count as executed.
+/// sets, minefields and special-power unpauses. The others' effects are
+/// not ported, though they count as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
     object: usize,
@@ -332,6 +332,33 @@ fn upgrade_implementation(
                 .is_some_and(|info| info.grantable)
             {
                 crate::special_power::add_science(list, ctx, player, science)?;
+            }
+        }
+        // `UnpauseSpecialPowerUpgrade`: every special-power module of the
+        // named template unpauses its countdown, in module order. The last
+        // unpause credits the frames spent paused, exactly as
+        // `SpecialPowerTimer::unpause_countdown`; a missing template or an
+        // already unpaused timer changes nothing.
+        ModuleData::UnpauseSpecialPowerUpgrade(d) => {
+            let Some(power) = d.special_power.as_deref() else {
+                return Ok(());
+            };
+            let now = ctx.frame;
+            for module in &mut list.objects[object].modules {
+                let ModuleState::SpecialPower(timer) = &mut module.state else {
+                    continue;
+                };
+                if timer.power.as_slice() != power {
+                    continue;
+                }
+                if timer.paused_count > 0 {
+                    timer.paused_count -= 1;
+                    if timer.paused_count == 0 {
+                        timer.available_on_frame = timer
+                            .available_on_frame
+                            .wrapping_add(now.wrapping_sub(timer.paused_on_frame));
+                    }
+                }
             }
         }
         // `StatusBitsUpgrade`: `setStatus` first, then `clearStatus`; both

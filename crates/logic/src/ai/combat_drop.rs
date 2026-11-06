@@ -113,8 +113,33 @@ fn potential_rappeller(
         })
 }
 
-/// `aiCombatDrop` through `aiDoCommand`: only a Chinook's is ported (the
-/// default empties the container, which is never meant to be called).
+/// `AIUpdateInterface::isAllowedToRespondToAiCommands`: the dead, a computer
+/// player's sleeping units and a player's command to a module that forbids
+/// them are ignored before any command is stored or dispatched.
+fn allowed_to_respond_to_ai_commands(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> bool {
+    if list.objects[object].effectively_dead {
+        return false;
+    }
+    if super::moving::is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == super::AI_SLEEP
+    {
+        return false;
+    }
+    !(source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands))
+}
+
+/// `aiCombatDrop` through `aiDoCommand`: a Chinook's own drop state machine,
+/// or `AIUpdateInterface::privateCombatDrop`'s default, which empties the
+/// object's container and leaves its AI alone.
 pub(crate) fn ai_combat_drop(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -124,10 +149,18 @@ pub(crate) fn ai_combat_drop(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    if ai(list, object, module).chinook.is_none() {
-        return Err(unsupported(
-            "a combat drop by other than a Chinook is not ported",
-        ));
+    if !allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    // `RailedTransportAIUpdate::aiDoCommand`: a player's commands other than
+    // execute-transit and evacuate are ignored; a combat drop is one.
+    if source == CommandSource::Player
+        && matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::RailedTransportAiUpdate(_))
+        )
+    {
+        return Ok(());
     }
     let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
     let command = crate::module::AiCommand::CombatDrop { target: id, pos };
@@ -213,9 +246,12 @@ fn can_combat_drop_into(
         .any(|kind| is_kind_of(pad_thing, kind)))
 }
 
-/// `ChinookAIUpdate::privateCombatDrop`: a player's order into a building
-/// must be one it could carry out; dropping at a place moves the place clear
-/// of structures. Then `setMyState(MOVE_TO_COMBAT_DROP)`.
+/// `AIUpdateInterface::privateCombatDrop`, virtual: the default empties
+/// whichever container the object has, and `ChinookAIUpdate`'s override is a
+/// player's order into a building must be one it could carry out, dropping at
+/// a place moving the place clear of structures. Then
+/// `setMyState(MOVE_TO_COMBAT_DROP)`. The gate is repeated here because a jet
+/// reconstitutes a pending command through this call, as `aiDoCommand` would.
 pub(crate) fn private_combat_drop(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -225,6 +261,14 @@ pub(crate) fn private_combat_drop(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    if !allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if ai(list, object, module).chinook.is_none() {
+        // `getContain()->removeAllContained(FALSE)`: the virtual dispatch over
+        // a transport, garrison, overlord, tunnel, cave or heal container.
+        return crate::contain::evacuate_all(list, ctx, &[object]);
+    }
     if source == CommandSource::Player {
         if let Some(target) = target {
             if !can_combat_drop_into(list, ctx, object, target)? {

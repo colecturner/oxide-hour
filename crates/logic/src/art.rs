@@ -12,6 +12,8 @@
 //! The original computes them with the x87 unit at 24-bit precision
 //! (`setFPMode`), so each operation rounds to single precision and the
 //! single-precision arithmetic here, in the same order, matches it.
+pub mod object_crc;
+
 use crate::module::ModuleState;
 use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
 use crate::object::{NewObjectContext, ObjectList};

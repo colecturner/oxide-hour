@@ -47,6 +47,11 @@ separately versioned ruleset. There is no community gameplay mode implemented ye
    and widths small enough for subnormal results, where x87's wider
    exponent range could differ. Test raw float bit patterns against the
    target executable before promising replay determinism.
+6. `Random::seed_crc` (`GetGameLogicRandomSeedCRC`) hashes the six current
+   generator state words as 24 little-endian bytes with the byte-wise
+   `CRC::computeCRC` loop, starting from zero and returning the unswapped
+   value. It only reads the state, so it consumes no randomness; it is not
+   the `XferCrc` digest.
 
 ## Findings from both ArchiveFileSystem.cpp implementations
 
@@ -100,6 +105,12 @@ see `reference/ini.json`.
    whichever parser reads it, and empty lines add nothing. `addCRC` doubles
    the value and adds the old high bit. Whole words add big-endian; 1-3
    trailing bytes add little-endian (swapped twice). `getCRC` byte-swaps.
+   `XferCrc` exposes the C++ snapshot primitives as one transfer each:
+   `Byte`/`Bool` one byte, `UnsignedShort` two,
+   `Int`/`UnsignedInt`/`Real` four, and `Int64` eight.
+   `xfer_ascii_string` is the base `Xfer::xferAsciiString`: the string
+   bytes alone, with no length header, because only `XferDeepCRC` writes
+   an `UnsignedShort` length.
 3. `GameEngine::init` passes the CRC to GameData, Water, Weather, Science,
    Multiplayer, Terrain, Roads, Rank, PlayerTemplate, FXList, Weapon,
    ObjectCreationList, Locomotor, SpecialPower, DamageFX, Armor, Object
@@ -1180,6 +1191,17 @@ interface are not.
    noted for `PLAYER_ACQUIRED_SCIENCE` once scripts run; those a player
    starts with are not. The `Player::init` state with no Rust field (the
    battle-plan counters and logical-retaliation flag) is not modelled.
+2a. The light CRC's player part (`crates/logic/src/team/player_crc.rs`)
+   adds the player count as an `Int`, then each player below the count in
+   order, including the neutral player 0. Each player adds a one-byte
+   `Bool` for `m_battlePlanBonuses != NULL`, then `m_skillPoints` and
+   `m_sciencePurchasePoints` as `Int`s. `m_battlePlanBonuses` is not
+   modelled, so the presence byte is always 0 and no bonus fields follow;
+   this matches retail while no battle plan is active, so a battle-plan
+   game's CRC would differ until `BattlePlanBonuses` is modelled. Money,
+   upgrades, sciences, `m_skillPointsModifier` and the other `Player::xfer`
+   fields are deliberately not included, as in retail 1.04. No frame-level
+   caller invokes it yet.
 3. Player type: `Player::initFromDict` uses the saved skirmish sides
    staged by `game_logic::prepare_skirmish_game_sides`. An occupied slot's
    side with `playerIsSkirmish` true becomes a skirmish computer only when
@@ -1474,7 +1496,16 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      2^24 lose precision; then a target scale of
      `GameLogicRandomValueReal(TargetScaleMin, TargetScaleMax)`, and the
      object's orientation becomes `GameLogicRandomValueReal(-PI, PI)`,
-     normalized.
+     normalized. Its update logic (`properties::update_emp`) runs the
+     disable attack at `tint_env_play_frame` and kills the pulse at
+     `die_frame`, but the frame loop does not dispatch `EMPUpdate` yet, so
+     a due pulse still stops by name. The attack treats only the fourteen
+     `KINDOFMASK_FS` kinds as faction structures, so `FS_POWER` is spared;
+     airborne non-`EMP_HARDENED` aircraft are killed. A
+     `DisableFXParticleSystem` block consumes the original's logic-random
+     footprint, height and initial-delay draws even though the client
+     particles are not created. The drawable's scale, tint and color
+     flash are client effects.
    - `LifetimeUpdate` and `DeletionUpdate` draw indirectly, through
      `calcSleepDelay`: a delay of `GameLogicRandomValue(MinLifetime,
      MaxLifetime)`, at least 1, which is both the wake delay and the die
@@ -1639,13 +1670,16 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     nothing, unknown names skipped. The first disabledness runs
     `onDisabledEdge`, where an upgraded `RadarUpgrade` takes its radar
     from the player (and a producer's power and a dozer's task would
-    change; not ported). A newly set disabledness other than held pauses
-    every special-power countdown and is passed to the container's
+    change; not ported). `setDisabledUntil(type, frame)` records any frame:
+    the mask bit is set only while that frame is in the future, a newly set
+    type other than held pauses every special-power countdown only on that
+    type's disabled edge, and the same frame is passed to the container's
     `friend_getRider` (an Overlord's or rider-change bike's first rider, a
     Helix's portable structure) and, after an `aiIdle`, to a
     `SPAWNS_ARE_THE_WEAPONS` object's live slaves; clearing it unpauses,
     clears the first rider when the old frame was `FOREVER`, and clears
-    the slaves. A stopping distance
+    the slaves. The first disabledness runs `onDisabledEdge`, even when
+    the frame has already passed. A stopping distance
     needs the current locomotor, which the pathfinder chooses, and is
     not ported; the stock maps give only 0, which is ignored as below
     0.5. Time of day, weather and ambient sound are drawable effects.
@@ -1771,13 +1805,22 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     virtual mine, destroys itself when none are left and it does not
     regenerate, otherwise lowers its health to the share left (at least
     `MIN_HEALTH`), masks itself with none left, and runs its creation
-    list. Not ported:
-    border-only and footprint minefields (none in the stock data, which
-    are all circular smart borders, and errors here), the water grid's
-    height (an error on maps with `WaveGuide1`) and the generation FX, a
-    client effect. The upgrade to the EMP mines is
-    ported (round 028, below). Cos and Sin are `cosf` and `sinf`
-    here, as everywhere so far, so the mines' positions are provisional.
+    list. A non-smart border-only field lays one ring at the object's
+    footprint expanded by `DistanceAroundObject`: along the four edges of a
+    box unless `AlwaysCircular`, otherwise a circle of its major radius,
+    without first adding a mine's radius. Any other non-smart field expands
+    the footprint the same way, turns it into a cylinder of its bounding
+    circle when `AlwaysCircular`, and fills it with
+    `ceil(MinesPerSquareFoot * area)` points (at least one; a box's area is
+    `4 major minor`, otherwise `pi r^2`), each drawn at random within the
+    expanded footprint (a circle rejects until inside its radius), skipping
+    points inside the object's original footprint and retrying up to 100
+    times to keep two mine bounding radii from the mines already made (the
+    retail assert then places anyway). The water grid's height is read
+    through the terrain; the generation FX remains a client effect. The
+    upgrade to the EMP mines is ported (round 028, below). Cos and Sin are
+    `cosf` and `sinf` here, as everywhere so far, so the mines' positions
+    are provisional.
     The community tree divides the circumference safely (one mine for a
     zero diameter, as the retail arithmetic also gives) and otherwise
     matches.
@@ -2545,6 +2588,30 @@ same order.
    full clips, so none is out of the ammo it returns to reload. The AI
    update runs last, its sleep ignored; the engines' sound, the minimum
    height drawn and the exhaust and lockon drawables are client effects.
+   `HeightDieUpdate` is dispatched through `ModuleState::HeightDie`: after
+   `InitialDelay` (started by its first update), outside a container, it
+   kills once below the ground (or, when `TargetHeightIncludesStructures` is
+   set, the clipped highest layer) plus `TargetHeight`, or below the tallest
+   structure within its bounding sphere when that is taller than
+   `TargetHeight` and structures count. It honours `OnlyWhenMovingDown`
+   against the previous frame and snaps to ground when `SnapToGroundOnDeath`
+   or already underground; `DestroyAttachedParticlesAtHeight` is a client
+   effect and is not modelled.
+   `NeutronMissileUpdate` is dispatched through `ModuleState::NeutronMissile`
+   and launched by weapons naming it: the launch offset is resolved at the
+   first update with `TURRET_INVALID`, using the launcher's current
+   transform, and the rest of the flight follows the retail
+   launch/no-turn/turning/special-speed/straight-down and collision
+   ordering, including two logic-random jitter draws per special-speed
+   frame. Its terrain check measures against the clipped height of the
+   missile's own layer; the ground-collision handoff runs only when a
+   `PhysicsBehavior` hands collisions to the projectile, as in the
+   original's collide dispatch. A projectile's `SpecialPowerCompletionDie`
+   receives the firing object as its creator; the firing object's own
+   completion notification still stops with an explicit unsupported error.
+   The delivery decal, launch and ignition FX, exhaust particles and
+   drawable hiding are client effects. `EMPUpdate`'s disable attack is
+   implemented but not frame-dispatched, as above.
    Any other due
    update is an error naming the module, so
    a frame either matches as far as it goes or stops.
@@ -2580,8 +2647,27 @@ same order.
    `PartitionManager::crc` derives those coordinates from its
    `y * cellCountX + x` array order. Threat, cash, object intersections,
    cached ground heights, the dirty lists and object partition data are
-   not serialized. Nothing calls it yet: `GameLogic::getCRC` and the
-   frame's CRC interval are not ported.
+   not serialized. No frame-level dispatcher calls the partition,
+   object-list, player-list or seed digests yet: `GameLogic::getCRC` and
+   the frame's CRC interval are not ported.
+
+   `crates/logic/src/art/object_crc.rs` ports the object part of the light
+   logic CRC. `Object::crc` adds the private-status byte (effectively dead,
+   undetected defector, captured, off map), the 48-byte transform, the id,
+   the low 64 bits of the completed-upgrade mask, the experience and
+   four-byte veterancy level, the body health, the weapon-bonus condition,
+   a constant 1.0 damage scalar, and each present weapon: the raw
+   template-name bytes, slot, ammo in clip, the four firing timers,
+   projectile stream, `INVALID_ID` laser, max shot count, current barrel,
+   shots for the current barrel, a `u16` scatter count and each index as an
+   `Int`, the template-derived pitch-limited byte and a zero leech byte.
+   Status, name, team, geometry, producer, builder and save-only fields are
+   not serialized. `GameLogic::getCRC`'s object prefix adds `MARKER:Objects`
+   as raw bytes and then each live object newest first; the light
+   `XferCRC`'s ASCII transfer has no length header. The damage scalar
+   remains 1.0 and the leech byte zero because those fields are not
+   modelled, and the low-64-bit upgrade read is not proven against a retail
+   trace.
 5. Collisions (`crates/logic/src/collide.rs`) are processed newest pair
    first. The heights must overlap (a sphere reaching its radius below
    its position, other shapes none), then the original's shape tests
@@ -2647,7 +2733,11 @@ same order.
      none is as a game starts; a parachute minds only the ground.
    - `SquishCollide`: a crusher with physics that does not take the
      object as an ally squishes it only when touching its center and
-     moving toward it.
+     moving toward it, dealing `HUGE_DAMAGE_AMOUNT` `DAMAGE_CRUSH` and
+     giving an undetected defector away. An object whose AI targets the
+     crusher is spared while it has a `HijackerUpdate`, or while its
+     first `SpecialAbilityUpdate` resolving to
+     `SPECIAL_TANKHUNTER_TNT_ATTACK` is active.
    - `ToppleUpdate`: a crusher above level 1 topples it
      (`Object::topple`), away from the crusher across the ground at the
      crusher's speed (none without physics). Upright and alive, it wakes
@@ -3430,7 +3520,7 @@ A weapon with a positive `ContinueAttackRange` whose shot destroyed or effective
 
 A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states: it turns and pitches to its victim, sweeping once it has fired, and fires when lined up and in range. An idle turret's mood target is its own attack of opportunity, which ends after one shot as the original's goal gives way to the AI's current victim. A computer's crusher with a turret chases what it can squish, which is not ported any further than chasing is.
 
-A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget of a fixed-position attack, a turret's aim at a position and a missile's approach stop by name. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. `compute_attack_path` now uses that search for a non-contact weapon with no victim: it range-checks the returned goal with the position form of `isGoalPosWithinAttackRange`, and a goal less than three pathfinding cells from the unit and out of range unstacks through `adjustDestination` and `findClosestPath`, then sets the goal layer, updates the goal and moves blocking allies. An airborne attacker not bound to the ground still stops by name (the position form of `computeApproachTarget` is not ported). The approach's and `compute_attack_path`'s position view check now ports the victimless `Pathfinder::isAttackViewBlockedByObstacle`: the same `AttackUsesLineOfSight` and `KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT` gates, mobile eye-height terrain line (immobile attackers skip it) and obstacle walk as the victim form, from the unit's position to the machine's goal position, and only while `isDoingGroundMovement`; an in-range position whose view is blocked is not accepted as a firing position and the unit paths toward it rather than stopping the frame. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim; an approach success and a shot return to the position aim, and an in-range approach failure is recovered into that aim. In an enclosing garrison the position aim first takes the free fire point nearest the goal position when one is free, checks the weapon's range from there (a point below the minimum range releases the rider the same way) and keeps the rider there only when in range; a non-enclosing garrison and other containers use the weapon's own range. `chase::ai_attack_position` still starts in the approach, so a held or immobile unit's position attack ends idle before that aim; a mobile one can reach it, and the `FIRE_WEAPON` position button now installs such an attack. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
+A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget of a fixed-position attack, a turret's aim at a position and a missile's approach stop by name. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. `compute_attack_path` now uses that search for a non-contact weapon with no victim: it range-checks the returned goal with the position form of `isGoalPosWithinAttackRange`, and a goal less than three pathfinding cells from the unit and out of range unstacks through `adjustDestination` and `findClosestPath`, then sets the goal layer, updates the goal and moves blocking allies. An airborne attacker not bound to the ground still stops by name (the position form of `computeApproachTarget` is not ported). The approach's and `compute_attack_path`'s position view check now ports the victimless `Pathfinder::isAttackViewBlockedByObstacle`: the same `AttackUsesLineOfSight` and `KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT` gates, mobile eye-height terrain line (immobile attackers skip it) and obstacle walk as the victim form, from the unit's position to the machine's goal position, and only while `isDoingGroundMovement`; an in-range position whose view is blocked is not accepted as a firing position and the unit paths toward it rather than stopping the frame. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim; an approach success and a shot return to the position aim, and an in-range approach failure is recovered into that aim. In an enclosing garrison the position aim first takes the free fire point nearest the goal position when one is free, checks the weapon's range from there (a point below the minimum range releases the rider the same way) and keeps the rider there only when in range; a non-enclosing garrison and other containers use the weapon's own range. `chase::ai_attack_position` still starts a mobile position attack in the approach. When an approach failure leaves the goal position in range and in view, it enters the position aim and follows the sub-machine's transitions, so an in-range immobile position attack aims and fires instead of ending idle. An out-of-range or view-blocked one still ends idle. A mobile one can reach the aim, and the `FIRE_WEAPON` position button now installs such an attack. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
 
 An out-of-range mobile portable structure that can attack does not pursue or stop: `CHASE_TARGET` is a `ContinueState` that waits, returning to `AIM_AT_TARGET` only when the weapon is back in range, and a victim that leaves while `FIRE_WEAPON` is preparing cancels the pre-attack delay without a shot. A Helix's own portable structure is not an enclosing container, so its aim uses the weapon's normal range rather than a container fire point.
 
@@ -3448,7 +3538,7 @@ Weapons with a projectile stream now make the stream object and keep it told of 
 
 Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. A `GarrisonContain` that is not `KINDOF_GARRISONABLE_UNTIL_DESTROYED` orders its riders out through their AI without damaging them when really damaged (their later `GarrisonContain::exitObjectViaDoor` removes each rider through the garrison's own path, with no exit bones, door countdown, exit-path cycling or RNG draws on the default `EVAC_BURST_FROM_CENTER` path; an enclosing rider starts at the building's center on the ground). The object creation lists of a transition and those of bridges and warehouses are not ported.
 
-Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. An `Attack` nugget with a secondary position temporarily locks the primary object's `WeaponSlot` (`PRIMARY` and one shot unless the block says otherwise) and has its AI attack that position with `NumberOfShots` shots from the AI command source; the stock GLA Scud Storm's list locks `PRIMARY` for nine shots, and its `DeliveryDecal`/`DeliveryDecalRadius` are the client's. With no secondary position or no AI module it does nothing. A continue-range weapon's position attack and a turret's aim at a position still stop with an error, and such a failed attack restores the primary's weapon set and AI state. The stock Scud Storm is `IMMOBILE`, and `ai_attack_position` starts position attacks on the approach rather than at aim, so its attack locks the weapon and then goes idle without firing; that AI-state gap remains. A delivery's delayed start still stops with an unsupported error. A transport's `SpecialPowerCompletionDie` is ported: the first formation member records the primary as creator and later members record `INVALID_ID`, so only the first notes the completed power on death; a payload's or put-in container's die, and a projectile's source or projectile die, still stop with an unsupported error.
+Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. An `Attack` nugget with a secondary position temporarily locks the primary object's `WeaponSlot` (`PRIMARY` and one shot unless the block says otherwise) and has its AI attack that position with `NumberOfShots` shots from the AI command source; the stock GLA Scud Storm's list locks `PRIMARY` for nine shots, and its `DeliveryDecal`/`DeliveryDecalRadius` are the client's. With no secondary position or no AI module it does nothing. A continue-range weapon's position attack and a turret's aim at a position still stop with an error, and such a failed attack restores the primary's weapon set and AI state. The stock Scud Storm is `IMMOBILE`; when its position is in range and in view, `ai_attack_position` enters the position aim after the failed approach, so it aims and fires the stock nine-shot clip through the pre-attack and clip-reload delays and releases the temporary lock. Out-of-range or view-blocked immobile positions still end idle; continue-range and turret position attacks still stop by name. A delivery's delayed start still stops with an unsupported error. A transport's `SpecialPowerCompletionDie` is ported: the first formation member records the primary as creator and later members record `INVALID_ID`, so only the first notes the completed power on death; a payload's or put-in container's die, and a projectile's source notification, still stop with an unsupported error, while a projectile's own `SpecialPowerCompletionDie` records the firing object as creator.
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers. A fogged enemy building stays fogged once the player has seen it (`m_everSeenByPlayer`, forced off when every cell is shrouded or it is off the map), a neutral immobile object in fog stays fogged, an enemy mine in fog is shrouded even once seen, and an `ALWAYS_VISIBLE` object is clear; the path no longer stops with an unsupported error. A `MAP_SWITCH_BORDER` reset keeps each object's seen flags, though the port has no ghost/snapshot state, so retail's restore of a previous status (which marks a never-seen fogged ghost seen) is not reproduced.
 
@@ -3482,7 +3572,7 @@ A train kills, hurts, lifts and flings what it runs over and kills faction build
 
 An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
 
-An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object still expects a weapon and panics. Delayed starts, a payload's or put-in container's special power tracking and smart bombs stop with an error; a transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field layout still stops with an error. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
+An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object still expects a weapon and panics. Delayed starts, a payload's or put-in container's special power tracking and smart bombs stop with an error; a transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field now lays its border or footprint as above. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
 
 An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
 
@@ -3627,7 +3717,13 @@ lock), firing at an object and the hijack, carbomb and sabotage buttons work.
 A `FIRE_WEAPON` button with `NEED_TARGET_POS` on a unit with an AI takes a
 temporary lock on the button's weapon slot and attacks the position with the
 button's `MaxShotsToFire`; a unit without an AI, or a button without
-`NEED_TARGET_POS`, does nothing. A turreted position aim, a continue-range
+`NEED_TARGET_POS`, does nothing. With an object target and
+`ATTACK_OBJECTS_POSITION`, a script- or AI-sourced button takes the same
+temporary lock but orders `aiAttackPosition` at the target object's position
+with the button's `MaxShotsToFire`, keeping no victim; without the option it
+orders `aiAttackObject`. An object that fails the button's enemy, neutral or
+ally relationship check is ignored before the lock or either order. A
+turreted position aim, a continue-range
 weapon, a player-source position attack and an airborne weapon's path to a
 position still stop by name. Sell and hack buttons stop the map, naming the
 button;
@@ -3940,7 +4036,7 @@ unported abilities still stop by name.
 The client's laser, capture flashing, EVA and audio
 are not ported. A ported ability turns to face its target first when its data
 asks, by the AI's facing state. A finishing ability flees as its
-`FleeRangeAfterCompletion` says, or goes idle. `SPECIAL_HELIX_NAPALM_BOMB` is ported: its trigger makes its `SpecialObject` at the ability owner's position and orientation, on its team, and `endPreparation` leaves it in the world; with `MaxSpecialObjects = 1` and `SpecialObjectsPersistent = Yes`, later triggers make no second bomb. `SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES` is ported: `startPreparation` makes its `SpecialObject` when the target exists; `continuePreparation` aborts if the target is gone or allied; `update` aborts on a `KINDOF_STRUCTURE` target or an undetected stealthed target before the trigger, regardless of preparation; the trigger, when the secondary slot holds a weapon, locks `SECONDARY` temporarily and calls `aiAttackObject` with `NO_MAX_SHOTS_LIMIT`; and `endPreparation` removes the laser and then applies the original's cleanup lock on `PRIMARY`, when the primary slot holds a weapon. `initLaser` and the laser drawables are the client's. A persistent ability repeats its trigger after `PersistentPrepTime`; when `PersistenceRequiresRecharge` is set, its preparation countdown freezes until the power is ready and strictly past its ready frame, then restarts its recharge after each trigger. With `PreparationTime = 0`, it repeats only when `PersistenceRequiresRecharge` is set; otherwise the first trigger ends it, as the original's skip-preparation branch does. A location order for a plain `SpecialAbility` still stops by name in `doSpecialPowerAtLocation`, so the stock Helix's player button does not yet reach the ability; `OCLSpecialPower` location orders are unaffected. The stock `StartsPaused` relies on an `UnpauseSpecialPowerUpgrade`, which is not ported, so a paused timer stays paused unless a script's pause action unpauses it.
+`FleeRangeAfterCompletion` says, or goes idle. `SPECIAL_HELIX_NAPALM_BOMB` is ported: its trigger makes its `SpecialObject` at the ability owner's position and orientation, on its team, and `endPreparation` leaves it in the world; with `MaxSpecialObjects = 1` and `SpecialObjectsPersistent = Yes`, later triggers make no second bomb. `SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES` is ported: `startPreparation` makes its `SpecialObject` when the target exists; `continuePreparation` aborts if the target is gone or allied; `update` aborts on a `KINDOF_STRUCTURE` target or an undetected stealthed target before the trigger, regardless of preparation; the trigger, when the secondary slot holds a weapon, locks `SECONDARY` temporarily and calls `aiAttackObject` with `NO_MAX_SHOTS_LIMIT`; and `endPreparation` removes the laser and then applies the original's cleanup lock on `PRIMARY`, when the primary slot holds a weapon. `initLaser` and the laser drawables are the client's. A persistent ability repeats its trigger after `PersistentPrepTime`; when `PersistenceRequiresRecharge` is set, its preparation countdown freezes until the power is ready and strictly past its ready frame, then restarts its recharge after each trigger. With `PreparationTime = 0`, it repeats only when `PersistenceRequiresRecharge` is set; otherwise the first trigger ends it, as the original's skip-preparation branch does. A location order for a plain `SpecialAbility` still stops by name in `doSpecialPowerAtLocation`, so the stock Helix's player button does not yet reach the ability; `OCLSpecialPower` location orders are unaffected. The stock `StartsPaused` relies on an `UnpauseSpecialPowerUpgrade`, which is ported: granting its upgrade unpauses every special-power module of the named template in module order, and only the last unpause shifts each module's ready frame by the frames it spent paused. An unknown or omitted `SpecialPowerTemplate` matches nothing; the community tree's `StartsReady` extension is not in retail 1.04 and is not ported.
 
 A Chinook told to combat drop into a building flies over it, high enough
 above its roof, and hovers there held while each rope (a pair of `RopeStart`
@@ -3970,7 +4066,16 @@ faction structure. A target fogged or worse for a human player is refused too.
 As in the original, the container's own acceptance and capacity are not
 checked. AI and script drops skip this player-only gate. A player's drop into
 an `FS_AIRFIELD` still stops by name because the parking-space branch is not
-ported, and other units' combat drops stop by name. Units can now turn to face
+ported. A drop by any other unit without Chinook state runs
+`AIUpdateInterface::privateCombatDrop`'s default: it calls its own container's
+removal (`removeAllContained(FALSE)`) through the transport, garrison,
+redirected Overlord, tunnel, cave or heal path, empties it, and leaves its AI
+state alone; the default does not inspect the target. Dead objects, a
+computer player's sleeping units and a player's command to a module that
+forbids player commands are ignored before dispatch, and
+`RailedTransportAIUpdate` ignores a player's combat drop. The shared removal
+skips an object marked destroyed even if it is not yet effectively dead, as
+the team evacuation does. Units can now turn to face
 an object or a place.
 
 A passenger allowed to fire from a transport, overlord or other container now

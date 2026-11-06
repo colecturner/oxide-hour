@@ -306,6 +306,10 @@ pub enum ModuleState {
     RebuildHole(crate::rebuild_hole::RebuildHole),
     Minefield(Box<Minefield>),
     DumbProjectile(Box<crate::projectile::DumbProjectile>),
+    /// `HeightDieUpdate`'s timer, last position and death flag.
+    HeightDie(crate::projectile::HeightDieState),
+    /// `NeutronMissileUpdate`'s flight.
+    NeutronMissile(Box<crate::ai::missile::NeutronMissile>),
     Physics(Box<Physics>),
     AutoDeposit(AutoDeposit),
     Ocl(OclUpdate),
@@ -2234,6 +2238,15 @@ impl Module {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::DumbProjectile(Box::default())
             }
+            // HeightDieUpdate.cpp: its constructor sets no wake frame, so
+            // it starts on the first frame with no timer and no last
+            // position.
+            ModuleData::HeightDieUpdate(_) => ModuleState::HeightDie(Default::default()),
+            // NeutronMissileUpdate.cpp: prelaunch, with its no-turn
+            // distance from the data.
+            ModuleData::NeutronMissileUpdate(d) => ModuleState::NeutronMissile(Box::new(
+                crate::ai::missile::NeutronMissile::new(d, now),
+            )),
             // MinefieldBehavior.cpp: the AI may not attack a mine.
             ModuleData::MinefieldBehavior(d) => {
                 changes.status |= OBJECT_STATUS_NO_ATTACK_FROM_AI;

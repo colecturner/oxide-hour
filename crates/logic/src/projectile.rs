@@ -21,7 +21,7 @@ use crate::update::UPDATE_SLEEP_NONE;
 use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::DumbProjectileBehaviorModuleData;
+use iron_dunes_data::module::{DumbProjectileBehaviorModuleData, HeightDieUpdateModuleData};
 use iron_dunes_data::weapon::WeaponTemplate;
 use std::f32::consts::PI;
 use std::io;
@@ -318,8 +318,9 @@ pub(crate) fn projectile_module(
 pub(crate) fn launcher_of(list: &ObjectList, object: usize, module: usize) -> io::Result<ObjectId> {
     match &list.objects[object].modules[module].state {
         ModuleState::DumbProjectile(state) => Ok(state.launcher),
+        ModuleState::NeutronMissile(state) => Ok(state.launcher),
         _ => crate::ai::missile::launcher_of(list, object, module)
-            .ok_or_else(|| unsupported("a neutron missile's launcher is not ported")),
+            .ok_or_else(|| unsupported("a projectile's launcher is not ported")),
     }
 }
 
@@ -461,11 +462,15 @@ pub(crate) fn handle_collision(
     module: usize,
     other: Option<usize>,
 ) -> io::Result<()> {
+    if let ModuleState::NeutronMissile(_) = &list.objects[object].modules[module].state {
+        crate::ai::missile::neutron_collision(list, ctx, object, module, other)?;
+        return Ok(());
+    }
     if crate::ai::missile::launcher_of(list, object, module).is_some() {
         return crate::ai::missile::handle_collision(list, ctx, object, module, other);
     }
     let ModuleState::DumbProjectile(state) = &list.objects[object].modules[module].state else {
-        return Err(unsupported("a neutron missile's collisions are not ported"));
+        return Err(unsupported("a projectile's collisions are not ported"));
     };
     if let Some(other) = other {
         let (launcher, victim, weapon) = (state.launcher, state.victim, state.detonation_weapon);
@@ -706,4 +711,146 @@ pub(crate) fn pui(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) 
         return None;
     }
     projectile_module(list, ctx, object)
+}
+
+/// `HeightDieUpdate`'s members: the first frame it may die, the position it
+/// had the frame before, and whether it has died.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeightDieState {
+    pub earliest_death_frame: u32,
+    pub last_position: [f32; 3],
+    pub has_died: bool,
+}
+
+impl Default for HeightDieState {
+    /// `HeightDieUpdate::HeightDieUpdate`: no timer yet (the update starts
+    /// it from `InitialDelay`), a position below any map (so a first frame
+    /// is never "moving down"), and alive.
+    fn default() -> Self {
+        Self {
+            earliest_death_frame: u32::MAX,
+            last_position: [-1.0; 3],
+            has_died: false,
+        }
+    }
+}
+
+/// `HeightDieUpdate::update`: after its initial delay and outside a
+/// container, it dies once it is below the target height: the ground, the
+/// highest layer under it (when structures count) or the tallest structure
+/// in its bounding sphere, plus the data's target height. The tallest
+/// structure replaces the data's height when it is taller. The object is
+/// snapped to the ground first when asked or when it is underground.
+/// `DestroyAttachedParticlesAtHeight` is a client effect and is left out.
+pub fn height_die_update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &HeightDieUpdateModuleData,
+    state: &mut HeightDieState,
+) -> io::Result<u32> {
+    let now = ctx.frame;
+    if state.earliest_death_frame == u32::MAX {
+        state.earliest_death_frame = now.wrapping_add(data.initial_delay);
+    }
+    if state.earliest_death_frame > now {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+
+    // Contained objects, such as a transport's passengers, do nothing but
+    // remember where they are.
+    if list.objects[object].contained_by.is_some() {
+        state.last_position = list.objects[object].position;
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+
+    let pos = list.objects[object].position;
+    let mut direction_ok = true;
+    if !state.has_died {
+        if data.only_when_moving_down && pos[2] >= state.last_position[2] {
+            direction_ok = false;
+        }
+
+        let mut terrain_height = crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]);
+        if data.target_height_includes_structures {
+            let layer = crate::ai::highest_layer_for_destination(list, ctx, pos)?;
+            if layer != LAYER_GROUND {
+                // `getLayerHeight` defaults to clipping to the layer.
+                let layer_height = crate::ai::clipped_layer_height(
+                    &list.bridges,
+                    &list.pathfinder,
+                    ctx,
+                    pos[0],
+                    pos[1],
+                    layer,
+                )?;
+                if layer_height > terrain_height {
+                    terrain_height = layer_height;
+                }
+            }
+        }
+
+        let mut target_height = terrain_height + data.target_height_above_terrain;
+        if data.target_height_includes_structures {
+            // The original's filter takes every STRUCTURE in the object's
+            // bounding sphere, itself included, and keeps the tallest.
+            let range = crate::minefield::bounding_circle_radius(&list.objects[object].geometry);
+            let structures = crate::partition::objects_in_range(
+                list,
+                object,
+                range,
+                crate::partition::DistanceCalc::BoundingSphere3d,
+                |other| {
+                    Ok(is_kind_of(
+                        &ctx.things.templates[list.objects[other].template],
+                        "STRUCTURE",
+                    ))
+                },
+            )?;
+            let mut tallest_height = 0.0;
+            for structure in structures {
+                if structure == object {
+                    continue;
+                }
+                let this_height =
+                    crate::collide::max_height_above_position(&list.objects[structure].geometry);
+                if this_height > tallest_height {
+                    tallest_height = this_height;
+                }
+            }
+            if tallest_height > data.target_height_above_terrain {
+                target_height = tallest_height + terrain_height;
+            }
+        }
+
+        if pos[2] < target_height && direction_ok {
+            if data.snap_to_ground_on_death || pos[2] < terrain_height {
+                set_position(list, ctx, object, [pos[0], pos[1], terrain_height])?;
+            }
+            crate::death::kill(list, ctx, object)?;
+            state.has_died = true;
+        }
+    }
+
+    // In the original `pos` points into the object, so a snap above is the
+    // last position too.
+    state.last_position = list.objects[object].position;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `HeightDieUpdate::update` from its module's state.
+pub(crate) fn update_height_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &HeightDieUpdateModuleData,
+) -> io::Result<u32> {
+    let mut state = match &list.objects[object].modules[module].state {
+        ModuleState::HeightDie(state) => state.clone(),
+        _ => return Err(unsupported("a HeightDieUpdate module")),
+    };
+    let result = height_die_update(list, ctx, object, data, &mut state);
+    list.objects[object].modules[module].state = ModuleState::HeightDie(state);
+    result
 }

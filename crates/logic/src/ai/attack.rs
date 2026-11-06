@@ -850,7 +850,7 @@ fn update_aim(
 /// enclosing garrison first takes its best fire point for the position, a
 /// weapon on a turret has no aim at a position in the port, and otherwise a
 /// contact weapon already in range succeeds while the rest keep aiming.
-fn enter_position_aim(
+pub(super) fn enter_position_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -899,6 +899,21 @@ fn enter_position_aim(
     }
     list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
     Ok(Step::Continue)
+}
+
+/// `AttackStateMachine::initDefaultState` for a position attack: enter the
+/// position aim and follow its transitions, as the sub-machine's default
+/// state does. `AIUpdateInterface::privateAttackPosition` starts the attack
+/// this way; the port's ordinary position orders still begin with the
+/// approach, whose in-range failure is recovered through here.
+pub(super) fn init_position_sub_state(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let step = enter_position_aim(list, ctx, object, module)?;
+    sub_transitions(list, ctx, object, module, step)
 }
 
 /// `AIAttackAimAtTargetState::update` with no victim object: face the goal

@@ -105,6 +105,53 @@ impl XferCrc {
         }
     }
 
+    /// `Xfer::xferByte`: one byte, which takes the 1-3 trailing-byte path of
+    /// `xferImplementation` rather than a zero-padded word.
+    pub fn xfer_u8(&mut self, value: u8) {
+        self.xfer(&[value]);
+    }
+
+    /// `Xfer::xferUnsignedShort`: two bytes, added as the little-endian
+    /// packed value.
+    pub fn xfer_u16(&mut self, value: u16) {
+        self.xfer(&value.to_le_bytes());
+    }
+
+    /// `Xfer::xferUnsignedInt`: one four-byte word.
+    pub fn xfer_u32(&mut self, value: u32) {
+        self.xfer(&value.to_le_bytes());
+    }
+
+    /// `Xfer::xferInt`: one four-byte word.
+    pub fn xfer_i32(&mut self, value: i32) {
+        self.xfer(&value.to_le_bytes());
+    }
+
+    /// `Xfer::xferInt64`: `sizeof(Int64)` is eight bytes
+    /// (`reference/ea-BaseType.h:134`), one transfer.
+    pub fn xfer_i64(&mut self, value: i64) {
+        self.xfer(&value.to_le_bytes());
+    }
+
+    /// `Xfer::xferBool`: `Bool` is one byte.
+    pub fn xfer_bool(&mut self, value: bool) {
+        self.xfer(&[u8::from(value)]);
+    }
+
+    /// `Xfer::xferReal`: `sizeof(Real)` is four bytes
+    /// (`reference/ea-BaseType.h:124`); the float's bit pattern is stored.
+    pub fn xfer_f32(&mut self, value: f32) {
+        self.xfer(&value.to_bits().to_le_bytes());
+    }
+
+    /// `Xfer::xferAsciiString`: the string bytes as one transfer, with no
+    /// length header. `XferCRC` inherits that base method; only
+    /// `XferDeepCRC` writes an `UnsignedShort` length first
+    /// (`reference/ea-XferCRC.cpp:312-332`).
+    pub fn xfer_ascii_string(&mut self, value: &[u8]) {
+        self.xfer(value);
+    }
+
     /// `XferCRC::getCRC`, which returns the running value byte-swapped.
     pub fn crc(&self) -> u32 {
         self.crc.swap_bytes()

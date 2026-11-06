@@ -14,6 +14,7 @@ use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil, fast_float_floor};
+use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::module::{
@@ -34,6 +35,9 @@ pub struct MinefieldGlobals {
     /// `m_standardMinefieldDistance`, which `DistanceAroundObject`
     /// defaults to.
     pub standard_minefield_distance: f32,
+    /// `m_standardMinefieldDensity`, which `MinesPerSquareFoot` defaults
+    /// to.
+    pub standard_minefield_density: f32,
     pub gravity: f32,
     /// `m_groundStiffness`, for bounces.
     pub ground_stiffness: f32,
@@ -65,6 +69,7 @@ impl MinefieldGlobals {
     pub fn new(global: &GlobalData) -> Self {
         Self {
             standard_minefield_distance: global.standard_minefield_distance,
+            standard_minefield_density: global.standard_minefield_density,
             gravity: global.gravity,
             ground_stiffness: global.ground_stiffness,
             structure_stiffness: global.structure_stiffness,
@@ -543,6 +548,124 @@ fn expand_footprint(geometry: &mut GeometryInfo, radius: f32) {
     geometry.minor_radius += radius;
 }
 
+/// `GeometryInfo::getFootprintArea`: a box's four quadrants, otherwise
+/// the circle of its bounding radius.
+fn footprint_area(geometry: &GeometryInfo) -> f32 {
+    if geometry_type(geometry) == "BOX" {
+        4.0 * geometry.major_radius * geometry.minor_radius
+    } else {
+        let radius = bounding_circle_radius(geometry);
+        PI * radius * radius
+    }
+}
+
+/// `GeometryInfo::isPointInFootprint`: within a box's two radii, or a
+/// circle's major radius, in the XY plane.
+fn is_point_in_footprint(geometry: &GeometryInfo, center: [f32; 3], pt: [f32; 3]) -> bool {
+    if geometry_type(geometry) == "BOX" {
+        let within = |low: f32, value: f32, high: f32| low <= value && value <= high;
+        within(
+            center[0] - geometry.major_radius,
+            pt[0],
+            center[0] + geometry.major_radius,
+        ) && within(
+            center[1] - geometry.minor_radius,
+            pt[1],
+            center[1] + geometry.minor_radius,
+        )
+    } else {
+        let dx = pt[0] - center[0];
+        let dy = pt[1] - center[1];
+        (dx * dx + dy * dy).sqrt() <= geometry.major_radius
+    }
+}
+
+/// `GeometryInfo::makeRandomOffsetWithinFootprint`: a box draws each
+/// axis once; a circle rejection-samples the square until inside its
+/// radius (never re-deriving the footprint from its bounding radius).
+fn make_random_offset_within_footprint(
+    geometry: &GeometryInfo,
+    pt: &mut [f32; 3],
+    random: &mut Random,
+) {
+    if geometry_type(geometry) == "BOX" {
+        pt[0] = random.real_f32(-geometry.major_radius, geometry.major_radius);
+        pt[1] = random.real_f32(-geometry.minor_radius, geometry.minor_radius);
+        pt[2] = 0.0;
+    } else {
+        let max_dist_sqr = geometry.major_radius * geometry.major_radius;
+        loop {
+            pt[0] = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            pt[1] = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            pt[2] = 0.0;
+            let dist_sqr = pt[0] * pt[0] + pt[1] * pt[1];
+            if dist_sqr <= max_dist_sqr {
+                break;
+            }
+        }
+    }
+}
+
+/// `isAnythingTooClose2D`: any mine already made is strictly closer than
+/// the minimum spacing, in the XY plane.
+fn anything_too_close_2d(
+    list: &ObjectList,
+    mines: &[usize],
+    pos: [f32; 3],
+    min_dist_sqr: f32,
+) -> bool {
+    mines.iter().any(|&mine| {
+        let p = list.objects[mine].position;
+        let (dx, dy) = (p[0] - pos[0], p[1] - pos[1]);
+        dx * dx + dy * dy < min_dist_sqr
+    })
+}
+
+/// `placeMinesInFootprint`: `ceil(density * area)` random points (at
+/// least one) in the expanded footprint, points inside the object's
+/// original footprint skipped, each new mine at least two mine radii from
+/// the ones made before it after at most 100 tries (the original only
+/// asserts when the retries run out).
+#[allow(clippy::too_many_arguments)]
+fn place_mines_in_footprint(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    target: [f32; 3],
+    mine: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    geometry: &GeometryInfo,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let area = footprint_area(geometry);
+    let density = data.mines_per_square_foot(ctx.minefield.standard_minefield_density);
+    let num_mines = real_to_int_ceil(density * area).max(1);
+    let mine_radius = bounding_circle_radius(&ctx.things.templates[mine].geometry);
+    let min_dist_sqr = (mine_radius * 2.0) * (mine_radius * 2.0);
+    let mut made = Vec::new();
+    for _ in 0..num_mines {
+        let mut pt = [0.0; 3];
+        let mut max_retry = 100;
+        loop {
+            make_random_offset_within_footprint(geometry, &mut pt, &mut *ctx.random);
+            pt[0] += target[0];
+            pt[1] += target[1];
+            pt[2] += target[2];
+            max_retry -= 1;
+            if !anything_too_close_2d(list, &made, pt, min_dist_sqr) || max_retry <= 0 {
+                break;
+            }
+        }
+        if is_point_in_footprint(&list.objects[object].geometry, target, pt) {
+            continue;
+        }
+        if let Some(placed) = place_mine_at(list, object, module, pt, mine, data, ctx)? {
+            made.push(placed);
+        }
+    }
+    Ok(())
+}
+
 /// `REAL_TO_INT_CEIL`.
 fn real_to_int_ceil(value: f32) -> i32 {
     fast_float2long_round(fast_float_ceil(value))
@@ -550,10 +673,6 @@ fn real_to_int_ceil(value: f32) -> i32 {
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
-}
-
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
 }
 
 fn generate(list: &mut ObjectList, object: usize, module: usize) -> &mut GenerateMinefield {
@@ -568,8 +687,10 @@ fn generate(list: &mut ObjectList, object: usize, module: usize) -> &mut Generat
 /// with one mine at the centre, when the interior is not skipped), each
 /// ring a mine's diameter out, until past the distance around the
 /// object. A box smart border (unless always circular) is laid along its
-/// four edges; every other ring is a circle. Only smart borders are
-/// ported; the generation FX is a client effect.
+/// four edges; every other ring is a circle. A border-only field is one
+/// ring at the object's footprint expanded by the distance around it.
+/// Anything else fills the expanded footprint. The generation FX is a
+/// client effect.
 pub(crate) fn place_mines(
     list: &mut ObjectList,
     object: usize,
@@ -597,13 +718,58 @@ pub(crate) fn place_mines(
         list.objects[object].position
     };
     if !data.smart_border {
-        return Err(unsupported("only smart border minefields are ported"));
+        let distance = data.distance_around_object(ctx.minefield.standard_minefield_distance);
+        let mut geometry = list.objects[object].geometry;
+        expand_footprint(&mut geometry, distance);
+        if data.border_only {
+            if geometry_type(&geometry) == "BOX" && !data.always_circular {
+                place_mines_around_rect(
+                    list,
+                    object,
+                    module,
+                    target,
+                    geometry.major_radius,
+                    geometry.minor_radius,
+                    mine,
+                    data,
+                    ctx,
+                )?;
+            } else {
+                place_mines_around_circle(
+                    list,
+                    object,
+                    module,
+                    target,
+                    geometry.major_radius,
+                    mine,
+                    data,
+                    ctx,
+                )?;
+            }
+        } else {
+            if data.always_circular {
+                // `set(GEOMETRY_CYLINDER, false, 1, r, r)`.
+                let radius = bounding_circle_radius(&geometry);
+                geometry = GeometryInfo {
+                    geometry_type: GEOMETRY_NAMES
+                        .iter()
+                        .position(|&n| n == "CYLINDER")
+                        .unwrap(),
+                    is_small: false,
+                    height: 1.0,
+                    major_radius: radius,
+                    minor_radius: radius,
+                };
+            }
+            place_mines_in_footprint(list, object, module, target, mine, data, &geometry, ctx)?;
+        }
+        return Ok(());
     }
     let mine_geometry = ctx.things.templates[mine].geometry;
     let mut geometry = list.objects[object].geometry;
     if !data.smart_border_skip_interior {
         geometry = mine_geometry;
-        place_mine_at(list, object, module, target, mine, data, ctx)?;
+        let _ = place_mine_at(list, object, module, target, mine, data, ctx)?;
     }
     if data.always_circular {
         // `set(GEOMETRY_CYLINDER, false, 1, r, r)`.
@@ -735,7 +901,7 @@ fn place_mines_along_line(
         // offsetBySmallRandomAmount.
         pt[0] += ctx.random.real_f32(-mine_jitter, mine_jitter);
         pt[1] += ctx.random.real_f32(-mine_jitter, mine_jitter);
-        place_mine_at(list, object, module, pt, mine, data, ctx)?;
+        let _ = place_mine_at(list, object, module, pt, mine, data, ctx)?;
         place += inc;
     }
     Ok(())
@@ -812,7 +978,7 @@ fn place_mines_around_circle(
         // offsetBySmallRandomAmount.
         pt[0] += ctx.random.real_f32(-mine_jitter, mine_jitter);
         pt[1] += ctx.random.real_f32(-mine_jitter, mine_jitter);
-        place_mine_at(list, object, module, pt, mine, data, ctx)?;
+        let _ = place_mine_at(list, object, module, pt, mine, data, ctx)?;
         angle += angle_inc;
     }
     Ok(())
@@ -839,12 +1005,12 @@ fn place_mine_at(
     mine: usize,
     data: &GenerateMinefieldBehaviorModuleData,
     ctx: &mut NewObjectContext<'_>,
-) -> io::Result<()> {
+) -> io::Result<Option<usize>> {
     let layer = crate::ai::highest_layer_for_destination(list, ctx, [pt[0], pt[1], 99999.0])?;
     if layer == crate::object::LAYER_GROUND {
         if let Some(terrain) = ctx.terrain {
             if terrain.is_underwater(pt[0], pt[1])? || terrain.is_cliff_cell(pt[0], pt[1]) {
-                return Ok(());
+                return Ok(None);
             }
         }
     }
@@ -879,7 +1045,7 @@ fn place_mine_at(
         crate::collide::geom_collides_with_geom(&this, &that)
     };
     if in_range.into_iter().any(would_collide) {
-        return Ok(());
+        return Ok(None);
     }
 
     let player = controlling_player(list, ctx, object);
@@ -904,7 +1070,7 @@ fn place_mine_at(
         let id = list.objects[made].id;
         generate(list, object, module).mine_list.push(id);
     }
-    Ok(())
+    Ok(Some(made))
 }
 
 /// `Thing::setPosition`: an object that sticks to the terrain's slope

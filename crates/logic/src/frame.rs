@@ -225,6 +225,9 @@ fn update_module(
         Some(ModuleData::MissileAiUpdate(d)) => {
             ai::missile::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::NeutronMissileUpdate(d)) => {
+            ai::missile::update_neutron(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::DozerAiUpdate(d)) => ai::update_dozer(list, ctx, at.object, at.module, d),
         Some(ModuleData::WorkerAiUpdate(d)) => {
             ai::update_worker(list, ctx, at.object, at.module, d)
@@ -271,6 +274,9 @@ fn update_module(
         }
         Some(ModuleData::DumbProjectileBehavior(d)) => {
             crate::projectile::update(list, ctx, at.object, at.module, d)
+        }
+        Some(ModuleData::HeightDieUpdate(d)) => {
+            crate::projectile::update_height_die(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::BridgeBehavior(d)) => {

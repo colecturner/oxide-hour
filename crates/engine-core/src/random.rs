@@ -29,6 +29,21 @@ impl Random {
         self.state
     }
 
+    /// `GetGameLogicRandomSeedCRC`: CRC the six current generator words as 24
+    /// little-endian bytes. This is the plain `CRC::computeCRC` byte loop
+    /// (`crc = (crc << 1) + byte + (old_crc >> 31)`), not `XferCRC`, so the
+    /// result is not byte-swapped.
+    pub fn seed_crc(&self) -> u32 {
+        let mut crc = 0u32;
+        for word in self.state {
+            for byte in word.to_le_bytes() {
+                let hibit = crc >> 31;
+                crc = (crc << 1).wrapping_add(u32::from(byte)).wrapping_add(hibit);
+            }
+        }
+        crc
+    }
+
     pub fn next_u32(&mut self) -> u32 {
         let mut ax = self.state[5].wrapping_add(self.state[4]);
         let mut carry = u32::from(ax < self.state[5] || ax < self.state[4]);

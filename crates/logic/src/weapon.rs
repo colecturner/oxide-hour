@@ -1301,12 +1301,26 @@ fn fire_template(
     Ok(())
 }
 
+/// The module `findSpecialPowerCompletionDie` finds, if any.
+fn special_power_completion_die(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            crate::upgrade::module_data(list, ctx, object, module),
+            Some(ModuleData::SpecialPowerCompletionDie(_))
+        )
+    })
+}
+
 /// The projectile part of `fireWeaponTemplate`: on the firer's default
 /// team, made by it, launched by the module with a
 /// `ProjectileUpdateInterface`, or, with none, put at the destination.
 /// `original` is the victim a missile's countermeasures would look at, and
-/// the stream's, with `victim_pos`. Battle plans and a special power's
-/// completion are not ported, nor is launching a neutron missile.
+/// the stream's, with `victim_pos`. Battle plans and a projectile source's
+/// special power completion notification are not ported.
 #[allow(clippy::too_many_arguments)]
 fn launch_projectile(
     list: &mut ObjectList,
@@ -1326,26 +1340,58 @@ fn launch_projectile(
     let team = ctx.players.players[player].default_team;
     let projectile = new_object(list, ctx, plan, team, 0)?;
     list.objects[projectile].producer = list.objects[source].id;
-    let completion = |list: &ObjectList, object: usize| {
-        ctx.things.templates[list.objects[object].template]
-            .behavior_modules
-            .iter()
-            .any(|b| b.name == b"SpecialPowerCompletionDie")
-    };
-    if completion(list, source) || completion(list, projectile) {
+    // `findSpecialPowerCompletionDie` on the firer then the projectile. The
+    // firer's own `notifyScriptEngine` is not ported; the projectile's
+    // `setCreator(source)` branch is.
+    if special_power_completion_die(list, ctx, source).is_some() {
         return Err(unsupported(
-            "a projectile's special power completion is not ported",
+            "a projectile source's special power completion notification is not ported",
         ));
+    }
+    if let Some(module) = special_power_completion_die(list, ctx, projectile) {
+        let creator = list.objects[source].id;
+        crate::death::set_special_power_completion_creator(list, projectile, module, creator);
     }
     new_projectile_fired(
         list, ctx, source, template, projectile, original, victim_pos, shot,
     )?;
-    let launch_transform = calc_projectile_launch_position(list, ctx, source, shot)?;
     match crate::projectile::projectile_module(list, ctx, projectile) {
         Some(module) => {
             use iron_dunes_data::module::ModuleData;
             match crate::upgrade::module_data(list, ctx, projectile, module) {
-                Some(ModuleData::DumbProjectileBehavior(data)) => crate::projectile::launch(
+                Some(ModuleData::DumbProjectileBehavior(data)) => {
+                    let launch_transform =
+                        calc_projectile_launch_position(list, ctx, source, shot)?;
+                    crate::projectile::launch(
+                        list,
+                        ctx,
+                        projectile,
+                        module,
+                        data,
+                        target,
+                        destination,
+                        source,
+                        template,
+                        &launch_transform,
+                    )?
+                }
+                Some(ModuleData::MissileAiUpdate(data)) => {
+                    let launch_transform =
+                        calc_projectile_launch_position(list, ctx, source, shot)?;
+                    crate::ai::missile::launch(
+                        list,
+                        ctx,
+                        projectile,
+                        module,
+                        data,
+                        target,
+                        destination,
+                        source,
+                        template,
+                        &launch_transform,
+                    )?
+                }
+                Some(ModuleData::NeutronMissileUpdate(data)) => crate::ai::missile::launch_neutron(
                     list,
                     ctx,
                     projectile,
@@ -1354,22 +1400,10 @@ fn launch_projectile(
                     target,
                     destination,
                     source,
-                    template,
-                    &launch_transform,
+                    shot.wslot,
+                    shot.barrel,
                 )?,
-                Some(ModuleData::MissileAiUpdate(data)) => crate::ai::missile::launch(
-                    list,
-                    ctx,
-                    projectile,
-                    module,
-                    data,
-                    target,
-                    destination,
-                    source,
-                    template,
-                    &launch_transform,
-                )?,
-                _ => return Err(unsupported("launching a neutron missile is not ported")),
+                _ => return Err(unsupported("a projectile's launch is not ported")),
             }
         }
         None => set_position(list, ctx, projectile, destination)?,
@@ -1823,18 +1857,46 @@ fn calc_projectile_launch_position(
     launcher: usize,
     shot: &Shot<'_>,
 ) -> io::Result<Matrix3D> {
+    calc_projectile_launch_position_for(list, ctx, launcher, shot.wslot, shot.barrel, true)
+}
+
+/// `NeutronMissileUpdate::doLaunch`'s launch transform: the projectile-launch
+/// offset with `TURRET_INVALID`, so no turret angle or pitch is applied, in
+/// the world at the launcher's current transform.
+pub(crate) fn neutron_launch_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    launcher: usize,
+    wslot: usize,
+    barrel: usize,
+) -> io::Result<Matrix3D> {
+    calc_projectile_launch_position_for(list, ctx, launcher, wslot, barrel, false)
+}
+
+fn calc_projectile_launch_position_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    launcher: usize,
+    wslot: usize,
+    barrel: usize,
+    with_turret: bool,
+) -> io::Result<Matrix3D> {
     if let Some(container) = list.objects[launcher].contained_by {
         if crate::contain::encloses(list, ctx, container, launcher) {
             return Ok(object_transform(list, launcher));
         }
     }
-    let turret = crate::ai::turret_for_weapon_slot(list, ctx, launcher, shot.wslot);
+    let turret = if with_turret {
+        crate::ai::turret_for_weapon_slot(list, ctx, launcher, wslot)
+    } else {
+        None
+    };
     let offset = crate::art::projectile_launch_offset(
         list,
         ctx,
         launcher,
-        shot.wslot,
-        shot.barrel,
+        wslot,
+        barrel,
         turret.map(|(slot, ..)| slot),
     )?;
     let (mut attach, turn_pos, pitch_pos) =

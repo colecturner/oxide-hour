@@ -416,6 +416,16 @@ the staged side-to-player script mapping, and skirmish team owners. The real
 the AI destroys the idle human base at frame 9514 and `VICTORY_NOBUILDINGS`
 defeats player0, not yet compared with a retail trace. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 036 ports more of the frame, combat and determinism without claiming a
+new milestone: an immobile in-range position attack enters the aim and fires
+(the stock Scud Storm's nine-shot clip), the EMP pulse's disable attack and
+particle draws (frame dispatch still pending), height-die and neutron-missile
+updates wired into module, frame and weapon dispatch with the stock neutron
+launch, the unpause special-power upgrade, command-button attacks on object
+positions, border-only and footprint minefields, the combat-drop default
+container removal, squish-collide TNT and defector guards, and the light-CRC
+building blocks for objects, players and the game-logic seed. The remaining
+limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

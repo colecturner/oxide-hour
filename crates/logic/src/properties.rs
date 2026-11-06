@@ -12,8 +12,10 @@ use crate::module::ModuleState;
 use crate::object::{set_veterancy_level, NewObjectContext, ObjectList, DISABLED_COUNT};
 use crate::upgrade::{controlling_player, give_upgrade, module_data, template_mask};
 use iron_dunes_core::dict::Dict;
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_core::random::Random;
+use iron_dunes_data::module::{EmpUpdateModuleData, ModuleData};
 use iron_dunes_data::player_template::VETERANCY_NAMES;
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX};
 use std::io;
 
 /// `ObjectScriptStatusBit`.
@@ -213,8 +215,8 @@ pub(crate) fn set_script_status(
 /// special-power countdown (never for `DISABLED_HELD`), the container's
 /// `friend_getRider` takes the same disabledness, and a spawner idles
 /// then passes it to its live slaves. The first disabledness of all runs
-/// `onDisabledEdge`. Not ported: the drawable's tint and what an unmanned
-/// vehicle loses; none of the types used yet plays a sound.
+/// `onDisabledEdge`. Not ported: the drawable's tint, the disabled
+/// sounds, and what an unmanned vehicle loses.
 pub fn set_disabled(
     list: &mut ObjectList,
     index: usize,
@@ -234,21 +236,43 @@ pub(crate) fn set_disabled_result(
     disabled: usize,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    set_disabled_until(list, ctx, index, disabled, FOREVER)
+}
+
+/// `Object::setDisabledUntil`: until `frame`, a new disabledness pauses
+/// every special-power countdown (never for `DISABLED_HELD`), the
+/// container's `friend_getRider` takes the same disabledness and frame,
+/// and a spawner idles then passes it to its live slaves. The bit counts
+/// only while the frame is still in the future. The first disabledness of
+/// all runs `onDisabledEdge`, even when the frame has already passed.
+/// Not ported: the drawable's tint, the disabled sounds, and what an
+/// unmanned vehicle loses.
+pub fn set_disabled_until(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    index: usize,
+    disabled: usize,
+    frame: u32,
+) -> io::Result<()> {
     let mut error = None;
     let edge = list.objects[index].disabled_mask == 0;
-    if list.objects[index].disabled_till_frame[disabled] != FOREVER {
+    if disabled >= DISABLED_COUNT {
+        // `DEBUG_CRASH`, then return without touching the object.
+        return Ok(());
+    }
+    if list.objects[index].disabled_till_frame[disabled] != frame {
         if disabled != DISABLED_HELD && list.objects[index].disabled_mask & (1 << disabled) == 0 {
             crate::special_power::pause_all_special_powers(list, ctx, index, true);
         }
         let object = &mut list.objects[index];
-        object.disabled_till_frame[disabled] = FOREVER;
-        if FOREVER > ctx.frame {
+        object.disabled_till_frame[disabled] = frame;
+        if frame > ctx.frame {
             object.disabled_mask |= 1 << disabled;
         } else {
             object.disabled_mask &= !(1 << disabled);
         }
         if let Some(rider) = first_contained_rider(list, ctx, index) {
-            if let Err(e) = set_disabled_result(list, rider, disabled, ctx) {
+            if let Err(e) = set_disabled_until(list, ctx, rider, disabled, frame) {
                 error.get_or_insert(e);
             }
         }
@@ -261,19 +285,245 @@ pub(crate) fn set_disabled_result(
                 if let Err(e) = crate::ai_player::ai_idle(list, ctx, slave) {
                     error.get_or_insert(e);
                 }
-                if let Err(e) = set_disabled_result(list, slave, disabled, ctx) {
+                if let Err(e) = set_disabled_until(list, ctx, slave, disabled, frame) {
                     error.get_or_insert(e);
                 }
             }
         }
     }
-    if edge && list.objects[index].disabled_mask != 0 {
+    if edge {
         on_disabled_edge(list, index, ctx, true);
     }
     match error {
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// `WEAPON_AFFECTS_ALLIES`, the only `DoesNotAffect` bit
+/// `EMPUpdate::doDisableAttack` reads.
+const WEAPON_AFFECTS_ALLIES: u32 = 1 << 1;
+
+/// `KINDOFMASK_FS`: the fourteen kinds `Object::isFactionStructure`
+/// tests. `FS_POWER` is not one; the original checks it separately where
+/// it matters.
+const FACTION_STRUCTURE_KINDS: [&str; 14] = [
+    "FS_FACTORY",
+    "FS_BASE_DEFENSE",
+    "FS_TECHNOLOGY",
+    "FS_SUPPLY_DROPZONE",
+    "FS_SUPERWEAPON",
+    "FS_BLACK_MARKET",
+    "FS_SUPPLY_CENTER",
+    "FS_STRATEGY_CENTER",
+    "FS_FAKE",
+    "FS_INTERNET_CENTER",
+    "FS_ADVANCED_TECH",
+    "FS_BARRACKS",
+    "FS_WARFACTORY",
+    "FS_AIRFIELD",
+];
+
+/// `Object::isFactionStructure`: any of `KINDOFMASK_FS`.
+fn is_faction_structure(thing: &iron_dunes_data::thing::ThingTemplate) -> bool {
+    FACTION_STRUCTURE_KINDS
+        .iter()
+        .any(|&kind| is_kind_of(thing, kind))
+}
+
+/// `GeometryInfo::getFootprintArea`: a box's four quadrants, otherwise
+/// the circle of its bounding radius. `calcBoundingStuff` gives a sphere
+/// or cylinder the major radius as that radius.
+fn footprint_area(geometry: &GeometryInfo) -> f32 {
+    if geometry.geometry_type == GEOMETRY_BOX {
+        4.0 * geometry.major_radius * geometry.minor_radius
+    } else {
+        let radius = geometry.major_radius;
+        std::f32::consts::PI * (radius * radius)
+    }
+}
+
+/// `GeometryInfo::makeRandomOffsetWithinFootprint`, from the logic
+/// stream: a box draws each axis once; a circle rejection-samples the
+/// square until inside its radius.
+fn make_random_offset_within_footprint(geometry: &GeometryInfo, random: &mut Random) {
+    if geometry.geometry_type == GEOMETRY_BOX {
+        random.real_f32(-geometry.major_radius, geometry.major_radius);
+        random.real_f32(-geometry.minor_radius, geometry.minor_radius);
+    } else {
+        let max_dist_sqr = geometry.major_radius * geometry.major_radius;
+        loop {
+            let x = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            let y = random.real_f32(-geometry.major_radius, geometry.major_radius);
+            if x * x + y * y <= max_dist_sqr {
+                break;
+            }
+        }
+    }
+}
+
+/// `EMPUpdate::doDisableAttack`'s disable-particle block. The particle
+/// systems themselves are the client's, but their footprint, height and
+/// initial-delay draws come from the logic stream and are kept so later
+/// draws and the CRC stay in step. Every logic object has a drawable in
+/// the original, so only the particle template gates these draws here.
+fn draw_disable_particles(
+    ctx: &mut NewObjectContext<'_>,
+    geometry: &GeometryInfo,
+    data: &EmpUpdateModuleData,
+) {
+    let name = &data.disable_fx_particle_system;
+    if name.is_empty() || name.eq_ignore_ascii_case(b"None") {
+        return;
+    }
+    let victim_height = crate::collide::max_height_above_position(geometry);
+    let victim_volume = footprint_area(geometry) * victim_height.min(10.0);
+    let emitter_count =
+        crate::partition::real_to_int_ceil(data.sparks_per_cubic_foot * victim_volume).max(15);
+    for _ in 0..emitter_count {
+        make_random_offset_within_footprint(geometry, ctx.random);
+        // `GameLogicRandomValue(3, victimHeight)` converts the real height
+        // to the integer upper bound, as the original's macro does.
+        ctx.random.inclusive_i32(3, victim_height as i32);
+        ctx.random.inclusive_i32(1, 100);
+    }
+}
+
+/// `EMPUpdate::doDisableAttack`: every object within the module's effect
+/// radius, measured from the object's position to its bounding sphere in
+/// three dimensions. A producer chasing an airborne victim limits the
+/// blast to airborne targets. Structures owned by the source's player are
+/// skipped when `DoesNotAffectMyOwnBuildings` is set. Only vehicles,
+/// structures and `SPAWNS_ARE_THE_WEAPONS` objects are affected: an
+/// airborne aircraft is killed unless `EMP_HARDENED`, a structure must be
+/// a faction structure, and an allied vehicle is skipped when
+/// `DoesNotAffect = ALLIES`. Everything else still standing is disabled
+/// by `DISABLED_EMP` until now plus `DisabledDuration`. An intended
+/// airborne victim the blast missed is disabled anyway when its squared
+/// distance is at most twice the radius, or within 40 units. Not ported:
+/// the disable particle systems themselves and the drawable's tint; their
+/// logic-stream draws are kept.
+pub fn emp_disable_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &EmpUpdateModuleData,
+) -> io::Result<()> {
+    let radius = data.effect_radius;
+    let pos = list.objects[object].position;
+
+    let intended_victim = list
+        .find(list.objects[object].producer)
+        .and_then(|producer| {
+            let module = crate::pathfind::ai_module(list, producer)?;
+            list.find(crate::ai::ai(list, producer, module).current_victim)
+        });
+    let only_effect_airborne =
+        intended_victim.is_some_and(|victim| list.objects[victim].status & AIRBORNE_TARGET != 0);
+    let mut intended_victim_processed = false;
+
+    let victims = if radius > 0.0 {
+        crate::partition::objects_in_range_of_position_3d(list, pos, radius, |_| Ok(true))?
+    } else {
+        Vec::new()
+    };
+
+    for &victim in &victims {
+        if victim == object {
+            continue;
+        }
+        if only_effect_airborne && list.objects[victim].status & AIRBORNE_TARGET == 0 {
+            continue;
+        }
+        let thing = &ctx.things.templates[list.objects[victim].template];
+        if data.does_not_affect_my_own_buildings
+            && is_kind_of(thing, "STRUCTURE")
+            && controlling_player(list, ctx, victim) == controlling_player(list, ctx, object)
+        {
+            continue;
+        }
+        let is_vehicle = is_kind_of(thing, "VEHICLE");
+        let is_structure = is_kind_of(thing, "STRUCTURE");
+        let is_spawner = is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS");
+        if !is_vehicle && !is_structure && !is_spawner {
+            // People are not disabled, except stinger soldiers, which are
+            // spawned weapons.
+            continue;
+        }
+        if is_kind_of(thing, "AIRCRAFT") && list.objects[victim].status & AIRBORNE_TARGET != 0 {
+            if is_kind_of(thing, "EMP_HARDENED") {
+                continue;
+            }
+            crate::death::kill(list, ctx, victim)?;
+            continue;
+        } else if is_structure {
+            if !is_faction_structure(thing) {
+                continue;
+            }
+        } else if data.reject_mask & WEAPON_AFFECTS_ALLIES != 0
+            && crate::contain::relationship(list, ctx, victim, object)
+                == crate::player::Relationship::Allies
+        {
+            continue;
+        }
+        let disabled_until = ctx.frame.wrapping_add(data.disabled_duration);
+        set_disabled_until(list, ctx, victim, DISABLED_EMP, disabled_until)?;
+        if intended_victim == Some(victim) {
+            intended_victim_processed = true;
+        }
+        let geometry = list.objects[victim].geometry;
+        draw_disable_particles(ctx, &geometry, data);
+    }
+
+    // An intended airborne victim just outside the blast is still
+    // disabled when it is close enough.
+    if let Some(victim) = intended_victim.filter(|_| !intended_victim_processed) {
+        let thing = &ctx.things.templates[list.objects[victim].template];
+        if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "EMP_HARDENED") {
+            let p = list.objects[victim].position;
+            let (dx, dy, dz) = (p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]);
+            let length_sqr = dx * dx + dy * dy + dz * dz;
+            if length_sqr <= radius * 2.0 || length_sqr <= 40.0 * 40.0 {
+                let disabled_until = ctx.frame.wrapping_add(data.disabled_duration);
+                set_disabled_until(list, ctx, victim, DISABLED_EMP, disabled_until)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `DISABLED_EMP`.
+const DISABLED_EMP: usize = 2;
+
+/// `OBJECT_STATUS_AIRBORNE_TARGET`.
+const AIRBORNE_TARGET: u128 = 1 << 7;
+
+/// `EMPUpdate::update`, without the drawable's scale, tint and color
+/// flash: at `tint_env_play_frame` the disable attack runs, and at
+/// `die_frame` the object is killed. Every frame.
+pub fn update_emp(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &EmpUpdateModuleData,
+) -> io::Result<u32> {
+    let (tint_env_play_frame, die_frame) = match list.objects[object].modules[module].state {
+        ModuleState::Emp {
+            tint_env_play_frame,
+            die_frame,
+            ..
+        } => (tint_env_play_frame, die_frame),
+        _ => unreachable!("an EMP update module"),
+    };
+    let now = ctx.frame;
+    if now == tint_env_play_frame {
+        emp_disable_attack(list, ctx, object, data)?;
+    }
+    if now >= die_frame {
+        crate::death::kill(list, ctx, object)?;
+    }
+    Ok(crate::update::UPDATE_SLEEP_NONE)
 }
 
 /// `Object::clearDisabled`: a disabledness that was set unpauses every

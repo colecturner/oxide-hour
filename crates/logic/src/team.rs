@@ -5,6 +5,8 @@
 //! `TeamFactory`, `TeamPrototype`, `TeamTemplateInfo` and `Team` as a new
 //! game creates them from the map's teams. Objects, AI state and script
 //! execution are not ported yet.
+pub mod player_crc;
+
 use crate::dict::{ascii, boolean, int, real};
 use iron_dunes_core::dict::Dict;
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};

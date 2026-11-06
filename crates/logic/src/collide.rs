@@ -333,10 +333,35 @@ pub(crate) fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool 
 /// `HUGE_DAMAGE_AMOUNT`, to make sure it dies.
 pub(crate) const HUGE_DAMAGE_AMOUNT: f32 = 999_999.0;
 
+/// `Object::findSpecialAbilityUpdate`, for the powers whose update module is
+/// `SpecialAbilityUpdate`: the first such module whose special power template
+/// resolves to the wanted `SpecialPowerType`.
+fn find_special_ability_update(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &str,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        let Some(ModuleData::SpecialAbilityUpdate(data)) =
+            crate::upgrade::module_data(list, ctx, object, module)
+        else {
+            return false;
+        };
+        data.special_power
+            .as_deref()
+            .and_then(|name| ctx.special_powers.find(name))
+            .is_some_and(|template| {
+                iron_dunes_data::special_power::SPECIAL_POWER_NAMES[template.power_type] == power
+            })
+    })
+}
+
 /// `SquishCollide::onCollide`: a crusher with physics that does not take
 /// the object as an ally, touching its center (a radius of 1), squishes
-/// it if moving toward it. A hijacker after it is spared, as is a TNT
-/// hunter placing a charge, which no command starts yet.
+/// it if moving toward it. One that is targeting the crusher is spared
+/// while it hijacks the crusher or has an active tank-hunter TNT attack;
+/// a squished undetected defector is given away.
 fn squish_collide(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -346,9 +371,22 @@ fn squish_collide(
     let them = &list.objects[other];
     let after_it = crate::pathfind::ai_module(list, object)
         .is_some_and(|module| crate::ai::attack::goal_object(list, object, module) == them.id);
-    let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
-    if after_it && nuggets.iter().any(|b| b.name == b"HijackerUpdate") {
-        return Ok(());
+    if after_it {
+        let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+        if nuggets.iter().any(|b| b.name == b"HijackerUpdate") {
+            return Ok(());
+        }
+        let tnt_active =
+            find_special_ability_update(list, ctx, object, "SPECIAL_TANKHUNTER_TNT_ATTACK")
+                .is_some_and(|module| {
+                    matches!(
+                        &list.objects[object].modules[module].state,
+                        ModuleState::SpecialAbility(state) if state.active
+                    )
+                });
+        if tnt_active {
+            return Ok(());
+        }
     }
     if ctx.things.templates[them.template].crusher_level == 0
         || crate::contain::relationship(list, ctx, other, object)
@@ -395,6 +433,8 @@ fn squish_collide(
             amount: HUGE_DAMAGE_AMOUNT,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
+        // `friend_setUndetectedDefector( FALSE )`: my secret is out.
+        crate::capture::clear_undetected_defector(list, object);
     }
     Ok(())
 }

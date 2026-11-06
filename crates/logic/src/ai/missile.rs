@@ -23,9 +23,13 @@ use crate::physics::{self, physics_module};
 use crate::projectile::{build_transform_matrix, detonated_damage, normalize};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
+use iron_dunes_core::fast_math::inv_sqrt;
 use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::module::{MissileAiUpdateModuleData, ModuleData};
+use iron_dunes_data::module::{
+    MissileAiUpdateModuleData, ModuleData, NeutronMissileUpdateModuleData,
+};
 use iron_dunes_data::weapon::WeaponTemplate;
+use std::f32::consts::FRAC_PI_2;
 use std::io;
 
 /// `BIGNUM` (`always.h`).
@@ -662,4 +666,588 @@ pub(crate) fn update(
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `NeutronMissileUpdate::MissileStateType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NeutronMissileState {
+    Prelaunch,
+    /// Released from the launcher, waiting for its first update.
+    Launch,
+    /// Flying toward the intermediate point and then the target.
+    Attack,
+    Dead,
+}
+
+/// `NeutronMissileUpdate`'s members. The original keeps the delivery decal,
+/// the exhaust template and the client-only instance matrix in this module;
+/// the decal and drawable are client state and are not modelled.
+///
+/// `ModuleState::NeutronMissile` owns it; `module.rs` makes it with
+/// [`NeutronMissile::new`], and the weapon, frame and collision dispatchers
+/// pass it to [`launch_neutron_missile`], [`update_neutron_missile`] and
+/// [`neutron_missile_collision`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeutronMissile {
+    pub state: NeutronMissileState,
+    pub state_timestamp: u32,
+    pub target_pos: [f32; 3],
+    /// `m_intermedPos`: the target plus `TargetFromDirectlyAbove`.
+    pub intermed_pos: [f32; 3],
+    /// `m_launcherID`.
+    pub launcher: ObjectId,
+    pub accel: [f32; 3],
+    pub vel: [f32; 3],
+    pub is_launched: bool,
+    /// The warhead is armed once `doLaunch` has run.
+    pub is_armed: bool,
+    /// The straight flight distance left before the missile may turn.
+    pub no_turn_dist_left: f32,
+    pub reached_intermediate_pos: bool,
+    pub frame_at_launch: u32,
+    pub height_at_launch: f32,
+    /// The launcher's projectile-launch transform resolved by the caller.
+    /// `None` falls back to [`Self::launch_attach`], then to the launcher's
+    /// object transform, the original's identity attach transform.
+    pub launch_transform: Option<Matrix3D>,
+    /// The launcher's weapon slot and barrel, whose launch offset retail
+    /// resolves at the first update with `TURRET_INVALID`.
+    pub launch_attach: Option<(usize, usize)>,
+}
+
+impl NeutronMissile {
+    /// `NeutronMissileUpdate::NeutronMissileUpdate`.
+    pub fn new(data: &NeutronMissileUpdateModuleData, now: u32) -> Self {
+        Self {
+            state: NeutronMissileState::Prelaunch,
+            state_timestamp: now,
+            target_pos: [0.0; 3],
+            intermed_pos: [0.0; 3],
+            launcher: INVALID_ID,
+            accel: [0.0; 3],
+            vel: [0.0; 3],
+            is_launched: false,
+            is_armed: false,
+            no_turn_dist_left: data.initial_dist,
+            reached_intermediate_pos: true,
+            frame_at_launch: 0,
+            height_at_launch: 0.0,
+            launch_transform: None,
+            launch_attach: None,
+        }
+    }
+
+    /// `NeutronMissileUpdate::onDie`: the original only clears its delivery
+    /// decal, which is client state.
+    pub fn on_die(&mut self) {}
+}
+
+impl Default for NeutronMissile {
+    /// The members as the original's constructor leaves them before its
+    /// module data is applied; [`NeutronMissile::new`] applies the data.
+    fn default() -> Self {
+        Self {
+            state: NeutronMissileState::Prelaunch,
+            state_timestamp: 0,
+            target_pos: [0.0; 3],
+            intermed_pos: [0.0; 3],
+            launcher: INVALID_ID,
+            accel: [0.0; 3],
+            vel: [0.0; 3],
+            is_launched: false,
+            is_armed: false,
+            no_turn_dist_left: 0.0,
+            reached_intermediate_pos: true,
+            frame_at_launch: 0,
+            height_at_launch: 0.0,
+            launch_transform: None,
+            launch_attach: None,
+        }
+    }
+}
+
+/// `STRAIGHT_DOWN_SLOW_FACTOR`.
+const STRAIGHT_DOWN_SLOW_FACTOR: f32 = 0.5;
+
+fn sqr(f: f32) -> f32 {
+    f * f
+}
+
+/// `Vector3::Normalize`, including its reciprocal square root.
+fn normalize_vector(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if len2 != 0.0 {
+        let oolen = inv_sqrt(len2);
+        [v[0] * oolen, v[1] * oolen, v[2] * oolen]
+    } else {
+        v
+    }
+}
+
+/// `Matrix3D::Set(const Vector3&, float)`: a rotation about a unit axis.
+fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
+    let (s, c) = (angle.sin(), angle.cos());
+    let [x, y, z] = axis;
+    Matrix3D([
+        [
+            x * x + c * (1.0 - x * x),
+            x * y * (1.0 - c) - z * s,
+            z * x * (1.0 - c) + y * s,
+            0.0,
+        ],
+        [
+            x * y * (1.0 - c) + z * s,
+            y * y + c * (1.0 - y * y),
+            y * z * (1.0 - c) - x * s,
+            0.0,
+        ],
+        [
+            z * x * (1.0 - c) - y * s,
+            y * z * (1.0 - c) + x * s,
+            z * z + c * (1.0 - z * z),
+            0.0,
+        ],
+    ])
+}
+
+/// `Matrix3D::Rotate_Vector`.
+fn rotate_vector(m: &Matrix3D, v: [f32; 3]) -> [f32; 3] {
+    let r = &m.0;
+    [
+        r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+        r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+        r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+    ]
+}
+
+/// `Matrix3D::Rotate_X`: post-multiply the rotation by an X rotation.
+fn rotate_x(m: &mut Matrix3D, theta: f32) {
+    let (s, c) = (theta.sin(), theta.cos());
+    for row in &mut m.0 {
+        let (t1, t2) = (row[1], row[2]);
+        row[1] = c * t1 + s * t2;
+        row[2] = -s * t1 + c * t2;
+    }
+}
+
+/// `NeutronMissileUpdate::calcTransform`: aim at `pos`, turning no more
+/// than `max_turn_rate` radians this frame, and build the object's transform
+/// there.
+fn calc_transform(list: &ObjectList, object: usize, pos: [f32; 3], max_turn_rate: f32) -> Matrix3D {
+    let obj_pos = list.objects[object].position;
+    let obj_dir = physics::x_vector(&list.objects[object]);
+    let other_dir = normalize_vector([
+        pos[0] - obj_pos[0],
+        pos[1] - obj_pos[1],
+        pos[2] - obj_pos[2],
+    ]);
+
+    let mut c = obj_dir[0] * other_dir[0] + obj_dir[1] * other_dir[1] + obj_dir[2] * other_dir[2];
+    c = c.clamp(-1.0, 1.0);
+    let mut angle = c.acos();
+    let new_dir = if angle.abs() < max_turn_rate {
+        other_dir
+    } else {
+        angle = max_turn_rate;
+        let cross = [
+            obj_dir[1] * other_dir[2] - obj_dir[2] * other_dir[1],
+            obj_dir[2] * other_dir[0] - obj_dir[0] * other_dir[2],
+            obj_dir[0] * other_dir[1] - obj_dir[1] * other_dir[0],
+        ];
+        let axis = normalize_vector(cross);
+        rotate_vector(&rotation_about_axis(axis, angle), obj_dir)
+    };
+    build_transform_matrix(obj_pos, new_dir)
+}
+
+/// The launcher's physics velocity, as `projectileLaunchAtObjectOrPosition`
+/// copies it.
+fn launcher_velocity(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    launcher: Option<usize>,
+) -> [f32; 3] {
+    let Some(launcher) = launcher else {
+        return [0.0; 3];
+    };
+    let Some(module) = physics_module(list, ctx, launcher) else {
+        return [0.0; 3];
+    };
+    match &list.objects[launcher].modules[module].state {
+        ModuleState::Physics(physics) => physics.vel,
+        _ => unreachable!("a physics module"),
+    }
+}
+
+/// `NeutronMissileUpdate::projectileLaunchAtObjectOrPosition` and
+/// `projectileFireAtObjectOrPosition`: take the launcher's identity and
+/// velocity, set the target and its point `TargetFromDirectlyAbove` above
+/// it, and put the missile in its `LAUNCH` state. The launch transform is
+/// the caller's resolved projectile-launch offset; with none, `doLaunch`
+/// uses the launcher's object transform, the original's identity attach
+/// offset.
+#[allow(clippy::too_many_arguments)]
+pub fn launch_neutron_missile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    _object: usize,
+    _module: usize,
+    data: &NeutronMissileUpdateModuleData,
+    launcher: Option<usize>,
+    victim_pos: [f32; 3],
+    launch_transform: Option<&Matrix3D>,
+    state: &mut NeutronMissile,
+) -> io::Result<()> {
+    state.launcher = launcher.map_or(INVALID_ID, |launcher| list.objects[launcher].id);
+    state.vel = launcher_velocity(list, ctx, launcher);
+    state.launch_transform = launch_transform.copied();
+    state.launch_attach = None;
+
+    state.state = NeutronMissileState::Launch;
+    state.state_timestamp = ctx.frame;
+
+    state.target_pos = victim_pos;
+    state.intermed_pos = state.target_pos;
+    state.intermed_pos[2] += data.target_from_directly_above;
+    Ok(())
+}
+
+/// `projectileLaunchAtObjectOrPosition` from a module's state: an object
+/// victim is aimed at its position (bottom center), else the position is
+/// the shot's. The launcher's slot and barrel are kept for `doLaunch` to
+/// resolve, as retail does.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn launch_neutron(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &NeutronMissileUpdateModuleData,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    launcher: usize,
+    wslot: usize,
+    barrel: usize,
+) -> io::Result<()> {
+    let target = victim.map_or(victim_pos, |v| list.objects[v].position);
+    let mut state = match &list.objects[object].modules[module].state {
+        ModuleState::NeutronMissile(state) => state.as_ref().clone(),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a launched neutron missile without its module state",
+            ))
+        }
+    };
+    let result = launch_neutron_missile(
+        list,
+        ctx,
+        object,
+        module,
+        data,
+        Some(launcher),
+        target,
+        None,
+        &mut state,
+    );
+    if result.is_ok() {
+        // Retail resolves the offset in `doLaunch`, with `TURRET_INVALID`.
+        state.launch_attach = Some((wslot, barrel));
+    }
+    list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));
+    result
+}
+
+/// `NeutronMissileUpdate::doLaunch`: the first update puts the missile at
+/// its launch offset, turned on end, remembers the height and frame, and
+/// arms it. A launcher that is gone destroys the missile.
+fn do_launch(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &NeutronMissileUpdateModuleData,
+    state: &mut NeutronMissile,
+) -> io::Result<()> {
+    if !state.is_launched {
+        let Some(launcher) = list.find(state.launcher) else {
+            state.launcher = INVALID_ID;
+            destroy_object(list, ctx, object)?;
+            return Ok(());
+        };
+
+        let mut world = if let Some(transform) = state.launch_transform {
+            transform
+        } else if let Some((wslot, barrel)) = state.launch_attach {
+            crate::weapon::neutron_launch_position(list, ctx, launcher, wslot, barrel)?
+        } else {
+            crate::art::object_transform(list, launcher)
+        };
+        rotate_x(&mut world, FRAC_PI_2);
+        let world_pos = world.translation();
+        set_transform_matrix(list, ctx, object, &world)?;
+        set_position(list, ctx, object, world_pos)?;
+
+        list.objects[object].experience_sink = list.objects[launcher].id;
+        state.is_launched = true;
+        if data.target_from_directly_above != 0.0 {
+            state.reached_intermediate_pos = false;
+        }
+        state.height_at_launch = list.objects[object].position[2];
+        state.frame_at_launch = ctx.frame;
+    }
+
+    // Fall by the launcher's velocity.
+    let mut pos = list.objects[object].position;
+    for (p, v) in pos.iter_mut().zip(state.vel) {
+        *p += v;
+    }
+    set_position(list, ctx, object, pos)?;
+
+    state.state = NeutronMissileState::Attack;
+    state.state_timestamp = ctx.frame;
+    state.is_armed = true;
+    Ok(())
+}
+
+/// `NeutronMissileUpdate::doAttack`: turn toward the intermediate point
+/// until the target is reached, else toward the target; add the relative
+/// speed less forward damping; and, during the special-speed time, put the
+/// height on the original's accelerating curve and consume the jitter
+/// draws. The straight-down slow factor is applied once the intermediate
+/// point is reached.
+fn do_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &NeutronMissileUpdateModuleData,
+    state: &mut NeutronMissile,
+) -> io::Result<()> {
+    let mut speed = data.relative_speed;
+    if data.target_from_directly_above != 0.0 && state.reached_intermediate_pos {
+        speed *= STRAIGHT_DOWN_SLOW_FACTOR;
+    }
+
+    let mx = if state.no_turn_dist_left > 0.0 {
+        crate::art::object_transform(list, object)
+    } else {
+        let target = if state.reached_intermediate_pos {
+            state.target_pos
+        } else {
+            state.intermed_pos
+        };
+        calc_transform(list, object, target, data.max_turn_rate)
+    };
+
+    let true_dir = normalize_vector([mx.0[0][0], mx.0[1][0], mx.0[2][0]]);
+    let damping = data.forward_damping;
+    state.accel = [
+        speed * true_dir[0] - damping * state.vel[0],
+        speed * true_dir[1] - damping * state.vel[1],
+        speed * true_dir[2] - damping * state.vel[2],
+    ];
+    for (v, a) in state.vel.iter_mut().zip(state.accel) {
+        *v += a;
+    }
+
+    let mut pos = list.objects[object].position;
+    let now = ctx.frame;
+    if data.special_speed_time > 0
+        && now <= state.frame_at_launch.wrapping_add(data.special_speed_time)
+    {
+        let elapsed = now.wrapping_sub(state.frame_at_launch);
+        if elapsed < data.special_speed_time {
+            let time_frac = elapsed as f32 / data.special_speed_time as f32;
+            let mut accel_factor = data.special_accel_factor;
+            if accel_factor < 0.01 {
+                accel_factor = 0.01;
+            }
+            let mut new_pos = pos;
+            new_pos[2] = state.height_at_launch
+                + (sqr(accel_factor * time_frac) / accel_factor) * data.special_speed_height;
+
+            state.vel = [
+                new_pos[0] - pos[0],
+                new_pos[1] - pos[1],
+                new_pos[2] - pos[2],
+            ];
+
+            if data.special_jitter_distance > 0.0 {
+                let amplitude = (1.0 - time_frac) * data.special_jitter_distance;
+                let jitter = [
+                    0.0,
+                    ctx.random.real_f32(-1.0, 1.0) * amplitude,
+                    ctx.random.real_f32(-1.0, 1.0) * amplitude,
+                ];
+                // The original rotates this offset by the missile's
+                // transform and hands it to the drawable; the logic random
+                // draws are what matter here.
+                let _offset = rotate_vector(&mx, jitter);
+            }
+        }
+    }
+
+    for (p, v) in pos.iter_mut().zip(state.vel) {
+        *p += v;
+    }
+    set_transform_matrix(list, ctx, object, &mx)?;
+    set_position(list, ctx, object, pos)?;
+    Ok(())
+}
+
+/// `NeutronMissileUpdate::detonate`: kill (not destroy) the missile so its
+/// die modules run, mark it dead, and hide its drawable.
+fn detonate_neutron_missile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    state: &mut NeutronMissile,
+) -> io::Result<()> {
+    crate::death::kill(list, ctx, object)?;
+    state.state = NeutronMissileState::Dead;
+    Ok(())
+}
+
+/// `NeutronMissileUpdate::projectileHandleCollision`: an unarmed warhead is
+/// inert, the launcher is never hit, and anything else (including the
+/// ground, `None`) detonates and stops colliding. It always claims the
+/// collision.
+pub fn neutron_missile_collision(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    _module: usize,
+    state: &mut NeutronMissile,
+    other: Option<usize>,
+) -> io::Result<bool> {
+    if !state.is_armed {
+        return Ok(true);
+    }
+    if let Some(other) = other {
+        if state.launcher == list.objects[other].id {
+            return Ok(true);
+        }
+    }
+
+    detonate_neutron_missile(list, ctx, object, state)?;
+    list.objects[object].status |= OBJECT_STATUS_NO_COLLISIONS;
+    Ok(true)
+}
+
+/// `projectileHandleCollision` from a module's state.
+pub(crate) fn neutron_collision(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    other: Option<usize>,
+) -> io::Result<bool> {
+    let mut state = match &list.objects[object].modules[module].state {
+        ModuleState::NeutronMissile(state) => state.as_ref().clone(),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a neutron missile without its module state",
+            ))
+        }
+    };
+    let result = neutron_missile_collision(list, ctx, object, module, &mut state, other);
+    list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));
+    result
+}
+
+/// `NeutronMissileUpdate::update`: snap to the intermediate point when
+/// inside the bounding sphere and switch the velocity straight down at half
+/// speed; then act on the current state, count the distance flown while
+/// turning is forbidden, and collide with the ground below the terrain. It
+/// must not sleep.
+pub fn update_neutron_missile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    _module: usize,
+    data: &NeutronMissileUpdateModuleData,
+    state: &mut NeutronMissile,
+) -> io::Result<u32> {
+    if !state.reached_intermediate_pos {
+        let pos = list.objects[object].position;
+        let delta = [
+            state.intermed_pos[0] - pos[0],
+            state.intermed_pos[1] - pos[1],
+            state.intermed_pos[2] - pos[2],
+        ];
+        let dist_sqr = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+        let bound = physics::bounding_sphere_radius(&list.objects[object].geometry);
+        if dist_sqr <= bound * bound {
+            state.reached_intermediate_pos = true;
+            set_position(list, ctx, object, state.intermed_pos)?;
+            let vel = (state.vel[0] * state.vel[0]
+                + state.vel[1] * state.vel[1]
+                + state.vel[2] * state.vel[2])
+                .sqrt();
+            state.vel = [0.0, 0.0, -vel * STRAIGHT_DOWN_SLOW_FACTOR];
+        }
+    }
+
+    let old_pos = list.objects[object].position;
+    let old_pos_valid = state.state == NeutronMissileState::Attack;
+    match state.state {
+        NeutronMissileState::Prelaunch | NeutronMissileState::Dead => {}
+        NeutronMissileState::Launch => do_launch(list, ctx, object, data, state)?,
+        NeutronMissileState::Attack => do_attack(list, ctx, object, data, state)?,
+    }
+
+    if state.no_turn_dist_left > 0.0 && old_pos_valid {
+        let new_pos = list.objects[object].position;
+        let delta = [
+            new_pos[0] - old_pos[0],
+            new_pos[1] - old_pos[1],
+            new_pos[2] - old_pos[2],
+        ];
+        state.no_turn_dist_left -=
+            (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    }
+
+    if state.state != NeutronMissileState::Prelaunch && state.state != NeutronMissileState::Dead {
+        let pos = list.objects[object].position;
+        // `Object::isAboveTerrain` measures against the object's own layer,
+        // not bare ground: a missile over a bridge deck may be below the
+        // deck while above the ground.
+        let layer_height = crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            pos[0],
+            pos[1],
+            list.objects[object].layer,
+        )?;
+        if pos[2] - layer_height <= 0.0 && physics_module(list, ctx, object).is_some() {
+            // A projectile's PhysicsBehavior hands the ground collision to
+            // its ProjectileUpdateInterface.
+            neutron_missile_collision(list, ctx, object, _module, state, None)?;
+        }
+    }
+
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `NeutronMissileUpdate::update` from a module's state.
+pub(crate) fn update_neutron(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &NeutronMissileUpdateModuleData,
+) -> io::Result<u32> {
+    let mut state = match &list.objects[object].modules[module].state {
+        ModuleState::NeutronMissile(state) => state.as_ref().clone(),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a NeutronMissileUpdate module",
+            ))
+        }
+    };
+    let result = update_neutron_missile(list, ctx, object, module, data, &mut state);
+    list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));
+    result
 }

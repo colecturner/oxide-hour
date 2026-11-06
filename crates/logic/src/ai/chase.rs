@@ -1242,9 +1242,11 @@ fn position_mood_allows_attack(
 /// maximum), the machine's goal object is cleared, its goal position is the
 /// point, and the attack sub-machine starts in its position form. A
 /// continue-range weapon's retarget of a nearby object is not ported. The
-/// ordinary update dispatch drives the position aim and fire states. A
-/// turreted unit's position attack stops in `enter_approach`, where EA would
-/// call `setTurretTargetPosition`.
+/// ordinary update dispatch drives the position aim and fire states. An
+/// immobile source's failed approach falls into the position aim when the
+/// point is in range and in view, as EA's default aim state would have
+/// started. A turreted unit's position attack stops in `enter_position_aim`,
+/// where EA would call `setTurretTargetPosition`.
 pub fn ai_attack_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1340,7 +1342,22 @@ pub fn ai_attack_position(
     if let Some(weapon) = list.objects[object].weapon_set.weapons[current].as_mut() {
         weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
     }
-    let step = enter_approach(list, ctx, object, module)?;
+    let mut step = enter_approach(list, ctx, object, module)?;
+    // EA's `AttackStateMachine` starts in `AIM_AT_TARGET`, not the approach.
+    // The port's position orders start in the approach so that a mobile unit
+    // can path, but an immobile source fails it at once. When the position is
+    // in range and in view, enter the same aim state the sub-machine's
+    // default would have entered, keeping the goal, lock and shot limit.
+    if step == Step::Failure && attack(list, object, module).goal == INVALID_ID {
+        let position = machine_goal_position(list, object, module);
+        if let Some(weapon) = current_template(list, ctx, object) {
+            if is_within_attack_range_at(list, ctx, object, position, weapon)?
+                && !position_view_blocked(list, ctx, object, module)?
+            {
+                step = super::attack::init_position_sub_state(list, ctx, object, module)?;
+            }
+        }
+    }
     if step == Step::Continue {
         let set = &mut list.objects[object].weapon_set;
         let current = set.current;

@@ -395,24 +395,36 @@ pub fn do_command_button_at_object(
             if !valid {
                 return Ok(());
             }
-            if option(b, "ATTACK_OBJECTS_POSITION") {
-                return Err(not_ported(b, " at an object's position"));
-            }
             crate::ai::attack::update_weapon_set(list, ctx, object);
             set_weapon_lock(
                 &mut list.objects[object].weapon_set,
                 b.weapon_slot as usize,
                 WeaponLock::Temporarily,
             );
-            crate::ai::attack::ai_attack_object_with_max_shots(
-                list,
-                ctx,
-                object,
-                ai,
-                target,
-                b.max_shots_to_fire,
-                source,
-            )?;
+            if option(b, "ATTACK_OBJECTS_POSITION") {
+                // The object only supplies a place: attack there, with no
+                // victim kept.
+                let position = list.objects[target].position;
+                crate::ai::chase::ai_attack_position(
+                    list,
+                    ctx,
+                    object,
+                    ai,
+                    position,
+                    b.max_shots_to_fire,
+                    source,
+                )?;
+            } else {
+                crate::ai::attack::ai_attack_object_with_max_shots(
+                    list,
+                    ctx,
+                    object,
+                    ai,
+                    target,
+                    b.max_shots_to_fire,
+                    source,
+                )?;
+            }
         }
         ("HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING", Some(ai)) => {
             ai_enter(list, ctx, object, ai, target, source)?;
