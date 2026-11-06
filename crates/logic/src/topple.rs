@@ -49,10 +49,6 @@ pub struct Topple {
     pub stump_id: ObjectId,
 }
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 fn topple(list: &mut ObjectList, object: usize, module: usize) -> &mut Topple {
     match &mut list.objects[object].modules[module].state {
         crate::module::ModuleState::Topple(t) => t,
@@ -79,8 +75,9 @@ fn angle_closest_to(a1: f32, a2: f32, desired: f32) -> io::Result<f32> {
 }
 
 /// `Object::topple`: an object with a `ToppleUpdate` still upright
-/// starts to fall (`applyTopplingForce`). Not dead, it wakes every frame
-/// (killed as it starts, which is not ported, it would sleep forever).
+/// starts to fall (`applyTopplingForce`). Not dead, it wakes every frame;
+/// `KillWhenStartToppling` instead puts it back to sleep forever and
+/// kills it.
 /// The direction is normalized; a named object's, which a script may
 /// set, is not ported. The fall's speed and acceleration are the
 /// initial percentages of the speed. A fence (toppling left or right
@@ -118,7 +115,9 @@ pub(crate) fn topple_object(
     let d: &ToppleUpdateModuleData = d;
     set_wake(list, ctx, object, module, UPDATE_SLEEP_NONE);
     if d.kill_when_start_toppled {
-        return Err(unsupported("killing an object as it topples is not ported"));
+        set_wake(list, ctx, object, module, UPDATE_SLEEP_FOREVER);
+        crate::death::kill(list, ctx, object)?;
+        return Ok(());
     }
     let mut dir = direction;
     let len = f64::from(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt() as f32;

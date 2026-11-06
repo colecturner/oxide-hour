@@ -328,9 +328,10 @@ pub(crate) fn advance_approach_position(
     Ok(Some((position, previous as i32)))
 }
 
-/// `getEnterPosition`, `getDockPosition` and `getExitPosition` for a ground
-/// docker: without a `DockStart` bone it is fine where it is; otherwise
-/// the bone in the world.
+/// `getEnterPosition`, `getDockPosition` and `getExitPosition`: without a
+/// `DockStart` bone the docker is fine where it is, except that
+/// `getEnterPosition` recenters a flying one on the dock; otherwise the
+/// bone in the world.
 pub(crate) fn inner_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -342,6 +343,15 @@ pub(crate) fn inner_position(
     load_if_needed(list, ctx, object, module)?;
     let state = dock(list, object, module);
     if state.enter_position == [0.0; 3] {
+        // `getEnterPosition` is the only one of the three that recenters a
+        // flyer, and the cleared, active docker is the one moving in: not
+        // yet inside, and not on its way out after `cancelDock`.
+        let id = list.objects[docker].id;
+        let moving_in = !state.docker_inside && state.active_docker == id;
+        let airborne = crate::ai::mood::is_using_airborne_locomotor(list, ctx, docker);
+        if moving_in && airborne {
+            return Ok(list.objects[object].position);
+        }
         return Ok(list.objects[docker].position);
     }
     let bone = pick(state);

@@ -94,12 +94,31 @@ pub fn set_boobytrapped(
     };
     let offset = random_offset_on_perimeter(list, ctx, object);
     let pos = object_transform(list, object).transform_vector(offset);
-    init_sticky_bomb(list, ctx, boobytrap, module, data, object, Some(pos))
+    init_sticky_bomb(list, ctx, boobytrap, module, data, object, None, Some(pos))
+}
+
+/// `StickyBombUpdate::initStickyBomb`, which a special ability calls after it
+/// makes its charge: on the target, or on the ground where the bomber stands
+/// for an immobile target. Whether the charge has the sticky bomb module.
+pub fn place_on_target(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bomb: usize,
+    target: usize,
+    bomber: Option<usize>,
+) -> io::Result<bool> {
+    let Some((module, data)) = sticky_bomb_module(list, ctx, bomb) else {
+        return Ok(false);
+    };
+    init_sticky_bomb(list, ctx, bomb, module, data, target, bomber, None)?;
+    Ok(true)
 }
 
 /// `StickyBombUpdate::initStickyBomb` with no bomber: the target is its
 /// producer. A timer pings on each whole second to its end; otherwise in a
-/// second. Given a place, it is on the ground there; otherwise on the target.
+/// second. Given a place, it is on the ground there; otherwise on the target,
+/// or on the ground where the bomber stands for an immobile target.
+#[allow(clippy::too_many_arguments)]
 fn init_sticky_bomb(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -107,6 +126,7 @@ fn init_sticky_bomb(
     module: usize,
     data: &StickyBombUpdateModuleData,
     target: usize,
+    bomber: Option<usize>,
     specific_pos: Option<[f32; 3]>,
 ) -> io::Result<()> {
     let id = list.objects[target].id;
@@ -139,6 +159,18 @@ fn init_sticky_bomb(
     if let Some(specific) = specific_pos {
         pos = specific;
         pos[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+    } else if is_kind_of(
+        &ctx.things.templates[list.objects[target].template],
+        "IMMOBILE",
+    ) {
+        // A charge a bomber puts on a structure stays where it was put, for
+        // a mine clearing unit to reach, rather than riding the structure.
+        if let Some(bomber) = bomber {
+            pos = list.objects[bomber].position;
+            pos[2] = ground_height(ctx.terrain, pos[0], pos[1]);
+        } else {
+            pos[2] += data.offset_z;
+        }
     } else {
         pos[2] += data.offset_z;
     }
@@ -148,6 +180,23 @@ fn init_sticky_bomb(
         list.objects[target].status |= status_bit("BOOBY_TRAPPED");
     }
     Ok(())
+}
+
+/// `StickyBombUpdate::detonate`, for a remote charge the ability picks:
+/// its target may already be gone, in which case only the charge dies.
+pub fn detonate_charge(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    bomb: usize,
+) -> io::Result<()> {
+    let Some((module, data)) = sticky_bomb_module(list, ctx, bomb) else {
+        return Ok(());
+    };
+    let target = target_of(list, bomb, module);
+    match list.find(target) {
+        Some(on) => detonate(list, ctx, bomb, on, data),
+        None => kill(list, ctx, bomb),
+    }
 }
 
 fn target_of(list: &ObjectList, object: usize, module: usize) -> ObjectId {

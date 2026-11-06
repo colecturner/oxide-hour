@@ -593,8 +593,10 @@ fn create_generic(
 /// `reallyCreate`: on the source's controlling player's default team, its
 /// layer kept, one of the names picked for each to make. Skipping debris is
 /// the game's dynamic detail, off at any frame rate its masks do not change
-/// for; `GenericDebris` stands for a model, which is the drawable's. Spread
-/// formations and containers are not ported. The fades are the drawable's.
+/// for; `GenericDebris` stands for a model, which is the drawable's. A
+/// `PutInContainer` parachute is made first and receives what it can hold;
+/// other containers and spread formations are not ported. The fades are the
+/// drawable's.
 #[allow(clippy::too_many_arguments)]
 fn really_create(
     list: &mut ObjectList,
@@ -614,15 +616,26 @@ fn really_create(
         return Ok(None);
     }
     let team = ctx.players.players[player].default_team;
-    if !nugget.put_in_container.is_empty() {
-        return Err(unsupported(
-            "an object creation list's container is not ported",
-        ));
-    }
     let debris = ctx.things.find_index(b"GenericDebris");
     let source_id = list.objects[source].id;
     let source_layer = list.objects[source].layer;
-    let mut first = None;
+    // `reallyCreate`'s container is made before what it holds, gets the
+    // nugget's own properties after it, and is the list's first object.
+    // Only a parachute's contain is ported.
+    let mut container = None;
+    if !nugget.put_in_container.is_empty() {
+        if let Some(template) = ctx.things.find_index(&nugget.put_in_container) {
+            let made = new_object(list, ctx, template, team, 0)?;
+            list.objects[made].producer = source_id;
+            let Some((module, _)) = crate::parachute::parachute_module(list, ctx, made) else {
+                return Err(unsupported(
+                    "an object creation list's container other than a parachute is not ported",
+                ));
+            };
+            container = Some((made, module));
+        }
+    }
+    let mut first = container.map(|(made, _)| made);
     for _ in 0..nugget.debris_to_generate {
         let pick = ctx.random.inclusive_i32(0, nugget.names.len() as i32 - 1) as usize;
         let template = if nugget.names_are_objects {
@@ -636,8 +649,17 @@ fn really_create(
         let made = new_object(list, ctx, template, team, 0)?;
         first = first.or(Some(made));
         list.objects[made].producer = source_id;
-        if nugget.preserve_layer && source_layer != LAYER_GROUND {
+        if nugget.preserve_layer && container.is_none() && source_layer != LAYER_GROUND {
             list.objects[made].layer = source_layer;
+        }
+        if let Some((container, module)) = container {
+            if let Some((_, data)) = crate::parachute::parachute_module(list, ctx, container) {
+                if crate::parachute::is_valid_container_for(
+                    list, ctx, container, module, made, data,
+                ) {
+                    crate::parachute::add_to_contain(list, ctx, container, module, made)?;
+                }
+            }
         }
         if nugget.spread_formation {
             return Err(unsupported(
@@ -649,6 +671,19 @@ fn really_create(
             ctx,
             nugget,
             made,
+            pos,
+            mtx,
+            orientation,
+            source,
+            lifetime_frames,
+        )?;
+    }
+    if let Some((container, _)) = container {
+        do_stuff_to_obj(
+            list,
+            ctx,
+            nugget,
+            container,
             pos,
             mtx,
             orientation,

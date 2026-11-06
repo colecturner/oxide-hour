@@ -2257,16 +2257,19 @@ impl Module {
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
             // SpawnBehavior.cpp: active, its slaves' times set on its
             // first update.
-            // DynamicShroudClearingRangeUpdate.cpp.
-            ModuleData::DynamicShroudClearingRangeUpdate(d) => {
-                let mut native = refs.thing.shroud_clearing_range;
-                if native == -1.0 {
-                    native = refs.thing.vision_range;
-                }
-                ModuleState::ShroudRange(Box::new(crate::shroud_range::ShroudRange::new(
-                    d, now, native,
-                )))
-            }
+            // DynamicShroudClearingRangeUpdate.cpp: its constructor captures
+            // `Object::getShroudClearingRange` as the object is made.
+            ModuleData::DynamicShroudClearingRangeUpdate(d) => ModuleState::ShroudRange(Box::new(
+                crate::shroud_range::ShroudRange::new_from_object(
+                    d,
+                    now,
+                    refs.thing.shroud_clearing_range,
+                    refs.thing.vision_range,
+                    refs.geometry,
+                    refs.status,
+                    refs.player.is_some(),
+                ),
+            )),
             // QueueProductionExitUpdate.cpp: its initial burst to come,
             // and no wake frame.
             ModuleData::QueueProductionExitUpdate(d) => ModuleState::QueueExit {

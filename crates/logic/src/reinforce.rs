@@ -68,6 +68,38 @@ fn make_at(
     Ok(made)
 }
 
+/// `ThingFactory->newObject(putInContainerTemplate)`, `setPosition`, and then
+/// `container->getContain()->isValidContainerFor` before
+/// `container->getContain()->addToContain`. A container that cannot take the
+/// unit is left empty in the world, as in the original, and the unit boards
+/// the transport itself. The put-in container is normally a parachute; a
+/// usable container of another kind still needs its riders carried into the
+/// enclosing container, which the shared `contain` code does not do yet.
+fn put_in_container(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    template: usize,
+    team: usize,
+    position: [f32; 3],
+    rider: usize,
+) -> io::Result<Option<usize>> {
+    let container = new_object(list, ctx, template, Some(team), 0)?;
+    set_position(list, ctx, container, position)?;
+    if let Some((module, data)) = crate::parachute::parachute_module(list, ctx, container) {
+        if !crate::parachute::is_valid_container_for(list, ctx, container, module, rider, data) {
+            return Ok(None);
+        }
+        crate::parachute::add_to_contain(list, ctx, container, module, rider)?;
+        return Ok(Some(container));
+    }
+    if has_contain(list, ctx, container)
+        && is_valid_for_entering(list, ctx, container, rider, true)?
+    {
+        return Err(not_ported("a delivery's container other than a parachute"));
+    }
+    Ok(None)
+}
+
 /// `doCreateReinforcements`. With no such waypoint or prototype, nothing. The
 /// members stand in rows at the origin. A team that starts full loads into
 /// the transports among them, not the one that brings them.
@@ -100,7 +132,7 @@ pub fn do_create_reinforcements(
     }
     let first_transport = transport;
     let delivered = first_transport.and_then(|made| delivery(list, ctx, made));
-    let put_in_container = delivered
+    let put_in_container_template = delivered
         .map(|(_, data)| data.put_in_container_name.as_slice())
         .filter(|name| !name.is_empty())
         .and_then(|name| ctx.things.find_index(name));
@@ -174,17 +206,9 @@ pub fn do_create_reinforcements(
                 transport_count += 1.0;
             }
             let mut rider = member;
-            if let Some(template) = put_in_container {
-                let chute = new_object(list, ctx, template, Some(team), 0)?;
-                set_position(list, ctx, chute, pos)?;
-                let Some((module, data)) = crate::parachute::parachute_module(list, ctx, chute)
-                else {
-                    return Err(not_ported("a delivery's container other than a parachute"));
-                };
-                if crate::parachute::is_valid_container_for(list, ctx, chute, module, member, data)
-                {
-                    crate::parachute::add_to_contain(list, ctx, chute, module, member)?;
-                    rider = chute;
+            if let Some(template) = put_in_container_template {
+                if let Some(container) = put_in_container(list, ctx, template, team, pos, member)? {
+                    rider = container;
                 }
             }
             add_entering(list, ctx, current, rider)?;

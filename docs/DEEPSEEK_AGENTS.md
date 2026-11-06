@@ -35,14 +35,20 @@ host approval; do not bypass sandbox failures.
 
 ## Batch workflow
 
-GPT sets each milestone, the compatibility decisions and the final review; it
-does not need to poll workers step by step. A batch may run up to 10
+`python3 tools/deepseek_batch.py .deepseek/batches/<name> [task ...]` runs a
+batch's `tasks.json` (objects with `name`, `prompt`, `write`, optional `cwd`
+worktree, `timeout` and `session`) up to 18 at a time and collects
+`submissions.json`. A task with a `cwd` worktree uses that checkout's launcher
+and build directory; isolated waves live in `.deepseek/worktrees/`.
+
+The supervisor (Codex or Claude) sets each milestone, the compatibility decisions and the final review; it
+does not need to poll workers step by step. A batch may run up to 18
 DeepSeek-V4.1-Flash workers: bounded implementation tasks, independent source
 reviewers and exactly one final validator. Every concurrent writer owns a
 disjoint set of files; readers do not edit. Batch assignments and reports live
 under the ignored `.deepseek/batches/<batch>/` directory (`submissions.json`
 plus event logs) and persist as the handoff record, but a worker's report is not
-proof: GPT reviews the diff and the final validator runs the full checks.
+proof: the supervisor reviews the diff and the final validator runs the full checks.
 
 For each assignment include the objective, relevant upstream symbols, owned
 files, untouched existing edits, required tests and expected report. Ask for

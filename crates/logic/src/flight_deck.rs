@@ -137,6 +137,27 @@ fn live(list: &ObjectList, id: crate::object::ObjectId) -> Option<usize> {
     list.find(id).filter(|&j| !list.objects[j].effectively_dead)
 }
 
+/// `FlightDeckBehaviorInterface::shouldReserveDoorWhenQueued`: a carrier
+/// always reserves the one door its production uses.
+pub(crate) fn should_reserve_door_when_queued() -> bool {
+    true
+}
+
+/// `FlightDeckBehaviorInterface::hasAvailableSpaceFor`: false until the
+/// deck's info is built; otherwise true when a space's occupant is missing
+/// or effectively dead. As the original's const query notes, the dead are
+/// only peeked at here, never purged.
+pub(crate) fn has_available_space_for(list: &ObjectList, object: usize, module: usize) -> bool {
+    let Some(deck) = ai(list, object, module).flight_deck.as_ref() else {
+        return false;
+    };
+    deck.got_info
+        && deck
+            .spaces
+            .iter()
+            .any(|space| live(list, space.object_in_space).is_none())
+}
+
 /// `purgeDead`, of the spaces.
 fn purge_dead(list: &mut ObjectList, object: usize, module: usize) {
     for at in 0..deck(list, object, module).spaces.len() {
@@ -321,22 +342,17 @@ pub(crate) fn exit_object_via_door(
 }
 
 /// `queueCreateUnit` of a replacement, which the player pays for: refused by
-/// `BuildAssistant::canMakeUnit` for lack of a button or money or room.
+/// `BuildAssistant::canMakeUnit` for lack of a button, room, parking space or
+/// money. The original asks for the id as the argument, so it is taken even
+/// when refused; the deck has no order to bind, so the result is ignored.
 fn queue_replacement(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     thing: usize,
 ) {
-    if !crate::ai_player::is_possible_to_make_unit(list, ctx, object, thing) {
-        return;
-    }
-    let player = controlling_player(list, ctx, object);
-    let cost = crate::ai_player::calc_cost_to_build(ctx, player, thing);
-    if i64::from(cost) > i64::from(ctx.players.players[player].money) {
-        return;
-    }
-    crate::production::queue_create_unit(list, ctx, object, thing, cost);
+    let id = crate::production::request_unique_unit_id(list, ctx, object);
+    crate::production::queue_create_unit(list, ctx, object, thing, id);
 }
 
 /// `FlightDeckBehavior::releaseSpace`, with `purgeDead`: the dead lose their

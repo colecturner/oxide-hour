@@ -7,7 +7,7 @@ use crate::partition::real_to_int;
 use crate::update::UPDATE_SLEEP_NONE;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::fields::RandomVariable;
-use iron_dunes_data::module::{BoneFxInfo, BoneFxUpdateModuleData, BONE_FX_MAX_BONES};
+use iron_dunes_data::module::{BoneFxInfo, BoneFxUpdateModuleData, ModuleData, BONE_FX_MAX_BONES};
 use std::io;
 
 /// `BoneFXUpdate`'s logic timers: `m_nextFXFrame` and `m_nextOCLFrame`
@@ -61,6 +61,21 @@ fn init_times(state: &mut BoneFx, data: &BoneFxUpdateModuleData, now: i32, rando
     }
 }
 
+/// `findUpdateModule`: the first module whose data is a `BoneFXUpdate`,
+/// which is then the one `BoneFXDamage` tells.
+fn find_module<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+) -> Option<(usize, &'a BoneFxUpdateModuleData)> {
+    (0..list.objects[object].modules.len()).find_map(|module| {
+        match crate::upgrade::module_data(list, ctx, object, module) {
+            Some(ModuleData::BoneFXUpdate(data)) => Some((module, data)),
+            _ => None,
+        }
+    })
+}
+
 /// `BoneFXDamage::onBodyDamageStateChange` with
 /// `BoneFXUpdate::changeBodyDamageState`: the object's update takes the new
 /// state and restarts its timers.
@@ -70,14 +85,7 @@ pub(crate) fn change_body_damage_state(
     object: usize,
     new_state: usize,
 ) {
-    let found =
-        (0..list.objects[object].modules.len()).find_map(
-            |module| match crate::upgrade::module_data(list, ctx, object, module) {
-                Some(iron_dunes_data::module::ModuleData::BoneFXUpdate(d)) => Some((module, d)),
-                _ => None,
-            },
-        );
-    let Some((module, data)) = found else {
+    let Some((module, data)) = find_module(list, ctx, object) else {
         return;
     };
     let now = ctx.frame as i32;
@@ -86,6 +94,29 @@ pub(crate) fn change_body_damage_state(
     };
     state.body_state = new_state;
     init_times(state, data, now, ctx.random);
+}
+
+/// `BoneFXUpdate::stopAllBoneFX`: every logic timer is unset. Retail clears
+/// all `BODYDAMAGETYPE_COUNT` states; this port keeps only the current
+/// state's timers, which is equivalent because entering another state
+/// reinitializes them. The particle systems it also kills are the client's
+/// and are not kept, and `m_active` is left untouched, so a module that has
+/// not updated yet still initializes its timers on its first update.
+///
+/// Its retail callers are `StructureCollapseUpdate::doCollapseDoneStuff`
+/// and `StructureToppleUpdate::doToppleDoneStuff`, whose die modules are
+/// still unported (`crates/logic/src/death.rs`'s `UNPORTED_DIE_MODULES`),
+/// so nothing calls this helper yet: it is preparatory, unit-tested code
+/// until those die modules land.
+pub fn stop_all_bone_fx(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let Some((module, _)) = find_module(list, ctx, object) else {
+        return;
+    };
+    let ModuleState::BoneFx(state) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a BoneFXUpdate");
+    };
+    state.next_fx_frame.fill(-1);
+    state.next_ocl_frame.fill(-1);
 }
 
 /// `BoneFXUpdate::update`, every frame: on its first update it starts the

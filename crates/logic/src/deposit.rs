@@ -40,6 +40,15 @@ pub(crate) fn award_initial_capture_bonus(
     player: usize,
     data: &AutoDepositUpdateModuleData,
 ) {
+    // `Player::becomingTeamMember` calls `Object::findUpdateModule`, which
+    // returns the first matching module in the behavior array. A later
+    // duplicate must not reset its timer or award its own bonus.
+    if list.objects[object].modules[..module]
+        .iter()
+        .any(|m| matches!(&m.state, ModuleState::AutoDeposit(_)))
+    {
+        return;
+    }
     let now = ctx.frame;
     let ModuleState::AutoDeposit(state) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AutoDepositUpdate module");

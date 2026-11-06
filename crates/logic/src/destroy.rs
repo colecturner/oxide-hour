@@ -65,14 +65,11 @@ pub fn destroy_object(
             if name == b"PowerPlantUpgrade" && !upgraded {
                 continue;
             }
-            // BattlePlanUpdate::onDelete: with no plan yet there is no vision
-            // object or bonus to take back.
-            if let ModuleState::BattlePlan(plan) = &module.state {
-                if plan.status == crate::battle_plan::TransitionStatus::Idle
-                    && plan.desired_plan.is_none()
-                {
-                    continue;
-                }
+            // BattlePlanUpdate::onDelete: no vision object or army bonus is
+            // modelled, so every status, active or packing included, has
+            // nothing to take back.
+            if name == b"BattlePlanUpdate" {
+                continue;
             }
             if ON_DELETE_MODULES.contains(&name) {
                 return Err(unsupported(format!(

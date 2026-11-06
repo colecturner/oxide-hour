@@ -26,6 +26,7 @@ use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
@@ -35,6 +36,8 @@ pub(crate) const OBJECT_STATUS_REPULSOR: u128 = 1 << 9;
 const MOVING_BACKWARDS: u32 = 1 << 7;
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: u32 = 30;
+/// `STUN_RELIEF_EPSILON`.
+const STUN_RELIEF_EPSILON: f32 = 0.5;
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
 const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 /// `DISABLED_UNMANNED` and `DISABLED_HELD`.
@@ -129,6 +132,120 @@ impl Physics {
     pub fn is_ignoring_collisions_with(&self, id: ObjectId) -> bool {
         id != INVALID_ID && id == self.ignore_collisions_with
     }
+}
+
+/// `PhysicsBehavior::setStunned`: the flag only. The model conditions its
+/// caller and `update` change are the drawable's. No shockwave damage is
+/// ported yet, so nothing calls this from gameplay.
+pub fn set_stunned(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    stunned: bool,
+) {
+    if let Some(module) = physics_module(list, ctx, object) {
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        set_flag(p, IS_STUNNED, stunned);
+    }
+}
+
+/// `Object::attemptDamage`'s shock wave, after the body has taken the
+/// damage: a weapon with a positive amount and radius pushes a grounded,
+/// non-projectile object that has physics away from the source (up when
+/// the direction is zero), tapered by its distance inside the radius,
+/// spins it randomly, and stuns it.
+pub(crate) fn apply_shockwave(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: Option<usize>,
+    victim: usize,
+    template: &WeaponTemplate,
+) {
+    if template.shock_wave_amount <= 0.0 || template.shock_wave_radius <= 0.0 {
+        return;
+    }
+    let Some(module) = physics_module(list, ctx, victim) else {
+        return;
+    };
+    if list.objects[victim].status & crate::death::status_bit("AIRBORNE_TARGET") != 0
+        || is_kind_of(
+            &ctx.things.templates[list.objects[victim].template],
+            "PROJECTILE",
+        )
+    {
+        return;
+    }
+    let victim_pos = list.objects[victim].position;
+    let mut vector = match source {
+        Some(source) => {
+            let from = list.objects[source].position;
+            [
+                victim_pos[0] - from[0],
+                victim_pos[1] - from[1],
+                victim_pos[2] - from[2],
+            ]
+        }
+        None => [0.0; 3],
+    };
+    if vector.iter().all(|v| v.abs() < f32::EPSILON) {
+        vector[2] = 1.0;
+    }
+    let scalar = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
+    let distance = (scalar / template.shock_wave_radius).min(1.0);
+    let taper = distance * (1.0 - template.shock_wave_taper_off);
+    let magnitude = template.shock_wave_amount * (1.0 - taper);
+    let scale = magnitude / scalar;
+    let mut force = [vector[0] * scale, vector[1] * scale, vector[2] * scale];
+    force[2] = (force[0] * force[0] + force[1] * force[1] + force[2] * force[2]).sqrt();
+    let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, victim, module) else {
+        unreachable!("a physics module");
+    };
+    let resistance = 1.0 - data.shock_resistance.clamp(0.0, 1.0);
+    apply_force(
+        list,
+        ctx,
+        victim,
+        module,
+        [
+            force[0] * resistance,
+            force[1] * resistance,
+            force[2] * resistance,
+        ],
+    );
+    apply_random_rotation(list, ctx, victim, module);
+    set_stunned(list, ctx, victim, true);
+}
+
+/// `PhysicsBehavior::applyRandomRotation`: unless it sticks to the ground,
+/// it may bounce and its yaw, pitch and roll rates move by the module's
+/// shock maximum times a float logic random in -1 to 1.
+fn apply_random_rotation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module) else {
+        unreachable!("a physics module");
+    };
+    let (yaw, pitch, roll) = (
+        data.shock_max_yaw,
+        data.shock_max_pitch,
+        data.shock_max_roll,
+    );
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    if p.flags & STICK_TO_GROUND != 0 {
+        return;
+    }
+    set_flag(p, ALLOW_BOUNCE, true);
+    p.yaw_rate += yaw * ctx.random.real_f32(-1.0, 1.0);
+    p.pitch_rate += pitch * ctx.random.real_f32(-1.0, 1.0);
+    p.roll_rate += roll * ctx.random.real_f32(-1.0, 1.0);
+    crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
 }
 
 /// The index of the object's `PhysicsBehavior` module.
@@ -819,6 +936,28 @@ fn attempt_no_crush_damage(
     Ok(())
 }
 
+/// `SpecialAbilityUpdate::createSpecialObject`'s physics setup: the pitch
+/// rate becomes the center of mass offset, and airborne friction is off.
+pub(crate) fn prepare_special_object(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
+    let Some(module) = physics_module(list, ctx, object) else {
+        return;
+    };
+    let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module) else {
+        unreachable!("a physics module");
+    };
+    let pitch_rate = data.center_of_mass_offset;
+    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+        unreachable!("a physics module");
+    };
+    p.pitch_rate = pitch_rate;
+    set_has_pitch_roll_yaw(p);
+    p.flags &= !APPLY_FRICTION2D_WHEN_AIRBORNE;
+}
+
 /// `setPitchRate`, `setYawRate` and `setRollRate`, in that order.
 pub(crate) fn set_pitch_yaw_roll_rates(
     list: &mut ObjectList,
@@ -1243,12 +1382,14 @@ pub(crate) fn carrier_deck_height(
 
 /// `PhysicsBehavior::update` for an object not spinning, pushed or
 /// moving across the ground: gravity pulls it, the ground stops it (or
-/// keeps it, if it sticks to the ground), and the transform, its
-/// rotation unchanged, is set again, which takes the orientation from
-/// it (`Get_Z_Rotation`, a double `atan2` rounded to single precision).
-/// It sleeps forever once at rest on the ground. A stunned object,
-/// freefall and an object tilted to the terrain's slope are not ported. A
-/// jet on a
+/// keeps it, if it sticks to the ground), and the transform is set again,
+/// taking the orientation from the rotation (`Get_Z_Rotation`, a double
+/// `atan2` rounded to single precision). A bounce rights it at that yaw
+/// after the stunned destruction test.
+/// It sleeps forever once at rest on the ground. Stun relief and the stun
+/// bounce's destruction test are ported, but no shockwave damage sets the
+/// flag yet; freefall and an object tilted to the terrain's slope are not
+/// ported. A jet on a
 /// carrier's deck (with its deck height status) stands on the deck, the
 /// carrier's deck height above the ground, and taxiing there it has
 /// friction as on the ground.
@@ -1265,16 +1406,16 @@ pub(crate) fn update(
     let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module) else {
         unreachable!("a physics module");
     };
-    let height_above = |pos: [f32; 3]| pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
     let projectile = o.modules.iter().any(|m| match m.kind {
         ModuleKind::Behavior(i) => {
             PROJECTILE_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
         }
         ModuleKind::Helper(_) => false,
     });
-    let airborne_at_start = height_above(o.position) > 0.0;
+    let start_height = o.position[2] - ground_height(ctx.terrain, o.position[0], o.position[1]);
+    let airborne_at_start = start_height > 0.0;
     let held = o.disabled_mask & DISABLED_HELD != 0;
-    let significantly_above = height_above(o.position) > -(3.0 * 3.0) * globals.gravity;
+    let significantly_above = start_height > -(3.0 * 3.0) * globals.gravity;
     let (status, layer, pos) = (o.status, o.layer, o.position);
     let rotation = o
         .rotation
@@ -1295,180 +1436,225 @@ pub(crate) fn update(
     let mass = get_mass(list, ctx, object);
     let dir = unit_direction_2d(&list.objects[object]);
     let mut entered_freefall = false;
-    let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
-        unreachable!("a physics module");
-    };
-    if p.flags & UPDATE_EVER_RUN == 0 {
-        set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_start);
-    }
-    p.prev_accel = p.accel;
+    let mut bounced = false;
+    let mut ground_z = 0.0;
     let mut new_pos = pos;
     // `activeVelZ` and handleBounce's force.
     let mut active_vel_z = 0.0;
     let mut bounce_force = 0.0;
-    let start_rotation = rotation;
     let mut rotation = rotation;
-    if !held {
-        if stick_to_slope {
-            return Err(unsupported(
-                "an object tilted to the terrain's slope moving with physics is not ported",
-            ));
+    {
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        if p.flags & UPDATE_EVER_RUN == 0 {
+            set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_start);
         }
-        p.accel[2] += globals.gravity;
-        if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above || deck_taxiing {
-            apply_ypr_damping(p, 1.0 - DEFAULT_LATERAL_FRICTION);
-            if p.vel[0] != 0.0 || p.vel[1] != 0.0 {
-                let lateral = p.vel[0] * -dir[1] + p.vel[1] * dir[0];
-                let lateral_vel = [lateral * -dir[1], lateral * dir[0]];
-                let lf = mass * friction(data.lateral_friction + p.extra_friction);
-                let mut accel = [-(lf * lateral_vel[0]), -(lf * lateral_vel[1]), 0.0];
-                let motive = p.motive_force_expires > now;
-                if !motive {
-                    let forward = p.vel[0] * dir[0] + p.vel[1] * dir[1];
-                    let forward_vel = [forward * dir[0], forward * dir[1]];
-                    let ff = mass * friction(data.forward_friction + p.extra_friction);
-                    accel[0] += -(ff * forward_vel[0]);
-                    accel[1] += -(ff * forward_vel[1]);
-                } else {
-                    // applyForce: only the lateral part.
-                    let lateral = accel[0] * -dir[1] + accel[1] * dir[0];
-                    accel[0] = lateral * -dir[1];
-                    accel[1] = lateral * dir[0];
-                }
-                let mass_inv = 1.0 / mass;
-                for (a, f) in p.accel.iter_mut().zip(accel) {
-                    *a += f * mass_inv;
-                }
+        p.prev_accel = p.accel;
+        if !held {
+            if stick_to_slope {
+                return Err(unsupported(
+                    "an object tilted to the terrain's slope moving with physics is not ported",
+                ));
             }
-        } else {
-            let aerodynamics = -data.aerodynamic_friction;
+            p.accel[2] += globals.gravity;
+            if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above || deck_taxiing
+            {
+                apply_ypr_damping(p, 1.0 - DEFAULT_LATERAL_FRICTION);
+                if p.vel[0] != 0.0 || p.vel[1] != 0.0 {
+                    let lateral = p.vel[0] * -dir[1] + p.vel[1] * dir[0];
+                    let lateral_vel = [lateral * -dir[1], lateral * dir[0]];
+                    let lf = mass * friction(data.lateral_friction + p.extra_friction);
+                    let mut accel = [-(lf * lateral_vel[0]), -(lf * lateral_vel[1]), 0.0];
+                    let motive = p.motive_force_expires > now;
+                    if !motive {
+                        let forward = p.vel[0] * dir[0] + p.vel[1] * dir[1];
+                        let forward_vel = [forward * dir[0], forward * dir[1]];
+                        let ff = mass * friction(data.forward_friction + p.extra_friction);
+                        accel[0] += -(ff * forward_vel[0]);
+                        accel[1] += -(ff * forward_vel[1]);
+                    } else {
+                        // applyForce: only the lateral part.
+                        let lateral = accel[0] * -dir[1] + accel[1] * dir[0];
+                        accel[0] = lateral * -dir[1];
+                        accel[1] = lateral * dir[0];
+                    }
+                    let mass_inv = 1.0 / mass;
+                    for (a, f) in p.accel.iter_mut().zip(accel) {
+                        *a += f * mass_inv;
+                    }
+                }
+            } else {
+                let aerodynamics = -data.aerodynamic_friction;
+                for i in 0..3 {
+                    p.accel[i] += p.vel[i] * aerodynamics;
+                }
+                apply_ypr_damping(p, 1.0 + aerodynamics);
+            }
             for i in 0..3 {
-                p.accel[i] += p.vel[i] * aerodynamics;
-            }
-            apply_ypr_damping(p, 1.0 + aerodynamics);
-        }
-        for i in 0..3 {
-            p.vel[i] += p.accel[i];
-            if p.vel[i].abs() < 0.001 {
-                p.vel[i] = 0.0;
-            }
-        }
-        p.vel_mag = INVALID_VEL_MAG;
-        let old_z = pos[2];
-        // Braking keeps x and y, which no velocity moves yet.
-        if status & OBJECT_STATUS_BRAKING == 0 {
-            new_pos[0] += p.vel[0];
-            new_pos[1] += p.vel[1];
-        }
-        new_pos[2] += p.vel[2];
-        if p.flags & IS_STUNNED != 0 {
-            return Err(unsupported("a stunned object's physics is not ported"));
-        }
-        if p.flags & HAS_PITCHROLLYAW != 0 {
-            let factor = data.pitch_roll_yaw_factor;
-            let mut pitch = p.pitch_rate * factor;
-            // A center of mass listing dampens the pitch towards straight
-            // down or straight up.
-            let offset = data.center_of_mass_offset;
-            if offset != 0.0 {
-                let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
-                let xy = (x[0] * x[0] + x[1] * x[1]).sqrt();
-                let pitch_angle = f64::from(x[2]).atan2(f64::from(xy)) as f32;
-                use std::f32::consts::FRAC_PI_2;
-                let remaining = if offset > 0.0 {
-                    FRAC_PI_2 - pitch_angle
-                } else {
-                    -FRAC_PI_2 + pitch_angle
-                };
-                pitch *= remaining.sin();
-            }
-            rotate_x(&mut rotation, p.roll_rate * factor);
-            rotate_y(&mut rotation, pitch);
-            rotate_z(&mut rotation, p.yaw_rate * factor);
-        }
-        let layer_z = crate::ai::clipped_layer_height(
-            &list.bridges,
-            &list.pathfinder,
-            ctx,
-            new_pos[0],
-            new_pos[1],
-            layer,
-        )?;
-        let ground_z = layer_z + deck_height;
-        // handleBounce: the angles it sets are replaced by the transform
-        // below, and a bounce rights the object at its yaw before this
-        // frame's spin, read back from the angles it set.
-        if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {
-            let stiffness = globals.ground_stiffness.clamp(0.01, 0.99);
-            let vz = p.vel[2];
-            let desired_accel_z = if old_z > ground_z && vz < 0.0 {
-                vz.abs() * stiffness
-            } else {
-                0.0
-            };
-            apply_ypr_damping(p, 0.7);
-            bounce_force = mass * desired_accel_z;
-            if bounce_force > 0.0 {
-                let yaw = |r: &[[f32; 3]; 3]| f64::from(r[1][0]).atan2(f64::from(r[0][0])) as f32;
-                let set = crate::art::orientation_rotation(yaw(&start_rotation));
-                rotation = crate::art::orientation_rotation(yaw(&set));
-            } else {
-                set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
-            }
-        }
-        active_vel_z = p.vel[2];
-        if new_pos[2] <= ground_z {
-            let dz = ground_z - new_pos[2];
-            p.vel[2] += dz;
-            if p.vel[2] > 0.0 {
-                p.vel[2] = 0.0;
+                p.vel[i] += p.accel[i];
+                if p.vel[i].abs() < 0.001 {
+                    p.vel[i] = 0.0;
+                }
             }
             p.vel_mag = INVALID_VEL_MAG;
-            new_pos[2] = ground_z;
-            p.flags &= !ALLOW_TO_FALL;
-        } else if p.flags & IS_IN_FREEFALL != 0 {
-            entered_freefall = true;
-        } else if p.flags & STICK_TO_GROUND != 0 && p.flags & ALLOW_TO_FALL == 0 {
-            new_pos[2] = ground_z;
+            let old_z = pos[2];
+            // Braking keeps x and y, which no velocity moves yet.
+            if status & OBJECT_STATUS_BRAKING == 0 {
+                new_pos[0] += p.vel[0];
+                new_pos[1] += p.vel[1];
+            }
+            new_pos[2] += p.vel[2];
+            // Check when to clear the stunned status.
+            if p.flags & IS_STUNNED != 0
+                && (p.vel.iter().all(|v| v.abs() < STUN_RELIEF_EPSILON) || !significantly_above)
+            {
+                p.flags &= !IS_STUNNED;
+            }
+            if p.flags & HAS_PITCHROLLYAW != 0 {
+                let factor = data.pitch_roll_yaw_factor;
+                let mut pitch = p.pitch_rate * factor;
+                // A center of mass listing dampens the pitch towards straight
+                // down or straight up.
+                let offset = data.center_of_mass_offset;
+                if offset != 0.0 {
+                    let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
+                    let xy = (x[0] * x[0] + x[1] * x[1]).sqrt();
+                    let pitch_angle = f64::from(x[2]).atan2(f64::from(xy)) as f32;
+                    use std::f32::consts::FRAC_PI_2;
+                    let remaining = if offset > 0.0 {
+                        FRAC_PI_2 - pitch_angle
+                    } else {
+                        -FRAC_PI_2 + pitch_angle
+                    };
+                    pitch *= remaining.sin();
+                }
+                rotate_x(&mut rotation, p.roll_rate * factor);
+                rotate_y(&mut rotation, pitch);
+                rotate_z(&mut rotation, p.yaw_rate * factor);
+            }
+            let layer_z = crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                new_pos[0],
+                new_pos[1],
+                layer,
+            )?;
+            ground_z = layer_z + deck_height;
+            // handleBounce: if it is falling, it is set to its yaw, level or
+            // upside down (a z axis not above zero). This frame's spin above
+            // is already in `rotation`; the transform below writes it back.
+            if p.flags & ALLOW_BOUNCE != 0 && new_pos[2] <= ground_z {
+                let stiffness = globals.ground_stiffness.clamp(0.01, 0.99);
+                let vz = p.vel[2];
+                let desired_accel_z = if old_z > ground_z && vz < 0.0 {
+                    vz.abs() * stiffness
+                } else {
+                    0.0
+                };
+                apply_ypr_damping(p, 0.7);
+                bounce_force = mass * desired_accel_z;
+                if vz < 0.0 {
+                    let yaw = f64::from(rotation[1][0]).atan2(f64::from(rotation[0][0])) as f32;
+                    let roll = if rotation[2][2] > 0.0 {
+                        0.0
+                    } else {
+                        std::f32::consts::PI
+                    };
+                    rotation = set_angles_yaw_roll(yaw, roll);
+                }
+                if bounce_force <= 0.0 {
+                    set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
+                }
+            }
+            bounced = bounce_force > 0.0;
+            active_vel_z = p.vel[2];
         }
     }
-    p.accel = [0.0; 3];
-    p.previous_overlap = p.current_overlap;
-    p.current_overlap = INVALID_ID;
-    if bounce_force > 0.0 && p.flags & ALLOW_BOUNCE != 0 {
-        p.accel[2] += bounce_force * (1.0 / mass);
+    // handleBounce calls testStunnedUnitForDestruction when it returns a
+    // bounce force, before the ground-slam adjustment. A stunned object
+    // that is upside down, off the map, or on a cliff or in water it has
+    // no locomotor for is killed.
+    if bounced
+        && physics(list, ctx, object).is_some_and(|p| p.flags & IS_STUNNED != 0)
+        && stunned_unit_illegal(list, ctx, object, &rotation)?
+    {
+        crate::death::kill(list, ctx, object)?;
     }
-    let airborne_at_end = height_above(if held { pos } else { new_pos }) > 0.0;
-    // Compared with last frame, since something holding the object may have
-    // moved it. The speed tells how far it fell (v = sqrt(2*g*h)); a steep
-    // fall hurts unless it is a projectile, and going down hills does not.
-    let landed = p.flags & WAS_AIRBORNE_LAST_FRAME != 0
-        && !airborne_at_end
-        && p.flags & IMMUNE_TO_FALLING_DAMAGE == 0;
+    let airborne_at_end;
+    let landed;
     let mut falling_damage = None;
-    if landed {
-        let net_speed = -active_vel_z - data.min_fall_speed_for_damage(globals.gravity);
-        const MIN_ANGLE_TAN: f32 = 3.0;
-        const TINY_DELTA: f32 = 0.01;
-        let steep = |v: f32| v.abs() <= TINY_DELTA || (active_vel_z / v).abs() >= MIN_ANGLE_TAN;
-        if net_speed > 0.0 && !projectile && steep(p.vel[0]) && steep(p.vel[1]) {
-            falling_damage = Some(net_speed * mass * data.fall_height_damage_factor);
+    let splat;
+    let asleep;
+    {
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        if !held {
+            if new_pos[2] <= ground_z {
+                let dz = ground_z - new_pos[2];
+                p.vel[2] += dz;
+                if p.vel[2] > 0.0 {
+                    p.vel[2] = 0.0;
+                }
+                p.vel_mag = INVALID_VEL_MAG;
+                new_pos[2] = ground_z;
+                p.flags &= !ALLOW_TO_FALL;
+            } else if p.flags & IS_IN_FREEFALL != 0 {
+                entered_freefall = true;
+            } else if p.flags & STICK_TO_GROUND != 0 && p.flags & ALLOW_TO_FALL == 0 {
+                new_pos[2] = ground_z;
+            }
         }
+        p.accel = [0.0; 3];
+        p.previous_overlap = p.current_overlap;
+        p.current_overlap = INVALID_ID;
+        if bounce_force > 0.0 && p.flags & ALLOW_BOUNCE != 0 {
+            p.accel[2] += bounce_force * (1.0 / mass);
+        }
+        let end_pos = if held { pos } else { new_pos };
+        airborne_at_end = end_pos[2] - ground_height(ctx.terrain, end_pos[0], end_pos[1]) > 0.0;
+        // Compared with last frame, since something holding the object may have
+        // moved it. The speed tells how far it fell (v = sqrt(2*g*h)); a steep
+        // fall hurts unless it is a projectile, and going down hills does not.
+        landed = p.flags & WAS_AIRBORNE_LAST_FRAME != 0
+            && !airborne_at_end
+            && p.flags & IMMUNE_TO_FALLING_DAMAGE == 0;
+        if landed {
+            let net_speed = -active_vel_z - data.min_fall_speed_for_damage(globals.gravity);
+            const MIN_ANGLE_TAN: f32 = 3.0;
+            const TINY_DELTA: f32 = 0.01;
+            let steep = |v: f32| v.abs() <= TINY_DELTA || (active_vel_z / v).abs() >= MIN_ANGLE_TAN;
+            if net_speed > 0.0 && !projectile && steep(p.vel[0]) && steep(p.vel[1]) {
+                falling_damage = Some(net_speed * mass * data.fall_height_damage_factor);
+            }
+        }
+        if !airborne_at_end {
+            p.flags &= !IS_IN_FREEFALL;
+        }
+        let small = p.vel.iter().all(|v| v.abs() < 0.01);
+        splat = data.kill_when_resting_on_ground && !airborne_at_end && small;
+        p.flags |= UPDATE_EVER_RUN;
+        set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
+        // calcSleepTime (SLEEPY_PHYSICS).
+        asleep = p.vel == [0.0; 3]
+            && p.flags & HAS_PITCHROLLYAW == 0
+            && p.motive_force_expires <= now
+            && layer == LAYER_GROUND
+            && !airborne_at_end
+            && p.previous_overlap == INVALID_ID;
     }
-    if !airborne_at_end {
-        p.flags &= !IS_IN_FREEFALL;
+    if bounced {
+        // Right the object after the bounce since the pitch and roll may have
+        // been affected: the original reads the yaw back from the matrix
+        // `handleBounce` set, then zeroes pitch and roll. This is after
+        // `handleBounce`'s stunned destruction test, which still saw the
+        // upside-down matrix.
+        let (c, s) = (rotation[0][0], rotation[1][0]);
+        let yaw = (f64::from(s).atan2(f64::from(c))) as f32;
+        rotation = set_angles_yaw_roll(yaw, 0.0);
     }
-    let small = p.vel.iter().all(|v| v.abs() < 0.01);
-    let splat = data.kill_when_resting_on_ground && !airborne_at_end && small;
-    p.flags |= UPDATE_EVER_RUN;
-    set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
-    // calcSleepTime (SLEEPY_PHYSICS).
-    let asleep = p.vel == [0.0; 3]
-        && p.flags & HAS_PITCHROLLYAW == 0
-        && p.motive_force_expires <= now
-        && layer == LAYER_GROUND
-        && !airborne_at_end
-        && p.previous_overlap == INVALID_ID;
     if !held {
         // setTransformMatrix with the rotation it had.
         let (c, s) = (rotation[0][0], rotation[1][0]);
@@ -1540,6 +1726,55 @@ pub(crate) fn update(
     } else {
         UPDATE_SLEEP_NONE
     })
+}
+
+/// `Matrix3D::setAngles` with no pitch: the yaw, then a roll about the
+/// local x axis. `handleBounce` uses roll zero for an upright z axis and PI
+/// for one at or below zero.
+fn set_angles_yaw_roll(yaw: f32, roll: f32) -> [[f32; 3]; 3] {
+    let (c, s) = (yaw.cos(), yaw.sin());
+    let (cr, sr) = (roll.cos(), roll.sin());
+    // Columns are the local x, y and z axes.
+    let x = [c, s, 0.0];
+    let y = [-s * cr, c * cr, sr];
+    let z = [s * sr, -c * sr, cr];
+    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+}
+
+/// `PhysicsBehavior::testStunnedUnitForDestruction`, after its
+/// `IS_STUNNED` gate: upside down, off the map, or on a cliff or in water
+/// without a locomotor for that surface. No AI means the terrain checks
+/// do not run.
+fn stunned_unit_illegal(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    rotation: &[[f32; 3]; 3],
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    if rotation[2][2] < 0.0 {
+        return Ok(true);
+    }
+    if o.off_map {
+        return Ok(true);
+    }
+    let Some(module) = ai_module(list, object) else {
+        return Ok(false);
+    };
+    let ModuleState::Ai(state) = &o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let surfaces = state.locomotor_set.valid_surfaces;
+    if let Some(terrain) = ctx.terrain {
+        let [x, y, _] = o.position;
+        if terrain.is_cliff_cell(x, y) && surfaces & surface("CLIFF") == 0 {
+            return Ok(true);
+        }
+        if terrain.is_underwater(x, y)? && surfaces & surface("WATER") == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn set_flag(p: &mut Physics, flag: u32, on: bool) {

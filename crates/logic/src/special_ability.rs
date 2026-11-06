@@ -4,14 +4,18 @@
 // See LICENSE.md.
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
-//! powers, a bomb truck's disguise and Black Lotus's capture of a building are
-//! ported; the rest stop by name when ordered, as does anything of the others'
-//! data that these do not use: fleeing afterward and persistence. Sounds and
-//! the capture's laser and flashing are the client's.
+//! powers, a bomb truck's disguise, Black Lotus's capture of a building and
+//! the mine-clearing charges (TNT, timed, booby trap and remote) are ported;
+//! the rest stop by name when ordered, as does persistent preparation. A
+//! targetless remote trigger blows the charges already placed without
+//! revealing a saboteur that loses stealth on triggering. Sounds and the
+//! capture's laser and flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+};
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -24,6 +28,14 @@ const HUGE_DISTANCE: f32 = 10_000_000.0;
 
 /// `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING`.
 const BLACKLOTUS_CAPTURE: &str = "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING";
+
+/// The abilities that place a sticky-bomb special object on a target.
+const CHARGE_ABILITIES: [&str; 4] = [
+    "SPECIAL_TANKHUNTER_TNT_ATTACK",
+    "SPECIAL_TIMED_CHARGES",
+    "SPECIAL_BOOBY_TRAP",
+    "SPECIAL_REMOTE_CHARGES",
+];
 
 /// The powers `initiateIntentToDoSpecialPower` turns off on another module.
 const EXCLUSIVE_ABILITIES: [&str; 7] = [
@@ -64,6 +76,8 @@ pub struct SpecialAbility {
     pub facing_initiated: bool,
     pub facing_complete: bool,
     pub within_start_ability_range: bool,
+    /// `m_specialObjectIDList`: the objects this ability made, in order.
+    pub special_object_ids: Vec<ObjectId>,
 }
 
 fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut SpecialAbility {
@@ -71,6 +85,75 @@ fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut SpecialAbi
         ModuleState::SpecialAbility(state) => state,
         _ => unreachable!("a special ability"),
     }
+}
+
+/// `SpecialAbilityUpdate::validateSpecialObjects`: forget the ids of
+/// special objects that have left the object list.
+fn validate_special_objects(list: &mut ObjectList, object: usize, module: usize) {
+    let ids = state(list, object, module).special_object_ids.clone();
+    let live: Vec<ObjectId> = ids
+        .into_iter()
+        .filter(|&id| list.find(id).is_some())
+        .collect();
+    state(list, object, module).special_object_ids = live;
+}
+
+/// `SpecialAbilityUpdate::killSpecialObjects`: destroy every object this
+/// ability made and clear the list.
+fn kill_special_objects(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let ids = std::mem::take(&mut state(list, object, module).special_object_ids);
+    for id in ids {
+        if let Some(made) = list.find(id) {
+            crate::destroy::destroy_object(list, ctx, made)?;
+        }
+    }
+    Ok(())
+}
+
+/// `SpecialAbilityUpdate::createSpecialObject`: at the ability owner's
+/// position and orientation, on its team, its experience going to the
+/// ability's owner, with the physics tweaks that let a charge settle;
+/// tracked with the others. At the persistent limit it makes nothing; at
+/// the non-persistent limit the old ones are destroyed first.
+fn create_special_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> io::Result<Option<usize>> {
+    if data.special_object_name.is_empty() {
+        return Ok(None);
+    }
+    validate_special_objects(list, object, module);
+    if state(list, object, module).special_object_ids.len() >= data.max_special_objects as usize {
+        if data.special_objects_persistent {
+            return Ok(None);
+        }
+        kill_special_objects(list, ctx, object, module)?;
+    }
+    let Some(template) = ctx.things.find_index(&data.special_object_name) else {
+        return Ok(None);
+    };
+    let team = list.objects[object].team;
+    let made = new_object(list, ctx, template, Some(team), 0)?;
+    let (position, orientation) = {
+        let owner = &list.objects[object];
+        (owner.position, owner.orientation)
+    };
+    set_position(list, ctx, made, position)?;
+    set_orientation(list, ctx, made, orientation)?;
+    // So a charge's kill gives its experience to the ability's owner.
+    list.objects[made].experience_sink = list.objects[object].id;
+    crate::physics::prepare_special_object(list, ctx, made);
+    let id = list.objects[made].id;
+    state(list, object, module).special_object_ids.push(id);
+    Ok(Some(made))
 }
 
 fn calc_sleep_time(
@@ -105,8 +188,9 @@ fn power_type(
 /// `SpecialAbilityUpdate::initiateIntentToDoSpecialPower`, if the module is
 /// for the power: the target is taken, and the unit goes idle, packed unless
 /// it has no unpacking to do, and wakes. The original's other mutually
-/// exclusive abilities on the object are told to stop. (Only capture and
-/// disguise are ported, and the original's list leaves disguise alone.)
+/// exclusive abilities on the object are told to stop; its list leaves
+/// disguise alone. Disguise, the building capture and the charge abilities
+/// are the powers this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -119,7 +203,10 @@ pub(crate) fn initiate_intent(
     let Some(kind) = power_type(ctx, data) else {
         return Ok(false);
     };
-    if kind != "SPECIAL_DISGUISE_AS_VEHICLE" && kind != BLACKLOTUS_CAPTURE {
+    if kind != "SPECIAL_DISGUISE_AS_VEHICLE"
+        && kind != BLACKLOTUS_CAPTURE
+        && !CHARGE_ABILITIES.contains(&kind)
+    {
         return Err(unsupported(format!(
             "the special ability {kind} is not ported"
         )));
@@ -127,10 +214,14 @@ pub(crate) fn initiate_intent(
     let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
     let pos = target.is_none().then_some(target_pos).flatten();
     let s = state(list, object, module);
+    // The special objects already made outlive an intent (remote charges
+    // are detonated by a later, targetless one).
+    let special_object_ids = std::mem::take(&mut s.special_object_ids);
     *s = SpecialAbility {
         target: id,
         target_pos: pos.unwrap_or([0.0; 3]),
         packing: PackingState::Packed,
+        special_object_ids,
         ..SpecialAbility::default()
     };
     clear_conditions(
@@ -534,46 +625,126 @@ fn trigger_ability_effect(
     }
     let kind = power_type(ctx, data);
     let target = state(list, object, module).target;
-    if kind == Some(BLACKLOTUS_CAPTURE) {
-        let Some(target) = list.find(target) else {
-            return Ok(());
-        };
-        // A mined building can go off, and either death cancels the capture.
-        crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
-        if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
-            return Ok(());
-        }
-        if list.objects[target].team == list.objects[object].team {
-            // A colleague captured it first.
-            return Ok(());
-        }
-        if crate::partition::is_garrisonable(list, ctx, target) {
-            // Taking a garrison empties it instead: setting it to our team
-            // while we are not in it would be confusing. This is
-            // `removeAllContained(TRUE)`: the stealth garrison riders are
-            // exposed, and the garrison's own removal recalcs its apparent
-            // controlling player.
-            crate::capture::remove_all_contained(list, ctx, target, true)?;
-        } else {
-            // `Object::defect` to our team with one frame of defector flash
-            // (`detectionTime = 1`); the visual flash is the client's, but
-            // the private undetected-defector status is gameplay.
-            let player = crate::upgrade::controlling_player(list, ctx, object);
-            if let Some(team) = ctx.players.players[player].default_team {
-                crate::capture::defect_with_detection(list, ctx, target, team, 1)?;
+    // `okToLoseStealth`: blowing up charges already placed is not a trigger
+    // that reveals the user, unlike placing one.
+    let mut ok_to_lose_stealth = true;
+    match kind {
+        Some(BLACKLOTUS_CAPTURE) => {
+            let Some(target) = list.find(target) else {
+                return Ok(());
+            };
+            // A mined building can go off, and either death cancels the capture.
+            crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
+            if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
+                return Ok(());
             }
-            start_power_recharge(list, ctx, object, data)?;
+            if list.objects[target].team == list.objects[object].team {
+                // A colleague captured it first.
+                return Ok(());
+            }
+            if crate::partition::is_garrisonable(list, ctx, target) {
+                // Taking a garrison empties it instead: setting it to our team
+                // while we are not in it would be confusing. This is
+                // `removeAllContained(TRUE)`: the stealth garrison riders are
+                // exposed, and the garrison's own removal recalcs its apparent
+                // controlling player.
+                crate::capture::remove_all_contained(list, ctx, target, true)?;
+            } else {
+                // `Object::defect` to our team with one frame of defector flash
+                // (`detectionTime = 1`); the visual flash is the client's, but
+                // the private undetected-defector status is gameplay.
+                let player = crate::upgrade::controlling_player(list, ctx, object);
+                if let Some(team) = ctx.players.players[player].default_team {
+                    crate::capture::defect_with_detection(list, ctx, target, team, 1)?;
+                }
+                start_power_recharge(list, ctx, object, data)?;
+            }
         }
-    } else if let Some(target) = list.find(target) {
-        crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
+        Some("SPECIAL_DISGUISE_AS_VEHICLE") => {
+            if let Some(target) = list.find(target) {
+                crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
+            }
+        }
+        Some("SPECIAL_TANKHUNTER_TNT_ATTACK" | "SPECIAL_TIMED_CHARGES" | "SPECIAL_BOOBY_TRAP") => {
+            let Some(target) = list.find(target) else {
+                return Ok(());
+            };
+            // A mined target can go off; a death on either side cancels the
+            // placement. A booby trap never doubles up on the same target.
+            crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
+            if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
+                return Ok(());
+            }
+            if kind == Some("SPECIAL_BOOBY_TRAP")
+                && list.objects[target].status & crate::death::status_bit("BOOBY_TRAPPED") != 0
+            {
+                return Ok(());
+            }
+            if let Some(charge) = create_special_object(list, ctx, object, module, data)? {
+                if !crate::sticky_bomb::place_on_target(list, ctx, charge, target, Some(object))? {
+                    kill_special_objects(list, ctx, object, module)?;
+                }
+            }
+        }
+        Some("SPECIAL_REMOTE_CHARGES") => {
+            if let Some(target) = list.find(target) {
+                crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
+                if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
+                    return Ok(());
+                }
+            }
+            let (id, pos) = {
+                let s = state(list, object, module);
+                (s.target, s.target_pos)
+            };
+            if id == INVALID_ID && pos == [0.0; 3] {
+                // No target and no place: blow up the charges already made.
+                let ids = state(list, object, module).special_object_ids.clone();
+                for id in ids {
+                    if let Some(charge) = list.find(id) {
+                        // The original only skips the reveal for a charge
+                        // whose `StickyBombUpdate` it actually detonates.
+                        let sticky = (0..list.objects[charge].modules.len()).any(|m| {
+                            matches!(
+                                crate::upgrade::module_data(list, ctx, charge, m),
+                                Some(ModuleData::StickyBombUpdate(_))
+                            )
+                        });
+                        crate::sticky_bomb::detonate_charge(list, ctx, charge)?;
+                        if sticky {
+                            ok_to_lose_stealth = false;
+                        }
+                    }
+                }
+            } else {
+                let Some(target) = list.find(id) else {
+                    return Ok(());
+                };
+                if let Some(charge) = create_special_object(list, ctx, object, module, data)? {
+                    if !crate::sticky_bomb::place_on_target(
+                        list,
+                        ctx,
+                        charge,
+                        target,
+                        Some(object),
+                    )? {
+                        kill_special_objects(list, ctx, object, module)?;
+                    }
+                }
+            }
+        }
+        _ => {}
     }
-    if data.lose_stealth_on_trigger {
+    if data.lose_stealth_on_trigger && ok_to_lose_stealth {
         crate::stealth::mark_as_detected_by_ability(list, ctx, object)?;
     }
     Ok(())
 }
 
-/// `finishAbility`: idle, or fleeing (not ported), and the ability is over.
+/// `finishAbility`: with a target and a flee range, step away from where
+/// the ability was used (turning towards the bomb first when the ability
+/// flips the object), away from a mine of the owner's already near that
+/// place, and move there; otherwise go idle. Either way the ability ends.
 fn finish_ability(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -581,16 +752,57 @@ fn finish_ability(
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
+    let target = state(list, object, module).target;
     let s = state(list, object, module);
     s.within_start_ability_range = false;
     s.packing = PackingState::None;
     let valid_target = s.target_pos != [0.0; 3] || s.target != INVALID_ID;
     if data.flee_range_after_completion != 0.0 && valid_target {
-        return Err(unsupported(
-            "fleeing after a special ability is not ported".to_owned(),
-        ));
-    }
-    if ai_module(list, object).is_some() {
+        let flee = data.flee_range_after_completion;
+        let start = list.objects[object].position;
+        let [dx, dy] = crate::physics::unit_direction_2d(&list.objects[object]);
+        let sign = if data.flip_object_after_unpacking || data.flip_object_after_packing {
+            1.0
+        } else {
+            -1.0
+        };
+        let mut pos = [
+            start[0] + dx * flee * sign,
+            start[1] + dy * flee * sign,
+            start[2],
+        ];
+        // Do not run back towards a mine already planted near the place
+        // being fled to: step away from that mine instead.
+        let player = crate::upgrade::controlling_player(list, ctx, object);
+        let mine = crate::partition::closest_object_to_position(list, pos, flee, |other| {
+            Ok(crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[other].template],
+                "MINE",
+            ) && crate::upgrade::controlling_player(list, ctx, other) == player)
+        })?;
+        if let Some(mine) = mine {
+            let mp = list.objects[mine].position;
+            let mut dir = [pos[0] - mp[0], pos[1] - mp[1]];
+            let length = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+            if length != 0.0 {
+                dir = [dir[0] / length, dir[1] / length];
+            }
+            pos = [mp[0] + dir[0] * flee, mp[1] + dir[1] * flee, mp[2]];
+        }
+        // A zero motive force makes the AI think it is already moving, so
+        // the move starts without an idle frame.
+        crate::physics::apply_motive_force_of(list, ctx, object, [0.0; 3]);
+        if let Some(ai) = ai_module(list, object) {
+            crate::ai::moving::ai_move_to_position(list, ctx, object, ai, pos, CommandSource::Ai)?;
+            if let Some(target) = list.find(target) {
+                let id = list.objects[target].id;
+                let ModuleState::Ai(state) = &mut list.objects[object].modules[ai].state else {
+                    unreachable!("an AI module");
+                };
+                state.ignore_obstacle = id;
+            }
+        }
+    } else if ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
     }
     on_exit(list, object, module);
@@ -626,6 +838,9 @@ pub(crate) fn update(
     }
     if !state(list, object, module).active {
         return Ok(calc_sleep_time(list, object, module, data));
+    }
+    if data.always_validate_special_objects {
+        validate_special_objects(list, object, module);
     }
     let Some(ai) = ai_module(list, object) else {
         on_exit(list, object, module);

@@ -429,17 +429,32 @@ fn handle_objects_on_bridge_on_die(
     let polygon = [info.from_left, info.from_right, info.to_right, info.to_left];
     let low_z = polygon.iter().fold(polygon[0][2], |low, p| low.min(p[2]));
     let radius = (info.to_left[0] - bridge_pos[0]).hypot(info.to_left[1] - bridge_pos[1]);
+    // `iterateObjectsInRange` with `FROM_CENTER_2D` and `ITER_FASTEST`.
     let found =
-        crate::partition::objects_in_range_of_position_2d(list, bridge_pos, radius, |_| Ok(true))?;
+        crate::partition::objects_in_range_of_position(list, bridge_pos, radius, |_| Ok(true))?;
     for other in found {
         if source_is(list, ctx, other, "BRIDGE") || source_is(list, ctx, other, "BRIDGE_TOWER") {
             continue;
         }
         let pos = list.objects[other].position;
-        if pos[2] - crate::terrain::ground_height(ctx.terrain, pos[0], pos[1]) > 0.0
+        let other_layer = list.objects[other].layer;
+        // `Object::isAboveTerrain` measures against the layer the object is
+        // on, so a unit at the deck's height is not above it; measuring the
+        // ground would skip everything standing on the bridge.
+        let above_terrain = pos[2]
+            - crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                pos[0],
+                pos[1],
+                other_layer,
+            )?
+            > 0.0;
+        if above_terrain
             || pos[2] < low_z
             || !point_inside_area_2d(pos, &polygon)
-            || list.objects[other].layer != layer
+            || other_layer != layer
         {
             continue;
         }

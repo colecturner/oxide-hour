@@ -1209,7 +1209,7 @@ fn create_laser(
 /// firer gives it a huge amount of its damage: with a radius, as the firer
 /// comes up among the rest; without, instead of hurting the victim.
 /// A historic bonus is checked first ([`historic_bonus`]). Directional
-/// damage and shock waves are not ported.
+/// damage is not ported.
 fn deal_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1373,7 +1373,9 @@ fn historic_bonus(
 }
 
 /// The damage of one victim. A projectile's damage is its launcher's, much
-/// more useful to the AI.
+/// more useful to the AI, but its shockwave is computed from the projectile
+/// itself: `dealDamageInternal` takes the direction before it replaces the
+/// source with the launcher.
 fn deal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1385,9 +1387,10 @@ fn deal(
     if template.radius_damage_angle < PI {
         return Err(unsupported("directional radius damage is not ported"));
     }
-    if template.shock_wave_amount > 0.0 {
-        return Err(unsupported("a weapon's shock wave is not ported"));
-    }
+    // `WeaponTemplate::dealDamageInternal` fills `m_shockWaveVector` from
+    // the source object before replacing a projectile's `m_sourceID` with
+    // its launcher, so the push is measured from the impact, not the firer.
+    let shockwave_source = source;
     let mut source = source;
     if let Some(from) = source {
         if let Some(pui) = crate::projectile::pui(list, ctx, from) {
@@ -1405,7 +1408,9 @@ fn deal(
             source,
             amount,
         },
-    )
+    )?;
+    crate::physics::apply_shockwave(list, ctx, shockwave_source, victim, template);
+    Ok(())
 }
 
 /// `WeaponTemplate::shouldProjectileCollideWith`: its intended victim,

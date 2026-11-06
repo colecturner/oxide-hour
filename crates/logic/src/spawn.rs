@@ -126,10 +126,14 @@ pub(crate) fn update(
     if data.aggregate_health {
         compute_aggregate_states(list, ctx, object, module, data)?;
     }
+    // `getProducerID() != INVALID_ID`: made by a production module
+    // rather than placed by a script or the world builder. The original
+    // pushes this boolean, not the birth frame it computes.
+    let runtime_produced = list.objects[object].producer != INVALID_ID;
     let s = spawn(list, object, module);
     if !s.initial_burst_times_inited {
         s.initial_burst_times_inited = true;
-        let runtime_produced = 0;
+        let runtime_produced = i32::from(runtime_produced);
         for index in 0..data.spawn_number {
             s.replacement_times.push(if data.initial_burst > 0 {
                 runtime_produced
@@ -342,9 +346,11 @@ fn exit_via(
 }
 
 /// `createSpawn` leaving by budding. While its initial burst lasts, a
-/// spawner a structure produced would put the slave out of that
-/// structure's exit, which is not ported (a map object has no
-/// producer). Otherwise the slave buds from the other slave closest to
+/// spawner a structure produced puts the slave out of that structure's
+/// exit (the exit's door is reserved but the result ignored, as in the
+/// original) and counts the burst down; a map object has no producer,
+/// and a producer that is no structure or has no exit falls through.
+/// Otherwise the slave buds from the other slave closest to
 /// the spawner (by their centers across the ground, closer than
 /// 999,999.9), or from none: only a queue exit does anything
 /// ([`exit_queue_by_budding`]); the others' `exitObjectByBudding` is
@@ -358,16 +364,25 @@ fn exit_by_budding(
     made: usize,
 ) -> io::Result<()> {
     if spawn(list, object, module).initial_burst_countdown > 0 {
-        let barracks = list.find(list.objects[object].producer);
-        if barracks.is_some_and(|b| {
-            crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[b].template],
+        if let Some(barracks) = list.find(list.objects[object].producer) {
+            if crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[barracks].template],
                 "STRUCTURE",
-            )
-        }) {
-            return Err(unsupported(
-                "a slave leaving through its spawner's producer's exit is not ported",
-            ));
+            ) {
+                if let Some(producer_exit) = producer_exit(list, ctx, barracks)? {
+                    // The original reserves the producer's door but does not
+                    // test whether one was free; the exit itself is asked to
+                    // put the slave out and the burst counts down regardless.
+                    let _free = reserve_via(list, ctx, barracks, producer_exit)?;
+                    exit_via(list, ctx, barracks, producer_exit, made)?;
+                    // Let the parent's producer exit him, but he thinks it
+                    // was the spawner.
+                    let producer = list.objects[object].id;
+                    list.objects[made].producer = producer;
+                    spawn(list, object, module).initial_burst_countdown -= 1;
+                    return Ok(());
+                }
+            }
         }
     }
     let mut host = None;
@@ -474,35 +489,62 @@ enum Exit {
     FlightDeck(usize),
 }
 
+/// `Object::getObjectExitInterface`'s first behavior with an update exit.
+fn behavior_exit(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Option<Exit>> {
+    for module in 0..list.objects[object].modules.len() {
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::SpawnPointProductionExitUpdate(_)) => {
+                return Ok(Some(Exit::SpawnPoint(module)))
+            }
+            Some(ModuleData::SupplyCenterProductionExitUpdate(_)) => {
+                return Ok(Some(Exit::SupplyCenter(module)))
+            }
+            Some(ModuleData::DefaultProductionExitUpdate(_)) => {
+                return Ok(Some(Exit::Default(module)))
+            }
+            Some(ModuleData::FlightDeckBehavior(_)) => return Ok(Some(Exit::FlightDeck(module))),
+            Some(ModuleData::ParkingPlaceBehavior(_)) => {
+                return Err(unsupported("leaving by a parking place is not ported"))
+            }
+            Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Some(Exit::Queue(module))),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The contain exit, of a tunnel alone.
+fn tunnel_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Exit> {
+    for module in 0..list.objects[object].modules.len() {
+        if let Some(ModuleData::TunnelContain(_)) = module_data(list, ctx, object, module) {
+            return Some(Exit::Tunnel(module));
+        }
+    }
+    None
+}
+
 /// `Object::getObjectExitInterface`: the first behavior with an update
 /// exit, else the contain's. A flight deck's and parking place's exits and
 /// other contains' are not ported.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
-    for module in 0..list.objects[object].modules.len() {
-        match module_data(list, ctx, object, module) {
-            Some(ModuleData::SpawnPointProductionExitUpdate(_)) => {
-                return Ok(Exit::SpawnPoint(module))
-            }
-            Some(ModuleData::SupplyCenterProductionExitUpdate(_)) => {
-                return Ok(Exit::SupplyCenter(module))
-            }
-            Some(ModuleData::DefaultProductionExitUpdate(_)) => return Ok(Exit::Default(module)),
-            Some(ModuleData::FlightDeckBehavior(_)) => return Ok(Exit::FlightDeck(module)),
-            Some(ModuleData::ParkingPlaceBehavior(_)) => {
-                return Err(unsupported("leaving by a parking place is not ported"))
-            }
-            Some(ModuleData::QueueProductionExitUpdate(_)) => return Ok(Exit::Queue(module)),
-            _ => {}
-        }
+    if let Some(exit) = behavior_exit(list, ctx, object)? {
+        return Ok(exit);
     }
-    for module in 0..list.objects[object].modules.len() {
-        if let Some(ModuleData::TunnelContain(_)) = module_data(list, ctx, object, module) {
-            return Ok(Exit::Tunnel(module));
-        }
-    }
-    Err(unsupported(
-        "a spawner leaving through its contain is not ported",
-    ))
+    tunnel_exit(list, ctx, object)
+        .ok_or_else(|| unsupported("a spawner leaving through its contain is not ported"))
+}
+
+/// The exit a spawner's producer would put its slave out, if it has one.
+fn producer_exit(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Option<Exit>> {
+    Ok(behavior_exit(list, ctx, object)?.or_else(|| tunnel_exit(list, ctx, object)))
 }
 
 /// `getNaturalRallyPoint`, with its offset: two pathfinding cells further

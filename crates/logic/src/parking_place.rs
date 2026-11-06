@@ -4,6 +4,7 @@
 //! airfield are not ported.
 
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ParkingPlace, ParkingRunway, ParkingSpace};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -150,6 +151,40 @@ pub(crate) fn build_info(
 fn is_gone(list: &ObjectList, id: ObjectId) -> bool {
     list.find(id)
         .is_none_or(|o| list.objects[o].effectively_dead)
+}
+
+/// `ParkingPlaceBehaviorInterface::shouldReserveDoorWhenQueued`: a unit
+/// produced at a helipad lands on its pad rather than taking a space.
+pub(crate) fn should_reserve_door_when_queued(ctx: &NewObjectContext<'_>, unit: usize) -> bool {
+    !is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD")
+}
+
+/// `ParkingPlaceBehaviorInterface::hasAvailableSpaceFor`: false until the
+/// info is built; a helipad unit needs no space. Otherwise a space is free
+/// when its occupant is missing or effectively dead and no exit reserves
+/// it. As the original's const query notes, the dead are only peeked at
+/// here, never purged.
+pub(crate) fn has_available_space_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    unit: usize,
+) -> bool {
+    let state = state_ref(list, object, module);
+    if !state.got_info {
+        return false;
+    }
+    if is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
+        return true;
+    }
+    state.spaces.iter().any(|space| {
+        let mut id = space.object_in_space;
+        if id != INVALID_ID && is_gone(list, id) {
+            id = INVALID_ID;
+        }
+        id == INVALID_ID && !space.reserved_for_exit
+    })
 }
 
 /// `resetWakeFrame`.

@@ -25,6 +25,7 @@ pub mod destroy;
 pub mod dict;
 pub mod dock;
 pub mod energy;
+pub mod firespread;
 pub mod flammable;
 pub mod flight_deck;
 pub mod frame;

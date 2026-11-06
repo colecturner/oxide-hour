@@ -11,7 +11,9 @@ use crate::contain::relationship;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
-use crate::production::{production_module, queue_upgrade};
+use crate::production::{
+    production_module, queue_create_unit, queue_upgrade, request_unique_unit_id,
+};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{affected_by_upgrade, module_data, template_mask};
 use crate::weapon::{set_weapon_lock, WeaponLock};
@@ -145,7 +147,9 @@ pub fn do_command_button(
                 return Err(not_ported(b, " from other than a script"));
             }
             let power = b.special_power.as_deref().expect("a special power");
-            crate::special_power::do_special_power(list, ctx, object, power)?;
+            crate::special_power::do_special_power_with_options(
+                list, ctx, object, power, b.options,
+            )?;
         }
         "FIRE_WEAPON" if ai_module(list, object).is_some() => {
             if !option(b, "NEED_TARGET_ENEMY_OBJECT")
@@ -158,7 +162,17 @@ pub fn do_command_button(
         }
         "UNIT_BUILD" | "DOZER_CONSTRUCT" if b.thing_template.is_some() => {
             if production_module(list, ctx, object).is_some() {
-                return Err(not_ported(b, ""));
+                // `Object::doCommandButton` passes
+                // `pu->requestUniqueUnitID()` as `queueCreateUnit`'s
+                // argument, so the id is taken even when the queue refuses.
+                let id = request_unique_unit_id(list, ctx, object);
+                queue_create_unit(
+                    list,
+                    ctx,
+                    object,
+                    b.thing_template.expect("a button's thing"),
+                    id,
+                );
             }
         }
         "HACK_INTERNET" if ai_module(list, object).is_some() => return Err(not_ported(b, "")),
@@ -262,7 +276,9 @@ pub fn do_command_button_at_object(
         }
         ("SPECIAL_POWER", _) if b.special_power.is_some() => {
             let power = b.special_power.as_deref().expect("a special power");
-            crate::special_power::do_special_power_at_object(list, ctx, object, power, target)?;
+            crate::special_power::do_special_power_at_object_with_options(
+                list, ctx, object, power, target, b.options,
+            )?;
         }
         ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
         ("FIRE_WEAPON", Some(ai)) => {

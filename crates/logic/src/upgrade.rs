@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! Upgrades: their masks, the upgrade mux of each upgrade module, and how
 //! completed upgrades reach an object's modules.
+use crate::body::{self, MaxHealthChange};
 use crate::minefield;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
@@ -214,9 +215,9 @@ fn give_self_upgrade(
 }
 
 /// `upgradeImplementation`, for the ported modules: those that wake next
-/// frame, cost modifiers, radars, command sets, weapon sets, locomotor
-/// sets and minefields. The others' effects are not ported, though they count
-/// as executed.
+/// frame, experience and max-health modifiers, cost modifiers, radars,
+/// command sets, weapon sets, locomotor sets and minefields. The others'
+/// effects are not ported, though they count as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
     object: usize,
@@ -228,6 +229,28 @@ fn upgrade_implementation(
     match data {
         ModuleData::ExperienceScalarUpgrade(d) => {
             list.objects[object].experience_scalar += d.add_xp_scalar;
+        }
+        // `MaxHealthUpgrade`: the body's maximum rises by the module's
+        // amount; its change type decides what happens to current health.
+        // `FULLY_HEAL` is the enum's last value, which INI's three-name table
+        // does not name; it is handled rather than silently taking the same
+        // health. An out-of-range value is invalid data the parser rejects.
+        ModuleData::MaxHealthUpgrade(d) => {
+            let change = match d.change_type {
+                1 => MaxHealthChange::PreserveRatio,
+                2 => MaxHealthChange::AddCurrentHealthToo,
+                3 => MaxHealthChange::FullyHeal,
+                _ => MaxHealthChange::SameCurrentHealth,
+            };
+            let max_health = body::max_health(&list.objects[object]) + d.add_max_health;
+            let thing = &ctx.things.templates[list.objects[object].template];
+            body::set_max_health(
+                &mut list.objects[object],
+                thing,
+                &ctx.body,
+                max_health,
+                change,
+            );
         }
         ModuleData::GenerateMinefieldBehavior(d) => {
             minefield::place_mines(list, object, module, d, ctx)?;

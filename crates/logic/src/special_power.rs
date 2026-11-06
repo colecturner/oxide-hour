@@ -13,6 +13,7 @@ use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTI
 use crate::player::Player;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::command::COMMAND_OPTION_NAMES;
 use iron_dunes_data::module::{
     MissileLauncherBuildingUpdateModuleData, ModuleData, ParticleUplinkCannonUpdateModuleData,
     SpecialPowerModuleData,
@@ -401,7 +402,7 @@ pub fn do_special_power_at_location(
 /// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
 /// while paused or disabled; its ability is told, and a power that does not
 /// wait for its ability is triggered at the target. Only a `SpecialAbility`
-/// is ported.
+/// is ported, and a battle plan reads the button's options.
 pub fn do_special_power_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -409,7 +410,19 @@ pub fn do_special_power_at_object(
     power: &[u8],
     target: usize,
 ) -> io::Result<()> {
-    do_special_power_on(list, ctx, object, power, Some(target))
+    do_special_power_at_object_with_options(list, ctx, object, power, target, 0)
+}
+
+/// `Object::doSpecialPowerAtObject` with the command button's options.
+pub fn do_special_power_at_object_with_options(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target: usize,
+    options: u32,
+) -> io::Result<()> {
+    do_special_power_on(list, ctx, object, power, Some(target), options)
 }
 
 /// `Object::doSpecialPower`, forced by a script, with the module's
@@ -422,7 +435,42 @@ pub fn do_special_power(
     object: usize,
     power: &[u8],
 ) -> io::Result<()> {
-    do_special_power_on(list, ctx, object, power, None)
+    do_special_power_with_options(list, ctx, object, power, 0)
+}
+
+/// `Object::doSpecialPower` with the command button's options: a battle
+/// plan's command picks it by `OPTION_ONE`, `OPTION_TWO` or
+/// `OPTION_THREE`.
+pub fn do_special_power_with_options(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    options: u32,
+) -> io::Result<()> {
+    do_special_power_on(list, ctx, object, power, None, options)
+}
+
+/// The battle plan a command's options ask for: `initiateIntentToDoSpecialPower`
+/// checks `OPTION_ONE`, then `OPTION_TWO`, then `OPTION_THREE`, and no
+/// option selects nothing.
+fn battle_plan_for_options(options: u32) -> Option<crate::battle_plan::Plan> {
+    let set = |name: &str| {
+        let bit = COMMAND_OPTION_NAMES
+            .iter()
+            .position(|&o| o == name)
+            .expect("a command option");
+        options & (1 << bit) != 0
+    };
+    if set("OPTION_ONE") {
+        Some(crate::battle_plan::Plan::Bombardment)
+    } else if set("OPTION_TWO") {
+        Some(crate::battle_plan::Plan::HoldTheLine)
+    } else if set("OPTION_THREE") {
+        Some(crate::battle_plan::Plan::SearchAndDestroy)
+    } else {
+        None
+    }
 }
 
 fn do_special_power_on(
@@ -431,8 +479,52 @@ fn do_special_power_on(
     object: usize,
     power: &[u8],
     target: Option<usize>,
+    options: u32,
 ) -> io::Result<()> {
     if list.objects[object].disabled_mask != 0 || ctx.special_powers.find(power).is_none() {
+        return Ok(());
+    }
+    // A BattlePlanUpdate is a special power update module too: its command
+    // picks the desired plan before the generic power timer is looked up.
+    let battle_plan = (0..list.objects[object].modules.len()).find_map(|m| {
+        let data = module_data(list, ctx, object, m)?;
+        (matches!(data, ModuleData::BattlePlanUpdate(d) if d.special_power.as_deref() == Some(power)))
+            .then_some(m)
+    });
+    if let Some(module) = battle_plan {
+        let timer = list.objects[object].modules.iter().position(
+            |m| matches!(&m.state, ModuleState::SpecialPower(timer) if timer.power == power),
+        );
+        // `SpecialPowerModule::doSpecialPower` returns while its timer is
+        // paused, before it tells the update modules.
+        if timer.is_some_and(|t| {
+            matches!(&list.objects[object].modules[t].state, ModuleState::SpecialPower(s) if s.paused_count > 0)
+        }) {
+            return Ok(());
+        }
+        // EA DEBUG_CRASHes and selects nothing for a button without an
+        // option; the release build leaves the plan as it is. The base
+        // power still triggers (unless its update module starts the
+        // attack), as it does after any failed intent.
+        if let Some(desired) = battle_plan_for_options(options) {
+            let ModuleState::BattlePlan(plan) = &mut list.objects[object].modules[module].state
+            else {
+                unreachable!("a BattlePlanUpdate");
+            };
+            plan.desired_plan = Some(desired);
+        }
+        // The real timer is the first module with this power; the battle
+        // plan module is not one. `SpecialPowerModule::doSpecialPower`
+        // triggers and recharges it only when its update module does not
+        // start the attack itself.
+        if let Some(timer) = timer {
+            let starts_attack = module_data(list, ctx, object, timer)
+                .and_then(ModuleData::special_power_module)
+                .is_some_and(|m| m.update_module_starts_attack);
+            if !starts_attack {
+                mark_triggered(list, ctx, object, power)?;
+            }
+        }
         return Ok(());
     }
     let found = (0..list.objects[object].modules.len()).find_map(|m| {

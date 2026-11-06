@@ -1457,7 +1457,11 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     `LocomotorSetUpgrade` upgrades the locomotors of the object's AI
     module (the last), which, in its normal set, chooses it again: the
     upgraded normal set, if the template names one, drawing for each
-    locomotor.
+    locomotor. `MaxHealthUpgrade` adds its `AddMaxHealth` to the body's
+    maximum and initial health, with `SAME_CURRENTHEALTH`,
+    `PRESERVE_RATIO` or `ADD_CURRENT_HEALTH_TOO` (the enum's
+    `FULLY_HEAL` is handled too, though INI's three-name table does not
+    name it).
 13. `GrantUpgradeCreate`: `onCreate` grants only if `ExemptStatus` has
     `UNDER_CONSTRUCTION` and the object is not under construction;
     `onBuildComplete`, once, grants regardless. A player upgrade joins
@@ -1791,8 +1795,10 @@ same order.
    behavior), and taxiing there it has friction as on the ground. The
    locomotor takes the same offset off its height above the surface.
    Landing from the air, sticking to the slope,
-   stunning, pitch, roll and yaw, other layers, pushing bounces, killing
-   at rest and freefall are errors. It sleeps forever with no velocity,
+   stun relief and a bounce's stunned destruction, and a weapon shock
+   wave's tapered force, random spin and stun are ported; pitch, roll
+   and yaw, other layers, pushing bounces, killing at rest and freefall
+   are errors. It sleeps forever with no velocity,
    motive force, rotation or overlap on the ground. The transform is
    set again from the rotation (its angle the double precision `atan2`
    of the matrix, rounded to single), and moving or turning more than a
@@ -1803,10 +1809,13 @@ same order.
    drawable's `DOOR_1_OPENING` becomes `DOOR_1_CLOSING`), has no one
    waiting to enter or exit, and a model condition change redeploys only occupants
    (the station points they would take come from the art's bones). The
-   docks (`SupplyWarehouseDockUpdate`, `SupplyCenterDockUpdate` and
-   `RepairDockUpdate`) update every frame, letting in the first docker
-   to reach an approach position unless crippled; docking and crippling
-   are not ported, so none has either. `AutoDepositUpdate` updates every
+   supply docks (`SupplyWarehouseDockUpdate` and
+   `SupplyCenterDockUpdate`) update every frame, letting in the first
+   docker to reach an approach position unless crippled; docking is
+   ported, and a flyer without an entry bone recenters on the dock for
+   its move in. A `RepairDockUpdate` and a `RailedTransportDockUpdate`
+   update as no-ops every frame: nothing docks at them yet. Nothing
+   cripples a dock yet. `AutoDepositUpdate` updates every
    frame: from its deposit frame (made at construction from
    `DepositTiming`) it sets the next and, the first time, allows the
    capture bonus; a complete object of a player other than the neutral
@@ -1832,8 +1841,8 @@ same order.
    for the score is made enthusiastic (subliminal too with the tower's
    player's upgrade) if it has a damage weapon, and healed its share of
    the heal percent from the tower as its sole benefactor for the scan
-   delay. Its pulse effects are the client's; its influence on death,
-   capture or deletion is not ported. The
+   delay. Its pulse effects are the client's; its influence ends on
+   death, capture or deletion. The
    weapon status helper sets the drawable's firing conditions every
    frame (client state); reading a weapon's clip for the drawable also
    refreshes its status, left for the weapons' port. `OCLUpdate`
@@ -1989,11 +1998,14 @@ same order.
    marks its settings invalid without a special power template;
    otherwise it sets the veteran weapon set flag, and with an AI (the
    primary weapon locked until empty, as the unmodelled weapons would
-   be) turns off the turret of the current weapon, the primary one if
-   the set has it. Its update, with valid settings and ready, idle with
-   no plan picked (only the special power's command picks one), waits;
-   unpacking, activating and packing a plan are not ported. Every
-   frame. `DeployStyleAIUpdate`, idle, has no
+   be) turns off the current weapon's turret, the first turret whose
+   slots include that weapon (the primary weapon at creation). Its
+   update, with valid settings and ready, idle with no plan picked
+   (only the special power's command picks one), waits; unpacking
+   follows the plan's unpack animation, then activates it (enabling and
+   waking a Bombardment turret); a different desired plan packs with
+   that plan's animation and then goes idle for `TransitionIdleTime`.
+   Every frame. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
@@ -2031,8 +2043,9 @@ same order.
    unselectable (a stealthed slaver's grant is an error);
    `MobMemberSlavedUpdate` takes the slaver. Leaving by budding (a
    mob's), while the initial burst lasts a spawner a structure produced
-   would leave through that structure's exit (an error; a map object
-   has no producer); otherwise the slave buds from the other slave
+   leaves through that structure's exit (a map object has no producer,
+   and a structure without an exit buds); otherwise the slave buds from
+   the other slave
    closest to the spawner (their centers across the ground, closer than
    999,999.9), or none: only the queue exit does anything, putting it
    at the host's position, orientation and layer, or at its own
@@ -2159,9 +2172,9 @@ same order.
    range (bounding spheres across the ground) on the map exactly when
    the unit is; the later filters only
    reject more, so finding none is the original's answer and finding
-   one an error. `BridgeBehavior` waits every frame while living; only a
-   dead bridge (its death frame set by `onDie`, not ported) launches
-   its timed effects, an error. `StealthDetectorUpdate`: dead or sold it sleeps
+   one an error. `BridgeBehavior` waits every frame while living; a dead
+   bridge's `onDie` sets its death frame and moves or kills the units on
+   its deck, and its timed effects launch after the delay. `StealthDetectorUpdate`: dead or sold it sleeps
    forever, being built it waits a frame, and contained where it may
    not detect it sleeps its rate; otherwise it looks within its
    detection range (its vision range without one), center to center
@@ -2335,7 +2348,8 @@ same order.
    - `ToppleUpdate`: a crusher above level 1 topples it
      (`Object::topple`), away from the crusher across the ground at the
      crusher's speed (none without physics). Upright and alive, it wakes
-     every frame (killed as it starts, an error). The direction is
+     every frame (killed as it starts when `KillWhenStartToppling`,
+     upright and without a fall). The direction is
      normalized (a named object's, which a script may set, is an error);
      the fall's speed and acceleration are the initial percentages of
      the speed. A fence (left or right only) falls the side nearer the
@@ -2785,7 +2799,7 @@ same order.
 
 Flying units' quick paths are ported with the jogs around tall buildings (`getAircraftPath`), the flight distance and hover movement. Thrust and wing movement, and a winged aircraft's destination clear of tall buildings, are not ported yet.
 
-Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. Finishing a unit, upgrades, doors and the rest of the production update are not ported, and with power not kept the frame a unit would finish is only bounded from below: reaching that bound is an error.
+Computer players short of a dozer queue one in a factory on their build list (`queueDozer`, `startTraining`, `ProductionUpdate::queueCreateUnit`), paying for it, and the factory counts its frames. A build or dozer-construct button queueing a unit follows the same `queueCreateUnit`: `requestUniqueUnitID` is taken before `queueCreateUnit`'s checks, so a refused press still consumes a production id. The queue, multiple-factory timing and parking gate are ported: a parking place reserves a space for a unit that uses one, a flight deck its one door, and each refuses a queue for such a unit while it has no free space or before its info is built. The factory exits other than a parking place's are ported; door animation and the remaining production update details are not, and with power not kept the frame a unit would finish is only bounded from below: reaching that bound is an error.
 
 `GameLogic::destroyObject` and `processDestroyList` are ported: a removed object's slot stays behind without an ID or modules, as other objects hold indices. Objects with an AI, riders, or a module with work to do in `onDelete` are not ported. Money crates pay and vanish, computer players clear their sites of trees and the like, and the original's function `static` in `getUpgradedSupplyBoost` is kept: the first upgrade looked up is used for every later one.
 
@@ -2817,7 +2831,7 @@ Mines follow their health with detonations, drain once their creator dies and ex
 
 FireWeaponWhenDamagedBehavior's reaction and continuous weapons fire by the body's damage state; a hijacker converts only its AI's goal object, which no ported state has.
 
-FlammableUpdate lights, hurts and burns its object, and starts its fire spreading; the spreading itself is not ported.
+FlammableUpdate lights, hurts and burns its object, and starts its fire spreading; `FireSpreadUpdate` then creates its embers, picks the closest object by center within `SpreadTryRange` whose first `FlammableUpdate` would ignite, tries to ignite it, and sleeps a random `MinSpreadDelay`-to-`MaxSpreadDelay` (at least one frame). Client embers and persistence are not modelled.
 
 GarrisonContain's onDamage has no effect in the original.
 
@@ -2869,19 +2883,19 @@ Weapons now launch dumb projectiles from the bone of the barrel in use, followin
 
 Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
 
-Missiles now launch, ignite, fly on thrust locomotors to their victims or places and lock on to them, detonating on what they hit, on bridges or when out of fuel. A unit can move to an object, the AI's moves on a busy unit last as a temporary state, dying leaves any state that can be cleared and a destroyed AI stops without exiting its state. Jamming and countermeasures are not ported, nothing yet asking for them.
+Missiles now launch, ignite, fly on thrust locomotors to their victims or places and lock on to them, detonating on what they hit, on bridges or when out of fuel. A unit can move to an object, the AI's moves on a busy unit last as a temporary state, dying leaves any state that can be cleared and a destroyed AI stops without exiting its state. Jamming is not ported; countermeasures launch flares and divert missiles, the newest flare first as retail's iterator does, and only a community bugfix would choose the nearest.
 
 Weapons with a projectile stream now make the stream object and keep it told of their projectiles, breaking its line at a change of target; it goes when its owner and projectiles are gone.
 
 Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. The object creation lists of a transition, a garrison emptying when really damaged, and those of bridges and warehouses are not ported.
 
-Object creation lists make their objects as retail does (their dispositions, forces, spin, health and veterancy, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. Containers, spread formations, payload deliveries, attacks and the map-edge OCL stop with an unsupported error.
+Object creation lists make their objects as retail does (their dispositions, forces, spin, health and veterancy, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. Attacks are not: one at a secondary position, as stock ones use, stops with an unsupported error. A delivery's delayed start and its special-power tracking stop with an unsupported error too.
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers; whether a player ever saw a fogged building is the one part of that status not kept, and stops with an unsupported error.
 
 A Chinook, still always flying, gathers supplies as a truck does when its container is empty, with its Upgrade_AmericaSupplyLines boost; landing, evacuating, combat drops and its other states remain unported.
 
-A kill now brings skill points (with ranks, their purchase points and sciences), any bounty and experience as retail reckons them. A projectile that clears a garrison explodes normally, because nothing can enter a garrison yet.
+A kill now brings skill points (with ranks, their purchase points and sciences), any bounty and experience as retail reckons them. A `GarrisonHitKillCount` projectile that hits a garrison kills its eligible riders in contained order, first to last and no more than the count, crediting the launcher for each, then leaves without detonating; an immune garrison detonates as usual. The clearance FX and the academy's cleared-building record are not modelled.
 
 A move that finds no path now ends as retail's state machines end it. A unit reaching a waypoint goes on to a random next one, then idles at the end of the path; the waypoint noted for the scripts is not kept.
 
@@ -2984,8 +2998,12 @@ the upgrade's price and time, refunds on cancelling) for script command buttons 
 a named unit or a team and for `AI_PLAYER_BUILD_UPGRADE`; `PLAYER_BUILT_UPGRADE`
 and its named form hear of them. `STOP`, `SWITCH_WEAPON` (the permanent weapon
 lock), firing at an object and the hijack, carbomb and sabotage buttons work.
-Special power, firing at a position, unit build, sell, hack and combat drop buttons
-stop the map, naming the button.
+Firing at a position, sell and hack buttons, and special powers whose effects
+are not ported, stop the map, naming the button. A combat drop at an object
+works; one at a position or with no target is ignored. Unit-build and
+dozer-construct buttons on a factory queue the unit through `ProductionUpdate`,
+taking its production id before the queue's checks, and a computer player binds
+a work order to the factory only when the queue accepts it.
 
 Scripts set units guarding where they stand, a position, an object or a trigger area
 (`AIGuardState` and its machine). A guard returns, waits, attacks what comes within

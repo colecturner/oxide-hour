@@ -450,9 +450,10 @@ fn calc_flight_path(
 }
 
 /// `projectileHandleCollision`, with `other` or (with none) the ground:
-/// what it should not hit, it passes through; otherwise it detonates and
-/// collides no more. It would clear a garrison instead, but nothing can
-/// enter one yet, so none has anyone inside to kill.
+/// what it should not hit, it passes through; a garrison hit by a
+/// `GarrisonHitKillCount` projectile loses that many eligible riders,
+/// scored to the launcher, and the projectile is destroyed without
+/// detonating; otherwise it detonates and collides no more.
 pub(crate) fn handle_collision(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -474,10 +475,81 @@ pub(crate) fn handle_collision(
         if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
             return Ok(());
         }
+        if clear_garrison(list, ctx, object, module, launcher, other)? {
+            return Ok(());
+        }
     }
     detonate(list, ctx, object, module)?;
     list.objects[object].status |= OBJECT_STATUS_NO_COLLISIONS;
     Ok(())
+}
+
+/// `DumbProjectileBehavior::projectileHandleCollision`'s garrison branch:
+/// a `GarrisonHitKillCount` projectile that hits a garrisonable building
+/// holding riders kills up to that many of them, first to last, that are
+/// not already dying and that pass `isKindOfMulti` of the required and
+/// forbidden kinds. The launcher is scored for each. With any killed, the
+/// projectile is destroyed where it is rather than detonating (the
+/// clearance FX and the player's academy stat are the client's and are not
+/// kept in logic).
+fn clear_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    launcher: Option<usize>,
+    other: usize,
+) -> io::Result<bool> {
+    let (count, required, forbidden) = match crate::upgrade::module_data(list, ctx, object, module)
+    {
+        Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(d)) => (
+            d.garrison_hit_kill_count as usize,
+            d.garrison_hit_kill_kind_of,
+            d.garrison_hit_kill_kind_of_not,
+        ),
+        _ => unreachable!("a dumb projectile's data"),
+    };
+    if count == 0 {
+        return Ok(false);
+    }
+    // `isGarrisonable` and `isImmuneToClearBuildingAttacks`: only a
+    // `GarrisonContain` is garrisonable without being immune (an overlord's
+    // redirected container keeps `OpenContain`'s immunity).
+    let Some(iron_dunes_data::module::ModuleData::GarrisonContain(d)) =
+        crate::contain::contain_module_data(list, ctx, other)
+    else {
+        return Ok(false);
+    };
+    if d.immune_to_clear_building_attacks {
+        return Ok(false);
+    }
+    let riders = crate::contain::contained_items(list, other).map_or(Vec::new(), <[usize]>::to_vec);
+    if riders.is_empty() {
+        return Ok(false);
+    }
+    let mut killed = 0;
+    for rider in riders {
+        if killed >= count {
+            break;
+        }
+        let kind_of = ctx.things.templates[list.objects[rider].template].kind_of;
+        if list.objects[rider].effectively_dead
+            || kind_of & required != required
+            || kind_of & forbidden != 0
+        {
+            continue;
+        }
+        if let Some(launcher) = launcher {
+            crate::death::score_the_kill(list, ctx, launcher, rider)?;
+        }
+        crate::death::kill(list, ctx, rider)?;
+        killed += 1;
+    }
+    if killed > 0 {
+        crate::destroy::destroy_object(list, ctx, object)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// `detonate`: once, the detonation weapon's shot where it is, and it is

@@ -90,9 +90,17 @@ pub(crate) fn on_damage(
     }
 }
 
+/// `wouldIgnite`: only a normal object can catch fire.
+pub(crate) fn would_ignite(list: &ObjectList, object: usize, module: usize) -> bool {
+    match &list.objects[object].modules[module].state {
+        ModuleState::Flammable(state) => state.status == FlammabilityStatus::Normal,
+        _ => false,
+    }
+}
+
 /// `tryToIgnite`: only a normal object, which is aflame from now and starts
 /// its fire spreading (a random delay until its first try).
-fn try_to_ignite(
+pub(crate) fn try_to_ignite(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

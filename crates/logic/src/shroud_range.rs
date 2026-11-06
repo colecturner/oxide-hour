@@ -7,11 +7,13 @@
 //! range grows from nothing, holds, then shrinks to a final vision, set on
 //! the object every so often. Its grid decals are the client's.
 
+use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
-use crate::object::{NewObjectContext, ObjectList};
+use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::update::UPDATE_SLEEP_NONE;
 use iron_dunes_data::module::DynamicShroudClearingRangeUpdateModuleData;
+use iron_dunes_data::thing::GeometryInfo;
 
 /// `DSCRU_STATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +41,11 @@ pub struct ShroudRange {
 }
 
 impl ShroudRange {
-    /// The constructor: the native range is the object's as it is made
-    /// (it is not yet under construction), since it always has a
-    /// controlling player.
+    /// The constructor's state, with the native range the module captured.
+    /// `native` is `Object::getShroudClearingRange`, so a caller that
+    /// starts from a template must use [`native_clearing_range`]
+    /// (or [`ShroudRange::new_from_object`]) to get the under-construction
+    /// and no-controller cases right.
     pub fn new(data: &DynamicShroudClearingRangeUpdateModuleData, now: u32, native: f32) -> Self {
         let count = data.shrink_delay.wrapping_add(data.shrink_time);
         let grow_start_deadline = count.wrapping_sub(data.grow_delay);
@@ -56,6 +60,55 @@ impl ShroudRange {
             native_clearing_range: native,
             current_clearing_range: 0.0,
         }
+    }
+
+    /// `DynamicShroudClearingRangeUpdate`'s constructor through
+    /// `Object::getShroudClearingRange`: a template's `-1` clearing range
+    /// means its vision range, an object still under construction sees
+    /// only its bounding circle, and an object with no controlling player
+    /// keeps the constructor's default of 200.
+    pub fn new_from_object(
+        data: &DynamicShroudClearingRangeUpdateModuleData,
+        now: u32,
+        template_clearing_range: f32,
+        vision_range: f32,
+        geometry: &GeometryInfo,
+        status: u128,
+        has_controller: bool,
+    ) -> Self {
+        let native = native_clearing_range(
+            template_clearing_range,
+            vision_range,
+            geometry,
+            status,
+            has_controller,
+        );
+        Self::new(data, now, native)
+    }
+}
+
+/// The constructor's `m_nativeClearingRange`: `Object::getShroudClearingRange`
+/// reads the object's clearing range (a template's `-1` having become its
+/// vision range) unless the object is still under construction, when it
+/// reads the bounding circle instead. With no controlling player the
+/// original returns before capturing and keeps its 200 default.
+pub fn native_clearing_range(
+    template_clearing_range: f32,
+    vision_range: f32,
+    geometry: &GeometryInfo,
+    status: u128,
+    has_controller: bool,
+) -> f32 {
+    if !has_controller {
+        return 200.0;
+    }
+    if status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        return bounding_circle_radius(geometry);
+    }
+    if template_clearing_range == -1.0 {
+        vision_range
+    } else {
+        template_clearing_range
     }
 }
 

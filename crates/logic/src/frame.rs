@@ -449,6 +449,9 @@ fn update_module(
         Some(ModuleData::FlammableUpdate(d)) => {
             crate::flammable::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::FireSpreadUpdate(d)) => {
+            crate::firespread::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::SlowDeath(d)) => {
             crate::slow_death::update(list, ctx, at.object, at.module, d)
         }

@@ -30,7 +30,7 @@ use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, remove_object_from_pathfind_map};
 use crate::physics::bounding_sphere_radius;
 use crate::player::{AiKind, Relationship};
-use crate::production::{production, production_module, queue_create_unit};
+use crate::production::{production, production_module, queue_create_unit, request_unique_unit_id};
 use crate::properties::update_obj_values_from_map_properties;
 use crate::terrain::ground_height;
 use crate::upgrade::{
@@ -1450,9 +1450,9 @@ fn queue_dozer(
 }
 
 /// `AIPlayer::startTraining`, a busy factory being fine if the order says so:
-/// the factory
-/// (`BuildAssistant::canMakeUnit`: its queue must have room and the player
-/// the money) queues the unit.
+/// the factory queues the unit (`BuildAssistant::canMakeUnit`: the player
+/// can make it, its queue has room and the player the money), and only then
+/// does the order bind to that factory so a refused one is retried.
 pub(crate) fn start_training(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1463,24 +1463,15 @@ pub(crate) fn start_training(
     let Some(factory) = find_factory(list, ctx, player, order.thing, busy_ok) else {
         return;
     };
-    if !is_possible_to_make_unit(list, ctx, factory, order.thing) {
+    if production(list, ctx, factory).is_none() {
         return;
     }
-    let module = production_module(list, ctx, factory).expect("a factory");
-    let Some(ModuleData::ProductionUpdate(data)) = module_data(list, ctx, factory, module) else {
-        return;
-    };
-    let max_queue_entries = data.max_queue_entries;
-    let count = production(list, ctx, factory).map_or(0, |p| p.queue.len());
-    if count as i64 >= i64::from(max_queue_entries) {
-        return;
+    // `pu->queueCreateUnit(order->m_thing, pu->requestUniqueUnitID())`: the
+    // id is requested even when the queue refuses.
+    let id = request_unique_unit_id(list, ctx, factory);
+    if queue_create_unit(list, ctx, factory, order.thing, id) {
+        order.factory = list.objects[factory].id;
     }
-    let cost = calc_cost_to_build(ctx, player, order.thing);
-    if i64::from(cost) > i64::from(ctx.players.players[player].money) {
-        return;
-    }
-    queue_create_unit(list, ctx, factory, order.thing, cost);
-    order.factory = list.objects[factory].id;
 }
 
 /// `AIPlayer::findFactory`: the first finished, unsold factory on the

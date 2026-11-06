@@ -1179,6 +1179,11 @@ pub(crate) fn evaluate_condition(
                 .count() as i32;
             compare(p[1].int, count, p[2].int)
         }
+        condition::START_POSITION_IS => player_from_param(list, ctx, &p[0]).is_some_and(|player| {
+            // `evaluateSkirmishStartPosition`: externally 1, 2, 3; internally
+            // 0, 1, 2.
+            p[1].int - 1 == ctx.players.players[player].mp_start_index
+        }),
         condition::SKIRMISH_PLAYER_HAS_UNITS_IN_AREA => player_has_units_in_area(list, ctx, c)?,
         condition::SKIRMISH_PLAYER_IS_OUTSIDE_AREA => {
             if player_from_param(list, ctx, &p[0]).is_none()

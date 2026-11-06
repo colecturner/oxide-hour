@@ -1485,6 +1485,8 @@ pub(crate) enum DistanceCalc {
     BoundingSphere3d,
     /// `FROM_CENTER_2D`, from a position.
     Center2d,
+    /// `FROM_CENTER_3D`.
+    Center3d,
 }
 
 /// `getClosestObjects` from an object: the cells are searched radius by
@@ -1551,6 +1553,12 @@ fn closest_objects_from(
                         let o = list.objects[other].position;
                         let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
                         let dist_sqr = dx * dx + dy * dy;
+                        (dist_sqr < closest_dist_sqr, dist_sqr)
+                    }
+                    (DistanceCalc::Center3d, _) => {
+                        let o = list.objects[other].position;
+                        let (dx, dy, dz) = (o[0] - pos[0], o[1] - pos[1], o[2] - pos[2]);
+                        let dist_sqr = dx * dx + dy * dy + dz * dz;
                         (dist_sqr < closest_dist_sqr, dist_sqr)
                     }
                     (DistanceCalc::BoundingSphere3d, None) => {
@@ -1655,6 +1663,17 @@ pub(crate) fn closest_object_by_center(
 ) -> io::Result<Option<usize>> {
     let found = closest_objects(list, object, max_dist, DistanceCalc::Center2d, false, allow)?;
     Ok(found.into_iter().next())
+}
+
+/// `getClosestObject` from an object, measured `FROM_CENTER_3D`.
+pub(crate) fn closest_object_center_3d(
+    list: &ObjectList,
+    object: usize,
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Option<usize>> {
+    let found = closest_objects(list, object, max_dist, DistanceCalc::Center3d, false, allow)?;
+    Ok(found.last().copied())
 }
 
 /// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`:

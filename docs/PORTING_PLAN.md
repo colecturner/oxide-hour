@@ -212,6 +212,28 @@ flags set only after an actual hit, stealth's `TAKING_DAMAGE` condition, the
 parachute release and death physics wake, and flight-deck cleanup promotion
 with the promoted jet's `REASSIGN_PARKING` taxi path. No new milestone is
 claimed; the limitations above remain.
+Rounds 007 and 018 port more of the frame's modules without claiming a new
+milestone: `FireSpreadUpdate` with its `FROM_CENTER_3D` closest query and
+embers, the strategy center's battle-plan unpack/activate/pack machine with
+command-option selection and special-power recharging, an airfield's parking
+capacity gate in `queueCreateUnit`, `MaxHealthUpgrade`, script
+`START_POSITION_IS`, `UNIT_GUARD_FOR_FRAMECOUNT` (and `TEAM_GUARD_FOR_FRAMECOUNT`
+idling its members as `doTeamIdleForFramecount`), `ToppleUpdate`'s
+kill-at-start, a unit-build button's real queue path (the production id is
+requested before the queue checks, so a refusal consumes it), the flyer's
+dock-entry recenter, a parachute container from an object creation list,
+garrison clearance by a `GarrisonHitKillCount` projectile, the initial burst
+of a produced `SpawnBehavior` spawner through its producer's exit, `BoneFX`'s
+`stopAllBoneFX`, `MaxHealthUpgrade`, `DynamicShroudClearingRangeUpdate`'s
+creation-time native range (including under-construction bounding circles),
+bridge deck occupants on death, deposit's first-`AutoDepositUpdate` capture
+bonus, cleanup hazard's veteran weapon set, and the special abilities that
+place sticky charges (TNT, timed, booby trap and remote), with the charge's
+fleeing after placement and remote detonation. Two community-only behaviour
+fixes (HordeUpdate's dead-member filter and poison kill attribution) are not
+adopted: the contract keeps the retail quirks and leaves gameplay fixes to a
+future ruleset. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

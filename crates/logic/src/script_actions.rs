@@ -1036,7 +1036,7 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
-        action::TEAM_GUARD | action::TEAM_GUARD_FOR_FRAMECOUNT => {
+        action::TEAM_GUARD => {
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
@@ -1053,9 +1053,6 @@ pub(crate) fn execute_action(
                         CommandSource::Script,
                     )?;
                 }
-            }
-            if a.action_type == action::TEAM_GUARD_FOR_FRAMECOUNT {
-                set_sequential_timer(list, None, Some(team), p[1].int);
             }
             Ok(())
         }
@@ -1477,6 +1474,34 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::UNIT_GUARD_FOR_FRAMECOUNT => {
+            // EA's action table sends this to `doUnitGuardForFramecount`: guard
+            // where the unit stands, then hold the sequential script for the
+            // given frames.
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                if let Some(module) = ai_module_of(list, unit) {
+                    crate::spawn::choose_locomotor_set(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        LOCOMOTORSET_NORMAL,
+                    );
+                    let target = GuardTarget::Position(list.objects[unit].position);
+                    crate::ai::guard::ai_guard(
+                        list,
+                        ctx,
+                        unit,
+                        module,
+                        target,
+                        GuardMode::Normal,
+                        CommandSource::Script,
+                    )?;
+                    set_sequential_timer(list, Some(unit), None, p[1].int);
+                }
+            }
+            Ok(())
+        }
         action::UNIT_IDLE_FOR_FRAMECOUNT => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 if ai_module_of(list, unit).is_some() {
@@ -1486,7 +1511,10 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
-        action::TEAM_IDLE_FOR_FRAMECOUNT => {
+        action::TEAM_GUARD_FOR_FRAMECOUNT | action::TEAM_IDLE_FOR_FRAMECOUNT => {
+            // EA's action table sends both of these to
+            // `doTeamIdleForFramecount`; `doTeamGuardForFramecount` exists but
+            // is not dispatched.
             if let Some(team) = team_named(list, ctx, &p[0].string) {
                 for member in ctx.teams.teams[team].members.clone() {
                     crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;

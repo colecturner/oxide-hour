@@ -7,6 +7,7 @@
 use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
 use crate::body::attempt_healing;
 use crate::contain::relationship;
+use crate::demo_trap::WEAPONSET_VETERAN;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{
@@ -634,24 +635,42 @@ fn fire_at_hazard_when_ready(
     Ok(())
 }
 
-/// `m_weaponTemplate->getAttackRange` with no bonus. A unit without the
-/// weapon (an assertion in the original) has no range.
+/// `CleanupHazardUpdate`'s `m_weaponTemplate`: `onObjectCreated` adds the
+/// veteran set flag (`setWeaponSetFlag`, which does not clear the production
+/// level) and caches the weapon in the module's slot. The object's loaded
+/// weapons are the AI's, rebuilt as its flags change and empty until it first
+/// attacks, so resolve the set the creation flag chose instead of reading the
+/// live slot. Without a state field for the cached template, a non-veterancy
+/// flag added after creation can still re-select (the original keeps the
+/// creation-time set). A unit without the weapon (an assertion in the
+/// original) has none.
+fn hazard_weapon_template<'a>(
+    list: &ObjectList,
+    ctx: &'a NewObjectContext<'_>,
+    object: usize,
+    data: &CleanupHazardUpdateModuleData,
+) -> Option<&'a WeaponTemplate> {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let flags = o.weapon_set_flags | WEAPONSET_VETERAN;
+    let set = crate::object::find_weapon_template_set(thing, flags)?;
+    let key = *thing
+        .weapon_sets
+        .get(set)?
+        .weapons
+        .get(data.weapon_slot)?
+        .as_ref()?;
+    ctx.weapons.get(key)
+}
+
+/// `m_weaponTemplate->getAttackRange` with no bonus.
 fn hazard_weapon_range(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     data: &CleanupHazardUpdateModuleData,
 ) -> f32 {
-    let Some(key) = list.objects[object].weapon_set.weapons[data.weapon_slot]
-        .as_ref()
-        .map(|w| w.template)
-    else {
-        return 0.0;
-    };
-    let Some(template) = ctx.weapons.get(key) else {
-        return 0.0;
-    };
-    (template.attack_range - crate::pathfind::PATHFIND_CELL_SIZE_F * 0.25).max(0.0)
+    hazard_weapon_template(list, ctx, object, data).map_or(0.0, attack_range)
 }
 
 /// `CleanupHazardUpdate::setCleanupAreaParameters`: the range lets it move
