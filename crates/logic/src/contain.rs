@@ -42,9 +42,9 @@ const ATTITUDE_AGGRESSIVE: i32 = 2;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
-    GarrisonContainModuleData, HelixContainModuleData, ModuleData, OverlordContainModuleData,
-    RiderChangeContainModuleData, RiderInfo, TransportContainModuleData, TunnelContainModuleData,
-    MODEL_CONDITION_NAMES,
+    GarrisonContainModuleData, HealContainModuleData, HelixContainModuleData, ModuleData,
+    OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo, TransportContainModuleData,
+    TunnelContainModuleData, MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -1265,8 +1265,23 @@ fn process_damage_to_contained_by(
     percent: f32,
     burned: bool,
 ) -> io::Result<()> {
+    let riders = open_contain(list, container, module).contained.clone();
+    process_damage_to_riders(list, ctx, container, &riders, percent, burned)
+}
+
+/// `processDamageToContained` for the riders of a container whose list is
+/// not kept in a transport state (a heal pad's, derived from
+/// `contained_by`).
+fn process_damage_to_riders(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    riders: &[usize],
+    percent: f32,
+    burned: bool,
+) -> io::Result<()> {
     let death = if burned { "BURNED" } else { "NORMAL" };
-    for rider in open_contain(list, container, module).contained.clone() {
+    for &rider in riders {
         let info = DamageInfo {
             damage_type: DAMAGE_TYPE_NAMES
                 .iter()
@@ -1773,11 +1788,18 @@ pub(crate) fn has_tunnel_contain(
     })
 }
 
-/// `getContainCount`: a tunnel's are its system's; heal containers cannot be
-/// entered yet.
+/// `getContainCount`: a tunnel's are its system's; a heal container's are the
+/// objects naming it as their container (its list is not kept).
 pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> usize {
     if has_tunnel_contain(list, ctx, object) {
         return tunnel_system(list, ctx, object).map_or(0, |t| t.contained.len());
+    }
+    if let Some(ModuleData::HealContain(_)) = contain_module_data(list, ctx, object) {
+        return list
+            .objects
+            .iter()
+            .filter(|rider| rider.contained_by == Some(object))
+            .count();
     }
     list.objects[object]
         .modules
@@ -2198,10 +2220,7 @@ pub(crate) fn add_entering(
             )
         }
         ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
-        ModuleData::HealContain(_) => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a unit entering a heal pad is not ported",
-        )),
+        ModuleData::HealContain(_) => add_to_heal(list, ctx, container, rider),
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             add_to_tunnel(list, ctx, container, rider)
         }
@@ -2280,6 +2299,173 @@ fn add_to_tunnel(
         }
     }
     on_contained_by(list, ctx, container, rider, true);
+    Ok(())
+}
+
+/// `OpenContain::addToContain` of a `HealContain`: no transport state, so
+/// the riders are only marked contained by the pad, out of the world and
+/// at its center. The base `onContaining` and `onContainedBy` follow; the
+/// load sound is the client's.
+fn add_to_heal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
+        return Ok(());
+    }
+    if list.objects[rider].contained_by.is_some() {
+        return Ok(());
+    }
+    remove_obj_from_world(list, ctx, rider)?;
+    let (position, layer) = (
+        list.objects[container].position,
+        list.objects[container].layer,
+    );
+    set_position(list, ctx, rider, position)?;
+    set_layer(list, ctx, rider, layer)?;
+    on_contained_by(list, ctx, container, rider, true);
+    Ok(())
+}
+
+/// The riders of a `HealContain`: the objects naming it as their container,
+/// in the order they entered. The original keeps its own insertion-ordered
+/// list; the frame each rider entered stands in for it, ties in object order.
+fn heal_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+    let mut riders: Vec<usize> = (0..list.objects.len())
+        .filter(|&rider| list.objects[rider].contained_by == Some(container))
+        .collect();
+    riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
+    riders
+}
+
+/// `HealContain::update`: `OpenContain::update`'s door, then each rider
+/// heals; one that has been inside `TimeForFullHeal` frames is put out
+/// through a door.
+pub(crate) fn update_heal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &HealContainModuleData,
+) -> io::Result<()> {
+    update_door(list, container, module);
+    for rider in heal_riders(list, container) {
+        let done = do_heal(list, ctx, container, rider, d.frames_for_full_heal)?;
+        if done {
+            exit_heal(list, ctx, container, module, rider, d)?;
+        }
+    }
+    Ok(())
+}
+
+/// `HealContain::doHeal`: on the completion frame set the health to max;
+/// before it, give it `maxHealth / framesForFullHeal`. The healing comes
+/// from the pad (`m_sourceID` is its ID).
+fn do_heal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    frames_for_full_heal: u32,
+) -> io::Result<bool> {
+    let o = &list.objects[rider];
+    let done = ctx.frame.wrapping_sub(o.contained_by_frame) >= frames_for_full_heal;
+    let max = crate::body::max_health(o);
+    let amount = if done {
+        max
+    } else {
+        max / frames_for_full_heal as f32
+    };
+    crate::body::attempt_healing(list, ctx, rider, amount, Some(container))?;
+    Ok(done)
+}
+
+/// `OpenContain::onDie` of a `HealContain` (it adds no override): with an
+/// applicable die mux, the riders take their share of damage, the base
+/// `killRidersWhoAreNotFreeToExit` does nothing, and `removeAllContained`
+/// puts each one back in the world at the pad, in entry order.
+pub(crate) fn heal_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    d: &HealContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, container, &d.open.die_mux, info) {
+        return Ok(());
+    }
+    if d.open.damage_percentage_to_units > 0.0 {
+        let riders = heal_riders(list, container);
+        process_damage_to_riders(
+            list,
+            ctx,
+            container,
+            &riders,
+            d.open.damage_percentage_to_units,
+            d.open.is_burned_death_to_units,
+        )?;
+    }
+    for rider in heal_riders(list, container) {
+        remove_heal_rider(list, ctx, container, rider)?;
+    }
+    Ok(())
+}
+
+/// `OpenContain::exitObjectViaDoor` of a `HealContain`: out of the list,
+/// the door open for its time, then the object at the art's `ExitStart`
+/// bone (or its position when the art is not loaded) and following the
+/// path to `ExitEnd`. Several exit paths are not ported.
+fn exit_heal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    rider: usize,
+    d: &HealContainModuleData,
+) -> io::Result<()> {
+    remove_heal_rider(list, ctx, container, rider)?;
+    let (door_open_time, exits) = (d.open.door_open_time, d.open.number_of_exit_paths);
+    *door_close_countdown(list, container, module) = door_open_time;
+    if door_open_time != 0 {
+        let c = &mut list.objects[container].module_conditions;
+        *c = (*c & !condition_bit("DOOR_1_CLOSING")) | condition_bit("DOOR_1_OPENING");
+    }
+    if exits <= 0 {
+        add_object_to_pathfind_map(list, ctx, rider);
+        return Ok(());
+    }
+    if exits > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a heal container's several exit paths are not ported",
+        ));
+    }
+    leave_by_exit_path(list, ctx, container, rider, b"ExitStart", b"ExitEnd")
+}
+
+/// `OpenContain::removeFromContainViaIterator` of a `HealContain`: back in
+/// the world at the pad's center and layer, then the rider's
+/// `onRemovedFrom`. The base `onRemoving` is only the exit sound.
+fn remove_heal_rider(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    if list.objects[rider].contained_by != Some(container) {
+        return Ok(());
+    }
+    register_object(list, rider);
+    add_object_to_pathfind_map(list, ctx, rider);
+    let (position, layer) = (
+        list.objects[container].position,
+        list.objects[container].layer,
+    );
+    set_position(list, ctx, rider, position)?;
+    set_layer(list, ctx, rider, layer)?;
+    on_removed_from(list, ctx, rider);
     Ok(())
 }
 
@@ -2743,6 +2929,9 @@ pub(crate) fn remove_from_contain(
             remove_from_garrison(list, ctx, container, module, rider)?;
         }
         return Ok(());
+    }
+    if let Some(ModuleData::HealContain(_)) = contain_module_data(list, ctx, container) {
+        return remove_heal_rider(list, ctx, container, rider);
     }
     // A bike's rider being destroyed as it comes off is no longer listed.
     let bike = (0..list.objects[container].modules.len()).find(|&m| {

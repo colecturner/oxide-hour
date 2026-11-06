@@ -4,16 +4,18 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `DozerPrimaryStateMachine`, which dozers run and workers run while they
-//! act as dozers: it stays idle until told to build, then goes to the
-//! target, works at its dock point until the structure is finished, and
-//! moves away. Repairing and fortifying are not ported, and the model
-//! conditions and sounds it sets are the client's.
+//! act as dozers: it stays idle until told to build or repair, then goes to
+//! the target, works at its dock point until the structure is finished, and
+//! moves away. Fortifying is not ported, and the model conditions and
+//! sounds it sets are the client's.
 
 use super::attack::ai_attack_object_with_max_shots;
 use super::mood::is_able_to_attack_specific_object;
 use super::moving::ai_move_to_position;
-use super::{ai, ai_mut, unsupported, AI_SLEEP};
-use crate::ai_player::{ai_idle, new_build_task, on_structure_produced};
+use super::{ai, ai_mut, AI_SLEEP};
+use crate::ai_player::{
+    ai_idle, get_sole_healing_benefactor, new_build_task, on_structure_produced, private_repair,
+};
 use crate::art::condition_bit;
 use crate::body::{health, internal_change_health, max_health};
 use crate::contain::relationship;
@@ -24,7 +26,7 @@ use crate::module::{
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
-    NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
+    NewObjectContext, ObjectId, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{
@@ -37,6 +39,7 @@ use crate::pathfind::{add_object_to_pathfind_map, remove_object_from_pathfind_ma
 use crate::physics::bounding_sphere_radius;
 use crate::player::{PlayerType, Relationship};
 use crate::production::calc_time_to_build;
+use crate::propaganda::attempt_healing_from_sole_benefactor;
 use crate::upgrade::{controlling_player, on_build_complete, update_upgrade_modules};
 use std::io;
 
@@ -46,6 +49,8 @@ const MIN_ACTION_TOLERANCE: f32 = 70.0;
 const OBJECT_STATUS_RECONSTRUCTING: u128 = 1 << 21;
 /// `DISABLED_UNMANNED`.
 const DISABLED_UNMANNED: u32 = 1 << 5;
+/// `LOGICFRAMES_PER_SECOND`, the divisor of the repair rate.
+const LOGICFRAMES_PER_SECOND: f32 = 30.0;
 
 fn dozer(list: &ObjectList, object: usize, module: usize) -> &DozerIdle {
     ai(list, object, module)
@@ -61,53 +66,148 @@ fn dozer_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut DozerI
         .expect("a dozer's primary machine")
 }
 
+/// Which `DozerTask` the primary machine's current state is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskKind {
+    Build,
+    Repair,
+}
+
+impl TaskKind {
+    fn primary(self, action: DozerAction) -> DozerPrimary {
+        match self {
+            TaskKind::Build => DozerPrimary::Build(action),
+            TaskKind::Repair => DozerPrimary::Repair(action),
+        }
+    }
+}
+
+/// The task kind of the primary machine's current state.
+fn current_kind(list: &ObjectList, object: usize, module: usize) -> Option<TaskKind> {
+    match dozer(list, object, module).primary {
+        DozerPrimary::Idle => None,
+        DozerPrimary::Build(_) => Some(TaskKind::Build),
+        DozerPrimary::Repair(_) => Some(TaskKind::Repair),
+    }
+}
+
+/// A task's target and start, action and end dock points.
+type TaskData = (ObjectId, [f32; 3], [f32; 3], [f32; 3]);
+
+/// The task's target and dock points, without its order frame.
+fn task_data(list: &ObjectList, object: usize, module: usize, kind: TaskKind) -> Option<TaskData> {
+    let d = dozer(list, object, module);
+    let task = match kind {
+        TaskKind::Build => d.build_task.as_ref(),
+        TaskKind::Repair => d.repair_task.as_ref(),
+    }?;
+    Some((
+        task.target,
+        task.dock_start,
+        task.dock_action,
+        task.dock_end,
+    ))
+}
+
+fn clear_task(list: &mut ObjectList, object: usize, module: usize, kind: TaskKind) {
+    match kind {
+        TaskKind::Build => dozer_mut(list, object, module).build_task = None,
+        TaskKind::Repair => dozer_mut(list, object, module).repair_task = None,
+    }
+}
+
 /// Whether the dozer has a current task (`getCurrentTask`).
 pub(crate) fn has_current_task(list: &ObjectList, object: usize, module: usize) -> bool {
     dozer(list, object, module).primary != DozerPrimary::Idle
 }
 
-/// `DozerPrimaryStateMachine::updateStateMachine`: the current state's
-/// update and its transitions.
+/// `DozerPrimaryStateMachine::updateStateMachine`: validate the current
+/// task, then the current state's update and its transitions.
 pub(crate) fn update_primary(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    repair_rate: f32,
     bored_time: f32,
     bored_range: f32,
 ) -> io::Result<()> {
+    validate_repair_task(list, ctx, object, module)?;
     if has_current_task(list, object, module) {
-        return update_action(list, ctx, object, module);
+        return update_action(list, ctx, object, module, repair_rate);
     }
     primary_idle(list, ctx, object, module, bored_time, bored_range)?;
     check_idle_transitions(list, object, module);
     Ok(())
 }
 
-/// The idle state's transition, `isBuildMostImportant`: idle, the most
-/// recent command is to build (a command of frame 0 is never the most
-/// recent). It runs the idle state's `onExit` and `DozerActionState`'s
-/// `onEnter`, resetting its action machine.
-pub(crate) fn check_idle_transitions(list: &mut ObjectList, object: usize, module: usize) {
-    let building = ai(list, object, module).is_idle()
-        && dozer(list, object, module)
-            .build_task
-            .as_ref()
-            .is_some_and(|task| task.order_frame > 0);
-    if building {
-        let d = dozer_mut(list, object, module);
-        if d.is_marked_as_idle {
-            d.idle_player_number = -1;
-            d.is_marked_as_idle = false;
-        }
-        d.primary = DozerPrimary::Build(DozerAction::PickActionPos);
+/// `isTaskPending(DOZER_TASK_REPAIR)` as `canRepairObject` says of its
+/// target: a repair whose target was deleted, died, or is now otherwise
+/// unreparable is cancelled, resetting the machine before its update runs.
+fn validate_repair_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if current_kind(list, object, module) != Some(TaskKind::Repair) {
+        return Ok(());
     }
+    let Some((target, _, _, _)) = task_data(list, object, module, TaskKind::Repair) else {
+        return Ok(());
+    };
+    let valid = list
+        .find(target)
+        .is_some_and(|target| can_repair_object(list, ctx, object, target));
+    if !valid {
+        cancel_repair_task(list, ctx, object)?;
+    }
+    Ok(())
+}
+
+/// The idle state's transition: idle, the most recent command is to build
+/// or repair, in that order on a tie (a command of frame 0 is never the
+/// most recent). It runs the idle state's `onExit` and
+/// `DozerActionState`'s `onEnter`, resetting its action machine.
+pub(crate) fn check_idle_transitions(list: &mut ObjectList, object: usize, module: usize) {
+    if !ai(list, object, module).is_idle() {
+        return;
+    }
+    let Some(kind) = most_recent_task(list, object, module) else {
+        return;
+    };
+    let d = dozer_mut(list, object, module);
+    if d.is_marked_as_idle {
+        d.idle_player_number = -1;
+        d.is_marked_as_idle = false;
+    }
+    d.primary = kind.primary(DozerAction::PickActionPos);
+}
+
+/// `getMostRecentCommand`: the pending task with the greatest order frame,
+/// the build first on a tie.
+fn most_recent_task(list: &ObjectList, object: usize, module: usize) -> Option<TaskKind> {
+    let d = dozer(list, object, module);
+    let mut most_recent = None;
+    let mut most_frame = 0;
+    if let Some(task) = &d.build_task {
+        if task.order_frame > most_frame {
+            most_frame = task.order_frame;
+            most_recent = Some(TaskKind::Build);
+        }
+    }
+    if let Some(task) = &d.repair_task {
+        if task.order_frame > most_frame {
+            most_recent = Some(TaskKind::Repair);
+        }
+    }
+    most_recent
 }
 
 /// `DozerPrimaryIdleState::update`: with the AI idle, listed as an idle
 /// worker once; busy, taken off the list, its idle time starting again.
 /// Bored after the bored time with nothing pending, it looks for something
-/// to repair (which is an error, if found), then for a mine to clear.
+/// to repair and issues it as from the AI, then for a mine to clear.
 fn primary_idle(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -136,18 +236,24 @@ fn primary_idle(
     if !ai_idle {
         idle.idle_too_long_timestamp = now;
     }
-    if now.wrapping_sub(idle.idle_too_long_timestamp) as f32 > bored_time
-        && idle.build_task.is_none()
+    let no_task = {
+        let idle = dozer(list, object, module);
+        idle.build_task.is_none() && idle.repair_task.is_none()
+    };
+    if now.wrapping_sub(dozer(list, object, module).idle_too_long_timestamp) as f32 > bored_time
+        && no_task
     {
-        idle.idle_too_long_timestamp = now;
+        dozer_mut(list, object, module).idle_too_long_timestamp = now;
         let player = controlling_player(list, ctx, object);
         let range = if ctx.players.players[player].player_type == PlayerType::Computer {
             ctx.ai_data.ai_dozer_bored_radius_modifier * bored_range
         } else {
             bored_range
         };
-        if find_object_to_repair(list, ctx, object, range)?.is_some() {
-            return Err(unsupported("a dozer's repairing is not ported"));
+        if let Some(target) = find_object_to_repair(list, ctx, object, range)? {
+            // `aiRepair(target, CMD_FROM_AI)` through `privateRepair`.
+            private_repair(list, ctx, object, target)?;
+            return Ok(());
         }
         list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
         if let Some(mine) = find_mine(list, ctx, object, range)? {
@@ -202,7 +308,7 @@ fn find_object_to_repair(
 /// bridge, rebuild hole, or thing being built; a dozer on a structure
 /// short of full health that its human player can see, and not from
 /// inside a transport.
-fn can_repair_object(
+pub(crate) fn can_repair_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     dozer: usize,
@@ -285,6 +391,23 @@ pub(crate) fn cancel_build_task(
     Ok(())
 }
 
+/// `cancelTask(DOZER_TASK_REPAIR)`, if it is pending: `internalCancelTask`,
+/// which idles the AI, and the machine's reset.
+pub(crate) fn cancel_repair_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let module = ai_module(list, object).expect("a dozer's AI");
+    if dozer(list, object, module).repair_task.is_none() {
+        return Ok(());
+    }
+    dozer_mut(list, object, module).repair_task = None;
+    ai_idle(list, ctx, object)?;
+    enter_primary_idle(list, ctx, object, module);
+    Ok(())
+}
+
 /// `aiResumeConstruction` through the dozer's and worker's `aiDoCommand`:
 /// the dead and a computer player's sleeping units ignore it. With no
 /// current task it goes idle, to respond at once, and takes the structure
@@ -333,11 +456,16 @@ pub(crate) fn ai_resume_construction(
 }
 
 /// `internalTaskComplete(DOZER_TASK_BUILD)`.
-fn task_complete(list: &mut ObjectList, object: usize, module: usize) {
+fn task_complete_build(list: &mut ObjectList, object: usize, module: usize) {
     dozer_mut(list, object, module).build_task = None;
 }
 
-/// `DozerActionStateMachine::updateStateMachine`, the build task's: each
+/// `internalTaskComplete(DOZER_TASK_REPAIR)`.
+fn task_complete_repair(list: &mut ObjectList, object: usize, module: usize) {
+    dozer_mut(list, object, module).repair_task = None;
+}
+
+/// `DozerActionStateMachine::updateStateMachine`, the current task's: each
 /// state's update and transition. Its end, either way, is the primary
 /// machine's return to idle.
 fn update_action(
@@ -345,20 +473,24 @@ fn update_action(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    repair_rate: f32,
 ) -> io::Result<()> {
-    let DozerPrimary::Build(action) = dozer(list, object, module).primary else {
-        unreachable!("a dozer's task");
+    let kind = current_kind(list, object, module).expect("a dozer's task");
+    let action = match dozer(list, object, module).primary {
+        DozerPrimary::Build(action) | DozerPrimary::Repair(action) => action,
+        DozerPrimary::Idle => unreachable!("a dozer's task"),
     };
     match action {
         DozerAction::PickActionPos => pick_action_position(list, ctx, object, module),
         DozerAction::MoveToActionPos => {
-            move_to_action_position(list, object, module);
+            move_to_action_position(list, ctx, object, module);
             Ok(())
         }
         DozerAction::SelectBuildDock
         | DozerAction::MovingToBuildDock
-        | DozerAction::BuildAtDock => {
-            if !do_action(list, ctx, object, module)? {
+        | DozerAction::BuildAtDock
+        | DozerAction::RepairAtDock => {
+            if !do_action(list, ctx, object, module, kind, repair_rate)? {
                 return Ok(());
             }
             enter_primary_idle(list, ctx, object, module);
@@ -377,48 +509,61 @@ fn pick_action_position(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    let task = dozer(list, object, module).build_task.clone();
-    let goal = task.as_ref().and_then(|task| list.find(task.target));
-    let (Some(task), Some(goal)) = (task, goal) else {
-        dozer_mut(list, object, module).build_task = None;
+    let kind = current_kind(list, object, module).expect("a dozer's task");
+    let task = task_data(list, object, module, kind);
+    let goal = task.and_then(|task| list.find(task.0));
+    let Some((task, goal)) = task.zip(goal) else {
+        clear_task(list, object, module, kind);
         ai_idle(list, ctx, object)?;
         enter_primary_idle(list, ctx, object, module);
         return Ok(());
     };
     let goal_id = list.objects[goal].id;
+    let (_, start, _, _) = task;
     let d = dozer_mut(list, object, module);
     d.goal = goal_id;
-    d.goal_position = task.dock_start;
-    d.primary = DozerPrimary::Build(DozerAction::MoveToActionPos);
+    d.goal_position = start;
+    d.primary = kind.primary(DozerAction::MoveToActionPos);
     ai_mut(list, object, module).ignore_obstacle = goal_id;
-    ai_move_to_position(
-        list,
-        ctx,
-        object,
-        module,
-        task.dock_start,
-        CommandSource::Ai,
-    )
+    ai_move_to_position(list, ctx, object, module, start, CommandSource::Ai)
 }
 
 /// `DozerActionMoveToActionPosState::update`: with no goal, or another
-/// builder of it (which ends the task), or idle while not yet close
-/// enough, it picks again; close enough, it works.
-fn move_to_action_position(list: &mut ObjectList, object: usize, module: usize) {
+/// builder of it or another repairer of it (either of which ends the
+/// task), or idle while not yet close enough, it picks again; close
+/// enough, it works.
+fn move_to_action_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let kind = current_kind(list, object, module).expect("a dozer's task");
     let d = dozer(list, object, module);
     let (goal, position) = (d.goal, d.goal_position);
     let Some(goal) = list.find(goal) else {
         // A failure goes back to picking, which finds the target gone.
-        dozer_mut(list, object, module).primary = DozerPrimary::Build(DozerAction::PickActionPos);
+        dozer_mut(list, object, module).primary = kind.primary(DozerAction::PickActionPos);
         return;
     };
     let id = list.objects[object].id;
-    if list.objects[goal].builder != id {
+    if kind == TaskKind::Repair {
+        // Someone else is the target's sole healing benefactor now.
+        let benefactor = get_sole_healing_benefactor(list, ctx, goal);
+        if benefactor != INVALID_ID && benefactor != id {
+            clear_task(list, object, module, kind);
+            let d = dozer_mut(list, object, module);
+            d.goal = INVALID_ID;
+            d.primary = kind.primary(DozerAction::PickActionPos);
+            return;
+        }
+    }
+    if kind == TaskKind::Build && list.objects[goal].builder != id {
         // Failure goes back to picking, with no task to find a target by.
-        task_complete(list, object, module);
+        task_complete_build(list, object, module);
         let d = dozer_mut(list, object, module);
         d.goal = INVALID_ID;
-        d.primary = DozerPrimary::Build(DozerAction::PickActionPos);
+        d.primary = kind.primary(DozerAction::PickActionPos);
         return;
     }
     let (_, dist_sqr) = boundary_distance_2d_from(list, position, object, f32::MAX);
@@ -426,31 +571,53 @@ fn move_to_action_position(list: &mut ObjectList, object: usize, module: usize) 
     let allowable =
         MIN_ACTION_TOLERANCE.max(bounding_sphere_radius(&list.objects[object].geometry) + SLOP);
     if dist_sqr <= allowable * allowable {
-        dozer_mut(list, object, module).primary = DozerPrimary::Build(DozerAction::SelectBuildDock);
+        let action = match kind {
+            TaskKind::Build => DozerAction::SelectBuildDock,
+            TaskKind::Repair => DozerAction::RepairAtDock,
+        };
+        dozer_mut(list, object, module).primary = kind.primary(action);
         return;
     }
     if ai(list, object, module).is_idle() {
-        dozer_mut(list, object, module).primary = DozerPrimary::Build(DozerAction::PickActionPos);
+        dozer_mut(list, object, module).primary = kind.primary(DozerAction::PickActionPos);
     }
 }
 
-/// `DozerActionDoActionState::update` for building: to the dock point,
-/// then each frame the structure gains its share of percent and health
-/// and has this builder, until it is finished. While it works it clears
-/// no mines. True when the machine has ended.
+/// `DozerActionDoActionState::update`: build and repair share the state,
+/// but only a build has the extra dock movement and builder bookkeeping.
+/// True when the machine has ended.
 fn do_action(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    kind: TaskKind,
+    repair_rate: f32,
 ) -> io::Result<bool> {
     let goal = dozer(list, object, module).goal;
     let Some(goal) = list.find(goal) else {
         return Ok(true);
     };
-    if list.objects[object].disabled_mask & DISABLED_UNMANNED != 0
-        || controlling_player(list, ctx, object) != controlling_player(list, ctx, goal)
-    {
+    if list.objects[object].disabled_mask & DISABLED_UNMANNED != 0 {
+        return Ok(true);
+    }
+    match kind {
+        TaskKind::Build => do_build_action(list, ctx, object, module, goal),
+        TaskKind::Repair => do_repair_action(list, ctx, object, module, goal, repair_rate),
+    }
+}
+
+/// The build arm: to the dock point, then each frame the structure gains
+/// its share of percent and health and has this builder, until it is
+/// finished. While it works it clears no mines.
+fn do_build_action(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+) -> io::Result<bool> {
+    if controlling_player(list, ctx, object) != controlling_player(list, ctx, goal) {
         return Ok(true);
     }
     let DozerPrimary::Build(mut action) = dozer(list, object, module).primary else {
@@ -495,6 +662,35 @@ fn do_action(
     Ok(false)
 }
 
+/// The repair arm: full health completes; otherwise the target gains
+/// `maxHealth * repairRate / 30` this frame through its sole healing
+/// benefactor for this frame and the next. Rejected healing completes to
+/// failure, dropping the task.
+fn do_repair_action(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+    repair_rate: f32,
+) -> io::Result<bool> {
+    let health = health(&list.objects[goal]);
+    let max = max_health(&list.objects[goal]);
+    if health == max {
+        task_complete_repair(list, object, module);
+        return Ok(true);
+    }
+    let amount = max * repair_rate / LOGICFRAMES_PER_SECOND;
+    // `attemptHealingFromSoleBenefactor(health, dozer, 2)`: this frame and
+    // the next.
+    if !attempt_healing_from_sole_benefactor(list, ctx, goal, amount, object, 2)? {
+        task_complete_repair(list, object, module);
+        return Ok(true);
+    }
+    list.objects[object].weapon_set_flags &= !WEAPONSET_MINE_CLEARING_DETAIL;
+    Ok(false)
+}
+
 /// The structure's completion, in `DozerActionDoActionState::update` and
 /// `Player::onStructureConstructionComplete`: its footprint made anew, its
 /// power counting, the AI told, the create modules' `onBuildComplete`, the
@@ -524,6 +720,6 @@ fn finish_structure(
         .map_or(list.objects[object].position, |task| task.dock_end);
     adjust_to_possible_destination(list, ctx, object, &mut pos)?;
     ai_move_to_position(list, ctx, object, module, pos, CommandSource::Ai)?;
-    task_complete(list, object, module);
+    task_complete_build(list, object, module);
     Ok(())
 }

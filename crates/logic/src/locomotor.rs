@@ -26,6 +26,7 @@ pub const NO_SLOW_DOWN_AS_APPROACHING_DEST: u32 = 1 << 4;
 pub const ULTRA_ACCURATE: u32 = 1 << 6;
 pub const MOVING_BACKWARDS: u32 = 1 << 7;
 pub const DOING_THREE_POINT_TURN: u32 = 1 << 8;
+pub const CLIMBING: u32 = 1 << 9;
 pub const IS_CLOSE_ENOUGH_DIST_3D: u32 = 1 << 10;
 pub const OFFSET_INCREASING: u32 = 1 << 11;
 

@@ -97,7 +97,7 @@ impl WallPiece {
 
     /// One piece of `PathfindLayer::isPointOnWall`: within the rectangle
     /// of its radii (a sphere's major both ways), turned with it.
-    fn holds(&self, x: f32, y: f32) -> bool {
+    pub(super) fn holds(&self, x: f32, y: f32) -> bool {
         let major = self.geometry.major_radius;
         let minor = if GEOMETRY_NAMES[self.geometry.geometry_type] == "SPHERE" {
             major
@@ -220,6 +220,14 @@ impl Pathfinder {
     pub fn add_wall_piece(&mut self, piece: crate::object::ObjectId) {
         if self.wall_pieces.len() < MAX_WALL_PIECES - 1 {
             self.wall_pieces.push(piece);
+        }
+    }
+
+    /// `Pathfinder::removeWallPiece`: the last piece fills the hole the
+    /// removed one leaves.
+    pub fn remove_wall_piece(&mut self, piece: crate::object::ObjectId) {
+        if let Some(at) = self.wall_pieces.iter().position(|&id| id == piece) {
+            self.wall_pieces.swap_remove(at);
         }
     }
 

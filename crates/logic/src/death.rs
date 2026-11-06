@@ -19,7 +19,9 @@ use crate::player::Relationship;
 use crate::slow_death::DamageOut;
 use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData};
+use iron_dunes_data::module::{
+    DieModuleData, DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData,
+};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::USE_EXP_VALUE_FOR_SKILL_VALUE;
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
@@ -27,9 +29,8 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 13] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 12] = [
     b"BunkerBusterBehavior",
-    b"DamDie",
     b"EMPUpdate",
     b"FlightDeckBehavior",
     b"HijackerUpdate",
@@ -44,11 +45,10 @@ const UNPORTED_DIE_MODULES: [&[u8]; 13] = [
 ];
 
 /// The other half of them.
-const UNPORTED_DIE_MODULES_2: [&[u8]; 3] = [
-    b"StructureToppleUpdate",
-    b"TechBuildingBehavior",
-    b"UpgradeDie",
-];
+const UNPORTED_DIE_MODULES_2: [&[u8]; 2] = [b"StructureToppleUpdate", b"UpgradeDie"];
+
+/// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
+const DISABLED_DEFAULT: usize = 0;
 
 fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -214,6 +214,52 @@ fn fire_weapon_when_dead(
     Ok(())
 }
 
+/// `TechBuildingBehavior::onDie`: unlike the other die modules it does not
+/// consult a die mux (it has none). The captured condition goes, and the
+/// building joins the neutral player's default team so that no player keeps
+/// its bonus.
+fn tech_building_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    list.objects[object].module_conditions &= !crate::art::condition_bit("CAPTURED");
+    if let Some(neutral) = ctx.players.players[0].default_team {
+        crate::capture::set_team(list, ctx, object, neutral)?;
+    }
+    Ok(())
+}
+
+/// `DamDie::onDie`: with an applicable die mux, every `KINDOF_WAVEGUIDE`
+/// object loses `DISABLED_DEFAULT`, in the original object list's order;
+/// its other disabled types stay.
+fn dam_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &DieModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, object, &d.die_mux, info) {
+        return Ok(());
+    }
+    let waveguides: Vec<usize> = (0..list.objects.len())
+        // The original prepends: its object list is newest first.
+        .rev()
+        .filter(|&other| {
+            list.is_live(other)
+                && is_kind_of(
+                    &ctx.things.templates[list.objects[other].template],
+                    "WAVEGUIDE",
+                )
+        })
+        .collect();
+    for guide in waveguides {
+        crate::properties::clear_disabled(list, guide, DISABLED_DEFAULT, ctx);
+    }
+    Ok(())
+}
+
 /// `Object::onDie`: the die modules, in order, then the spawner hears of
 /// it, and it looks one last time. Destroying it is `DestroyDie`'s; the
 /// effects of `FXListDie`, the radar, the decal, speech and the idle
@@ -248,6 +294,9 @@ pub(crate) fn on_die(
         }
         if name == b"BridgeTowerBehavior" {
             crate::bridge::tower_on_die(list, ctx, object)?;
+        }
+        if name == b"TechBuildingBehavior" {
+            tech_building_on_die(list, ctx, object)?;
         }
         if let Some(ModuleData::CaveContain(d)) = module_data(list, ctx, object, module) {
             if is_die_applicable(list, object, &d.open.die_mux, info) {
@@ -311,6 +360,9 @@ pub(crate) fn on_die(
         if let Some(ModuleData::GarrisonContain(d)) = module_data(list, ctx, object, module) {
             crate::contain::garrison_on_die(list, ctx, object, module, d, info)?;
         }
+        if let Some(ModuleData::HealContain(d)) = module_data(list, ctx, object, module) {
+            crate::contain::heal_on_die(list, ctx, object, d, info)?;
+        }
         if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
             // EjectPilotDie::onDie: the voices are the client's.
             if is_die_applicable(list, object, &d.die.die_mux, info) {
@@ -352,6 +404,11 @@ pub(crate) fn on_die(
         // MinefieldBehavior::onDie.
         if name == b"MinefieldBehavior" {
             destroy_object(list, ctx, object)?;
+        }
+        if name == b"DamDie" {
+            if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {
+                dam_on_die(list, ctx, object, d, info)?;
+            }
         }
         if name == b"DestroyDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {

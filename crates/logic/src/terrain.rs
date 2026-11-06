@@ -599,6 +599,21 @@ impl<'a> Terrain<'a> {
         true
     }
 
+    /// `W3DTerrainVisual::getRawMapHeight`: the logic height map's cell,
+    /// with the map's border offset, including a height an earlier
+    /// `setRawMapHeight` lowered.
+    fn raw_map_height(&self, x: i32, y: i32) -> i32 {
+        let cell = (
+            x + self.height_map.border_size,
+            y + self.height_map.border_size,
+        );
+        let lowered = self.lowered.borrow();
+        match lowered.get(&cell) {
+            Some(&height) => i32::from(height),
+            None => i32::from(self.height_map.get_height(cell.0, cell.1)),
+        }
+    }
+
     /// `W3DTerrainVisual::setRawMapHeight`: a cell of the map's own grid
     /// only ever lowers.
     fn set_raw_map_height(&self, x: i32, y: i32, height: i32) {
@@ -613,6 +628,40 @@ impl<'a> Terrain<'a> {
             .unwrap_or_else(|| self.height_map.get_height(cell.0, cell.1));
         if i32::from(current) > height {
             lowered.insert(cell, height as u8);
+        }
+    }
+
+    /// `TerrainLogic::createCraterInTerrain`: dig a circular gorge under
+    /// an object. A small or non-positive one is left alone. As in the
+    /// original, the rows are searched from 0 rather than the low bound it
+    /// computes, the target height truncates the real difference, and
+    /// `set_raw_map_height` only lowers the ground.
+    pub(crate) fn create_crater_in_terrain(&self, geometry: &GeometryInfo, pos: [f32; 3]) {
+        if geometry.is_small {
+            return;
+        }
+        let radius = geometry.major_radius;
+        if radius <= 0.0 {
+            return;
+        }
+        let floor = |v: f32| fast_float2long_round(fast_float_floor(v));
+        let min_x = floor((pos[0] - radius) / MAP_XY_FACTOR);
+        let max_x = floor((pos[0] + radius) / MAP_XY_FACTOR);
+        let max_y = floor((pos[1] + radius) / MAP_XY_FACTOR);
+        for i in min_x..=max_x {
+            for j in 0..=max_y {
+                let delta_x = i as f32 * MAP_XY_FACTOR - pos[0];
+                let delta_y = j as f32 * MAP_XY_FACTOR - pos[1];
+                let distance = (delta_x * delta_x + delta_y * delta_y).sqrt();
+                if distance >= radius {
+                    continue;
+                }
+                let displacement = radius * (1.0 - distance / radius);
+                // C++ converts the real difference to an Int toward zero,
+                // then MAX keeps at least the map's lowest height.
+                let target = ((self.raw_map_height(i, j) as f32 - displacement) as i32).max(1);
+                self.set_raw_map_height(i, j, target);
+            }
         }
     }
 

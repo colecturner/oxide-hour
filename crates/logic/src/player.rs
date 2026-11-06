@@ -389,6 +389,8 @@ impl Player {
     /// of 0 becomes the game info's starting cash, or `GameData`'s default
     /// without one.
     fn init(&mut self, template: Option<(usize, &PlayerTemplate)>, ctx: &mut NewGameContext<'_>) {
+        self.skill_points_modifier = 1.0;
+        self.attacked_frame = 0;
         // deleteUpgradeList.
         self.upgrades.clear();
         self.upgrades_in_progress = 0;
@@ -396,6 +398,7 @@ impl Player {
         self.kind_of_production_cost_changes.clear();
         self.radar_count = 0;
         self.disable_proof_radar_count = 0;
+        self.radar_disabled = false;
         self.tunnel_system = None;
         self.is_preorder = false;
         self.is_player_dead = false;
@@ -405,7 +408,9 @@ impl Player {
         self.can_build_base = true;
         self.can_build_units = true;
         self.observer = false;
+        self.cash_bounty_percent = 0.0;
         self.list_in_score_screen = true;
+        self.units_should_hunt = false;
         // m_scoreKeeper.reset.
         self.money_earned = 0;
         self.supply_warehouses.clear();
@@ -452,6 +457,9 @@ impl Player {
             }
         }
         self.reset_rank(template.map(|(_, pt)| pt), ctx.ranks);
+        self.sciences_disabled.clear();
+        self.sciences_hidden.clear();
+        self.special_power_ready_timers.clear();
     }
 
     /// `setPlayerType`: a computer player gets a skirmish AI when skirmish

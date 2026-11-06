@@ -1701,7 +1701,15 @@ pub(crate) fn update_dozer(
     if !dozer::has_current_task(list, object, module) {
         list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
     }
-    dozer::update_primary(list, ctx, object, module, data.bored_time, data.bored_range)?;
+    dozer::update_primary(
+        list,
+        ctx,
+        object,
+        module,
+        data.repair_health_percent_per_second,
+        data.bored_time,
+        data.bored_range,
+    )?;
     Ok(UPDATE_SLEEP_NONE)
 }
 
@@ -1737,7 +1745,15 @@ pub(crate) fn update_worker(
         supply::update_machine(list, ctx, object, module)?;
         list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
     } else {
-        dozer::update_primary(list, ctx, object, module, data.bored_time, data.bored_range)?;
+        dozer::update_primary(
+            list,
+            ctx,
+            object,
+            module,
+            data.repair_health_percent_per_second,
+            data.bored_time,
+            data.bored_range,
+        )?;
     }
     Ok(UPDATE_SLEEP_NONE)
 }

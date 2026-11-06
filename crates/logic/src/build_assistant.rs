@@ -385,6 +385,8 @@ pub(crate) fn is_location_legal_to_build(
 #[derive(Clone, Copy)]
 struct PositionOptions {
     max_z_delta: f32,
+    /// `startAngle`; `None` is `RANDOM_START_ANGLE`.
+    start_angle: Option<f32>,
     source: Option<usize>,
     /// `FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`, with `relationshipObject`.
     relationship_object: Option<usize>,
@@ -402,6 +404,7 @@ fn try_position(
         max_z_delta,
         source,
         relationship_object,
+        ..
     } = options;
     let (x, y) = (
         dist * angle.cos() + center[0],
@@ -484,7 +487,27 @@ pub(crate) fn find_position_around(
 ) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
         max_z_delta,
+        start_angle: None,
         source,
+        relationship_object: None,
+    };
+    position_around(list, ctx, center, max_radius, options)
+}
+
+/// `findPositionAround` whose search begins at a fixed angle instead of
+/// drawing `RANDOM_START_ANGLE`, with the other defaults of
+/// `FindPositionOptions`.
+pub(crate) fn find_position_around_from_angle(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    max_radius: f32,
+    start_angle: f32,
+) -> io::Result<Option<[f32; 3]>> {
+    let options = PositionOptions {
+        max_z_delta: ANY_Z_DELTA,
+        start_angle: Some(start_angle),
+        source: None,
         relationship_object: None,
     };
     position_around(list, ctx, center, max_radius, options)
@@ -501,6 +524,7 @@ pub(crate) fn find_position_around_ignoring_allies(
 ) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
         max_z_delta: ANY_Z_DELTA,
+        start_angle: None,
         source: None,
         relationship_object: Some(relationship_object),
     };
@@ -520,7 +544,10 @@ fn position_around(
     if !(0.0 < center[0] && center[0] < hi[0] && 0.0 < center[1] && center[1] < hi[1]) {
         return Ok(Some(center));
     }
-    let start_angle = ctx.random.real_f32(0.0, TAU);
+    let start_angle = match options.start_angle {
+        Some(angle) => angle,
+        None => ctx.random.real_f32(0.0, TAU),
+    };
     let mut dist = 0.0;
     while dist <= max_radius {
         let angle_spacing = if dist == 0.0 {

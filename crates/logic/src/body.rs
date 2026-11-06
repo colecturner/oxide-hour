@@ -438,11 +438,26 @@ fn adjust_damage(
     (amount * armor.damage_coefficient[damage_type]).max(0.0)
 }
 
+/// `ContainModuleInterface::isImmuneToClearBuildingAttacks`: only a
+/// `GarrisonContain` can say no; `OpenContain`, and so an overlord and a
+/// tunnel, is immune, as the original overrides it to be.
+fn is_immune_to_clear_building_attacks(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    match crate::contain::contain_module_data(list, ctx, object) {
+        Some(ModuleData::GarrisonContain(d)) => d.immune_to_clear_building_attacks,
+        _ => true,
+    }
+}
+
 /// `Object::estimateDamage`: none without a body or, inactive, but for
-/// unresistable damage. Subdual only for those it can subdue; a garrison
-/// only if occupied; a structure being built is no sniper's target. Else
-/// what the armor leaves of it.
-pub(crate) fn estimate_damage(
+/// unresistable damage. Subdual only for those it can subdue; clearing a
+/// garrison's occupants is worth one only when it holds someone and is
+/// garrisonable and not immune; a structure being built is no sniper's
+/// target. Else what the armor leaves of it.
+pub fn estimate_damage(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -467,14 +482,15 @@ pub(crate) fn estimate_damage(
             return Ok(0.0);
         }
     }
-    if name == "KILL_GARRISONED" && crate::partition::is_garrisonable(list, ctx, object) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a garrison's immunity to clearing is not ported",
-        ));
-    }
     if name == "KILL_GARRISONED" {
-        return Ok(0.0);
+        let occupied = crate::contain::contain_count(list, ctx, object) > 0;
+        let garrisonable = crate::partition::is_garrisonable(list, ctx, object);
+        let immune = is_immune_to_clear_building_attacks(list, ctx, object);
+        return Ok(if occupied && garrisonable && !immune {
+            1.0
+        } else {
+            0.0
+        });
     }
     if name == "SNIPER"
         && crate::game_logic::is_kind_of(thing, "STRUCTURE")
@@ -722,8 +738,10 @@ fn hive_taker(
 /// a human one with retaliation on, which a message from the client turns
 /// on after the game starts). If it dies, its killer scores it and its die
 /// modules run; a body that has none takes unresistable damage as that. A hive's and an undead
-/// body's own handling is ported (below); killing a pilot or garrison, status damage and damage
-/// modifiers from battle plans are not ported. Subdual damage, for a body
+/// body's own handling is ported (below); killing a pilot, status damage and damage
+/// modifiers from battle plans are not ported. A clear-building weapon kills
+/// the garrisoned riders it can and leaves the building's own health alone.
+/// Subdual damage, for a body
 /// with a cap, adds to its subdual damage instead of taking health (the
 /// rest goes on as for damage), and subdues it once that reaches its
 /// greatest health.
@@ -823,6 +841,53 @@ fn start_second_life(
     crate::slow_death::begin_by_roll(list, ctx, object, info, out)
 }
 
+/// `ActiveBody::attemptDamage`'s `DAMAGE_KILL_GARRISONED`: kill up to
+/// `floor(amount)` living riders in contained-list order, the damager
+/// scoring each before it dies. Only an occupied, garrisonable and
+/// non-immune container loses anyone.
+fn kill_garrisoned(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let kills_to_make = crate::partition::real_to_int_floor(info.amount);
+    if kills_to_make <= 0
+        || crate::contain::contain_count(list, ctx, object) == 0
+        || !crate::partition::is_garrisonable(list, ctx, object)
+        || is_immune_to_clear_building_attacks(list, ctx, object)
+    {
+        return Ok(());
+    }
+    let riders: Vec<usize> = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                Some(contain.contained.clone())
+            }
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut num_killed = 0;
+    for rider in riders {
+        if num_killed >= kills_to_make {
+            break;
+        }
+        // `Object::isEffectivelyDead`.
+        if list.objects[rider].effectively_dead {
+            continue;
+        }
+        if let Some(damager) = info.source {
+            crate::death::score_the_kill(list, ctx, damager, rider)?;
+        }
+        crate::death::kill(list, ctx, rider)?;
+        num_killed += 1;
+    }
+    Ok(())
+}
+
 fn attempt_damage_out(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -892,19 +957,23 @@ fn attempt_damage_out(
         info.damage_type,
         amount,
     );
+    let mut already_handled = false;
     match type_name {
         "HEALING" => {
             attempt_healing(list, ctx, object, info.amount, info.source)?;
             return Ok(Default::default());
         }
-        "KILL_PILOT" | "KILL_GARRISONED" | "STATUS" => {
+        "KILL_GARRISONED" => {
+            kill_garrisoned(list, ctx, object, info)?;
+            already_handled = true;
+        }
+        "KILL_PILOT" | "STATUS" => {
             return Err(unsupported(
-                "killing a pilot or garrison, or status damage, is not ported",
+                "killing a pilot or status damage is not ported",
             ));
         }
         _ => {}
     }
-    let mut already_handled = false;
     if type_name.starts_with("SUBDUAL_") {
         let Some(ModuleData::ActiveBody(data)) =
             crate::upgrade::module_data(list, ctx, object, module)

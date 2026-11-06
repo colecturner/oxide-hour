@@ -206,10 +206,12 @@ pub struct TeamFactory {
     /// is not entered.
     by_name: BTreeMap<NameKey, usize>,
     pub teams: Vec<Team>,
-    /// The production conditions of the singleton teams created with
-    /// `teamExecutesActionsOnCreate`, in order: the original executes the
-    /// actions of the script with that name, if any, as each team is
-    /// created. Scripts do not run yet, so they are recorded here.
+    /// The `teamProductionCondition` of each team created with
+    /// `teamExecutesActionsOnCreate`, in order. Retail looks the name up in
+    /// the script engine and runs that script's actions as the team is
+    /// created; the factory has no script engine, so it only records the
+    /// condition. `ai_team::create_inactive_team` removes the record and
+    /// executes the matching script when the object list has a script engine.
     pub actions_on_create: Vec<Vec<u8>>,
 }
 
@@ -229,12 +231,14 @@ impl TeamFactory {
         *self = Self::default();
     }
 
-    /// `clear`: every prototype and team goes; the ids continue. The
-    /// owners' team lists are emptied by the caller.
+    /// `clear`: every prototype and team goes, along with the production
+    /// conditions recorded for them; the ids continue. The owners' team
+    /// lists are emptied by the caller.
     pub fn clear(&mut self) {
         self.prototypes.clear();
         self.by_name.clear();
         self.teams.clear();
+        self.actions_on_create.clear();
     }
 
     /// `findTeamPrototype`.
@@ -299,7 +303,10 @@ impl TeamFactory {
     }
 
     /// `createInactiveTeam`: a singleton's existing team, or a new one.
-    /// None where the original throws (no such prototype).
+    /// None where the original throws (no such prototype). A template
+    /// that executes actions on create has its production condition
+    /// recorded in [`Self::actions_on_create`]; a caller with a script
+    /// engine runs the matching script, as the original does here.
     pub fn create_inactive_team(
         &mut self,
         name: &[u8],
@@ -323,13 +330,12 @@ impl TeamFactory {
         Some(team)
     }
 
-    /// `createTeam`: a singleton's existing team, or a new one, active.
+    /// `createTeam`: `createInactiveTeam`'s team, singleton or new, then
+    /// activated. A production condition is recorded on every call, as the
+    /// original runs the named script's actions for an existing singleton
+    /// too.
     pub fn create_team(&mut self, name: &[u8], name_keys: &mut NameKeyGenerator) -> Option<usize> {
-        let proto = self.find_team_prototype(name, name_keys)?;
-        let team = match self.prototypes[proto].instances.first() {
-            Some(&team) if self.prototypes[proto].is_singleton => team,
-            _ => self.new_team(proto),
-        };
+        let team = self.create_inactive_team(name, name_keys)?;
         self.teams[team].set_active();
         Some(team)
     }

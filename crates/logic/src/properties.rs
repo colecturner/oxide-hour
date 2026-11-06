@@ -177,9 +177,9 @@ pub fn update_obj_values_from_map_properties(
     Ok(())
 }
 
-/// `setScriptStatus`: a change of the disabled or unpowered bit disables
-/// the object as scripts do. A new object has no script status, so no
-/// bit is ever cleared here; the partition's update is not ported.
+/// `setScriptStatus`: a change of the disabled or unpowered bit disables or
+/// clears the object's disabledness as scripts do. The partition's update is
+/// not ported.
 pub(crate) fn set_script_status(
     list: &mut ObjectList,
     index: usize,
@@ -199,8 +199,12 @@ pub(crate) fn set_script_status(
         (OBJECT_STATUS_SCRIPT_DISABLED, DISABLED_SCRIPT_DISABLED),
         (OBJECT_STATUS_SCRIPT_UNPOWERED, DISABLED_SCRIPT_UNDERPOWERED),
     ] {
-        if changed & bit != 0 && set {
-            set_disabled(list, index, disabled, ctx);
+        if changed & bit != 0 {
+            if set {
+                set_disabled(list, index, disabled, ctx);
+            } else {
+                clear_disabled(list, index, disabled, ctx);
+            }
         }
     }
 }

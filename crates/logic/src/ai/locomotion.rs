@@ -5,16 +5,15 @@
 // See LICENSE.md.
 //! A locomotor moving its object toward a point
 //! (`Locomotor::locoUpdate_moveTowardsPosition`): it turns the object
-//! and pushes it with motive forces, which physics then integrates. Only
-//! legs are ported.
+//! and pushes it with motive forces, which physics then integrates.
 use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template, unsupported};
 use crate::art::Matrix3D;
 use crate::body::damage_state;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
-    surface, Locomotor, ALLOW_INVALID_POSITION, DOING_THREE_POINT_TURN, DONUT_TIME_DELAY_FRAMES,
-    IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS, NO_SLOW_DOWN_AS_APPROACHING_DEST,
-    OFFSET_INCREASING, PRECISE_Z_POS, ULTRA_ACCURATE,
+    surface, Locomotor, ALLOW_INVALID_POSITION, CLIMBING, DOING_THREE_POINT_TURN,
+    DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS,
+    NO_SLOW_DOWN_AS_APPROACHING_DEST, OFFSET_INCREASING, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -562,6 +561,17 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
+            "CLIMBER" => move_towards_position_climb(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
             "FOUR_WHEELS" | "MOTORCYCLE" => move_towards_position_wheels(
                 list,
                 ctx,
@@ -931,6 +941,128 @@ fn move_towards_position_legs(
     if speed_delta != 0.0 {
         let mass = physics(list, object, p).mass;
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
+        let mut accel_force = mass * acceleration;
+        let max_force_needed = mass * speed_delta;
+        if accel_force.abs() > max_force_needed.abs() {
+            accel_force = max_force_needed;
+        }
+        let dir = unit_direction_2d(&list.objects[object]);
+        let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
+        apply_motive_force(list, ctx, object, p, force);
+    }
+    Ok(())
+}
+
+/// `Locomotor::moveTowardsPositionClimb`: climbing infantry set
+/// `CLIMBING` once the goal is more than a cell above or below them and
+/// clear it once level with it again. While climbing they look at the
+/// ground a step toward the goal: a drop makes them back toward it, with
+/// the desired angle and speed delta inverted, and a slope slows the
+/// climb down. They turn toward the goal at the turn rate and keep a
+/// speed that drops the more they have to turn (none past 45 degrees),
+/// down to the least speed once within braking distance of the goal,
+/// accelerating or braking along their new facing with no more force
+/// than they need.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_climb(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    mut desired_speed: f32,
+) -> io::Result<()> {
+    let locomotor = &ai(list, object, module).locomotor_set.locomotors[current];
+    let damage = damage_state(list, object);
+    let max_accel = max_acceleration(ctx, locomotor, damage);
+    let max = max_speed(ctx, locomotor, damage);
+    if desired_speed > max {
+        desired_speed = max;
+    }
+    let brake = braking(ctx, locomotor);
+    let min_speed = template(ctx, locomotor).min_speed;
+    let pos = list.objects[object].position;
+    let dz = pos[2] - goal[2];
+    let mut climbing = locomotor.flags & CLIMBING != 0;
+    if dz * dz > PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
+        climbing = true;
+    }
+    if dz.abs() < 1.0 {
+        climbing = false;
+    }
+    let mut move_backwards = false;
+    if climbing {
+        // Project the goal horizontally one unit ahead and read the
+        // ground there; a drop makes the climb a descent, backed into.
+        let delta = normalize([goal[0] - pos[0], goal[1] - pos[1], 0.0]);
+        let ground = ground_height(ctx.terrain, delta[0] + pos[0], delta[1] + pos[1]);
+        if ground < pos[2] - 0.1 {
+            move_backwards = true;
+        }
+        let mut ground_slope = (ground - pos[2]).abs();
+        if ground_slope < 1.0 {
+            ground_slope = 1.0;
+        }
+        if ground_slope > 1.0 {
+            desired_speed /= ground_slope * 4.0;
+        }
+    }
+    let flags = &mut ai_mut(list, object, module).locomotor_set.locomotors[current].flags;
+    if climbing {
+        *flags |= CLIMBING;
+    } else {
+        *flags &= !CLIMBING;
+    }
+    if move_backwards {
+        *flags |= MOVING_BACKWARDS;
+    } else {
+        *flags &= !MOVING_BACKWARDS;
+    }
+    let angle = list.objects[object].orientation;
+    let mut desired_angle = atan2(goal[1] - pos[1], goal[0] - pos[0]);
+    let mut rel_angle = std_angle_diff(desired_angle, angle)?;
+    if move_backwards {
+        desired_angle = std_angle_diff(desired_angle, PI)?;
+        rel_angle = std_angle_diff(desired_angle, angle)?;
+    }
+    move_towards_angle(list, ctx, object, module, current, desired_angle)?;
+    let quarter_pi = PI / 4.0;
+    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    if angle_coeff > 1.0 {
+        angle_coeff = 1.0;
+    }
+    let mut goal_speed = (1.0 - angle_coeff) * desired_speed;
+    let forward_speed = forward_speed_2d(list, object, physics(list, object, p));
+    let actual_speed = if move_backwards {
+        -forward_speed
+    } else {
+        forward_speed
+    };
+    let slow_down_dist = calc_slow_down_dist(actual_speed, min_speed, brake);
+    let flags = ai(list, object, module).locomotor_set.locomotors[current].flags;
+    if on_path_dist_to_goal < slow_down_dist && flags & NO_SLOW_DOWN_AS_APPROACHING_DEST == 0 {
+        goal_speed = min_speed;
+    }
+    let mut speed_delta = goal_speed - actual_speed;
+    if move_backwards {
+        speed_delta = -goal_speed + actual_speed;
+    }
+    if speed_delta != 0.0 {
+        let mass = physics(list, object, p).mass;
+        let acceleration = if move_backwards {
+            if speed_delta < 0.0 {
+                -max_accel
+            } else {
+                brake
+            }
+        } else if speed_delta > 0.0 {
+            max_accel
+        } else {
+            -brake
+        };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
         if accel_force.abs() > max_force_needed.abs() {

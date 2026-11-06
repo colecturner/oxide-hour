@@ -244,9 +244,6 @@ pub(crate) fn deliver_payload(
             "a delivered payload carried in view is not ported",
         ));
     }
-    if data.fire_weapon {
-        return Err(unsupported("a delivery firing its weapon is not ported"));
-    }
     if data.strafing_weapon_slot != -1 {
         return Err(unsupported("a delivery's strafing is not ported"));
     }
@@ -538,52 +535,68 @@ fn update_delivering(
         // Nothing is ever carried in view yet.
         return Ok(Status::Success);
     };
-    let item_ai = ai_module(list, item);
-    if let Some(item_ai) = item_ai {
-        ai_exit(list, ctx, item, item_ai)?;
-    }
-    let d = deliver(list, object, module);
-    let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
-    let (directly, move_to, target) = (d.data.is_parachute_directly, d.move_to, d.target);
-    let inherit = d.data.inherit_transport_velocity;
-    let mut pos = list.objects[item].position;
-    for (at, v) in pos.iter_mut().zip([variance.x, variance.y, variance.z]) {
-        if v > 0.0 {
-            *at += ctx.random.real_f32(-v, v);
+    let fire = {
+        let d = deliver(list, object, module);
+        d.data.fire_weapon
+    };
+    if fire {
+        let d = deliver(list, object, module);
+        let (target, offset) = (d.target, d.data.drop_offset);
+        let pos = [
+            target[0] + offset.x,
+            target[1] + offset.y,
+            target[2] + offset.z,
+        ];
+        crate::weapon::fire_current_weapon_at_position(list, ctx, object, pos)?;
+        crate::destroy::destroy_object(list, ctx, item)?;
+    } else {
+        let item_ai = ai_module(list, item);
+        if let Some(item_ai) = item_ai {
+            ai_exit(list, ctx, item, item_ai)?;
         }
-    }
-    pos[0] += offset.x;
-    pos[1] += offset.y;
-    pos[2] += offset.z;
-    set_position(list, ctx, item, pos)?;
-    if directly && contain_module_data(list, ctx, item).is_some() {
-        if let Some((chute, _)) = crate::parachute::parachute_module(list, ctx, item) {
-            crate::parachute::set_override_destination(list, item, chute, target);
+        let d = deliver(list, object, module);
+        let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
+        let (directly, move_to, target) = (d.data.is_parachute_directly, d.move_to, d.target);
+        let inherit = d.data.inherit_transport_velocity;
+        let mut pos = list.objects[item].position;
+        for (at, v) in pos.iter_mut().zip([variance.x, variance.y, variance.z]) {
+            if v > 0.0 {
+                *at += ctx.random.real_f32(-v, v);
+            }
         }
-    } else if let Some(item_ai) = item_ai {
-        // Most likely ignored, as it is still inside, and so held.
-        ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
-    }
-    for at in 0..list.objects[item].modules.len() {
-        match module_data(list, ctx, item, at) {
-            Some(ModuleData::GenerateMinefieldBehavior(_)) => {
-                return Err(unsupported("a delivered minefield's target is not ported"));
+        pos[0] += offset.x;
+        pos[1] += offset.y;
+        pos[2] += offset.z;
+        set_position(list, ctx, item, pos)?;
+        if directly && contain_module_data(list, ctx, item).is_some() {
+            if let Some((chute, _)) = crate::parachute::parachute_module(list, ctx, item) {
+                crate::parachute::set_override_destination(list, item, chute, target);
             }
-            Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
-                return Err(unsupported("a delivered smart bomb is not ported"));
-            }
-            _ => {}
+        } else if let Some(item_ai) = item_ai {
+            // Most likely ignored, as it is still inside, and so held.
+            ai_move_to_position(list, ctx, item, item_ai, move_to, CommandSource::Ai)?;
         }
-    }
-    if inherit {
-        let velocity = physics_module(list, ctx, object).and_then(|p| {
-            match &list.objects[object].modules[p].state {
-                ModuleState::Physics(physics) => Some(physics.vel),
-                _ => None,
+        for at in 0..list.objects[item].modules.len() {
+            match module_data(list, ctx, item, at) {
+                Some(ModuleData::GenerateMinefieldBehavior(_)) => {
+                    return Err(unsupported("a delivered minefield's target is not ported"));
+                }
+                Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
+                    return Err(unsupported("a delivered smart bomb is not ported"));
+                }
+                _ => {}
             }
-        });
-        if let (Some(velocity), Some(p)) = (velocity, physics_module(list, ctx, item)) {
-            apply_force(list, ctx, item, p, velocity);
+        }
+        if inherit {
+            let velocity = physics_module(list, ctx, object).and_then(|p| {
+                match &list.objects[object].modules[p].state {
+                    ModuleState::Physics(physics) => Some(physics.vel),
+                    _ => None,
+                }
+            });
+            if let (Some(velocity), Some(p)) = (velocity, physics_module(list, ctx, item)) {
+                apply_force(list, ctx, item, p, velocity);
+            }
         }
     }
     Ok(Status::Continue)

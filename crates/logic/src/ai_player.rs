@@ -19,7 +19,9 @@ use crate::contain::is_equivalent_to;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, DozerBuildTask, ModuleState, IDLE_COUNTDOWN_DELAY};
+use crate::module::{
+    CommandSource, DozerBuildTask, DozerRepairTask, ModuleState, IDLE_COUNTDOWN_DELAY,
+};
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -1119,27 +1121,17 @@ pub(crate) fn construct(
     Ok(made)
 }
 
-/// `DozerAIUpdate::newTask(DOZER_TASK_BUILD)` and the worker's: it works at
-/// the good position it finds and becomes the target's builder. A dozer
-/// ends five cells farther from the target; a worker stays where it
-/// worked. A task it had is cancelled, and its idle state starts anew.
-/// Building a bridge is not ported. No stock dozer flies, so the search keeps near
-/// the target's height.
-pub(crate) fn new_build_task(
-    list: &mut ObjectList,
+/// `DozerAIUpdate::findGoodBuildOrRepairPosition`: the closest spot from
+/// the dozer to the target, biased towards the dozer's side. No stock
+/// dozer flies, so the search keeps near the target's height.
+fn find_good_build_or_repair_position(
+    list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     dozer: usize,
     target: usize,
-) -> io::Result<()> {
+) -> io::Result<[f32; 3]> {
     /// `MAX_Z_DELTA`.
     const MAX_Z_DELTA: f32 = 10.0;
-    if is_kind_of(
-        &ctx.things.templates[list.objects[target].template],
-        "BRIDGE",
-    ) {
-        return Err(unsupported("a dozer building a bridge is not ported"));
-    }
-    // findGoodBuildOrRepairPosition: the closest spot from it to them.
     let ours = list.objects[dozer].position;
     let theirs = list.objects[target].position;
     let v = [
@@ -1156,20 +1148,58 @@ pub(crate) fn new_build_task(
             1.0
         }
     };
-    crate::ai::dozer::cancel_build_task(list, ctx, dozer)?;
     let radius = list.objects[target].geometry.major_radius / 2.0;
     let working = [
         theirs[0] + v[0] * scale * radius,
         theirs[1] + v[1] * scale * radius,
         theirs[2] + v[2] * scale * radius,
     ];
-    let position = find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, Some(dozer))?
-        .unwrap_or(working);
+    Ok(
+        find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, Some(dozer))?
+            .unwrap_or(working),
+    )
+}
+
+/// `WorkerAIUpdate::newTask`: a worker given a dozing order stops wanting
+/// the supply dock it last remembered.
+fn clear_worker_preferred_dock(list: &mut ObjectList, dozer: usize) {
+    let Some(module) = ai_module(list, dozer) else {
+        return;
+    };
+    let ModuleState::Ai(state) = &mut list.objects[dozer].modules[module].state else {
+        return;
+    };
+    if state.supply_truck.is_some() {
+        state.preferred_dock = INVALID_ID;
+    }
+}
+
+/// `DozerAIUpdate::newTask(DOZER_TASK_BUILD)` and the worker's: it works at
+/// the good position it finds and becomes the target's builder. A dozer
+/// ends five cells farther from the target; a worker stays where it
+/// worked. A task it had is cancelled, and its idle state starts anew.
+/// Building a bridge is not ported.
+pub(crate) fn new_build_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<()> {
+    clear_worker_preferred_dock(list, dozer);
+    if is_kind_of(
+        &ctx.things.templates[list.objects[target].template],
+        "BRIDGE",
+    ) {
+        return Err(unsupported("a dozer building a bridge is not ported"));
+    }
+    crate::ai::dozer::cancel_build_task(list, ctx, dozer)?;
+    let position = find_good_build_or_repair_position(list, ctx, dozer, target)?;
     let dozer_id = list.objects[dozer].id;
     list.objects[target].builder = dozer_id;
     let target_id = list.objects[target].id;
     // Move away from the dock point at the end of the build (Coord3D's
     // normalize), which a worker does not.
+    let theirs = list.objects[target].position;
     let mut end = [position[0] - theirs[0], position[1] - theirs[1]];
     let len = (end[0] * end[0] + end[1] * end[1]).sqrt();
     if len != 0.0 {
@@ -1211,6 +1241,125 @@ pub(crate) fn new_build_task(
     o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
     crate::ai::dozer::check_idle_transitions(list, dozer, module);
     Ok(())
+}
+
+/// `DozerAIUpdate::newTask(DOZER_TASK_REPAIR)` and the worker's: the same
+/// dock points as a build, but the dozer does not become the target's
+/// builder, and a worker has no end point. A repair task it had is
+/// cancelled, and its idle state starts anew.
+pub(crate) fn new_repair_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<()> {
+    clear_worker_preferred_dock(list, dozer);
+    crate::ai::dozer::cancel_repair_task(list, ctx, dozer)?;
+    let position = find_good_build_or_repair_position(list, ctx, dozer, target)?;
+    let target_id = list.objects[target].id;
+    let theirs = list.objects[target].position;
+    let mut end = [position[0] - theirs[0], position[1] - theirs[1]];
+    let len = (end[0] * end[0] + end[1] * end[1]).sqrt();
+    if len != 0.0 {
+        end = [end[0] / len, end[1] / len];
+    }
+    let now = ctx.frame;
+    let module = ai_module(list, dozer).expect("a dozer's AI");
+    let o = &mut list.objects[dozer];
+    let ModuleState::Ai(state) = &mut o.modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let worker = state.supply_truck.is_some();
+    let dock_end = if worker {
+        position
+    } else {
+        [
+            position[0] + end[0] * 5.0 * PATHFIND_CELL_SIZE_F,
+            position[1] + end[1] * 5.0 * PATHFIND_CELL_SIZE_F,
+            position[2],
+        ]
+    };
+    let idle = state.dozer.as_mut().expect("a dozer's primary machine");
+    idle.repair_task = Some(DozerRepairTask {
+        target: target_id,
+        order_frame: now,
+        dock_start: position,
+        dock_action: position,
+        dock_end,
+    });
+    // resetToDefaultState: the current state's onExit, then the idle
+    // state's onEnter and its transitions.
+    idle.primary = crate::module::DozerPrimary::Idle;
+    idle.goal = INVALID_ID;
+    if idle.is_marked_as_idle {
+        idle.idle_player_number = -1;
+    }
+    idle.is_marked_as_idle = false;
+    idle.idle_too_long_timestamp = now;
+    o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+    crate::ai::dozer::check_idle_transitions(list, dozer, module);
+    Ok(())
+}
+
+/// `DozerAIUpdate::canAcceptNewRepair`: a dozer already working on this
+/// same object refuses another repair order to it; any other current task
+/// places no restriction.
+fn can_accept_new_repair(list: &ObjectList, dozer: usize, target: usize) -> bool {
+    let Some(module) = ai_module(list, dozer) else {
+        return false;
+    };
+    let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+        return false;
+    };
+    let Some(d) = state.dozer.as_ref() else {
+        return false;
+    };
+    if !matches!(d.primary, crate::module::DozerPrimary::Repair(_)) {
+        return true;
+    }
+    d.repair_task
+        .as_ref()
+        .is_none_or(|task| task.target != list.objects[target].id)
+}
+
+/// `Object::getSoleHealingBenefactor`: who may heal it exclusively, invalid
+/// once that benefactor's window has passed.
+pub(crate) fn get_sole_healing_benefactor(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> ObjectId {
+    let o = &list.objects[object];
+    if ctx.frame > o.sole_healing_benefactor_expiration_frame {
+        INVALID_ID
+    } else {
+        o.sole_healing_benefactor
+    }
+}
+
+/// `DozerAIUpdate::privateRepair` and the worker's: a repair already under
+/// way for the same target, an unreparable target, or another object's
+/// sole healing benefactor is refused; otherwise the repair task starts.
+/// This is `aiRepair`'s work for the idle dozer, which issues it as
+/// `CMD_FROM_AI`.
+pub(crate) fn private_repair(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<()> {
+    if !can_accept_new_repair(list, dozer, target) {
+        return Ok(());
+    }
+    if !crate::ai::dozer::can_repair_object(list, ctx, dozer, target) {
+        return Ok(());
+    }
+    let current = get_sole_healing_benefactor(list, ctx, target);
+    let id = list.objects[dozer].id;
+    if current != INVALID_ID && current != id {
+        return Ok(());
+    }
+    new_repair_task(list, ctx, dozer, target)
 }
 
 /// `AIPlayer::onStructureProduced`, for a player with an AI: its delays
@@ -1338,11 +1487,11 @@ pub(crate) fn calc_cost_to_build(
     (f32::from(thing.build_cost) * modifier * handicap) as i32
 }
 
-/// `AIPlayer::findDozer`: of the player's dozers (with a dozer AI), an
-/// idle one closest to the place, in the object list's order. All of
-/// them are idle (their tasks are not ported), so a worker ferrying
-/// supplies or forced to want them is left alone. With no dozer at all,
-/// the player queues one.
+/// `AIPlayer::findDozer`: of the player's dozers (with a dozer AI), the
+/// closest idle one to the place, in the object list's order, or failing
+/// an idle one the first one doing something other than building, which
+/// is skipped. A worker ferrying supplies or forced to want them is left
+/// alone. With no dozer at all, the player queues one.
 fn find_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1350,6 +1499,7 @@ fn find_dozer(
     location: [f32; 3],
 ) -> io::Result<Option<usize>> {
     let mut closest: Option<(usize, f32)> = None;
+    let mut busy: Option<usize> = None;
     let mut need_dozer = true;
     for object in (0..list.objects.len()).rev() {
         if !list.is_live(object)
@@ -1367,9 +1517,9 @@ fn find_dozer(
         let ModuleState::Ai(state) = &list.objects[object].modules[ai].state else {
             continue;
         };
-        if state.dozer.is_none() {
+        let Some(d) = state.dozer.as_ref() else {
             continue;
-        }
+        };
         if state.supply_truck.is_some()
             && (crate::ai::supply::is_currently_ferrying_supplies(state.supply_truck)
                 || state.force_wanting)
@@ -1377,6 +1527,14 @@ fn find_dozer(
             continue;
         }
         need_dozer = false;
+        if d.build_task.is_some() {
+            continue;
+        }
+        if d.repair_task.is_some() {
+            // It is doing something: only a fallback if no dozer is idle.
+            busy.get_or_insert(object);
+            continue;
+        }
         let at = list.objects[object].position;
         let (dx, dy) = (location[0] - at[0], location[1] - at[1]);
         let distance = dx * dx + dy * dy;
@@ -1387,7 +1545,7 @@ fn find_dozer(
     if need_dozer {
         queue_dozer(list, ctx, player)?;
     }
-    Ok(closest.map(|(object, _)| object))
+    Ok(closest.map(|(object, _)| object).or(busy))
 }
 
 /// `AIPlayer::queueDozer`: unless a dozer is in the queue, with units

@@ -279,7 +279,8 @@ fn has_any_damage_weapon(list: &ObjectList, ctx: &NewObjectContext<'_>, object: 
 /// `Object::attemptHealingFromSoleBenefactor`, the healing that does not
 /// stack: once the last benefactor's time is up (after its frame), or
 /// from the same one, the source becomes its benefactor for `duration`
-/// frames and heals it ([`attempt_healing`]).
+/// frames and heals it ([`attempt_healing`]). False when someone else is
+/// still the benefactor, so the caller's healing was rejected.
 pub(crate) fn attempt_healing_from_sole_benefactor(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -287,7 +288,7 @@ pub(crate) fn attempt_healing_from_sole_benefactor(
     amount: f32,
     source: usize,
     duration: u32,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let now = ctx.frame;
     let id = list.objects[source].id;
     let o = &mut list.objects[object];
@@ -295,6 +296,7 @@ pub(crate) fn attempt_healing_from_sole_benefactor(
         o.sole_healing_benefactor = id;
         o.sole_healing_benefactor_expiration_frame = now.wrapping_add(duration);
         attempt_healing(list, ctx, object, amount, Some(source))?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }

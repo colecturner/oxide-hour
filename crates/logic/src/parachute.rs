@@ -269,29 +269,32 @@ pub(crate) fn remove_from_contain(
         // released rider's physics to wake up when `DISABLED_HELD` clears.
         apply_force(list, ctx, rider, p, [0.0; 3]);
     }
-    if ai_module(list, rider).is_some() {
+    if let Some(ai) = ai_module(list, rider) {
         let player = controlling_player(list, ctx, rider);
-        if ctx.players.players[player]
+        let skirmish = ctx.players.players[player]
             .ai
             .as_ref()
-            .is_some_and(|a| a.kind == crate::player::AiKind::Skirmish)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a computer's unit hunting as it lands is not ported",
-            ));
+            .is_some_and(|a| a.kind == crate::player::AiKind::Skirmish);
+        if skirmish {
+            // `aiHunt(CMD_FROM_AI)`, as per Dustin's request.
+            crate::ai::hunt::ai_hunt(list, ctx, rider, ai, CommandSource::Ai)?;
+        } else {
+            let mut has_rally_point = false;
+            // Get the transport of the rider, then the building that
+            // produced the transport, and use its exit when it has been
+            // told to send spawns to its rally point.
+            if let Some(transport) = list.find(list.objects[rider].producer) {
+                if let Some(producer) = list.find(list.objects[transport].producer) {
+                    if uses_spawn_rally_point(list, ctx, producer) {
+                        crate::spawn::exit_object_via_door(list, ctx, producer, rider)?;
+                        has_rally_point = true;
+                    }
+                }
+            }
+            if !has_rally_point {
+                crate::ai_player::ai_idle(list, ctx, rider)?;
+            }
         }
-        let spawn_rally = list
-            .find(list.objects[rider].producer)
-            .and_then(|transport| list.find(list.objects[transport].producer))
-            .is_some_and(|producer| uses_spawn_rally_point(list, ctx, producer));
-        if spawn_rally {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a landing unit going to its producer's rally point is not ported",
-            ));
-        }
-        crate::ai_player::ai_idle(list, ctx, rider)?;
     }
     let [x, y, z] = list.objects[rider].position;
     let water = match ctx.terrain {
@@ -340,14 +343,27 @@ pub(crate) fn remove_from_contain(
     Ok(())
 }
 
-/// `ExitInterface::useSpawnRallyPoint` of the producer's exit.
+/// `ExitInterface::useSpawnRallyPoint` of the producer's exit. Only
+/// `DefaultProductionExitUpdate` can answer true; `getObjectExitInterface`
+/// takes the first behavior module with an update exit, so a producer whose
+/// selected exit is another kind idles instead.
 fn uses_spawn_rally_point(list: &ObjectList, ctx: &NewObjectContext<'_>, producer: usize) -> bool {
-    (0..list.objects[producer].modules.len()).any(|module| {
-        matches!(
-            module_data(list, ctx, producer, module),
-            Some(ModuleData::DefaultProductionExitUpdate(d)) if d.use_spawn_rally_point
-        )
-    })
+    for module in 0..list.objects[producer].modules.len() {
+        match module_data(list, ctx, producer, module) {
+            Some(ModuleData::DefaultProductionExitUpdate(d)) => {
+                return d.use_spawn_rally_point;
+            }
+            Some(
+                ModuleData::SpawnPointProductionExitUpdate(_)
+                | ModuleData::SupplyCenterProductionExitUpdate(_)
+                | ModuleData::FlightDeckBehavior(_)
+                | ModuleData::ParkingPlaceBehavior(_)
+                | ModuleData::QueueProductionExitUpdate(_),
+            ) => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `setOverrideDestination`: instead of floating straight down, it will

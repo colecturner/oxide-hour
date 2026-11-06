@@ -39,9 +39,10 @@ fn unsupported(message: String) -> io::Error {
 /// end of the destroy list, and stops looking and being worth anything
 /// (`Object::onDestroy`), a rider saying goodbye to its container and a
 /// container (`OpenContain::onDelete`) destroying its riders. No module
-/// with a destroy interface exists. A wall piece and a module with work to
-/// do on its deletion are not ported. An AI stops where it is, its path
-/// gone; its state machine halts on its deletion without exiting.
+/// with a destroy interface exists. A wall piece leaves the pathfinder's
+/// wall list at once; a module with work to do on its deletion is not
+/// ported. An AI stops where it is, its path gone; its state machine
+/// halts on its deletion without exiting.
 pub fn destroy_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -52,11 +53,6 @@ pub fn destroy_object(
         return Ok(());
     }
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "WALK_ON_TOP_OF_WALL") {
-        return Err(unsupported(
-            "destroying a wall piece is not ported".to_owned(),
-        ));
-    }
     for module in &o.modules {
         if let ModuleKind::Behavior(i) = module.kind {
             let name = thing.behavior_modules[i].name.as_slice();
@@ -136,6 +132,17 @@ pub fn destroy_object(
         destroy_object(list, ctx, rider)?;
     }
     handle_partition_cell_maintenance(list, ctx, object);
+    // `GameLogic::destroyObject`'s last step: a wall piece leaves the
+    // pathfinder's wall list at once, whether or not the walls' layer is
+    // in use. Whoever stood on it and the cells it held are dealt with
+    // when the object leaves the list (`removeObjectFromPathfindMap`).
+    if is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "WALK_ON_TOP_OF_WALL",
+    ) {
+        let id = list.objects[object].id;
+        list.pathfinder.remove_wall_piece(id);
+    }
     Ok(())
 }
 

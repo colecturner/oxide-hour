@@ -1,0 +1,327 @@
+//! A deploy-style unit following an attack path counts as attacking, so it
+//! unpacks when its victim is in range, then packs again once the attack
+//! ends and goes on along the waypoint path.
+
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::moving::ai_attack_follow_waypoint_path;
+use iron_dunes_logic::body::{self, BodyGlobals};
+use iron_dunes_logic::death::status_bit;
+use iron_dunes_logic::destroy::destroy_object;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::{AiStateId, CommandSource, DeployStage, ModuleState};
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+use iron_dunes_map::terrain_logic::Waypoint;
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Weapon Rifle
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+End
+Locomotor Stride
+  Surfaces = GROUND
+  Speed = 60
+  MinSpeed = 0
+  Acceleration = 200
+  Braking = 200
+  TurnRate = 360
+  Appearance = TWO_LEGS
+End
+Object Rocketeer
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000.0
+    InitialHealth = 100000.0
+  End
+  VisionRange = 400.0
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = DeployStyleAIUpdate ModuleTag_AI
+    PackTime = 100
+    UnpackTime = 100
+    MoodAttackCheckRate = 1
+    TurretsFunctionOnlyWhenDeployed = Yes
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1800
+    End
+  End
+  Locomotor = SET_NORMAL Stride
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Object Rookie
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  VisionRange = 50.0
+  Geometry = CYLINDER
+  GeometryMajorRadius = 2.0
+End
+";
+
+struct Game {
+    data: GameData,
+    players: PlayerList,
+    teams: TeamFactory,
+}
+
+/// A new game with a neutral player and a computer-controlled `Player_1`,
+/// both America.
+fn new_game() -> Game {
+    let mut data = GameData::default();
+    data.init_upgrade_center();
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for name in ["", "Player_1"] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut ctx = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+    players.players[1].player_type = PlayerType::Computer;
+    data.name_keys = keys;
+    Game {
+        data,
+        players,
+        teams,
+    }
+}
+
+#[test]
+fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game();
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.alert_range_modifier = 1.0;
+    let height_map = WorldHeightMap {
+        width: 81,
+        height: 41,
+        data: vec![0; 81 * 41],
+        boundaries: vec![(80, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 300.0, vec![1]), waypoint(2, 500.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let theirs = players.players[0].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let unit = new_object(&mut list, &mut ctx, rocketeer, mine, 0).unwrap();
+    let victim = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    // Far outside the weapon's range, but within the unit's vision.
+    set_position(&mut list, &ctx, victim, [360.0, 200.0, 0.0]).unwrap();
+    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    let stage = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(state) => state.deploy_stage,
+        _ => unreachable!("an AI module"),
+    };
+    let attack_is_some = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(state) => match state.machine.as_ref().map(|m| &m.state) {
+            Some(AiStateId::FollowWaypointPath(follow)) => follow.attack.is_some(),
+            _ => false,
+        },
+        _ => unreachable!("an AI module"),
+    };
+    let victim_is_set = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(state) => state.current_victim != INVALID_ID,
+        _ => unreachable!("an AI module"),
+    };
+    let in_follow = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(state) => matches!(
+            state.machine.as_ref().map(|m| &m.state),
+            Some(AiStateId::FollowWaypointPath(_))
+        ),
+        _ => unreachable!("an AI module"),
+    };
+    ai_attack_follow_waypoint_path(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        0,
+        false,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let mut armed = false;
+    for _ in 0..60 {
+        step(&mut list, &mut ctx);
+        if attack_is_some(&list) && victim_is_set(&list) {
+            armed = true;
+            break;
+        }
+    }
+    assert!(armed, "attack-follow acquires a target");
+    assert!(in_follow(&list), "the attack stays inside the follow state");
+    // Out of range, the attack is active but the unit stays packed.
+    assert_eq!(
+        stage(&list),
+        DeployStage::ReadyToMove,
+        "an out-of-range attack-follow unit does not unpack"
+    );
+    let health = |list: &ObjectList| body::health(&list.objects[victim]);
+    let full = health(&list);
+    assert_eq!(health(&list), full);
+    // Put the victim inside the weapon's range, beside the unit now.
+    let at = list.objects[unit].position;
+    set_position(&mut list, &ctx, victim, [at[0] + 50.0, at[1], 0.0]).unwrap();
+    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    // It unpacks, then is ready to attack and fires.
+    let mut saw_deploy = false;
+    for _ in 0..400 {
+        step(&mut list, &mut ctx);
+        match stage(&list) {
+            DeployStage::Deploy => saw_deploy = true,
+            DeployStage::ReadyToAttack => break,
+            _ => {}
+        }
+    }
+    assert!(saw_deploy, "the in-range unit runs Deploy");
+    assert_eq!(stage(&list), DeployStage::ReadyToAttack);
+    assert_ne!(
+        list.objects[unit].status & status_bit("DEPLOYED"),
+        0,
+        "the unit is deployed"
+    );
+    let mut damaged = false;
+    for _ in 0..120 {
+        step(&mut list, &mut ctx);
+        if health(&list) < full {
+            damaged = true;
+            break;
+        }
+    }
+    assert!(damaged, "the deployed unit damages its victim");
+    // Destroying the victim ends the attack; it packs up and follows on.
+    destroy_object(&mut list, &mut ctx, victim).unwrap();
+    let mut cleared = false;
+    for _ in 0..120 {
+        step(&mut list, &mut ctx);
+        if in_follow(&list) && !attack_is_some(&list) {
+            cleared = true;
+            break;
+        }
+    }
+    assert!(cleared, "the attack clears when the victim dies");
+    let mut saw_undeploy = false;
+    for _ in 0..200 {
+        step(&mut list, &mut ctx);
+        match stage(&list) {
+            DeployStage::Undeploy => saw_undeploy = true,
+            DeployStage::ReadyToMove => break,
+            _ => {}
+        }
+    }
+    assert!(saw_undeploy, "the unit packs up after the attack");
+    assert_eq!(stage(&list), DeployStage::ReadyToMove);
+    let before = list.objects[unit].position[0];
+    for _ in 0..300 {
+        step(&mut list, &mut ctx);
+    }
+    assert!(
+        list.objects[unit].position[0] > before + 10.0,
+        "the waypoint path resumes"
+    );
+}

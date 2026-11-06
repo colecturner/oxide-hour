@@ -18,7 +18,7 @@ use crate::contain::{
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, ModuleKind, ModuleState};
+use crate::module::{AiStateId, CommandSource, ModuleKind, ModuleState};
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -46,8 +46,10 @@ use std::io;
 
 /// `AI_NORMAL`, the attitude a team's common target needs.
 const AI_NORMAL: i32 = 0;
-/// `AAS_Idle_Stealthed` and `AAS_Idle_Attack_Buildings`.
+/// `AAS_Idle_Stealthed`, `AAS_Idle_Not_While_Attacking` and
+/// `AAS_Idle_Attack_Buildings`.
 const AAS_IDLE_STEALTHED: u32 = 0x02;
+const AAS_IDLE_NOT_WHILE_ATTACKING: u32 = 0x08;
 const AAS_IDLE_ATTACK_BUILDINGS: u32 = 0x10;
 /// `AI_PASSIVE`, `AI_ALERT` and `AI_AGGRESSIVE`.
 const AI_PASSIVE: i32 = -1;
@@ -63,12 +65,30 @@ pub(super) const DISABLED_SUBDUED: u32 = 1 << 10;
 /// `UNDERSIZE`, of a weapon's range.
 const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
+/// `AIStateMachine::isInAttackState`: the current state, or the attack its
+/// machine is in, is an attack.
+fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
+    match ai(list, object, module)
+        .machine
+        .as_ref()
+        .map(|machine| &machine.state)
+    {
+        Some(AiStateId::Attack(_)) => true,
+        Some(AiStateId::Hunt(state)) => state.attack.is_some(),
+        Some(AiStateId::AttackMoveTo(state)) => state.attack.is_some(),
+        Some(AiStateId::FollowWaypointPath(state)) => state.attack_follow && state.attack.is_some(),
+        Some(AiStateId::Guard(state)) => state.attack.is_some(),
+        _ => false,
+    }
+}
+
 /// `getNextMoodTarget(calledByAI, calledDuringIdle)`: nothing for the dead,
-/// those using an ability, or modules that do not acquire enemies while
-/// idle; a stealthed idle unit only if it may. Called by the AI, a team's
-/// common target comes first; before the next mood check,
-/// nothing; at it, the check after is set, with a random offset the first
-/// time. Then the closest enemy in the mood's range is looked for. A passive computer unit looks only at whoever last damaged it.
+/// those using an ability, modules that do not acquire enemies while idle,
+/// or an attacking unit whose bit says not while attacking; a stealthed idle
+/// unit only if it may. Called by the AI, a team's common target comes first;
+/// before the next mood check, nothing; at it, the check after is set, with a
+/// random offset the first time. Then the closest enemy in the mood's range is
+/// looked for. A passive computer unit looks only at whoever last damaged it.
 pub(crate) fn next_mood_target(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -88,6 +108,11 @@ pub(crate) fn next_mood_target(
         data.mood_attack_check_rate as i32,
     );
     if called_during_idle && acquire & AAS_IDLE == 0 {
+        return Ok(None);
+    }
+    // The bit's name says idle, but the original tests it whatever
+    // `calledDuringIdle` says, before the stealth, timer and mood branches.
+    if acquire & AAS_IDLE_NOT_WHILE_ATTACKING != 0 && is_in_attack_state(list, object, module) {
         return Ok(None);
     }
     if called_during_idle
@@ -146,12 +171,7 @@ pub(crate) fn next_mood_target(
             return Ok(None);
         };
         if DAMAGE_TYPE_NAMES[body.last_damage_type] != "HEALING" {
-            if list.find(body.last_damage_source).is_some() {
-                return Err(unsupported(
-                    "a passive unit attacking whoever damaged it is not ported",
-                ));
-            }
-            return Ok(None);
+            return Ok(list.find(body.last_damage_source));
         }
     }
     let attack_buildings = acquire & AAS_IDLE_ATTACK_BUILDINGS != 0;

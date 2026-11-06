@@ -8,10 +8,11 @@
 //! from the terrain, then each structure placed marks the cells under it
 //! as obstacles and closes off the pinched cells around it. A new game
 //! asks them which locomotor an AI module starts with. The cells' zones
-//! are in [`zone`], and the search for a path in [`search`]. Removing
-//! wall pieces and other obstacles' layers is not ported. Units claim the
-//! cells around their goals, as idle units do once their AI first
-//! updates, and stand on the cells around their positions.
+//! are in [`zone`], and the search for a path in [`search`]. Removing a
+//! wall piece takes its cells and what stood on them down; other
+//! obstacles' layers are not ported. Units claim the cells around their
+//! goals, as idle units do once their AI first updates, and stand on the
+//! cells around their positions.
 pub mod destination;
 pub mod follow;
 pub mod layer;
@@ -23,10 +24,11 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, ModuleState};
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Bridge, Terrain};
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
@@ -967,11 +969,12 @@ pub(crate) fn wall_from_footprint(
 /// `removeObjectFromPathfindMap` (`classifyObjectFootprint`, removing):
 /// mines, projectiles and bridge towers were never added; a fence that
 /// is not a defensive wall gives up its line. Any other object leaves
-/// as a unit (`removeUnitFromPathfindMap`), and a structure gives up its
-/// footprint; a wall piece leaving is not ported. Blast craters stay.
+/// as a unit (`removeUnitFromPathfindMap`), a wall piece also leaves the
+/// wall list and takes what stood on it down, and a structure gives up
+/// its footprint. Blast craters stay.
 pub fn remove_object_from_pathfind_map(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
     let o = &list.objects[object];
@@ -990,12 +993,11 @@ pub fn remove_object_from_pathfind_map(
     if kind("BLAST_CRATER") {
         return Ok(());
     }
-    if kind("WALK_ON_TOP_OF_WALL") {
-        return Err(unsupported(
-            "removing a wall piece from the pathfinder is not ported",
-        ));
-    }
+    let wall_piece = kind("WALK_ON_TOP_OF_WALL");
     remove_unit_from_pathfind_map(list, ctx, object)?;
+    if wall_piece {
+        remove_wall_piece_from_pathfind_map(list, ctx, object)?;
+    }
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mobile = !is_kind_of(thing, "IMMOBILE") && o.disabled_mask == 0;
@@ -1009,6 +1011,64 @@ pub fn remove_object_from_pathfind_map(
         list.pathfinder
             .internal_classify_footprint(&footprint, ctx.frame, false);
     }
+    Ok(())
+}
+
+/// The `WALK_ON_TOP_OF_WALL` branch of `removeObjectFromPathfindMap`: the
+/// piece leaves the wall list, whoever stood on the wall over the removed
+/// piece falls to its death, and the walls' cells are made again from the
+/// pieces left.
+fn remove_wall_piece_from_pathfind_map(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    if list.pathfinder.layers[LAYER_WALL as usize].is_unused() {
+        return Ok(());
+    }
+    let id = list.objects[object].id;
+    list.pathfinder.remove_wall_piece(id);
+    // `isPointOnWall(&curID, 1, ...)`: the removed piece alone decides who
+    // was standing on it, not the pieces still in the wall list.
+    let piece = layer::WallPiece::new(&list.objects[object]);
+    let victims: Vec<usize> = (0..list.objects.len())
+        .rev()
+        .filter(|&other| {
+            list.is_live(other)
+                && list.objects[other].layer == LAYER_WALL
+                && piece.holds(
+                    list.objects[other].position[0],
+                    list.objects[other].position[1],
+                )
+        })
+        .collect();
+    let falling = DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|name| *name == "FALLING")
+        .expect("a damage type");
+    let splatted = DEATH_NAMES
+        .iter()
+        .position(|name| *name == "SPLATTED")
+        .expect("a death type");
+    for other in victims {
+        let info = crate::body::DamageInfo {
+            damage_type: falling,
+            death_type: splatted,
+            source: Some(other),
+            amount: crate::collide::HUGE_DAMAGE_AMOUNT,
+            kill: false,
+        };
+        crate::body::attempt_damage(list, ctx, other, &info)?;
+    }
+    // recalc the wall: `classifyWallCells(m_wallPieces, m_numWallPieces)`.
+    let walls: Vec<_> = list
+        .pathfinder
+        .wall_pieces
+        .iter()
+        .filter_map(|&id| list.find(id))
+        .map(|o| layer::WallPiece::new(&list.objects[o]))
+        .collect();
+    list.pathfinder.classify_wall_cells(&walls);
     Ok(())
 }
 

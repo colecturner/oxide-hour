@@ -234,6 +234,18 @@ fixes (HordeUpdate's dead-member filter and poison kill attribution) are not
 adopted: the contract keeps the retail quirks and leaves gameplay fixes to a
 future ruleset. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Rounds 020 and 024 port more of the AI and the frame without claiming a new
+milestone: dozer and worker repair with the sole-healing-benefactor checks and
+the idle-dozer pick, `CLIMBER` movement, the idle mood's attack gate and
+passive retaliation, deploy-style attack-follow, wander backtracking, a
+delivery's `FireWeapon` and the combat-drop fallback beside a building; script
+status clearing and `MOVE_TOWARDS_NEAREST_OBJECT_TYPE`, team creation through
+`create_team`, the per-game player reset, terrain craters, garrison clearing, `HealContain`'s entry, update and
+death, `FireWeaponCollide`, `DamDie` and `TechBuildingBehavior`'s death, a
+parachute rider's hunt or rally point, the rider stealth rules, the AI
+supply-center recount, wall-piece removal, blocked-path patching and the
+layer-aware attack view. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

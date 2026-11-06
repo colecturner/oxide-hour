@@ -510,7 +510,8 @@ fn scrub_velocity_z(physics: &mut crate::physics::Physics, desired: f32) {
 
 /// `AIRappelState::update`: held to the rope's speed, down to the roof (or
 /// the ground, should the building go). There it clears out and enters the
-/// building, or is set beside it, or stands on the ground; then idle.
+/// building, or is set beside it, or stands on the ground; then idle, unless
+/// the fallback has already replaced the state with a path.
 pub(super) fn update_rappel(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -543,21 +544,30 @@ pub(super) fn update_rappel(
         return Ok(());
     }
     crate::object::set_position(list, ctx, object, [pos[0], pos[1], state.dest_z])?;
-    exit_rappel(list, object, module);
-    enter_idle(list, ctx, object, module);
     if let Some(bldg) = bldg.filter(|_| state.target_is_bldg) {
-        land_on_building(list, ctx, object, bldg)?;
+        land_on_building(list, ctx, object, module, bldg)?;
+    }
+    // `result = STATE_SUCCESS`, unless the state changed during `update()`:
+    // a fallback that got a path has already had the rappel's `onExit` and
+    // entered the path, so `updateStateMachine` discards the success and
+    // never enters idle. Valid entry, a kill and a pathless fallback do
+    // transition, so only they draw idle's initial sleep offset.
+    if matches!(machine(list, object, module).state, AiStateId::Rappel(_)) {
+        exit_rappel(list, object, module);
+        enter_idle(list, ctx, object, module);
     }
     Ok(())
 }
 
-/// The end of `AIRappelState::update` on a roof (its idle comes before in
-/// this order, which nothing between can see): `killEnemiesInContainer` for
-/// up to two; with two, it dies too; otherwise in, or beside it.
+/// The end of `AIRappelState::update` on a roof: `killEnemiesInContainer`
+/// for up to two; with two, it dies too; otherwise in, or beside it and down
+/// the nearest clear path from there. The path replaces the state inside the
+/// update, so its `onExit` runs there and the outer success is discarded.
 fn land_on_building(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
+    module: usize,
     bldg: usize,
 ) -> io::Result<()> {
     const MAX_TO_KILL: usize = 2;
@@ -586,9 +596,40 @@ fn land_on_building(
     if crate::contain::is_valid_for_entering(list, ctx, bldg, object, true)? {
         return crate::contain::add_entering(list, ctx, bldg, object);
     }
-    Err(unsupported(
-        "a rappeller set down beside a building it cannot enter is not ported",
-    ))
+    // A full (or nearly full) building: put the rappeller on the ground
+    // beside it and path it clear, rather than leave it on the roof with a
+    // rope that can never clear.
+    let exit_angle = list.objects[bldg].orientation;
+    let offset = bounding_circle_radius(&list.objects[object].geometry)
+        .min(bounding_circle_radius(&list.objects[bldg].geometry));
+    let angle = ctx
+        .random
+        .real_f32(std::f32::consts::PI, 2.0 * std::f32::consts::PI);
+    let bldg_pos = list.objects[bldg].position;
+    let x = bldg_pos[0] + offset * angle.cos();
+    let y = bldg_pos[1] + offset * angle.sin();
+    let start = [x, y, ground_height(ctx.terrain, x, y)];
+    crate::object::set_position(list, ctx, object, start)?;
+    crate::object::set_orientation(list, ctx, object, exit_angle)?;
+    if let Some(end) = crate::build_assistant::find_position_around_from_angle(
+        list,
+        ctx,
+        start,
+        200.0,
+        1.5 * std::f32::consts::PI,
+    )? {
+        super::moving::ai_follow_path(
+            list,
+            ctx,
+            object,
+            module,
+            vec![end],
+            list.objects[bldg].id,
+            CommandSource::Ai,
+            false,
+        )?;
+    }
+    Ok(())
 }
 
 /// `AIRappelState::onExit`.

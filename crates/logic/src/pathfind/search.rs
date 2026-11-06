@@ -16,8 +16,8 @@ use super::layer::LAYER_INVALID;
 use super::path::Path;
 use super::zone::ZONE_BLOCK_SIZE;
 use super::{
-    ai_module, radius_and_center, unsupported, valid_surfaces_for_cell_type, CellFlags, CellType,
-    PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F,
+    ai_module, radius_and_center, valid_surfaces_for_cell_type, CellFlags, CellType, PathfindCell,
+    Pathfinder, PATHFIND_CELL_SIZE_F,
 };
 use crate::ai::attack::is_attack_view_blocked_at;
 use crate::ai::chase::{
@@ -682,11 +682,11 @@ fn slaver_id(list: &ObjectList, object: usize) -> ObjectId {
         .unwrap_or(INVALID_ID)
 }
 
-/// `Pathfinder::isAttackViewBlockedByObstacle`'s obstacle part, from the
-/// attacker on the ground to its victim: the first obstacle along the
-/// line, unless it is one of theirs, or their container, or transparent,
-/// or holds the victim's cell. The view from or into another layer is not
-/// ported.
+/// `Pathfinder::isAttackViewBlockedByObstacle`'s obstacle part: the first
+/// obstacle along the line, unless it is one of theirs, or their container,
+/// or transparent, or holds the victim's cell. The line is on the victim's
+/// layer; a ground victim borrows a non-ground attacker's layer, whose
+/// first three cells that attacker can see past.
 pub(crate) fn is_view_blocked_by_obstacle(
     list: &ObjectList,
     attacker: usize,
@@ -695,13 +695,21 @@ pub(crate) fn is_view_blocked_by_obstacle(
     victim_pos: [f32; 3],
 ) -> io::Result<bool> {
     let (a, v) = (&list.objects[attacker], &list.objects[victim]);
-    if a.layer != LAYER_GROUND || v.layer != LAYER_GROUND {
-        return Err(unsupported("a view across layers is not ported"));
-    }
     let (start, _) = world_to_cell(list, attacker_pos);
-    let (end, _) = world_to_cell(list, victim_pos);
+    // `iterateCellsAlongLine` clips the world's places, but the victim's
+    // cell comes from `getCell(layer, &victimPos)`, which returns none
+    // when `worldToCell` overflowed: an off-map victim has no cell, and
+    // no obstacle of its own to ignore.
+    let (end, victim_overflow) = world_to_cell(list, victim_pos);
     let pathfinder = &list.pathfinder;
-    let victim_cell = pathfinder.cell(end[0], end[1]);
+    // The victim's cell is its own layer's, before a ground victim moves
+    // the line to the attacker's layer.
+    let mut layer = v.layer;
+    let victim_cell = if victim_overflow {
+        None
+    } else {
+        pathfinder.cell_on(layer, end[0], end[1])
+    };
     let victim_cell_obstacle = victim_cell.map_or(INVALID_ID, |c| {
         c.info.map_or(INVALID_ID, |info| info.obstacle)
     });
@@ -715,8 +723,19 @@ pub(crate) fn is_view_blocked_by_obstacle(
         slaver_id(list, attacker),
         victim_cell_obstacle,
     ];
-    let ret = iterate_cells_along_line(pathfinder, start, end, |_, to| {
-        let Some(to) = pathfinder.cell(to[0], to[1]) else {
+    let above_ground = a.layer != LAYER_GROUND;
+    // Whoever is on a bridge or rooftop sees three cells out of what they
+    // are standing on.
+    let mut skip_count = if above_ground { 3 } else { 0 };
+    if above_ground && layer == LAYER_GROUND {
+        layer = a.layer;
+    }
+    let ret = iterate_cells_along_line_on(pathfinder, layer, start, end, |_, to| {
+        if skip_count > 0 {
+            skip_count -= 1;
+            return Ok(0);
+        }
+        let Some(to) = pathfinder.cell_on(layer, to[0], to[1]) else {
             return Ok(0);
         };
         if to.kind != CellType::Obstacle
@@ -908,13 +927,29 @@ pub(crate) fn aircraft_path(
     Ok(path)
 }
 
-/// `Pathfinder::iterateCellsAlongLine`: Bresenham's line from one place
-/// to another, calling `proc` with each and the one before it (none for
-/// the first), until it returns non-zero or the line leaves the map. A
-/// layer has a cell (its own or the ground's) wherever the map does, so
-/// the caller takes the cells on its layer.
+/// `Pathfinder::iterateCellsAlongLine` on the ground, for the searches
+/// that walk no other layer.
 fn iterate_cells_along_line<F>(
     pathfinder: &Pathfinder,
+    start: [i32; 2],
+    end: [i32; 2],
+    proc: F,
+) -> io::Result<i32>
+where
+    F: FnMut(Option<[i32; 2]>, [i32; 2]) -> io::Result<i32>,
+{
+    iterate_cells_along_line_on(pathfinder, LAYER_GROUND, start, end, proc)
+}
+
+/// `Pathfinder::iterateCellsAlongLine`: Bresenham's line from one place
+/// to another of a layer, calling `proc` with each and the one before it
+/// (none for the first), until it returns non-zero or the line leaves the
+/// map. A layer has a cell (its own or the ground's) wherever the map
+/// does, so the caller takes the cells on its layer. A second callback for
+/// a place whose row or column changes twice in one step counts as well.
+fn iterate_cells_along_line_on<F>(
+    pathfinder: &Pathfinder,
+    layer: u8,
     start: [i32; 2],
     end: [i32; 2],
     mut proc: F,
@@ -945,7 +980,7 @@ where
     }
     let mut from = None;
     for _ in 0..=numpixels {
-        if pathfinder.cell(x, y).is_none() {
+        if pathfinder.on(layer, x, y).is_none() {
             return Ok(0);
         }
         let ret = proc(from, [x, y])?;
@@ -958,7 +993,7 @@ where
             from = Some([x, y]);
             x += xinc1;
             y += yinc1;
-            if pathfinder.cell(x, y).is_none() {
+            if pathfinder.on(layer, x, y).is_none() {
                 return Ok(0);
             }
             let ret = proc(from, [x, y])?;
@@ -1276,6 +1311,206 @@ pub(crate) fn find_closest_path(
     pf.release(goal);
     pf.clean_open_and_closed_lists();
     Ok(None)
+}
+
+/// `CELL_LIMIT`: the most cells `Pathfinder::patchPath` examines.
+const PATCH_CELL_LIMIT: i32 = 2000;
+
+/// `Pathfinder::patchPath`: a path from where the unit stands to an old
+/// path cell, joining the old path there, either because it became
+/// blocked or because it had to move off the path to avoid other units.
+/// The old path is scanned backwards from its end while its cells can be
+/// passed (a cell more than two away from the unit does not count its
+/// moving units), stopping at the first that cannot: the A* search then
+/// heads for any cell of the old path past that one, prepends the old
+/// tail and optimizes the result. A search that cannot start, or reach
+/// one, leaves no path.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn patch_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    downhill_only: bool,
+    original: &Path,
+    blocked: bool,
+) -> io::Result<Option<Path>> {
+    let (Some(first), Some(last)) = (original.first(), original.last()) else {
+        return Ok(None);
+    };
+    if !list.pathfinder.map_ready {
+        return Ok(None);
+    }
+    let o = &list.objects[object];
+    let (radius, center) = radius_and_center(&o.geometry);
+    let current = o.position;
+    let layer = o.layer;
+    let player = controlling_player(list, ctx, object);
+    let is_human = ctx.players.players[player].player_type != PlayerType::Computer;
+    let s = Searcher {
+        object,
+        ignore: ignored_obstacle(list, object),
+        surfaces,
+        crusher: ctx.things.templates[o.template].crusher_level > 0,
+        is_human,
+        radius,
+        center,
+    };
+    list.pathfinder.set_all_passable(true);
+
+    // The cell the unit stands on, its info indexed by the start cell it
+    // is shifting out of when it is between cells.
+    let mut start_pos = current;
+    if !center {
+        start_pos[0] += PATHFIND_CELL_SIZE_F * 0.5;
+        start_pos[0] += PATHFIND_CELL_SIZE_F * 0.5;
+    }
+    let (start_cell, _) = world_to_cell(list, start_pos);
+    let (cell, _) = world_to_cell(list, current);
+    let parent = list
+        .pathfinder
+        .on(layer, cell[0], cell[1])
+        .expect("a clipped cell");
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    if !pf.allocate(parent) {
+        return Ok(None);
+    }
+    pf.start_alias = (start_cell != cell).then_some((parent, start_cell));
+    pf.start_pathfind(parent, None);
+    pf.open_list = Some(parent);
+    pf.closed_list = None;
+
+    // Scan the old path backwards for its last passable cells.
+    let mut goal_pos = original.nodes[last].position;
+    let mut goal_delta_sqr = sqr_distance(goal_pos, current);
+    let mut start_node = last;
+    while start_node != first {
+        let node = original.nodes[start_node];
+        let (cell_coord, _) = world_to_cell(list, node.position);
+        let mut consider_transient = blocked;
+        let dx = cell_coord[0] - start_cell[0];
+        let dy = cell_coord[1] - start_cell[1];
+        if !(-2..=2).contains(&dx) {
+            consider_transient = false;
+        }
+        if !(-2..=2).contains(&dy) {
+            consider_transient = false;
+        }
+        let mut info = Movement::default();
+        if !check_for_movement(
+            list,
+            ctx,
+            &s,
+            node.layer,
+            cell_coord,
+            consider_transient,
+            &mut info,
+        ) {
+            break;
+        }
+        if info.ally_fixed_count > 0 || info.enemy_fixed {
+            break;
+        }
+        let cur_sqr = sqr_distance(node.position, current);
+        if cur_sqr < goal_delta_sqr {
+            goal_pos = node.position;
+            goal_delta_sqr = cur_sqr;
+        }
+        start_node = node.prev.expect("a previous node");
+    }
+    if start_node == last {
+        // No open nodes.
+        let pf = &mut list.pathfinder;
+        pf.start_alias = None;
+        pf.clean_open_and_closed_lists();
+        return Ok(None);
+    }
+    // Just using the goal cell for cost estimates.
+    let (goal_cell, overflow) = world_to_cell(list, goal_pos);
+    if overflow {
+        let pf = &mut list.pathfinder;
+        pf.start_alias = None;
+        pf.clean_open_and_closed_lists();
+        return Ok(None);
+    }
+    let candidate = list
+        .pathfinder
+        .on(LAYER_GROUND, goal_cell[0], goal_cell[1])
+        .expect("a cell on the map");
+    if !list.pathfinder.allocate(candidate) {
+        let pf = &mut list.pathfinder;
+        pf.start_alias = None;
+        pf.clean_open_and_closed_lists();
+        return Ok(None);
+    }
+
+    let mut cell_count = 0;
+    while let Some(parent) = list.pathfinder.open_list {
+        list.pathfinder.remove_from_open_list(parent);
+        let xy = list.pathfinder.xy(parent);
+        let parent_layer = list.pathfinder.layer_of(parent);
+        let cell_center = adjust_coord_to_cell(list, ctx, xy, center, parent_layer)?;
+        let mut match_node = last;
+        let mut found = false;
+        while match_node != start_node {
+            let node = &original.nodes[match_node];
+            if cell_center[0] == node.position[0] && cell_center[1] == node.position[1] {
+                found = true;
+                break;
+            }
+            match_node = node.prev.expect("a previous node");
+        }
+        if found {
+            // The old tail beyond the cell the search reached.
+            let mut path = Path::default();
+            let mut node = last;
+            while node != match_node {
+                let n = original.nodes[node];
+                path.prepend_node(n.position, n.layer);
+                node = n.prev.expect("a previous node");
+            }
+            prepend_cells(list, ctx, &mut path, current, parent, center)?;
+            optimize(list, ctx, object, surfaces, &mut path, blocked)?;
+            let pf = &mut list.pathfinder;
+            pf.start_alias = None;
+            pf.release(parent);
+            pf.clean_open_and_closed_lists();
+            pf.release(candidate);
+            return Ok(Some(path));
+        }
+        list.pathfinder.put_on_closed_list(parent);
+        if cell_count < PATCH_CELL_LIMIT {
+            check_change_layers(&mut list.pathfinder, parent);
+            cell_count += examine_neighboring_cells(
+                list,
+                ctx,
+                &s,
+                downhill_only,
+                parent,
+                None,
+                start_cell,
+                0,
+            )?;
+        }
+    }
+
+    let pf = &mut list.pathfinder;
+    pf.is_tunneling = false;
+    pf.start_alias = None;
+    if !pf.on_list(candidate) {
+        // Not on one of the lists.
+        pf.release(candidate);
+    }
+    pf.clean_open_and_closed_lists();
+    Ok(None)
+}
+
+/// The squared 2D distance between two positions.
+fn sqr_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    dx * dx + dy * dy
 }
 
 /// `ATTACK_CELL_LIMIT`: an attack path is a rather expensive search.
@@ -3275,4 +3510,357 @@ pub(crate) fn check_path_cost(
     }
     pf.clean_open_and_closed_lists();
     Ok(MAX_COST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::attack::is_attack_view_blocked_at;
+    use crate::body::BodyGlobals;
+    use crate::frame::update_objects;
+    use crate::minefield::MinefieldGlobals;
+    use crate::object::{new_object, set_layer, set_position};
+    use crate::pathfind::{add_object_to_pathfind_map, new_map as build_map};
+    use crate::player::{NewGameContext, PlayerList};
+    use crate::team::TeamFactory;
+    use crate::terrain::{Bridge, BridgeInfo, Terrain};
+    use iron_dunes_core::dict::{Dict, DictValue};
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+    /// A flat height map whose largest boundary gives the pathfinder the
+    /// cells `0..=19` by `0..=11`.
+    const MAP_WIDTH: i32 = 21;
+    const MAP_HEIGHT: i32 = 13;
+
+    const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Object Attacker
+  KindOf = ATTACK_NEEDS_LINE_OF_SIGHT IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
+Object Victim
+  KindOf = INFANTRY
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
+Object Block
+  KindOf = STRUCTURE IMMOBILE
+  Geometry = BOX
+  GeometryMajorRadius = 3
+  GeometryMinorRadius = 3
+  GeometryHeight = 10
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
+Object GlassBlock
+  KindOf = STRUCTURE IMMOBILE CAN_SEE_THROUGH_STRUCTURE
+  Geometry = BOX
+  GeometryMajorRadius = 3
+  GeometryMinorRadius = 3
+  GeometryHeight = 10
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
+";
+
+    fn cell_center([x, y]: [i32; 2]) -> [f32; 3] {
+        [
+            x as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0,
+            y as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0,
+            0.0,
+        ]
+    }
+
+    fn flat_map() -> WorldHeightMap {
+        WorldHeightMap {
+            width: MAP_WIDTH,
+            height: MAP_HEIGHT,
+            data: vec![0; (MAP_WIDTH * MAP_HEIGHT) as usize],
+            boundaries: vec![(MAP_WIDTH - 1, MAP_HEIGHT - 1)],
+            ..WorldHeightMap::default()
+        }
+    }
+
+    /// A game whose terrain is flat, with the objects the tests use, and
+    /// an empty pathfinder map for the test to lay out.
+    fn with_game<F>(f: F)
+    where
+        F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>),
+    {
+        let mut data = GameData::default();
+        data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut sides = SidesList::default();
+        for (name, human) in [("", false), ("Human", true)] {
+            let mut dict = Dict::default();
+            let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+            set(b"playerName", DictValue::AsciiString(name.into()));
+            set(b"playerIsHuman", DictValue::Bool(human));
+            set(
+                b"playerFaction",
+                DictValue::AsciiString("FactionAmerica".into()),
+            );
+            sides.sides.push(SidesInfo {
+                dict,
+                ..SidesInfo::default()
+            });
+        }
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+        let height_map = flat_map();
+        let terrain = Terrain::new(&height_map, &[], false);
+        let mut list = ObjectList::default();
+        list.partition.init(&data.global_data, Some(&terrain));
+        let mut random = Random::new(1);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 1000,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+            art: None,
+        };
+        f(&mut list, &mut ctx);
+    }
+
+    fn spawn(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        name: &[u8],
+        at: [f32; 3],
+    ) -> usize {
+        let template = ctx.things.find_index(name).expect("a test template");
+        let object = new_object(list, ctx, template, None, 0).unwrap();
+        set_position(list, ctx, object, at).unwrap();
+        object
+    }
+
+    fn spawn_cell(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        name: &[u8],
+        cell: [i32; 2],
+        z: f32,
+    ) -> usize {
+        let [x, y, _] = cell_center(cell);
+        spawn(list, ctx, name, [x, y, z])
+    }
+
+    /// A real structure whose footprint marks just its own cell.
+    fn obstacle(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        name: &[u8],
+        cell: [i32; 2],
+    ) -> usize {
+        let object = spawn_cell(list, ctx, name, cell, 0.0);
+        add_object_to_pathfind_map(list, ctx, object);
+        object
+    }
+
+    /// A bridge layer from `from_x` to `to_x` across the whole map at a
+    /// height of 20, made as the terrain logic makes one, then classified
+    /// with the rest of the map.
+    fn add_bridge(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        from_x: f32,
+        to_x: f32,
+    ) -> u8 {
+        let far_y = (MAP_HEIGHT - 2) as f32 * PATHFIND_CELL_SIZE_F;
+        let info = BridgeInfo {
+            from: [from_x, far_y / 2.0, 20.0],
+            to: [to_x, far_y / 2.0, 20.0],
+            bridge_width: far_y,
+            from_left: [from_x, 0.0, 20.0],
+            from_right: [from_x, far_y, 20.0],
+            to_left: [to_x, 0.0, 20.0],
+            to_right: [to_x, far_y, 20.0],
+        };
+        let mut bridge = Bridge::new(b"TestBridge".to_vec(), info);
+        let layer = list.pathfinder.add_bridge(list.bridges.len());
+        assert_ne!(layer, LAYER_GROUND, "an unused bridge layer");
+        bridge.layer = layer;
+        list.bridges.push(bridge);
+        build_map(list, ctx);
+        layer
+    }
+
+    /// `Pathfinder::isAttackViewBlockedByObstacle` through the AI entry
+    /// point: the attacker needs the sight and is immobile, so the terrain
+    /// line is skipped and only the obstacles decide.
+    fn blocked(
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        attacker: usize,
+        victim: usize,
+    ) -> bool {
+        is_attack_view_blocked_at(
+            list,
+            ctx,
+            attacker,
+            list.objects[attacker].position,
+            victim,
+            list.objects[victim].position,
+        )
+        .expect("line of sight")
+    }
+
+    #[test]
+    fn a_ground_view_keeps_its_ignore_rules() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let attacker = spawn_cell(list, ctx, b"Attacker", [1, 5], 0.0);
+            let victim = spawn_cell(list, ctx, b"Victim", [15, 5], 0.0);
+            update_objects(list, ctx).unwrap();
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // Transparent obstacles are seen through.
+            obstacle(list, ctx, b"GlassBlock", [8, 5]);
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // So is the object holding the victim's cell.
+            obstacle(list, ctx, b"Block", [15, 5]);
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // Any other obstacle still blocks.
+            obstacle(list, ctx, b"Block", [9, 5]);
+            assert!(blocked(list, ctx, attacker, victim));
+        });
+    }
+
+    #[test]
+    fn a_bridge_attacker_sees_past_three_cells() {
+        with_game(|list, ctx| {
+            let deck = add_bridge(list, ctx, 2.0, 4.0);
+            let attacker = spawn(list, ctx, b"Attacker", [3.0, 55.0, 20.0]);
+            set_layer(list, ctx, attacker, deck).unwrap();
+            let victim = spawn_cell(list, ctx, b"Victim", [5, 5], 0.0);
+            update_objects(list, ctx).unwrap();
+            assert_eq!(
+                list.pathfinder.cell_on(deck, 0, 5).unwrap().kind,
+                CellType::Clear
+            );
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // The deck covers the attacker's cell only; the second, third
+            // and fourth callbacks are on the ground.
+            obstacle(list, ctx, b"Block", [1, 5]);
+            assert_eq!(
+                list.pathfinder.cell_on(deck, 1, 5).unwrap().kind,
+                CellType::Obstacle
+            );
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            obstacle(list, ctx, b"Block", [2, 5]);
+            assert_eq!(
+                list.pathfinder.cell_on(deck, 2, 5).unwrap().kind,
+                CellType::Obstacle
+            );
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // The fourth callback is checked, so an obstacle there blocks.
+            obstacle(list, ctx, b"Block", [3, 5]);
+            assert_eq!(
+                list.pathfinder.cell_on(deck, 3, 5).unwrap().kind,
+                CellType::Obstacle
+            );
+            assert!(blocked(list, ctx, attacker, victim));
+        });
+    }
+
+    #[test]
+    fn a_ground_attacker_to_a_bridge_victim_walks_the_bridge_layer() {
+        with_game(|list, ctx| {
+            let deck = add_bridge(list, ctx, 2.0, 35.0);
+            let attacker = spawn_cell(list, ctx, b"Attacker", [0, 5], 0.0);
+            let victim = spawn_cell(list, ctx, b"Victim", [2, 5], 0.0);
+            set_layer(list, ctx, victim, deck).unwrap();
+            update_objects(list, ctx).unwrap();
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // The ground holds an obstacle, but the bridge's clear cell
+            // covers it: the line is the victim's layer's.
+            obstacle(list, ctx, b"Block", [1, 5]);
+            assert_eq!(list.pathfinder.cell(1, 5).unwrap().kind, CellType::Obstacle);
+            assert_eq!(
+                list.pathfinder.cell_on(deck, 1, 5).unwrap().kind,
+                CellType::Clear
+            );
+            assert!(!blocked(list, ctx, attacker, victim));
+        });
+    }
+
+    #[test]
+    fn an_off_map_victim_has_no_cell_to_ignore() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let attacker = spawn_cell(list, ctx, b"Attacker", [1, 5], 0.0);
+            // West of the map, so `worldToCell` clips it to cell (0, 5)
+            // and says it overflowed.
+            let victim = spawn(list, ctx, b"Victim", [-50.0, 55.0, 0.0]);
+            update_objects(list, ctx).unwrap();
+            assert!(!blocked(list, ctx, attacker, victim));
+
+            // The clipped cell holds an obstacle, but the original's
+            // `getCell(layer, &victimPos)` returned no victim cell, so it
+            // ignores nothing and the obstacle blocks.
+            obstacle(list, ctx, b"Block", [0, 5]);
+            assert!(blocked(list, ctx, attacker, victim));
+        });
+    }
 }

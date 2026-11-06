@@ -340,6 +340,8 @@ pub struct DozerIdle {
     pub idle_player_number: i32,
     /// `m_task[DOZER_TASK_BUILD]` and its dock points, once it has one.
     pub build_task: Option<DozerBuildTask>,
+    /// `m_task[DOZER_TASK_REPAIR]` and its dock points, once it has one.
+    pub repair_task: Option<DozerRepairTask>,
     /// The primary machine's current state.
     pub primary: DozerPrimary,
     /// The action machine's goal object and position.
@@ -354,6 +356,9 @@ pub enum DozerPrimary {
     /// `DozerActionState` for `DOZER_TASK_BUILD`, in its action machine's
     /// state.
     Build(DozerAction),
+    /// `DozerActionState` for `DOZER_TASK_REPAIR`, in its action machine's
+    /// state.
+    Repair(DozerAction),
 }
 
 /// `DozerActionStateMachine`'s states, with its build sub task for the
@@ -368,6 +373,8 @@ pub enum DozerAction {
     MovingToBuildDock,
     /// `DOZER_DO_BUILD_AT_DOCK`.
     BuildAtDock,
+    /// `DOZER_ACTION_DO_ACTION` for a repair, which has no dock sub task.
+    RepairAtDock,
 }
 
 /// A dozer's `DOZER_TASK_BUILD`: its target and the frame of the order,
@@ -380,6 +387,11 @@ pub struct DozerBuildTask {
     pub dock_action: [f32; 3],
     pub dock_end: [f32; 3],
 }
+
+/// A dozer's `DOZER_TASK_REPAIR`: the same task record and dock points as
+/// a build, but with no builder and no dock sub task. The original keeps
+/// one task array for both.
+pub type DozerRepairTask = DozerBuildTask;
 
 /// `OBJECT_STATUS_PARACHUTING`, `OBJECT_STATUS_CAN_STEALTH` and
 /// `OBJECT_STATUS_NO_ATTACK_FROM_AI`.
@@ -1936,6 +1948,7 @@ impl Module {
                         is_marked_as_idle: false,
                         idle_player_number: 0,
                         build_task: None,
+                        repair_task: None,
                         primary: DozerPrimary::Idle,
                         goal: crate::object::INVALID_ID,
                         goal_position: [0.0; 3],

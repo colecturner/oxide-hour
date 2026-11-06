@@ -11,8 +11,8 @@ use super::moving::{
     calc_extra_path_distance, check_can_follow, clear_for_command, compute_waypoint_goal,
     end_follow_waypoint_path, ending_move, enter_idle, exit_follow_waypoint_path,
     internal_move_status, internal_on_enter, internal_on_enter_after_path,
-    internal_on_enter_before_path, machine, new_move_to, next_waypoint, request_path,
-    request_safe_path, wake_up_now, waypoints, MoveStatus,
+    internal_on_enter_before_path, machine, new_move_to, request_path, request_safe_path,
+    wake_up_now, waypoints, MoveStatus,
 };
 use super::{ai, ai_mut, closest_repulsor, template};
 use crate::game_logic::is_kind_of;
@@ -192,6 +192,26 @@ fn wander(list: &mut ObjectList, object: usize, module: usize) -> &mut WanderSta
     }
 }
 
+/// `AIFollowWaypointPathState::getNextWaypoint` with EA's compiled
+/// `ALLOW_BACKTRACK`: a link chosen uniformly from all of them, including
+/// the one just used. The machine's goal is left at the waypoint just
+/// reached, as `setGoalPosition` sets it before returning the next.
+fn next_waypoint_allow_backtrack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+) -> Option<usize> {
+    machine(list, object, module).goal_position = waypoints(ctx)[current].location;
+    let links = &waypoints(ctx)[current].links;
+    if links.is_empty() {
+        return None;
+    }
+    let which = ctx.random.inclusive_i32(0, links.len() as i32 - 1);
+    Some(links[which as usize])
+}
+
 /// `AIWanderState::update` and `AIPanicState::update`: a move that ends goes
 /// on to a next waypoint with a new offset (a panic only if it arrived), and
 /// the state ends only at the end of the path.
@@ -220,8 +240,8 @@ pub(super) fn update_wander(
     if !done {
         return Ok(());
     }
-    let (current, prior) = (state.current_waypoint, state.prior_waypoint);
-    let Some(next) = next_waypoint(ctx, current, prior) else {
+    let current = state.current_waypoint;
+    let Some(next) = next_waypoint_allow_backtrack(list, ctx, object, module, current) else {
         ai_mut(list, object, module).completed_waypoint = Some(current);
         exit_follow_waypoint_path(list, ctx, object, module);
         return Ok(());
@@ -229,7 +249,7 @@ pub(super) fn update_wander(
     let old = wander(list, object, module).group_offset;
     let group_offset = wander_offset(list, ctx, object, module, old);
     let (goal, adjusts, _) =
-        compute_waypoint_goal(list, ctx, object, module, next, Some(current), group_offset)?;
+        compute_waypoint_goal(list, ctx, object, module, next, None, group_offset)?;
     let state = wander(list, object, module);
     state.prior_waypoint = Some(current);
     state.current_waypoint = next;

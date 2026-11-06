@@ -641,6 +641,36 @@ fn is_collide_module(name: &[u8]) -> bool {
         )
 }
 
+/// `Weapon::loadAmmoNow` does not restart a full clip's reload delay, so
+/// retail's one-round self-reloading weapon stays on that delay between
+/// collisions. A weapon made for each shot would fire every time instead,
+/// so that case is still unsupported.
+fn self_reloading_single_shot(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    template: &iron_dunes_data::weapon::WeaponTemplate,
+) -> io::Result<bool> {
+    if template.clip_size != 1
+        || iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] != "YES"
+    {
+        return Ok(false);
+    }
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let shared = o
+        .weapon_set
+        .set
+        .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time);
+    if shared {
+        return Ok(false);
+    }
+    let bonus = crate::weapon::compute_bonus(list, ctx, object, template)?;
+    let reload = (template.clip_reload_time as f32 / bonus[crate::weapon::BONUS_RATE_OF_FIRE])
+        .floor() as u32;
+    Ok(reload > 0)
+}
+
 /// `Object::onCollide`: each collide module, in module order, while the
 /// object has not stopped colliding.
 pub(crate) fn on_collide(
@@ -772,17 +802,36 @@ pub(crate) fn on_collide(
             crate::destroy::destroy_object(list, ctx, object)?;
             continue;
         }
-        // FireWeaponCollide::onCollide fires only when shouldFireWeapon
-        // passes (m_everFired is never set, so FireOnce never stops it).
+        // FireWeaponCollide::onCollide: shouldFireWeapon passes with all
+        // the required status and none of the forbidden ones (m_everFired
+        // is never written, so FireOnce never stops a collision), then a
+        // weapon loaded for the shot fires at what was touched.
         if let ModuleData::FireWeaponCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
             let status = list.objects[object].status;
             if status & d.required_status != d.required_status || status & d.forbidden_status != 0 {
                 continue;
             }
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "firing a FireWeaponCollide's weapon is not ported",
-            ));
+            let weapons = ctx.weapons;
+            let Some(template) = d.collide_weapon.and_then(|key| weapons.get(key)) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a FireWeaponCollide without a CollideWeapon is not ported",
+                ));
+            };
+            if template.request_assist_range != 0.0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a FireWeaponCollide weapon that requests assistance is not ported",
+                ));
+            }
+            if self_reloading_single_shot(list, ctx, object, template)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a FireWeaponCollide's self-reloading one-shot weapon is not ported",
+                ));
+            }
+            crate::weapon::fire_temp_weapon_at_object(list, ctx, object, template, other)?;
+            continue;
         }
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,

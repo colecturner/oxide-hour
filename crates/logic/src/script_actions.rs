@@ -496,8 +496,115 @@ fn follow_waypoints(
     Ok(())
 }
 
-fn not_ported(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
+/// `REALLY_FAR` in ScriptActions.cpp: `100000 * MAP_XY_FACTOR`.
+const REALLY_FAR: f32 = 100000.0 * 10.0;
+
+/// `ScriptEngine::getObjectTypes`: the list by that name, or none. Unlike
+/// the conditions' `objectTypesFromParam`, an unknown name is not taken as
+/// a one-thing list: the original returns NULL.
+fn object_type_list(list: &ObjectList, name: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if name.is_empty() {
+        return None;
+    }
+    let engine = list.scripts.as_ref().expect("the script engine");
+    engine.object_type_lists.get(name).cloned()
+}
+
+/// `getClosestObject` from `from` with the three filters these moves use:
+/// `PartitionFilterThing(template, true)`, `PartitionFilterPolygonTrigger`
+/// and `PartitionFilterSameMapStatus`, measured `FROM_CENTER_2D`.
+fn closest_in_trigger(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    status_source: usize,
+    trigger: usize,
+    template: usize,
+) -> io::Result<Option<usize>> {
+    let Some(terrain) = ctx.terrain else {
+        return Ok(None);
+    };
+    let Some(area) = terrain.polygon_triggers.get(trigger) else {
+        return Ok(None);
+    };
+    let off_map = list.objects[status_source].off_map;
+    crate::partition::closest_object_to_position(list, from, REALLY_FAR, |other| {
+        let o = &list.objects[other];
+        Ok(o.off_map == off_map
+            && crate::contain::is_equivalent_to(ctx, template, o.template)
+            && area.point_in_trigger([o.position[0] as i32, o.position[1] as i32]))
+    })
+}
+
+/// The search in `doMoveUnitTowardsNearest` and `doMoveTeamTowardsNearest`:
+/// a template by name first, else the named `ObjectTypes` list, taking the
+/// nearest object of each type in list order and keeping the strictly
+/// closer one. `None` is either a template with no match (the callers stop)
+/// or a list with no match (the callers give the AI a null goal).
+fn nearest_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    status_source: usize,
+    trigger: usize,
+    object_type: &[u8],
+) -> io::Result<Option<usize>> {
+    if let Some(template) = ctx.things.find_index(object_type) {
+        return closest_in_trigger(list, ctx, from, status_source, trigger, template);
+    }
+    let Some(types) = object_type_list(list, object_type) else {
+        return Ok(None);
+    };
+    let mut best = None;
+    let mut closest_dist_sqr = 0.0f32;
+    for name in types {
+        let Some(template) = ctx.things.find_index(&name) else {
+            continue;
+        };
+        let Some(found) = closest_in_trigger(list, ctx, from, status_source, trigger, template)?
+        else {
+            continue;
+        };
+        let p = list.objects[found].position;
+        let (dx, dy) = (p[0] - from[0], p[1] - from[1]);
+        let dist_sqr = dx * dx + dy * dy;
+        if best.is_none() || dist_sqr < closest_dist_sqr {
+            best = Some(found);
+            closest_dist_sqr = dist_sqr;
+        }
+    }
+    Ok(best)
+}
+
+/// `chooseLocomotorSet(LOCOMOTORSET_NORMAL)` and then `aiMoveToObject`;
+/// with no object the original passes NULL, which clears the machine and
+/// moves to the cleared goal position, `[0, 0, 0]`.
+fn move_to_nearest_target(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: Option<usize>,
+) -> io::Result<()> {
+    crate::spawn::choose_locomotor_set(list, ctx, object, module, LOCOMOTORSET_NORMAL);
+    match target {
+        Some(target) => crate::ai::moving::ai_move_to_object(
+            list,
+            ctx,
+            object,
+            module,
+            target,
+            CommandSource::Script,
+        ),
+        None => crate::ai::moving::ai_move_to_position(
+            list,
+            ctx,
+            object,
+            module,
+            [0.0; 3],
+            CommandSource::Script,
+        ),
+    }
 }
 
 /// `createUnitOnTeamAt` and `doCreateObject`: a living object of the name
@@ -1219,6 +1326,76 @@ pub(crate) fn execute_action(
                         destination,
                         CommandSource::Script,
                     )?;
+                }
+            }
+            Ok(())
+        }
+        action::UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE
+        | action::TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE => {
+            let unit_variant = a.action_type == action::UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE;
+            let object_type = &p[1].string;
+            if unit_variant {
+                let Some(unit) = unit_named(list, &p[0].string) else {
+                    return Ok(());
+                };
+                let Some(module) = ai_module_of(list, unit) else {
+                    return Ok(());
+                };
+                let Some(trigger) =
+                    crate::script_conditions::trigger_named(list, ctx, &p[2].string)
+                else {
+                    return Ok(());
+                };
+                let is_template = ctx.things.find_index(object_type).is_some();
+                let target = nearest_target(
+                    list,
+                    ctx,
+                    list.objects[unit].position,
+                    unit,
+                    trigger,
+                    object_type,
+                )?;
+                if is_template && target.is_none() {
+                    return Ok(());
+                }
+                move_to_nearest_target(list, ctx, unit, module, target)?;
+            } else {
+                let Some(team) = team_named(list, ctx, &p[0].string) else {
+                    return Ok(());
+                };
+                let Some(trigger) =
+                    crate::script_conditions::trigger_named(list, ctx, &p[2].string)
+                else {
+                    return Ok(());
+                };
+                let Some(team_obj) = ctx.teams.teams[team]
+                    .members
+                    .iter()
+                    .copied()
+                    .find(|&member| ai_module_of(list, member).is_some())
+                else {
+                    return Ok(());
+                };
+                let Some(first) = ctx.teams.teams[team].members.first().copied() else {
+                    return Ok(());
+                };
+                let is_template = ctx.things.find_index(object_type).is_some();
+                let target = nearest_target(
+                    list,
+                    ctx,
+                    list.objects[first].position,
+                    team_obj,
+                    trigger,
+                    object_type,
+                )?;
+                if is_template && target.is_none() {
+                    return Ok(());
+                }
+                for member in ctx.teams.teams[team].members.clone() {
+                    let Some(module) = ai_module_of(list, member) else {
+                        return Ok(());
+                    };
+                    move_to_nearest_target(list, ctx, member, module, target)?;
                 }
             }
             Ok(())
@@ -2304,7 +2481,14 @@ pub(crate) fn execute_action(
                 set_position(list, ctx, made, rest[2].coord)?;
                 let thing = &ctx.things.templates[list.objects[made].template];
                 if crate::game_logic::is_kind_of(thing, "BLAST_CRATER") {
-                    return Err(not_ported("a blast crater made by a script"));
+                    if let Some(terrain) = ctx.terrain {
+                        let (geometry, position) =
+                            (list.objects[made].geometry, list.objects[made].position);
+                        terrain.create_crater_in_terrain(&geometry, position);
+                    }
+                    // The footprint is permanent: the original adds it to
+                    // the pathfinder after gouging out the terrain.
+                    crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
                 }
             }
             Ok(())

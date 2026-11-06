@@ -1,7 +1,9 @@
 //! `StealthUpdate`: an object that stealths once allowed and its delay
 //! has passed, and is revealed while detected.
 
-use crate::contain::{contain_module_data, relationship};
+use crate::contain::{
+    contain_module_data, contained_items, is_passenger_allowed_to_fire, relationship,
+};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
@@ -50,9 +52,9 @@ fn unsupported(what: &str) -> io::Error {
 
 /// `StealthUpdate::receiveGrant`, on the object's stealth if it can take
 /// it: on, it may stealth at once for the frames; off, it cannot. What can
-/// disguise does not take it, and a bike's rider, which would, is not
-/// ported.
-pub(crate) fn receive_grant(
+/// disguise does not take it. A bike then forwards the same grant to its
+/// rider's stealth, if it has one.
+pub fn receive_grant(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -65,12 +67,6 @@ pub(crate) fn receive_grant(
     };
     if d.team_disguised {
         return Ok(());
-    }
-    if matches!(
-        contain_module_data(list, ctx, object),
-        Some(ModuleData::RiderChangeContain(_))
-    ) {
-        return Err(unsupported("a bike's rider taking a grant is not ported"));
     }
     let now = ctx.frame;
     let o = &mut list.objects[object];
@@ -96,6 +92,19 @@ pub(crate) fn receive_grant(
     } else {
         *stealth_allowed_frame = FOREVER;
         *frames_granted = 0;
+    }
+    // `RiderChangeContain::friend_getRider`, the first rider in the bike's
+    // list, takes the same grant through its own `StealthUpdate`.
+    if matches!(
+        contain_module_data(list, ctx, object),
+        Some(ModuleData::RiderChangeContain(_))
+    ) {
+        let rider = contained_items(list, object).and_then(|items| items.first().copied());
+        if let Some(rider) = rider {
+            if let Some((rider_module, _)) = stealth_of(list, ctx, rider) {
+                receive_grant(list, ctx, rider, rider_module, active, frames)?;
+            }
+        }
     }
     Ok(())
 }
@@ -161,7 +170,7 @@ pub(crate) fn update(
             }
         }
     }
-    let owner = stealth_owner(list, object, data)?;
+    let owner = stealth_owner(list, ctx, object, data)?;
     let mut stealth_delay = data.stealth_delay;
     if owner != object {
         let Some((_, rider)) = stealth_of(list, ctx, owner) else {
@@ -219,34 +228,71 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `OverlordContain::getContainedItemsList`: an activated overlord whose
+/// first rider has a contain hands the list to it. The outer option says
+/// there is a redirection; the inner is the rider's list when the port
+/// models it (a cave's, heal's or tunnel's is not).
+fn redirected_contained_items<'a>(
+    list: &'a ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<Option<&'a [usize]>> {
+    let overlord = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Overlord(c) if c.redirection_activated => Some(c),
+            _ => None,
+        })?;
+    let rider = *overlord.contained.first()?;
+    contain_module_data(list, ctx, rider)?;
+    Some(contained_items(list, rider))
+}
+
+/// `OverlordContain`'s contained list: redirected to its first rider's
+/// contain once one is inside, otherwise its own. None when the list is
+/// not modelled (an unported container kind).
+fn contained_list<'a>(
+    list: &'a ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<&'a [usize]> {
+    if let Some(redirected) = redirected_contained_items(list, ctx, object) {
+        return redirected;
+    }
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Overlord(c) => Some(c.contained.as_slice()),
+            _ => None,
+        })
+        .or_else(|| contained_items(list, object))
+}
+
 /// `StealthUpdate::calcStealthOwner`: with `UseRiderStealth`, the first
-/// rider in the object's container list, whose rules and delay decide
+/// rider in the object's contained list, whose rules and delay decide
 /// whether the container stealths (its effects stay the container's);
-/// otherwise, or with no rider, the object itself. A container other
-/// than a transport's holding riders is not ported.
+/// otherwise, or with no rider, the object itself. A container whose
+/// rider list is not modelled is still not ported.
 fn stealth_owner(
     list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
     object: usize,
     data: &StealthUpdateModuleData,
 ) -> io::Result<usize> {
     if !data.use_rider_stealth {
         return Ok(object);
     }
-    let first = list.objects[object]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(c) => Some(c.contained.first().copied()),
-            ModuleState::Overlord(c) => Some(c.contained.first().copied()),
-            _ => None,
-        });
-    match first {
-        Some(rider) => Ok(rider.unwrap_or(object)),
-        None if list.objects.iter().any(|o| o.contained_by == Some(object)) => Err(unsupported(
-            "stealth by a rider of another container is not ported",
-        )),
-        None => Ok(object),
+    if let Some(contained) = contained_list(list, ctx, object) {
+        return Ok(contained.first().copied().unwrap_or(object));
     }
+    if list.objects.iter().any(|o| o.contained_by == Some(object)) {
+        return Err(unsupported(
+            "stealth by a rider of another container is not ported",
+        ));
+    }
+    Ok(object)
 }
 
 /// `Object::getStealth`: the object's `StealthUpdate` module and data.
@@ -283,8 +329,8 @@ fn are_all_slaves_stealthed(
 }
 
 /// `SpawnBehavior::revealSlaves`: `StealthUpdate::markAsDetected` of
-/// each living slave with a stealth module, detected for its stealth
-/// delay from now. A slave stealthed by its rider is not ported.
+/// each living slave with a stealth module, for the stealth owner's delay
+/// from now and with its disguise coming off.
 fn reveal_slaves(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -297,23 +343,7 @@ fn reveal_slaves(
         let Some((module, data)) = stealth_of(list, ctx, slave) else {
             continue;
         };
-        let has_riders = list.objects.iter().any(|o| o.contained_by == Some(slave));
-        if data.use_rider_stealth && has_riders {
-            return Err(unsupported(
-                "revealing a slave stealthed by its rider is not ported",
-            ));
-        }
-        let ModuleState::Stealth {
-            detection_expires_frame,
-            ..
-        } = &mut list.objects[slave].modules[module].state
-        else {
-            unreachable!("a stealth module");
-        };
-        *detection_expires_frame = ctx.frame.wrapping_add(data.stealth_delay);
-        if data.order_idle_enemies_to_attack_me_upon_reveal {
-            wake_enemies_in_range(list, ctx, slave);
-        }
+        mark_as_detected(list, ctx, slave, module, data, 0)?;
     }
     Ok(())
 }
@@ -355,6 +385,22 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
         ai.next_mood_check_time = now;
         ai.randomly_offset_mood_check = true;
     }
+}
+
+/// `OpenContain::isAnyRiderAttacking`: whether a contained rider has
+/// `OBJECT_STATUS_IS_ATTACKING`, for a container whose rider list is
+/// modelled. None when the list is not (an unported container kind).
+fn any_rider_attacking(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<bool> {
+    let contained = contained_list(list, ctx, object)?;
+    Some(
+        contained
+            .iter()
+            .any(|&rider| list.objects[rider].status & OBJECT_STATUS_IS_ATTACKING != 0),
+    )
 }
 
 /// `StealthUpdate::allowedToStealth`: the stealth owner's stealth level
@@ -474,17 +520,21 @@ fn allowed_to_stealth(
     {
         return Ok(false);
     }
-    // isAnyRiderAttacking, for a container whose passengers may fire: nothing
-    // attacks yet, so it is no reason to stay visible.
+    // isAnyRiderAttacking, for a container whose passengers may fire.
     if flags & STEALTH_NOT_WHILE_RIDERS_ATTACKING != 0
-        && list
-            .objects
-            .iter()
-            .any(|r| r.contained_by == Some(object) && r.status & OBJECT_STATUS_IS_ATTACKING != 0)
+        && contain_module_data(list, ctx, object).is_some()
+        && is_passenger_allowed_to_fire(list, ctx, object, None)?
     {
-        return Err(unsupported(
-            "stealth while riders are attacking is not ported",
-        ));
+        match any_rider_attacking(list, ctx, object) {
+            Some(true) => return Ok(false),
+            Some(false) => {}
+            None if list.objects.iter().any(|o| o.contained_by == Some(object)) => {
+                return Err(unsupported(
+                    "stealth while riders of another container attack is not ported",
+                ));
+            }
+            None => {}
+        }
     }
     if flags & STEALTH_NOT_WHILE_MOVING != 0 {
         if let Some(p) = physics_module(list, ctx, object) {
@@ -768,7 +818,7 @@ fn mark_as_detected(
     data: &StealthUpdateModuleData,
     frames: u32,
 ) -> io::Result<()> {
-    let owner = stealth_owner(list, object, data)?;
+    let owner = stealth_owner(list, ctx, object, data)?;
     let (stealth_delay, order_idles) = if owner == object {
         (
             data.stealth_delay,

@@ -25,6 +25,7 @@ fn is_in_attack_state(list: &mut ObjectList, object: usize, module: usize) -> bo
     match &machine(list, object, module).state {
         AiStateId::Attack(_) | AiStateId::Hunt(_) => true,
         AiStateId::AttackMoveTo(state) => state.attack.is_some(),
+        AiStateId::FollowWaypointPath(state) => state.attack_follow && state.attack.is_some(),
         AiStateId::Guard(state) => state.attack.is_some(),
         _ => false,
     }

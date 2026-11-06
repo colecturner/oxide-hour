@@ -28,13 +28,13 @@ use crate::object::{
     LAYER_WALL, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::pathfind::destination::{
-    adjust_destination, adjust_to_possible_destination, snap_closest_goal_position,
+    adjust_destination, adjust_to_possible_destination, snap_closest_goal_position, snap_position,
     valid_movement_position, world_to_cell,
 };
 use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
 use crate::pathfind::path::{Path, PointOnPath};
 use crate::pathfind::search::{
-    find_closest_path, find_path, get_move_away_from_path, is_line_passable,
+    find_closest_path, find_path, get_move_away_from_path, is_line_passable, patch_path,
 };
 use crate::pathfind::{
     ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal,
@@ -2383,7 +2383,10 @@ pub(super) fn internal_move_status(
                 ai_state.can_path_through_units = true;
             }
         } else {
-            // computePath.
+            // computePath: request the path, then start the move; EA's
+            // friendStartingMove clears the blocked frames and the stuck
+            // flag here, so the queued search does not patch on the stale
+            // flag from the last frame.
             state.waiting_for_path = true;
             let (goal, adjusts) = (state.goal_position, state.adjusts_destination);
             let adjusts = adjusts && list.objects[object].status & OBJECT_STATUS_PARACHUTING == 0;
@@ -2805,8 +2808,8 @@ pub(crate) fn do_pathfind(
 }
 
 /// `AIUpdateInterface::computePath` on the ground: the old path goes
-/// (unless the unit is blocked and stuck, whose path would be patched,
-/// which is not ported), and the pathfinder finds a path to a
+/// (unless the unit is blocked and stuck, whose path is patched), and the
+/// pathfinder finds a path to a
 /// destination the unit can stand on. An ultra-accurate locomotor ends
 /// the path exactly at the destination. The locomotor heads along the
 /// path, and allies blocking it are moved out of the way. A unit that
@@ -2816,7 +2819,9 @@ pub(crate) fn do_pathfind(
 /// ([`compute_quick_path`]), moving allies away along it. A unit with
 /// no path takes the closest one, its requested destination moving to
 /// that path's end, and tries again later. The pathfinder ignores the
-/// unit's ignored obstacle for the search.
+/// unit's ignored obstacle for the search. A stuck unit whose patch fails
+/// gives up its old path, waits a second for another, snaps its final
+/// position and clears the blocking.
 pub(super) fn compute_path(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2881,11 +2886,19 @@ pub(super) fn compute_path(
     let mut new_path = None;
     let destination_layer = layer_for_destination(list, ctx, destination)?;
     if valid_movement_position(list, crusher, destination_layer, surfaces, destination) {
-        if ai(list, object, module).is_blocked_and_stuck {
-            return Err(unsupported("patching a blocked unit's path is not ported"));
+        let state = ai(list, object, module);
+        let downhill = state.locomotor_set.downhill_only;
+        if state.is_blocked_and_stuck {
+            let old_path = state.path.clone();
+            new_path = match &old_path {
+                Some(old_path) => {
+                    patch_path(list, ctx, object, surfaces, downhill, old_path, true)?
+                }
+                None => None,
+            };
+        } else {
+            new_path = find_path(list, ctx, object, surfaces, downhill, pos, destination)?;
         }
-        let downhill = ai(list, object, module).locomotor_set.downhill_only;
-        new_path = find_path(list, ctx, object, surfaces, downhill, pos, destination)?;
     }
     if new_path.is_none() && ai(list, object, module).path.is_none() {
         // The destination is the requested one, moved to the cell
@@ -2919,9 +2932,25 @@ pub(super) fn compute_path(
         if !no_collide {
             move_allies(list, ctx, object, module)?;
         }
+    } else if ai(list, object, module).path.is_some()
+        && ai(list, object, module).is_blocked_and_stuck
+    {
+        // Keep using the old path: give it up, wait a second for another,
+        // snap the final position and stop.
+        let goal = list.objects[object].position;
+        {
+            let state = ai_mut(list, object, module);
+            destroy_path(state);
+            state.queue_for_path_frame = ctx.frame + LOGICFRAMES_PER_SECOND;
+        }
+        // `setFinalPosition` keeps the snapped position, which the move
+        // states have no field for yet.
+        snap_position(list, ctx, object, goal)?;
+        let state = ai_mut(list, object, module);
+        state.blocked_frames = 0;
+        state.is_blocked = false;
+        state.is_blocked_and_stuck = false;
     }
-    // A stuck unit keeping its old path, with no new one, was turned away
-    // above.
     let state = ai_mut(list, object, module);
     state.path_timestamp = ctx.frame;
     state.blocked_frames = 0;

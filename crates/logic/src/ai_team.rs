@@ -14,20 +14,24 @@ use crate::ai_player::{
 use crate::capture::set_team;
 use crate::contain::is_equivalent_to;
 use crate::game_logic::is_kind_of;
+use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
-use crate::pathfind::ai_module;
-use crate::player::AiKind;
+use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
+use crate::player::{AiKind, Relationship};
 use crate::script_engine::{
     engine, evaluate_conditions_for_player, find_script_by_name, friend_execute_action,
     notify_of_team_destruction,
 };
 use crate::spawn::choose_locomotor_set;
-use crate::upgrade::controlling_player;
+use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_data::module::ModuleData;
 use std::io;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: i32 = 30;
+/// `SUPPLY_CENTER_CLOSE_DIST`.
+const SUPPLY_CENTER_CLOSE_DIST: f32 = 20.0 * PATHFIND_CELL_SIZE_F;
 /// `DISABLED_HELD`.
 const DISABLED_HELD: u32 = 1 << 3;
 /// `OBJECT_STATUS_DESTROYED`.
@@ -669,10 +673,41 @@ fn queue_units(
     Ok(())
 }
 
+/// `AIPlayer::checkForSupplyCenter`: a building with a
+/// `SupplyCenterDockUpdate` wants the gatherers its side's `AIData` gives
+/// for the difficulty (normal, as the global difficulty is not ported),
+/// and one more that comes with it, from none yet (-1).
+fn check_for_supply_center(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    index: usize,
+    center: usize,
+) {
+    let has_center = (0..list.objects[center].modules.len()).any(|module| {
+        matches!(
+            module_data(list, ctx, center, module),
+            Some(ModuleData::SupplyCenterDockUpdate(_))
+        )
+    });
+    if !has_center {
+        return;
+    }
+    let side = &ctx.players.players[player].side;
+    let desired = ctx.ai_data.side_info(side).map_or(0, |info| info.normal);
+    let info = &mut ctx.players.players[player].build_list[index];
+    info.is_supply_building = true;
+    info.current_gatherers = -1;
+    info.desired_gatherers = desired + 1;
+}
+
 /// `AIPlayer::queueSupplyTruck`: while a supply center on the build list wants
 /// more gatherers, a lost one is sent to it, or a truck is queued at the front,
-/// the first one for a center free and on its factory already. Keeping count of
-/// a center's gatherers once it has enough stops by name.
+/// the first one for a center free and on its factory already. A center that
+/// has enough is recounted: a rebuild hole is skipped, a nearby supply source
+/// of another player must have cash and not be an enemy, and the harvesters
+/// whose preferred dock is the center are counted, the idle ones told to dock
+/// again with a player's command, and the count kept.
 fn queue_supply_truck(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -715,14 +750,84 @@ fn queue_supply_truck(
             info.object_id,
         );
         if current >= desired {
-            if let Some(center) = list.find(center_id) {
-                let thing = &ctx.things.templates[list.objects[center].template];
-                if !is_kind_of(thing, "REBUILD_HOLE") {
-                    return Err(unsupported(
-                        "an AI player recounting a supply center's gatherers is not ported",
-                    ));
+            // A full center is recounted rather than queued for: a lost
+            // truck, or one that never docked, is found and sent back.
+            let Some(center) = list.find(center_id) else {
+                continue;
+            };
+            if is_kind_of(
+                &ctx.things.templates[list.objects[center].template],
+                "REBUILD_HOLE",
+            ) {
+                continue;
+            }
+            let position = list.objects[center].position;
+            let radius =
+                SUPPLY_CENTER_CLOSE_DIST + bounding_circle_radius(&list.objects[center].geometry);
+            let source =
+                crate::partition::closest_object_to_position_2d(list, position, radius, |other| {
+                    let o = &list.objects[other];
+                    if o.off_map {
+                        return Ok(false);
+                    }
+                    if !is_kind_of(&ctx.things.templates[o.template], "SUPPLY_SOURCE") {
+                        return Ok(false);
+                    }
+                    Ok(controlling_player(list, ctx, other) != player)
+                })?;
+            let Some(source) = source else {
+                continue;
+            };
+            // A source with no warehouse module is taken as it is; one with
+            // the module must still have cash and not be the player's enemy.
+            let boxes = list.objects[source]
+                .modules
+                .iter()
+                .find_map(|m| match &m.state {
+                    ModuleState::Dock(dock) if dock.is_warehouse => Some(dock.boxes_stored),
+                    _ => None,
+                });
+            if let Some(boxes) = boxes {
+                if boxes * ctx.base_value_per_supply_box <= 0 {
+                    continue;
+                }
+                let owner = controlling_player(list, ctx, source);
+                let relationship = ctx.players.players[player]
+                    .team_relations
+                    .get(&list.objects[source].team)
+                    .copied()
+                    .or_else(|| ctx.players.players[player].relations.get(&owner).copied())
+                    .unwrap_or(Relationship::Neutral);
+                if relationship == Relationship::Enemies {
+                    continue;
                 }
             }
+            check_for_supply_center(list, ctx, player, index, center);
+            let center_id = list.objects[center].id;
+            let mut cur_gatherers = 0;
+            for &(member, module) in &harvesters {
+                let ModuleState::Ai(state) = &list.objects[member].modules[module].state else {
+                    unreachable!("an AI module");
+                };
+                if state.preferred_dock != center_id {
+                    continue;
+                }
+                cur_gatherers += 1;
+                if !crate::ai::supply::is_currently_ferrying_supplies(state.supply_truck) {
+                    // Note - although this is the AI, the command is sent as
+                    // CMD_FROM_PLAYER so the dock object sticks in the
+                    // docking interface, as the original comments.
+                    crate::ai::docking::ai_dock(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        center,
+                        CommandSource::Player,
+                    )?;
+                }
+            }
+            ctx.players.players[player].build_list[index].current_gatherers = cur_gatherers;
             continue;
         }
         for &(member, module) in &harvesters {

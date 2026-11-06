@@ -577,18 +577,8 @@ fn update_module(
             contain::update_tunnel(list, ctx, at.object, at.module, d)?;
             Ok(UPDATE_SLEEP_NONE)
         }
-        Some(ModuleData::HealContain(_)) => {
-            if list
-                .objects
-                .iter()
-                .any(|o| o.contained_by == Some(at.object))
-            {
-                return Err(unsupported(format!(
-                    "{}'s occupants are not ported",
-                    module_name(list, ctx, at)
-                )));
-            }
-            contain::update_door(list, at.object, at.module);
+        Some(ModuleData::HealContain(d)) => {
+            contain::update_heal(list, ctx, at.object, at.module, d)?;
             Ok(UPDATE_SLEEP_NONE)
         }
         _ => Err(unsupported(format!(

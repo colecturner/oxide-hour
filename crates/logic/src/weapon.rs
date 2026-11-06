@@ -502,7 +502,10 @@ pub(crate) fn fire_weapon_at_object(
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),
-        "DISARM" => return disarm(list, ctx, object, slot, victim, template),
+        "DISARM" => {
+            disarm(list, ctx, object, slot, Some(victim), template)?;
+            return Ok(());
+        }
         _ => {}
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
@@ -531,7 +534,6 @@ pub(crate) fn fire_weapon_at_object(
         weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
     }
     let now = ctx.frame;
-    let delay = delay_between_shots(ctx, template, &bonus);
     let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
     let share = {
         let o = &list.objects[object];
@@ -558,6 +560,9 @@ pub(crate) fn fire_weapon_at_object(
             (WeaponStatus::OutOfAmmo, 0x7fff_ffff)
         }
     } else {
+        // `getDelayBetweenShots` is asked only with a round left; an empty
+        // clip reloads (or is out of ammo) without a random draw.
+        let delay = delay_between_shots(ctx, template, &bonus);
         weapon.when_last_reload_started = now;
         (
             WeaponStatus::BetweenFiringShots,
@@ -575,31 +580,151 @@ pub(crate) fn fire_weapon_at_object(
     Ok(())
 }
 
+/// `Object::fireCurrentWeapon` at a position: the set's current weapon, when
+/// it is ready, is fired there (`Weapon::fireWeapon` at a position, or
+/// `privateFireWeapon` with no victim), with the same barrel, clip, reload,
+/// shared reload and ammunition accounting as [`fire_weapon_at_object`]. A
+/// clip that auto-reloaded releases a temporary lock, and the shot gives an
+/// undetected defector away.
+pub(crate) fn fire_current_weapon_at_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    // The weapon set is loaded lazily here, as the original's constructor
+    // loads it.
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+    let now = ctx.frame;
+    let slot = list.objects[object].weapon_set.current;
+    let Some(weapon) = list.objects[object].weapon_set.weapons[slot].as_mut() else {
+        return Ok(());
+    };
+    if weapon.get_status(now) != WeaponStatus::ReadyToFire {
+        return Ok(());
+    }
+    let key = weapon.template;
+    let template = ctx.weapons.get(key).expect("a weapon's template");
+    check_fire_from_set(template)?;
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),
+        "DISARM" => {
+            // `privateFireWeapon`'s disarm effects look only at a victim;
+            // this shot has none, but it still spends the round.
+            let reloaded = disarm(list, ctx, object, slot, None, template)?;
+            let set = &mut list.objects[object].weapon_set;
+            if reloaded && set.lock == WeaponLock::Temporarily {
+                set.lock = WeaponLock::NotLocked;
+            }
+            crate::capture::clear_undetected_defector(list, object);
+            return Ok(());
+        }
+        _ => {}
+    }
+    let bonus = compute_bonus(list, ctx, object, template)?;
+    let barrels = crate::art::barrel_count(list, ctx, object, slot)?;
+    let weapon = list.objects[object].weapon_set.weapons[slot]
+        .as_mut()
+        .expect("a weapon to fire");
+    if weapon.cur_barrel >= barrels {
+        weapon.cur_barrel = 0;
+        weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+    }
+    let shot = Shot {
+        wslot: slot,
+        from_weapon_set: true,
+        barrel: weapon.cur_barrel,
+        ..Shot::new(&bonus)
+    };
+    fire_template(list, ctx, object, template, None, pos, &shot)?;
+    let weapon = list.objects[object].weapon_set.weapons[slot]
+        .as_mut()
+        .expect("a weapon to fire");
+    weapon.num_shots_for_cur_barrel -= 1;
+    if weapon.num_shots_for_cur_barrel <= 0 {
+        weapon.cur_barrel += 1;
+        weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+    }
+    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+    let share = {
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        o.weapon_set
+            .set
+            .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+    };
+    let set = &mut list.objects[object].weapon_set;
+    let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
+    weapon.last_fire_frame = now;
+    weapon.ammo_in_clip -= 1;
+    weapon.max_shot_count -= 1;
+    let (status, frame) = if weapon.ammo_in_clip <= 0 {
+        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+            weapon.ammo_in_clip = if template.clip_size > 0 {
+                template.clip_size
+            } else {
+                i32::MAX
+            };
+            weapon.when_last_reload_started = now;
+            (WeaponStatus::ReloadingClip, now.wrapping_add(reload))
+        } else {
+            (WeaponStatus::OutOfAmmo, 0x7fff_ffff)
+        }
+    } else {
+        // `getDelayBetweenShots` is asked only with a round left; an empty
+        // clip reloads (or is out of ammo) without a random draw.
+        let delay = delay_between_shots(ctx, template, &bonus);
+        weapon.when_last_reload_started = now;
+        (
+            WeaponStatus::BetweenFiringShots,
+            now.wrapping_add_signed(delay),
+        )
+    };
+    weapon.status = status;
+    weapon.when_we_can_fire_again = frame;
+    if share && status != WeaponStatus::OutOfAmmo {
+        for weapon in set.weapons.iter_mut().flatten() {
+            weapon.status = status;
+            weapon.when_we_can_fire_again = frame;
+        }
+    }
+    // `Object::fireCurrentWeapon`: a reloaded clip releases a temporary lock.
+    if status == WeaponStatus::ReloadingClip && set.lock == WeaponLock::Temporarily {
+        set.lock = WeaponLock::NotLocked;
+    }
+    crate::capture::clear_undetected_defector(list, object);
+    Ok(())
+}
+
 /// `privateFireWeapon`'s `DAMAGE_DISARM`: a mine disarmed, or a mine
 /// without the interface, booby trap or demo trap destroyed, then the shot
 /// used, a clip emptied reloading (`reloadAmmo`) so that its delay can be
 /// had. Its effect is the client's and the mines cleared are the academy's.
+/// With no victim (a shot at a position) only the shot is spent. Returns
+/// whether the clip auto-reloaded.
 fn disarm(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     slot: usize,
-    victim: usize,
+    victim: Option<usize>,
     template: &WeaponTemplate,
-) -> io::Result<()> {
-    let mine = list.objects[victim]
-        .modules
-        .iter()
-        .position(|m| matches!(m.state, ModuleState::Minefield(_)));
-    if let Some(mine) = mine {
-        crate::minefield::disarm(list, ctx, victim, mine)?;
-    }
-    let thing = &ctx.things.templates[list.objects[victim].template];
-    if (mine.is_none() && is_kind_of(thing, "MINE"))
-        || is_kind_of(thing, "BOOBY_TRAP")
-        || is_kind_of(thing, "DEMOTRAP")
-    {
-        crate::destroy::destroy_object(list, ctx, victim)?;
+) -> io::Result<bool> {
+    if let Some(victim) = victim {
+        let mine = list.objects[victim]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Minefield(_)));
+        if let Some(mine) = mine {
+            crate::minefield::disarm(list, ctx, victim, mine)?;
+        }
+        let thing = &ctx.things.templates[list.objects[victim].template];
+        if (mine.is_none() && is_kind_of(thing, "MINE"))
+            || is_kind_of(thing, "BOOBY_TRAP")
+            || is_kind_of(thing, "DEMOTRAP")
+        {
+            crate::destroy::destroy_object(list, ctx, victim)?;
+        }
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
     let weapon = list.objects[object].weapon_set.weapons[slot]
@@ -634,8 +759,9 @@ fn disarm(
                 weapon.when_we_can_fire_again = now.wrapping_add(reload);
             }
         }
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// `Weapon::processRequestAssistance` and `makeAssistanceRequest`: the
