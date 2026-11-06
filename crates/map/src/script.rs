@@ -21,6 +21,8 @@ pub const MAX_PLAYER_COUNT: usize = 16;
 pub const MAX_PARMS: i32 = 12;
 /// `THIS_PLAYER`: the side name the fix-ups give inserted side parameters.
 pub const THIS_PLAYER: &[u8] = b"<This Player>";
+/// `THIS_TEAM`: the team a team parameter keeps for the script's own team.
+pub const THIS_TEAM: &[u8] = b"<This Team>";
 
 /// `K_SCRIPT_DATA_VERSION_2`: scripts carry an evaluation delay.
 pub const K_SCRIPT_DATA_VERSION_2: u16 = 2;
@@ -240,6 +242,168 @@ pub struct ScriptGroup {
 pub struct ScriptList {
     pub scripts: Vec<Script>,
     pub groups: Vec<ScriptGroup>,
+}
+
+impl Parameter {
+    /// `Parameter::qualify`: `SIDE` names take the new player when the
+    /// qualifier makes them the skirmish side's player; a `TEAM` keeps
+    /// [`THIS_TEAM`]; every other named script or team value takes the
+    /// qualifier. Other parameter types are unchanged.
+    pub fn qualify(
+        &mut self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) {
+        match self.parameter_type {
+            parameter::SIDE => {
+                let mut qualified = self.string.clone();
+                qualified.extend_from_slice(qualifier);
+                if qualified == player_template_name {
+                    self.string = new_player_name.to_vec();
+                }
+            }
+            parameter::TEAM => {
+                if self.string != THIS_TEAM {
+                    self.string.extend_from_slice(qualifier);
+                }
+            }
+            parameter::SCRIPT
+            | parameter::COUNTER
+            | parameter::FLAG
+            | parameter::SCRIPT_SUBROUTINE => self.string.extend_from_slice(qualifier),
+            _ => {}
+        }
+    }
+}
+
+impl Condition {
+    /// `Condition::duplicateAndQualify`: the condition's type and
+    /// parameters, each qualified.
+    pub fn duplicate_and_qualify(
+        &self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) -> Self {
+        let mut copy = self.clone();
+        for parameter in &mut copy.parameters {
+            parameter.qualify(qualifier, player_template_name, new_player_name);
+        }
+        copy
+    }
+}
+
+impl ScriptAction {
+    /// `ScriptAction::duplicateAndQualify`: the action's type and
+    /// parameters, each qualified.
+    pub fn duplicate_and_qualify(
+        &self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) -> Self {
+        let mut copy = self.clone();
+        for parameter in &mut copy.parameters {
+            parameter.qualify(qualifier, player_template_name, new_player_name);
+        }
+        copy
+    }
+}
+
+impl Script {
+    /// `Script::duplicateAndQualify`: a deep copy whose name and whose
+    /// conditions and actions all take the qualifier.
+    pub fn duplicate_and_qualify(
+        &self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) -> Self {
+        let mut copy = self.clone();
+        copy.name.extend_from_slice(qualifier);
+        copy.or_conditions = self
+            .or_conditions
+            .iter()
+            .map(|conditions| {
+                conditions
+                    .iter()
+                    .map(|condition| {
+                        condition.duplicate_and_qualify(
+                            qualifier,
+                            player_template_name,
+                            new_player_name,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        copy.actions = self
+            .actions
+            .iter()
+            .map(|action| {
+                action.duplicate_and_qualify(qualifier, player_template_name, new_player_name)
+            })
+            .collect();
+        copy.false_actions = self
+            .false_actions
+            .iter()
+            .map(|action| {
+                action.duplicate_and_qualify(qualifier, player_template_name, new_player_name)
+            })
+            .collect();
+        copy
+    }
+}
+
+impl ScriptGroup {
+    /// `ScriptGroup::duplicateAndQualify`: a deep copy whose name and
+    /// scripts take the qualifier.
+    pub fn duplicate_and_qualify(
+        &self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) -> Self {
+        let mut copy = self.clone();
+        copy.name.extend_from_slice(qualifier);
+        copy.scripts = self
+            .scripts
+            .iter()
+            .map(|script| {
+                script.duplicate_and_qualify(qualifier, player_template_name, new_player_name)
+            })
+            .collect();
+        copy
+    }
+}
+
+impl ScriptList {
+    /// `ScriptList::duplicateAndQualify`: deep copies the groups, then the
+    /// scripts, qualifying each.
+    pub fn duplicate_and_qualify(
+        &self,
+        qualifier: &[u8],
+        player_template_name: &[u8],
+        new_player_name: &[u8],
+    ) -> Self {
+        Self {
+            scripts: self
+                .scripts
+                .iter()
+                .map(|script| {
+                    script.duplicate_and_qualify(qualifier, player_template_name, new_player_name)
+                })
+                .collect(),
+            groups: self
+                .groups
+                .iter()
+                .map(|group| {
+                    group.duplicate_and_qualify(qualifier, player_template_name, new_player_name)
+                })
+                .collect(),
+        }
+    }
 }
 
 /// `TScriptListReadInfo`, plus the script being read.

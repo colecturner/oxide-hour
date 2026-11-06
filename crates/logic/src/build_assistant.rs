@@ -9,6 +9,7 @@
 use crate::ai_player::potential_collisions;
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::relationship;
+use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -17,11 +18,16 @@ use crate::partition::{self, real_to_int_ceil};
 use crate::pathfind::destination::{
     client_safe_quick_does_path_exist, client_safe_quick_does_path_exist_for_ui,
 };
-use crate::pathfind::{ai_module, maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::{
+    ai_module, maximum_pathfind_extent, remove_object_from_pathfind_map, CellType,
+    PATHFIND_CELL_SIZE_F,
+};
 use crate::player::{AiKind, Relationship};
 use crate::terrain::ground_height;
+use crate::upgrade::controlling_player;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use std::f32::consts::TAU;
+use iron_dunes_map::sides::BuildListInfo;
+use std::f32::consts::{PI, TAU};
 use std::io;
 
 /// `LocalLegalToBuildOptions`.
@@ -296,6 +302,147 @@ fn terrain_allows(
             return Ok(false);
         }
     }
+    Ok(true)
+}
+
+/// `AISkirmishPlayer::newMap`'s build-list choice followed by
+/// `adjustBuildList`: the player's side's `SkirmishBuildList` is copied
+/// into its build list, then moved from the command center the map gave it
+/// to the command center the list wants. The first live object controlling
+/// the player with `KINDOF_COMMANDCENTER`, newest first as the original's
+/// object list walks, gives the start position; it leaves the pathfinder
+/// and is destroyed. Every command-center entry is marked initially built
+/// and the last one's position, before transformation, is the old build
+/// position. The 3x3 grid index of the start position in the pathfinder
+/// extent, from the low corner at the origin, chooses the base rotation
+/// when `RotateSkirmishBases` is set; adding 3*PI/4 and rotating each
+/// entry's offset from the old build position gives its place around the
+/// start. The original's second loop looks up the first entry's template,
+/// not the current one, so no entry moves unless the first is a command
+/// center; that slip is kept. A side with no list is not adopted. A list
+/// with no command-center object is still installed, unadjusted, as the
+/// original's `newMap` does.
+pub fn adopt_skirmish_build_list(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<bool> {
+    let mut build_list: Vec<BuildListInfo> = {
+        let side = &ctx.players.players[player].side;
+        let Some(side_list) = ctx.ai_data.build_list(side) else {
+            return Ok(false);
+        };
+        side_list
+            .build_list
+            .iter()
+            .map(|info| BuildListInfo {
+                building_name: info.building_name.clone(),
+                template_name: info.template_name.clone(),
+                // `Location` reads only X and Y.
+                location: [info.location.x, info.location.y, 0.0],
+                angle: info.angle,
+                is_initially_built: info.is_initially_built,
+                num_rebuilds: info.num_rebuilds as i32,
+                ..BuildListInfo::default()
+            })
+            .collect()
+    };
+
+    // Find our command center location.
+    let mut start_pos = None;
+    for object in (0..list.objects.len()).rev() {
+        if !list.is_live(object) || controlling_player(list, ctx, object) != player {
+            continue;
+        }
+        if !is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "COMMANDCENTER",
+        ) {
+            continue;
+        }
+        start_pos = Some(list.objects[object].position);
+        remove_object_from_pathfind_map(list, ctx, object)?;
+        destroy_object(list, ctx, object)?;
+        break;
+    }
+    let Some(start_pos) = start_pos else {
+        // `adjustBuildList` returns before touching the list, but
+        // `newMap` still installs the copy.
+        ctx.players.players[player].build_list = build_list;
+        return Ok(true);
+    };
+
+    // Find the location of the command center in the build list; the
+    // last one is where the list's base is.
+    let mut build_pos = None;
+    for info in &mut build_list {
+        let command_center = ctx
+            .things
+            .find_index(&info.template_name)
+            .is_some_and(|plan| is_kind_of(&ctx.things.templates[plan], "COMMANDCENTER"));
+        if command_center {
+            build_pos = Some(info.location);
+            info.is_initially_built = true;
+        }
+    }
+    // calculate section of 3x3 grid:
+    // 6 7 8
+    // 3 4 5
+    // 0 1 2
+    let bounds = maximum_pathfind_extent(ctx);
+    let mut grid_index = 0;
+    if start_pos[0] > bounds[0] / 3.0 {
+        grid_index += 1;
+    }
+    if start_pos[0] > 2.0 * bounds[0] / 3.0 {
+        grid_index += 1;
+    }
+    if start_pos[1] > bounds[1] / 3.0 {
+        grid_index += 3;
+    }
+    if start_pos[1] > 2.0 * bounds[1] / 3.0 {
+        grid_index += 3;
+    }
+
+    let mut angle = 0.0;
+    if ctx.ai_data.rotate_skirmish_bases {
+        angle = match grid_index {
+            0 => 0.0,
+            1 => PI / 4.0,
+            2 => PI / 2.0,
+            3 => -PI / 4.0,
+            4 => 0.0,
+            5 => 3.0 * PI / 4.0,
+            6 => -PI / 2.0,
+            7 => -3.0 * PI / 4.0,
+            8 => PI,
+            _ => 0.0,
+        };
+    }
+    angle += 3.0 * PI / 4.0;
+
+    // The original tests the head's template inside the loop.
+    let first_is_command_center = build_list
+        .first()
+        .and_then(|info| ctx.things.find_index(&info.template_name))
+        .is_some_and(|plan| is_kind_of(&ctx.things.templates[plan], "COMMANDCENTER"));
+    if first_is_command_center {
+        let build_pos = build_pos.expect("the first entry is a command center");
+        let s = angle.sin();
+        let c = angle.cos();
+        for info in &mut build_list {
+            let mut cur = info.location;
+            cur[0] -= build_pos[0];
+            cur[1] -= build_pos[1];
+            let new_x = cur[0] * c - cur[1] * s;
+            let new_y = cur[1] * c + cur[0] * s;
+            cur[0] = new_x + start_pos[0];
+            cur[1] = new_y + start_pos[1];
+            info.location = cur;
+        }
+    }
+
+    ctx.players.players[player].build_list = build_list;
     Ok(true)
 }
 

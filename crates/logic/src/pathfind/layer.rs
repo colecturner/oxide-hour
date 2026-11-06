@@ -8,10 +8,10 @@
 //! bridge too low to pass beneath is impassable. The walls' layer holds
 //! the cells on top of the wall pieces, which connect to no other layer.
 use super::{CellType, PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F};
-use crate::object::Object;
-use crate::object::{LAYER_GROUND, LAYER_WALL};
+use crate::body::BODY_RUBBLE;
+use crate::object::{NewObjectContext, Object, ObjectList, LAYER_GROUND, LAYER_WALL};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
-use crate::terrain::{Bridge, Terrain};
+use crate::terrain::{ground_height, Bridge, Terrain};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::io;
 
@@ -124,6 +124,41 @@ impl Default for PathfindLayer {
             end_cell: [-1; 2],
         }
     }
+}
+
+/// `TerrainLogic::getHighestLayerForDestination` with
+/// `onlyHealthyBridges = true`: the layer of the wall or bridge nearest
+/// below the point, skipping any bridge whose `curDamageState` is
+/// `BODY_RUBBLE`, else the ground (a point under the ground is on it).
+pub fn highest_healthy_layer_for_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pos: [f32; 3],
+) -> io::Result<u8> {
+    let mut best_layer = LAYER_GROUND;
+    let mut best_distance = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    let wall_height = list.pathfinder.wall_height;
+    if best_distance > wall_height / 2.0 && list.pathfinder.is_point_on_wall(pos[0], pos[1]) {
+        let delta = pos[2] - wall_height;
+        if delta >= 0.0 && delta.abs() < best_distance.abs() {
+            best_layer = LAYER_WALL;
+            best_distance = delta;
+        }
+    }
+    // From the list's head, the newest bridge.
+    for bridge in list.bridges.iter().rev() {
+        if bridge.cur_damage_state == BODY_RUBBLE {
+            continue;
+        }
+        if bridge.is_point_on_bridge(pos[0], pos[1]) {
+            let delta = pos[2] - bridge.bridge_height(pos[0], pos[1])?;
+            if delta >= 0.0 && delta.abs() < best_distance.abs() {
+                best_layer = bridge.layer;
+                best_distance = delta;
+            }
+        }
+    }
+    Ok(best_layer)
 }
 
 impl PathfindLayer {

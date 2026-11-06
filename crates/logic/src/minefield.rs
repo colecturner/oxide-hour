@@ -6,6 +6,7 @@
 // See LICENSE.md.
 //! Minefields: `GenerateMinefieldBehavior`, whose upgrade places mines
 //! around its object, and the `MinefieldBehavior` state of each mine.
+use crate::art::Matrix3D;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
@@ -566,8 +567,9 @@ fn generate(list: &mut ObjectList, object: usize, module: usize) -> &mut Generat
 /// position unless given), from the object's footprint (or a mine's,
 /// with one mine at the centre, when the interior is not skipped), each
 /// ring a mine's diameter out, until past the distance around the
-/// object. Only smart borders of circles are ported, which are all the
-/// stock data has; the generation FX is a client effect.
+/// object. A box smart border (unless always circular) is laid along its
+/// four edges; every other ring is a circle. Only smart borders are
+/// ported; the generation FX is a client effect.
 pub(crate) fn place_mines(
     list: &mut ObjectList,
     object: usize,
@@ -623,18 +625,29 @@ pub(crate) fn place_mines(
     let distance = data.distance_around_object(ctx.minefield.standard_minefield_distance);
     loop {
         if geometry_type(&geometry) == "BOX" && !data.always_circular {
-            return Err(unsupported("rectangular minefields are not ported"));
+            place_mines_around_rect(
+                list,
+                object,
+                module,
+                target,
+                geometry.major_radius,
+                geometry.minor_radius,
+                mine,
+                data,
+                ctx,
+            )?;
+        } else {
+            place_mines_around_circle(
+                list,
+                object,
+                module,
+                target,
+                geometry.major_radius,
+                mine,
+                data,
+                ctx,
+            )?;
         }
-        place_mines_around_circle(
-            list,
-            object,
-            module,
-            target,
-            geometry.major_radius,
-            mine,
-            data,
-            ctx,
-        )?;
         expand_footprint(&mut geometry, mine_diameter);
         if bounding_circle_radius(&geometry) >= distance {
             return Ok(());
@@ -687,6 +700,86 @@ pub(crate) fn update_generate_minefield(
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `placeMinesAlongLine`: as many mines as a mine's diameter goes into the
+/// line (at least one), from the start or one step in, through the end.
+/// The count uses the retail fast ceiling, which adds one to an exact
+/// multiple. Each point's height is the ground's, then it is moved by the
+/// jitter.
+#[allow(clippy::too_many_arguments)]
+fn place_mines_along_line(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    pos_start: [f32; 3],
+    pos_end: [f32; 3],
+    mine: usize,
+    skip_one_at_start: bool,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let dx = pos_end[0] - pos_start[0];
+    let dy = pos_end[1] - pos_start[1];
+    let len = (dx * dx + dy * dy).sqrt();
+    let mine_radius = bounding_circle_radius(&ctx.things.templates[mine].geometry);
+    let mine_diameter = mine_radius * 2.0;
+    let mine_jitter = mine_radius * data.random_jitter;
+    let num_mines = real_to_int_ceil(len / mine_diameter).max(1);
+    let inc = len / num_mines as f32;
+    let mut place = if skip_one_at_start { inc } else { 0.0 };
+    while place <= len {
+        let x = pos_start[0] + place * dx / len;
+        let y = pos_start[1] + place * dy / len;
+        let mut pt = [x, y, ground_height(ctx.terrain, x, y)];
+        // offsetBySmallRandomAmount.
+        pt[0] += ctx.random.real_f32(-mine_jitter, mine_jitter);
+        pt[1] += ctx.random.real_f32(-mine_jitter, mine_jitter);
+        place_mine_at(list, object, module, pt, mine, data, ctx)?;
+        place += inc;
+    }
+    Ok(())
+}
+
+/// `makeCorner`: the object transform's translation is part of the result;
+/// the original's `pos` argument is unused.
+fn make_corner(transform: &Matrix3D, major_radius: f32, minor_radius: f32) -> [f32; 3] {
+    transform.transform_vector([major_radius, minor_radius, 0.0])
+}
+
+/// `placeMinesAroundRect`: the four corners from the object's transform
+/// (which is rotated, and translated to the object, as in the original),
+/// then each edge from its end, skipping the first step so no corner is
+/// placed twice. The `pos` argument is unused by the original's corner
+/// construction.
+#[allow(clippy::too_many_arguments)]
+fn place_mines_around_rect(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    _pos: [f32; 3],
+    major_radius: f32,
+    minor_radius: f32,
+    mine: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let transform = crate::art::object_transform(list, object);
+    let pt = [
+        make_corner(&transform, major_radius, minor_radius),
+        make_corner(&transform, -major_radius, minor_radius),
+        make_corner(&transform, -major_radius, -minor_radius),
+        make_corner(&transform, major_radius, -minor_radius),
+    ];
+    for (start, end) in [
+        (pt[0], pt[1]),
+        (pt[1], pt[2]),
+        (pt[2], pt[3]),
+        (pt[3], pt[0]),
+    ] {
+        place_mines_along_line(list, object, module, start, end, mine, true, data, ctx)?;
+    }
+    Ok(())
 }
 
 /// `placeMinesAroundCircle`: as many mines as a mine's diameter goes into

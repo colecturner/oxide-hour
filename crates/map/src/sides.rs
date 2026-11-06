@@ -85,6 +85,20 @@ pub struct SidesList {
     pub teams: Vec<Dict>,
 }
 
+/// What `SidesList::prepareForMP_or_Skirmish` saves before clearing the
+/// map's players: `m_skirmishSides`, `m_skirmishTeamrec`, and whether the
+/// standard skirmish scripts are needed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SkirmishSides {
+    /// Every side as it was, in order, before the non-civilian sides were
+    /// removed.
+    pub sides: Vec<SidesInfo>,
+    /// Every team as it was, in order.
+    pub teams: Vec<Dict>,
+    /// Whether no saved non-civilian side has a script or a script group.
+    pub needs_standard_scripts: bool,
+}
+
 fn ascii(dict: &Dict, key: u32) -> Vec<u8> {
     match dict.get(key) {
         Some(DictValue::AsciiString(value)) => value.clone(),
@@ -313,6 +327,55 @@ impl SidesList {
             }
         }
         Ok(modified)
+    }
+
+    /// `prepareForMP_or_Skirmish`: saves the current sides and teams, clears
+    /// the teams, then removes each non-civilian side from `self.sides` while
+    /// more than one remains. `FactionCivilian` sides are kept. The saved
+    /// sides are every side in its original order, including the ones removed
+    /// here. The standard skirmish scripts are needed when no saved
+    /// non-civilian side has a script or a script group; loading them is left
+    /// to the caller.
+    ///
+    /// The original looks the faction up with `TheKey_playerFaction`; name
+    /// keys belong to the map's generator here, so the caller passes the
+    /// generator that read the map.
+    pub fn prepare_for_mp_or_skirmish(
+        &mut self,
+        name_keys: &mut NameKeyGenerator,
+    ) -> SkirmishSides {
+        let faction = name_keys.name_to_key(b"playerFaction");
+        let mut saved = SkirmishSides {
+            sides: Vec::new(),
+            teams: self.teams.clone(),
+            needs_standard_scripts: false,
+        };
+        self.teams.clear();
+        let mut i = 0;
+        while i < self.sides.len() {
+            // `m_skirmishSides[m_numSkirmishSides] = m_sides[i]`.
+            saved.sides.push(self.sides[i].clone());
+            if ascii(&self.sides[i].dict, faction).as_slice() == &b"FactionCivilian"[..] {
+                // Don't remove FactionCivilian.
+                i += 1;
+                continue;
+            }
+            if self.sides.len() == 1 {
+                // Can't remove the last side.
+                break;
+            }
+            // `removeSide(i); i--;`: the side moved into this index is the
+            // next one copied.
+            self.sides.remove(i);
+        }
+        saved.needs_standard_scripts = !saved.sides.iter().any(|side| {
+            ascii(&side.dict, faction).as_slice() != &b"FactionCivilian"[..]
+                && side
+                    .scripts
+                    .as_ref()
+                    .is_some_and(|list| !list.scripts.is_empty() || !list.groups.is_empty())
+        });
+        saved
     }
 }
 

@@ -475,7 +475,19 @@ pub(crate) fn handle_collision(
         if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
             return Ok(());
         }
-        if clear_garrison(list, ctx, object, module, launcher, other)? {
+        let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(d)) =
+            crate::upgrade::module_data(list, ctx, object, module)
+        else {
+            unreachable!("a dumb projectile's data");
+        };
+        let (count, required, forbidden) = (
+            d.garrison_hit_kill_count as usize,
+            d.garrison_hit_kill_kind_of,
+            d.garrison_hit_kill_kind_of_not,
+        );
+        if clear_garrison(
+            list, ctx, object, launcher, other, count, required, forbidden,
+        )? {
             return Ok(());
         }
     }
@@ -484,31 +496,27 @@ pub(crate) fn handle_collision(
     Ok(())
 }
 
-/// `DumbProjectileBehavior::projectileHandleCollision`'s garrison branch:
+/// `DumbProjectileBehavior::projectileHandleCollision` and
+/// `MissileAIUpdate::projectileHandleCollision`'s shared garrison branch:
 /// a `GarrisonHitKillCount` projectile that hits a garrisonable building
 /// holding riders kills up to that many of them, first to last, that are
 /// not already dying and that pass `isKindOfMulti` of the required and
 /// forbidden kinds. The launcher is scored for each. With any killed, the
 /// projectile is destroyed where it is rather than detonating (the
 /// clearance FX and the player's academy stat are the client's and are not
-/// kept in logic).
-fn clear_garrison(
+/// kept in logic). Both behaviors pass their own data, so their contained
+/// order and arithmetic stay identical.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn clear_garrison(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    module: usize,
     launcher: Option<usize>,
     other: usize,
+    count: usize,
+    required: u128,
+    forbidden: u128,
 ) -> io::Result<bool> {
-    let (count, required, forbidden) = match crate::upgrade::module_data(list, ctx, object, module)
-    {
-        Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(d)) => (
-            d.garrison_hit_kill_count as usize,
-            d.garrison_hit_kill_kind_of,
-            d.garrison_hit_kill_kind_of_not,
-        ),
-        _ => unreachable!("a dumb projectile's data"),
-    };
     if count == 0 {
         return Ok(false);
     }

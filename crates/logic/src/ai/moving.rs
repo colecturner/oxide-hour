@@ -3525,13 +3525,15 @@ pub(super) fn set_busy_temporary_state(
 }
 
 /// `AIStateMachine::updateStateMachine` of a temporary state, the dead
-/// leaving it and any other updating ([`update_internal_move_to`]): it
-/// ends on arriving or running out of time (`AI_MOVE_TO` also on failing;
-/// its attack move for a computer player's aggressive unit is not ported).
-/// Whether it ended, so that the current state updates this frame too.
+/// leaving it and any other updating ([`update_internal_move_to`]): a
+/// temporary `AI_MOVE_TO` whose move the mood matrix turns into an attack
+/// move gives way to `AI_ATTACK_MOVE_TO`, which updates next frame as the
+/// temporary update's `CONTINUE` returns from the machine. Any other ends
+/// on arriving or running out of time (`AI_MOVE_TO` also on failing).
+/// Whether the current state updates this frame too.
 pub(crate) fn update_temporary_state(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
@@ -3539,13 +3541,48 @@ pub(crate) fn update_temporary_state(
         .temporary
         .as_ref()
         .expect("a temporary state");
-    let (is_move_to, frame_end) = (temporary.is_move_to, temporary.frame_end);
+    let (is_move_to, frame_end, goal) = (
+        temporary.is_move_to,
+        temporary.frame_end,
+        temporary.move_to.goal_position,
+    );
     if temporary.busy {
         if frame_end >= ctx.frame && !list.objects[object].effectively_dead {
             return Ok(false);
         }
         exit_temporary_state(list, object, module);
         return Ok(true);
+    }
+    // `AIMoveToState::update`'s mood matrix, whose `m_isMoveTo` is true
+    // for this temporary `AI_MOVE_TO` and false for a move out of the way.
+    // Its `m_goalPosition` is the temporary move's goal, adjusted by
+    // `onEnter`, not the machine's unadjusted goal.
+    if is_move_to && move_becomes_attack_move(list, ctx, object, module) {
+        ai_attack_move_to_position(list, ctx, object, module, goal, CommandSource::Ai)?;
+        if matches!(
+            machine(list, object, module).state,
+            AiStateId::AttackMoveTo(_)
+        ) {
+            // `privateAttackMoveToPosition` cleared the machine and entered
+            // `AI_ATTACK_MOVE_TO`, whose `onEnter` started its move in place
+            // of the temporary's. The old temporary state updates on once
+            // more after the command, as `AIMoveToState::update` does, and
+            // its own move decides whether it ended. The temporary goes
+            // without ending the attack move (as the community tree clears
+            // it before the new state starts).
+            update_move_to_goal(list, ctx, object, module);
+            let ended = list.objects[object].effectively_dead
+                || internal_move_status(list, ctx, object, module)? != MoveStatus::Continue;
+            machine(list, object, module).temporary = None;
+            if !ended && frame_end >= ctx.frame {
+                // The temporary would continue, so the machine returns as it
+                // does for any temporary state: the new state is next frame.
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        // The command changed nothing (dead, asleep, intercepted or not
+        // mobile), so the temporary move goes on as any other.
     }
     let running = |list: &mut ObjectList, on: bool| {
         if let Some(t) = &mut machine(list, object, module).temporary {

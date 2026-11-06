@@ -283,23 +283,39 @@ fn becoming_team_member(
 /// does before `onRemoving` and `onRemovedFrom`. `GarrisonContain`'s own
 /// override validates its rally point (not modelled) and then recalcs its
 /// apparent controlling player, which `remove_from_contain` does when the
-/// last rider leaves.
+/// last rider leaves. A `HealContain` keeps no list of its own; its riders
+/// are the objects naming it as their container, in the entry order the
+/// original's push-back list has.
 pub(crate) fn remove_all_contained(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     expose_stealth_units: bool,
 ) -> io::Result<()> {
-    let riders: Vec<usize> = list.objects[object]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(contain) => Some(contain.contained.clone()),
-            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
-            ModuleState::Overlord(contain) => Some(contain.contained.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let heal = (0..list.objects[object].modules.len()).any(|module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::HealContain(_))
+        )
+    });
+    let riders: Vec<usize> = if heal {
+        let mut riders: Vec<usize> = (0..list.objects.len())
+            .filter(|&rider| list.objects[rider].contained_by == Some(object))
+            .collect();
+        riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
+        riders
+    } else {
+        list.objects[object]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Transport(contain) => Some(contain.contained.clone()),
+                ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+                ModuleState::Overlord(contain) => Some(contain.contained.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
     for rider in riders {
         if expose_stealth_units {
             let thing = &ctx.things.templates[list.objects[rider].template];
@@ -313,9 +329,9 @@ pub(crate) fn remove_all_contained(
 }
 
 /// The `ContainModuleInterface::isKickOutOnCapture` check: `OpenContain`
-/// says yes, `CaveContain` and `TunnelContain` say no. Only the module the
-/// original's `m_contain` would select is used, so this stops after the
-/// first.
+/// says yes, as does a `HealContain` that does not override it, while
+/// `CaveContain` and `TunnelContain` say no. Only the module the original's
+/// `m_contain` would select is used, so this stops after the first.
 fn kick_out_contained_on_capture(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -324,6 +340,7 @@ fn kick_out_contained_on_capture(
     let kick = (0..list.objects[object].modules.len()).any(|module| {
         match module_data(list, ctx, object, module) {
             Some(ModuleData::CaveContain(_) | ModuleData::TunnelContain(_)) => false,
+            Some(ModuleData::HealContain(_)) => true,
             _ => matches!(
                 list.objects[object].modules[module].state,
                 ModuleState::Transport(_) | ModuleState::Garrison(_) | ModuleState::Overlord(_)

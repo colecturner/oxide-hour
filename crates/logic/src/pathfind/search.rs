@@ -29,7 +29,7 @@ use crate::ai::chase::{
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
-use crate::module::ModuleState;
+use crate::module::{AiStateId, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     LAYER_WALL,
@@ -828,18 +828,19 @@ fn normal_radial_offset(from: [f32; 3], to: [f32; 3], at: [f32; 3], radius: f32)
     ]
 }
 
-/// `Pathfinder::segmentIntersectsTallBuilding`, ignoring no building: a
-/// path segment crossing a cell of a structure aircraft path around gets
-/// the three points to jog around it. A segment's end inside the
-/// building's radius (its bounding circle and two cells) first moves out
-/// to it, and the line is tried once more; a start inside moves out too,
-/// for the jog alone.
+/// `Pathfinder::segmentIntersectsTallBuilding`: a path segment crossing a
+/// cell of a structure aircraft path around gets the three points to jog
+/// around it, unless it is the building the drop ignores. A segment's end
+/// inside the building's radius (its bounding circle and two cells) first
+/// moves out to it, and the line is tried once more; a start inside moves
+/// out too, for the jog alone.
 fn segment_intersects_tall_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     path: &mut Path,
     node: usize,
     next: usize,
+    ignore: ObjectId,
 ) -> io::Result<Option<[[f32; 3]; 3]>> {
     let mut from = path.nodes[node].position;
     let mut to = path.nodes[next].position;
@@ -854,6 +855,9 @@ fn segment_intersects_tall_building(
                 if let Some(obj) = list.find(obstacle) {
                     let thing = &ctx.things.templates[list.objects[obj].template];
                     if is_kind_of(thing, "AIRCRAFT_PATH_AROUND") {
+                        if obstacle == ignore {
+                            return Ok(0);
+                        }
                         tall = Some(obj);
                         return Ok(1);
                     }
@@ -900,16 +904,19 @@ fn segment_intersects_tall_building(
     Ok(None)
 }
 
-/// `Pathfinder::circleClipsTallBuilding`, ignoring no building: the
-/// destination moves out, normal to the flight, from the closest building
-/// aircraft path around within the circle's radius, and once more from
-/// another such building close to where that puts it.
+/// `Pathfinder::circleClipsTallBuilding`: the destination moves out,
+/// normal to the flight, from the closest building aircraft path around
+/// within the circle's radius, and once more from another such building
+/// close to where that puts it. The original's signature takes the
+/// building a drop ignores, but its body never reads it, so a clip still
+/// moves the destination off that building.
 fn circle_clips_tall_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     from: [f32; 3],
     to: [f32; 3],
     circle_radius: f32,
+    _ignore: ObjectId,
 ) -> io::Result<[f32; 3]> {
     let is_tall = |other: usize| {
         let thing = &ctx.things.templates[list.objects[other].template];
@@ -931,21 +938,46 @@ fn circle_clips_tall_building(
     }
 }
 
+/// `AIUpdateInterface::getBuildingToNotPathAround` of an object's AI: a
+/// Chinook moving to a combat drop (`MOVE_TO_COMBAT_DROP`) or dropping
+/// (`DO_COMBAT_DROP`) does not path around its goal building. Every other
+/// AI ignores none.
+fn building_to_not_path_around(list: &ObjectList, object: usize) -> ObjectId {
+    let Some(module) = ai_module(list, object) else {
+        return INVALID_ID;
+    };
+    let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    let Some(machine) = ai.machine.as_ref() else {
+        return INVALID_ID;
+    };
+    if matches!(
+        &machine.state,
+        AiStateId::ChinookMoveToBuilding(_) | AiStateId::ChinookCombatDrop(_)
+    ) {
+        machine.goal_object
+    } else {
+        INVALID_ID
+    }
+}
+
 /// `Pathfinder::getAircraftPath`: a straight line to the destination at
 /// its height, jogging around tall buildings, at most twenty times. The
 /// path's segments are its optimized links. A winged aircraft moves its
 /// destination off the tall buildings its circling clips. A Chinook's
-/// combat drop, the only way of ignoring a building, is not ported.
-pub(crate) fn aircraft_path(
+/// combat drop ignores the building it is dropping onto.
+pub fn aircraft_path(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     wings: bool,
     to: [f32; 3],
 ) -> io::Result<Path> {
+    let ignore = building_to_not_path_around(list, object);
     let to = if wings {
         let from = list.objects[object].position;
-        circle_clips_tall_building(list, ctx, from, to, 100.0)?
+        circle_clips_tall_building(list, ctx, from, to, 100.0, ignore)?
     } else {
         to
     };
@@ -964,7 +996,7 @@ pub(crate) fn aircraft_path(
         };
         let mut advance = cur;
         if let Some([one, two, three]) =
-            segment_intersects_tall_building(list, ctx, &mut path, cur, next)?
+            segment_intersects_tall_building(list, ctx, &mut path, cur, next, ignore)?
         {
             path.append_node(cur, three, LAYER_GROUND);
             advance = path.append_node(cur, two, LAYER_GROUND);

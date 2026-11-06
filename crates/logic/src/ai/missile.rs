@@ -319,8 +319,11 @@ pub(crate) fn projectile_now_jammed(
 
 /// `projectileHandleCollision`, with `other` or (with none) the ground: an
 /// unarmed warhead is inert, the ground well above the goal and away from
-/// it is passed, and what it should not hit is ignored; otherwise it
-/// detonates and collides no more. Clearing a garrison is not ported.
+/// it is passed, and what it should not hit is ignored; a
+/// `GarrisonHitKillCount` missile that hits an occupied, garrisonable
+/// building without its clearance immunity kills up to that many eligible
+/// riders through the shared branch, destroying itself instead of
+/// detonating; otherwise it detonates and collides no more.
 pub(crate) fn handle_collision(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -353,7 +356,21 @@ pub(crate) fn handle_collision(
             {
                 return Ok(());
             }
-            // It would clear a garrison, but nothing can enter one yet.
+            let Some(ModuleData::MissileAiUpdate(data)) =
+                crate::upgrade::module_data(list, ctx, object, module)
+            else {
+                unreachable!("a missile's data");
+            };
+            let (count, required, forbidden) = (
+                data.garrison_hit_kill_count as usize,
+                data.garrison_hit_kill_kind_of,
+                data.garrison_hit_kill_kind_of_not,
+            );
+            if crate::projectile::clear_garrison(
+                list, ctx, object, launcher, other, count, required, forbidden,
+            )? {
+                return Ok(());
+            }
         }
     }
     detonate(list, ctx, object, module)?;

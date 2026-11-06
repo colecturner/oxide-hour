@@ -359,6 +359,17 @@ skill-point and supply-truck script actions, the science and command-button
 script conditions, deploy-style position-attack range, garrison position fire
 points, directional radius damage, and the Helix napalm bomb with persistent
 preparation, again without claiming a new milestone.
+Round 031 ports more of the skirmish setup, AI, aircraft, containers and
+minefields without claiming a new milestone: skirmish side preparation and
+standard scripts (staged), script qualification and the staged player
+setup, skirmish build-list adoption and its base adjustment, the skirmish
+power-plant choice (no production caller yet), temporary attack moves,
+missile garrison clearance, the four locomotor height behaviors, aircraft
+paths that ignore a combat drop's target (the drop's first path still jogs),
+Chinook passenger attacks, rappel layers over rubble bridges,
+heal-pad ejection on defection, rectangular box minefields, and stealth over
+open-container riders. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

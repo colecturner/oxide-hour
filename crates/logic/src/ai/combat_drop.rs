@@ -16,7 +16,7 @@ use super::moving::{
     enter_idle, exit_state_to_clear, internal_move_status, internal_on_enter, machine, new_move_to,
     update_move_to_goal, wake_up_now, MoveStatus,
 };
-use super::{ai, ai_mut, highest_layer_for_destination, layer_height, unsupported};
+use super::{ai, ai_mut, layer_height, unsupported};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::collide::max_height_above_position;
 use crate::contain::{contained_items, has_contain};
@@ -28,6 +28,7 @@ use crate::object::{
     set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::is_fogged_for;
+use crate::pathfind::layer::highest_healthy_layer_for_destination;
 use crate::physics::physics_module;
 use crate::player::PlayerType;
 use crate::properties::DISABLED_HELD;
@@ -380,7 +381,7 @@ fn enter_combat_drop(
     for i in 0..count {
         let drop_start = Matrix3D::multiply(&transform, &ends[i]);
         let rope_pos = transform.transform_vector(starts[i].translation());
-        let layer = highest_layer_for_destination(list, ctx, rope_pos)?;
+        let layer = highest_healthy_layer_for_destination(list, ctx, rope_pos)?;
         let rope_len_max = rope_pos[2]
             - layer_height(list, ctx, rope_pos[0], rope_pos[1], layer)?
             - d.rope_final_height;
@@ -569,7 +570,7 @@ pub fn ai_rappel_into(
             && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
     });
     let at = list.objects[object].position;
-    let layer = highest_layer_for_destination(list, ctx, at)?;
+    let layer = highest_healthy_layer_for_destination(list, ctx, at)?;
     let mut dest_z = layer_height(list, ctx, at[0], at[1], layer)?;
     match bldg {
         Some(b) => dest_z += max_height_above_position(&list.objects[b].geometry),

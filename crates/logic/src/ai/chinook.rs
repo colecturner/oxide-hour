@@ -6,8 +6,7 @@
 //! enter or leave it and taking off again for anything else. It brings a
 //! reinforcement team to a destination, lands, empties its container, sets the
 //! team active and takes off, and with `TransportsExit` it then heads back off
-//! the map. An airfield for healing, passengers joining its attacks and combat
-//! drops are not ported.
+//! the map. An airfield for healing is not ported.
 
 use super::evacuate;
 use super::jet::{do_command, set_locomotor_flags, set_max_lift};
@@ -359,11 +358,56 @@ fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> boo
     })
 }
 
-/// `ChinookAIUpdate::update`, with no airfield for healing and no victim for
-/// its passengers on every tenth frame. With a container, when idle: a pending
-/// command goes ahead, it lands for those wanting to enter or leave, and with
-/// none it takes off again. Its rotor wash (a client effect, drawing from the
-/// client random stream) is only near the ground. Then the supply truck update.
+/// The passenger attack of `ChinookAIUpdate::update`: a Chinook with a victim
+/// gives it to each rider with no victim of its own, if the container lets
+/// passengers fire. `aiAttackObject(victim, 999, CMD_FROM_AI)` is a shot
+/// limit, not the commented-out `privateAttackObject(victim, 9999, ...)`.
+fn attack_passengers(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let Some(victim) = list.find(ai(list, object, module).current_victim) else {
+        return Ok(());
+    };
+    if !crate::contain::is_passenger_allowed_to_fire(list, ctx, object, None)? {
+        return Ok(());
+    }
+    // `getContainedItemsList`'s order, held while each rider's AI changes.
+    let riders =
+        crate::contain::contained_items(list, object).map_or(Vec::new(), <[usize]>::to_vec);
+    for rider in riders {
+        let Some(rider_module) = crate::pathfind::ai_module(list, rider) else {
+            continue;
+        };
+        // `getCurrentVictim()` is null both for no victim and for one no
+        // longer in the lookup table.
+        if list
+            .find(ai(list, rider, rider_module).current_victim)
+            .is_some()
+        {
+            continue;
+        }
+        crate::ai::attack::ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            rider,
+            rider_module,
+            victim,
+            999,
+            CommandSource::Ai,
+        )?;
+    }
+    Ok(())
+}
+
+/// `ChinookAIUpdate::update`, with no airfield for healing. With a container,
+/// when idle: a pending command goes ahead, it lands for those wanting to
+/// enter or leave, and with none it takes off again. On every tenth frame, a
+/// rider with no victim joins its own attack, if the container lets passengers
+/// fire. Its rotor wash (a client effect, drawing from the client random
+/// stream) is only near the ground. Then the supply truck update.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -410,6 +454,9 @@ pub(crate) fn update(
             } else if !waiting && status == ChinookFlightStatus::Landed {
                 set_flight_state(list, ctx, object, module, false)?;
             }
+        }
+        if ctx.frame % 10 == 1 {
+            attack_passengers(list, ctx, object, module)?;
         }
     }
     super::update_supply_truck(list, ctx, object, module)

@@ -4,18 +4,20 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The parts of `GameLogic::startNewGame` ported so far.
-use crate::dict::ascii;
+use crate::dict::{ascii, boolean, int};
 use crate::module::ModuleState;
 use crate::object::{
     layer_for_destination, new_object, set_layer, set_off_map, set_orientation, set_position,
     set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
 };
 use crate::pathfind;
+use crate::player::NewGameContext;
 use crate::properties::update_obj_values_from_map_properties;
+use crate::team::MAX_GENERIC_SCRIPTS;
 use crate::terrain::{ground_height, to_angle, Bridge, BridgeInfo, TerrainBridge};
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
 use iron_dunes_data::multiplayer::MultiplayerSettings;
 use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES};
@@ -23,7 +25,9 @@ use iron_dunes_map::map_object::{
     normalize_angle, MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
     FLAG_ROAD_POINT1, FLAG_ROAD_POINT2,
 };
+use iron_dunes_map::script::ScriptTemplateKeys;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
+use iron_dunes_map::skirmish_scripts::{merge_skirmish_scripts, parse_skirmish_scripts};
 use std::io;
 
 /// `MAX_PLAYER_COUNT`: `SidesList::addSide` ignores further sides.
@@ -112,6 +116,307 @@ fn set(name_keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: Di
 
 fn text(value: &[u8]) -> DictValue {
     DictValue::AsciiString(value.to_vec())
+}
+
+/// The team scripts `Player::initFromDict` qualifies with the start index.
+const TEAM_SCRIPT_KEYS: [&[u8]; 7] = [
+    b"teamOnCreateScript",
+    b"teamOnIdleScript",
+    b"teamOnUnitDestroyedScript",
+    b"teamOnDestroyedScript",
+    b"teamEnemySightedScript",
+    b"teamAllClearScript",
+    b"teamProductionCondition",
+];
+
+/// The `side` of the player template a side dictionary names.
+fn template_side(ctx: &mut NewGameContext<'_>, dict: &Dict) -> Option<Vec<u8>> {
+    let faction = ascii(dict, ctx.name_keys.name_to_key(b"playerFaction"))?;
+    let key = ctx.name_keys.name_to_key(&faction);
+    let index = ctx.player_templates.find_index(key, ctx.name_keys)?;
+    Some(ctx.player_templates.templates[index].side.clone())
+}
+
+/// The team script named by `key`, with the qualifier appended when it is
+/// not empty.
+fn qualify_team_script(dict: &mut Dict, key: NameKey, qualifier: &[u8]) {
+    let Some(mut value) = ascii(dict, key).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    value.extend_from_slice(qualifier);
+    dict.set(key, DictValue::AsciiString(value));
+}
+
+/// `Player::initFromDict`'s skirmish branch, staged as a change to a
+/// [`SidesList`]. The slot's side already in `sides` is changed in place:
+/// a human slot keeps its name and takes the Civilian skirmish side's
+/// scripts; a computer slot takes the skirmish side's qualified player
+/// name and scripts, drops the teams it owned and adds the skirmish teams
+/// owned by its unqualified name plus a default team. A slot marked
+/// skirmish with no skirmish side of its faction is forced human.
+///
+/// `skirmish_sides` is mutable because the human branch consumes the
+/// Civilian list, as the original deletes it after the transfer. The
+/// remaining differences from `Player::initFromDict` are staging
+/// differences in [`crate::player`]: `PlayerList::new_game` keys a player
+/// by its side's `playerName`, so the qualified name here is that key as
+/// well, while the original keeps `m_playerNameKey` unqualified. The
+/// copied teams therefore keep the original's unqualified owner even
+/// though the staging player is keyed by the qualified name.
+pub fn add_skirmish_player_side(
+    sides: &mut SidesList,
+    skirmish_sides: &mut [SidesInfo],
+    skirmish_teams: &[Dict],
+    slot: &Dict,
+    start_index: u32,
+    ctx: &mut NewGameContext<'_>,
+) -> io::Result<()> {
+    let player_name_key = ctx.name_keys.name_to_key(b"playerName");
+    let player_name = ascii(slot, player_name_key).unwrap_or_default();
+    let human_key = ctx.name_keys.name_to_key(b"playerIsHuman");
+    let skirmish_key = ctx.name_keys.name_to_key(b"playerIsSkirmish");
+    let owner_key = ctx.name_keys.name_to_key(b"teamOwner");
+    let team_name_key = ctx.name_keys.name_to_key(b"teamName");
+    let slot_side = template_side(ctx, slot).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a skirmish slot's player template is missing",
+        )
+    })?;
+    let slot_index = sides.sides.iter().position(|side| {
+        ascii(&side.dict, player_name_key).as_deref() == Some(player_name.as_slice())
+    });
+
+    let mut found = None;
+    for (index, side) in skirmish_sides.iter().enumerate() {
+        if template_side(ctx, &side.dict).as_deref() == Some(slot_side.as_slice()) {
+            found = Some(index);
+            break;
+        }
+    }
+
+    let marked_skirmish = boolean(slot, skirmish_key).unwrap_or(false);
+    let skirmish = marked_skirmish && found.is_some();
+    let force_human = marked_skirmish && found.is_none();
+    let human = boolean(slot, human_key).unwrap_or(false) || force_human;
+    if human {
+        // `TheSidesList->getSideInfo(getPlayerIndex())` always exists.
+        let slot_index = slot_index.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a skirmish slot's side is missing",
+            )
+        })?;
+        sides.sides[slot_index]
+            .dict
+            .set(human_key, DictValue::Bool(true));
+        if !skirmish_sides.is_empty() {
+            let civilian = skirmish_sides
+                .iter()
+                .position(|side| template_side(ctx, &side.dict).as_deref() == Some(b"Civilian"));
+            if let Some(index) = civilian {
+                let mut template_name =
+                    ascii(&skirmish_sides[index].dict, player_name_key).unwrap_or_default();
+                let qualifier = start_index.to_string();
+                template_name.extend_from_slice(qualifier.as_bytes());
+                let scripts = skirmish_sides[index].scripts.as_ref().map(|scripts| {
+                    scripts.duplicate_and_qualify(
+                        qualifier.as_bytes(),
+                        &template_name,
+                        &player_name,
+                    )
+                });
+                if let Some(scripts) = scripts {
+                    sides.sides[slot_index].scripts = Some(scripts);
+                    // The original deletes the Civilian list after the copy,
+                    // so a second human cannot take it as well.
+                    skirmish_sides[index].scripts = None;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if !skirmish {
+        // A computer slot that is not a skirmish player keeps its side;
+        // `PlayerList::new_game` gives it the campaign AI.
+        return Ok(());
+    }
+
+    // A computer skirmish player: its side takes the skirmish side's
+    // qualified player name and scripts, and the skirmish teams owned by
+    // the skirmish side's unqualified name are copied.
+    let index = found.expect("a skirmish computer slot has a skirmish side");
+    let original_player_name =
+        ascii(&skirmish_sides[index].dict, player_name_key).unwrap_or_default();
+    let qualifier = start_index.to_string();
+    let mut qualified_name = original_player_name.clone();
+    qualified_name.extend_from_slice(qualifier.as_bytes());
+    let scripts = skirmish_sides[index].scripts.as_ref().map(|scripts| {
+        // `newPlayerName` is the slot's `pname`, not the qualified
+        // `m_playerName`: `SIDE` parameters name the player's key.
+        scripts.duplicate_and_qualify(qualifier.as_bytes(), &qualified_name, &player_name)
+    });
+
+    sides
+        .teams
+        .retain(|team| ascii(team, owner_key).as_deref() != Some(player_name.as_slice()));
+    for team in skirmish_teams {
+        if ascii(team, owner_key).as_deref() != Some(original_player_name.as_slice()) {
+            continue;
+        }
+        let mut new_name = ascii(team, team_name_key).unwrap_or_default();
+        new_name.extend_from_slice(qualifier.as_bytes());
+        if sides
+            .teams
+            .iter()
+            .any(|team| ascii(team, team_name_key).as_deref() == Some(new_name.as_slice()))
+        {
+            continue;
+        }
+        let mut team = team.clone();
+        // `initFromDict` stores the slot's unqualified `pname`.
+        team.set(owner_key, DictValue::AsciiString(player_name.clone()));
+        team.set(team_name_key, DictValue::AsciiString(new_name));
+        for name in TEAM_SCRIPT_KEYS {
+            let key = ctx.name_keys.name_to_key(name);
+            qualify_team_script(&mut team, key, qualifier.as_bytes());
+        }
+        for i in 0..MAX_GENERIC_SCRIPTS {
+            let name = format!("teamGenericScriptHook{i}");
+            let key = ctx.name_keys.name_to_key(name.as_bytes());
+            qualify_team_script(&mut team, key, qualifier.as_bytes());
+        }
+        sides.teams.push(team);
+    }
+
+    // Staging only: `GameLogic::startNewGame` adds `team<pname>` before
+    // the player exists, and `initFromDict` removes it again. Add the
+    // qualified default team `setDefaultTeam` will look for when the
+    // skirmish teams do not provide it.
+    let default_name = [b"team".as_slice(), qualified_name.as_slice()].concat();
+    if !sides
+        .teams
+        .iter()
+        .any(|team| ascii(team, team_name_key).as_deref() == Some(default_name.as_slice()))
+    {
+        let mut default_team = Dict::default();
+        default_team.set(team_name_key, DictValue::AsciiString(default_name));
+        default_team.set(owner_key, DictValue::AsciiString(qualified_name.clone()));
+        default_team.set(
+            ctx.name_keys.name_to_key(b"teamIsSingleton"),
+            DictValue::Bool(true),
+        );
+        sides.teams.push(default_team);
+    }
+
+    let mut dict = Dict::default();
+    for (key, value) in slot.iter() {
+        if key != skirmish_key {
+            dict.set(key, value.clone());
+        }
+    }
+    dict.set(player_name_key, DictValue::AsciiString(qualified_name));
+    dict.set(human_key, DictValue::Bool(false));
+    dict.set(
+        ctx.name_keys.name_to_key(b"multiplayerStartIndex"),
+        DictValue::Int(start_index as i32),
+    );
+    let build_list = slot_index
+        .map(|index| sides.sides[index].build_list.clone())
+        .unwrap_or_default();
+    let made = SidesInfo {
+        dict,
+        build_list,
+        scripts,
+    };
+    if let Some(index) = slot_index {
+        sides.sides[index] = made;
+    } else if sides.sides.len() < MAX_SIDES {
+        sides.sides.push(made);
+    }
+    ctx.force_skirmish_ai = true;
+    Ok(())
+}
+
+/// `GameLogic::startNewGame`'s multiplayer or skirmish side preparation,
+/// followed by the slot loop and `Player::initFromDict`'s skirmish changes:
+/// the map's sides and teams are saved and its non-civilian sides removed
+/// (`prepareForMP_or_Skirmish`), the standard skirmish scripts replace the
+/// saved teams and scripts when no saved non-civilian side has any, each
+/// occupied slot's side and singleton default team are added, and then
+/// [`add_skirmish_player_side`] applies the slot's skirmish branch.
+///
+/// `slots` are the dictionaries `startNewGame` builds for occupied slots,
+/// in slot order, and `standard_scripts` is the contents of
+/// `Data\Scripts\SkirmishScripts.scb` when it could be opened. The
+/// original clears the skirmish teams before opening that file, so a
+/// missing file leaves none; a malformed one is logged and reading stops,
+/// leaving the cleared teams and the sides saved so far.
+pub fn prepare_skirmish_game_sides(
+    sides: &mut SidesList,
+    slots: &[Dict],
+    standard_scripts: Option<&[u8]>,
+    templates: &ScriptTemplateKeys,
+    ctx: &mut NewGameContext<'_>,
+) -> io::Result<()> {
+    let player_name_key = ctx.name_keys.name_to_key(b"playerName");
+    let team_name_key = ctx.name_keys.name_to_key(b"teamName");
+    let owner_key = ctx.name_keys.name_to_key(b"teamOwner");
+    let singleton_key = ctx.name_keys.name_to_key(b"teamIsSingleton");
+    let mut saved = sides.prepare_for_mp_or_skirmish(ctx.name_keys);
+    if saved.needs_standard_scripts {
+        // `m_skirmishTeamrec.clear()` runs before the file is opened.
+        saved.teams.clear();
+        if let Some(data) = standard_scripts {
+            let known_players: Vec<Vec<u8>> = saved
+                .sides
+                .iter()
+                .map(|side| ascii(&side.dict, player_name_key).unwrap_or_default())
+                .collect();
+            // The original logs a failed read and continues from
+            // `prepareForMP_or_Skirmish` with the teams already cleared.
+            if let Ok(parsed) =
+                parse_skirmish_scripts(data, &known_players, ctx.name_keys, templates)
+            {
+                merge_skirmish_scripts(&mut saved.sides, &mut saved.teams, &parsed);
+            }
+        }
+    }
+
+    // `startNewGame`'s slot loop: `addSide`, then `addTeam`.
+    for slot in slots {
+        let name = ascii(slot, player_name_key).unwrap_or_default();
+        if sides.sides.len() < MAX_SIDES {
+            sides.sides.push(SidesInfo {
+                dict: slot.clone(),
+                ..SidesInfo::default()
+            });
+        }
+        let mut team = Dict::default();
+        team.set(
+            team_name_key,
+            DictValue::AsciiString([b"team".as_slice(), name.as_slice()].concat()),
+        );
+        team.set(owner_key, DictValue::AsciiString(name));
+        team.set(singleton_key, DictValue::Bool(true));
+        sides.teams.push(team);
+    }
+
+    // `PlayerList::new_game`'s `initFromDict` calls, in side order.
+    for slot in slots {
+        let start_index = int(slot, ctx.name_keys.name_to_key(b"multiplayerStartIndex"))
+            .unwrap_or(0)
+            .max(0) as u32;
+        add_skirmish_player_side(
+            sides,
+            &mut saved.sides,
+            &saved.teams,
+            slot,
+            start_index,
+            ctx,
+        )?;
+    }
+    Ok(())
 }
 
 /// `FLAG_ROAD_FLAGS` and `FLAG_BRIDGE_FLAGS`: road and bridge points,
@@ -486,4 +791,735 @@ pub fn place_map_objects(
         });
     }
     Ok(placements)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::{AiKind, PlayerList, PlayerType};
+    use crate::team::TeamFactory;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+    use iron_dunes_map::script::{Parameter, Script, ScriptAction, ScriptList};
+    use iron_dunes_map::script_templates::parameter;
+    use iron_dunes_map::terrain_logic::Waypoint;
+
+    const TEMPLATES: &str = "\
+Science SCIENCE_America
+End
+Rank 1
+  SkillPointsNeeded = 0
+  SciencesGranted = SCIENCE_America
+  SciencePurchasePointsGranted = 1
+End
+PlayerTemplate FactionAmerica
+  Side = America
+  PreferredColor = R:0 G:0 B:255
+  IntrinsicSciences = SCIENCE_America
+End
+PlayerTemplate FactionCivilian
+  Side = Civilian
+  PreferredColor = R:255 G:255 B:255
+End
+";
+
+    fn dict(name_keys: &mut NameKeyGenerator, pairs: &[(&str, DictValue)]) -> Dict {
+        let mut dict = Dict::default();
+        for (name, value) in pairs {
+            dict.set(name_keys.name_to_key(name.as_bytes()), value.clone());
+        }
+        dict
+    }
+
+    fn text(value: &str) -> DictValue {
+        DictValue::AsciiString(value.into())
+    }
+
+    fn side(dict: Dict) -> SidesInfo {
+        SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        }
+    }
+
+    fn read(name_keys: &mut NameKeyGenerator, dict: &Dict, name: &str) -> Option<Vec<u8>> {
+        ascii(dict, name_keys.name_to_key(name.as_bytes()))
+    }
+
+    fn script(name: &str) -> Script {
+        Script {
+            name: name.into(),
+            comment: Vec::new(),
+            condition_comment: Vec::new(),
+            action_comment: Vec::new(),
+            is_active: true,
+            is_one_shot: false,
+            easy: true,
+            normal: true,
+            hard: true,
+            is_subroutine: false,
+            delay_evaluation_seconds: 0,
+            or_conditions: Vec::new(),
+            actions: Vec::new(),
+            false_actions: Vec::new(),
+        }
+    }
+
+    fn script_list(name: &str) -> ScriptList {
+        ScriptList {
+            scripts: vec![script(name)],
+            ..ScriptList::default()
+        }
+    }
+
+    fn side_script_list(name: &str) -> ScriptList {
+        let mut list = script_list(name);
+        let mut side = Parameter::new(parameter::SIDE, 0);
+        side.string = b"player0".to_vec();
+        list.scripts[0].actions.push(ScriptAction {
+            action_type: 0,
+            parameters: vec![side],
+        });
+        list
+    }
+
+    fn skirmish_side(name_keys: &mut NameKeyGenerator, name: &str, faction: &str) -> SidesInfo {
+        SidesInfo {
+            dict: dict(
+                name_keys,
+                &[("playerName", text(name)), ("playerFaction", text(faction))],
+            ),
+            ..SidesInfo::default()
+        }
+    }
+
+    fn new_context<'a>(
+        data: &'a mut GameData,
+        keys: &'a mut NameKeyGenerator,
+        waypoints: &'a [Waypoint],
+        force_skirmish_ai: bool,
+    ) -> NewGameContext<'a> {
+        NewGameContext {
+            name_keys: keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 10000,
+            game_info_starting_cash: None,
+            force_skirmish_ai,
+            ranks: &data.ranks,
+            network: false,
+            waypoints,
+        }
+    }
+
+    /// The chunks a `SkirmishScripts.scb` stand-in needs.
+    const SCRIPT_LABELS: &[&str] = &[
+        "PlayerScriptsList",
+        "ScriptList",
+        "Script",
+        "ScriptsPlayers",
+        "ScriptTeams",
+        "playerName",
+        "teamName",
+        "teamOwner",
+    ];
+
+    fn script_id(label: &str) -> i32 {
+        SCRIPT_LABELS.iter().position(|l| *l == label).unwrap() as i32 + 1
+    }
+
+    #[derive(Default, Clone)]
+    struct ChunkBody(Vec<u8>);
+
+    impl ChunkBody {
+        fn int(mut self, value: i32) -> Self {
+            self.0.extend(value.to_le_bytes());
+            self
+        }
+        fn string(mut self, value: &str) -> Self {
+            self.0.extend((value.len() as u16).to_le_bytes());
+            self.0.extend(value.as_bytes());
+            self
+        }
+        fn bytes(mut self, data: &[u8]) -> Self {
+            self.0.extend(data);
+            self
+        }
+        fn dict(mut self, pairs: &[(&str, &str)]) -> Self {
+            self.0.extend((pairs.len() as u16).to_le_bytes());
+            for (key, value) in pairs {
+                self = self.int((script_id(key) << 8) | 3).string(value);
+            }
+            self
+        }
+        fn chunk(self, label: &str, version: u16) -> Vec<u8> {
+            let mut out = (script_id(label) as u32).to_le_bytes().to_vec();
+            out.extend(version.to_le_bytes());
+            out.extend((self.0.len() as i32).to_le_bytes());
+            out.extend(self.0);
+            out
+        }
+    }
+
+    fn script_file(chunks: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = b"CkMp".to_vec();
+        out.extend((SCRIPT_LABELS.len() as i32).to_le_bytes());
+        for (i, label) in SCRIPT_LABELS.iter().enumerate() {
+            out.push(label.len() as u8);
+            out.extend(label.as_bytes());
+            out.extend((i as u32 + 1).to_le_bytes());
+        }
+        out.extend(chunks.concat());
+        out.extend(ChunkBody::default().int(0).chunk("Script", 1));
+        out
+    }
+
+    /// A version 1 script, then the player names and teams of
+    /// `Data\Scripts\SkirmishScripts.scb`.
+    fn standard_scripts(lists: &[&str], names: &[&str], teams: &[(&str, &str)]) -> Vec<u8> {
+        let mut scripts = ChunkBody::default();
+        for name in lists {
+            let script = ChunkBody::default()
+                .string(name)
+                .string("")
+                .string("")
+                .string("")
+                .bytes(&[1, 0, 0, 0, 0, 0])
+                .chunk("Script", 1);
+            scripts = scripts.bytes(&ChunkBody::default().bytes(&script).chunk("ScriptList", 1));
+        }
+        let mut players = ChunkBody::default().int(0).int(names.len() as i32);
+        for name in names {
+            players = players.string(name);
+        }
+        let mut team_body = ChunkBody::default();
+        for (name, owner) in teams {
+            team_body = team_body.bytes(
+                &ChunkBody::default()
+                    .dict(&[("teamName", name), ("teamOwner", owner)])
+                    .0,
+            );
+        }
+        script_file(&[
+            scripts.chunk("PlayerScriptsList", 1),
+            players.chunk("ScriptsPlayers", 2),
+            team_body.chunk("ScriptTeams", 1),
+        ])
+    }
+
+    #[test]
+    fn a_computer_slot_gets_the_qualified_player_side_scripts_and_teams() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let slot = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player0")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(false)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("playerColor", DictValue::Int(0x12_3456)),
+                ("multiplayerStartIndex", DictValue::Int(0)),
+            ],
+        );
+        let mut skirmish = skirmish_side(&mut keys, "player0", "FactionAmerica");
+        skirmish.scripts = Some(side_script_list("Build"));
+        let mut skirmish_sides = [skirmish];
+        let skirmish_teams = [dict(
+            &mut keys,
+            &[
+                ("teamName", text("Attackers")),
+                ("teamOwner", text("player0")),
+                ("teamOnCreateScript", text("OnCreate")),
+                ("teamProductionCondition", text("")),
+                ("teamGenericScriptHook0", text("Hook")),
+            ],
+        )];
+        // The side and team `GameLogic::startNewGame` adds for the slot.
+        let mut sides = SidesList {
+            sides: vec![
+                side(dict(&mut keys, &[("playerName", text(""))])),
+                side(slot.clone()),
+                side(dict(
+                    &mut keys,
+                    &[
+                        ("playerName", text("Observer")),
+                        ("playerIsHuman", DictValue::Bool(true)),
+                    ],
+                )),
+            ],
+            teams: vec![dict(
+                &mut keys,
+                &[
+                    ("teamName", text("teamplayer0")),
+                    ("teamOwner", text("player0")),
+                    ("teamIsSingleton", DictValue::Bool(true)),
+                ],
+            )],
+        };
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        {
+            let mut ctx = new_context(&mut data, &mut keys, &[], false);
+            add_skirmish_player_side(
+                &mut sides,
+                &mut skirmish_sides,
+                &skirmish_teams,
+                &slot,
+                2,
+                &mut ctx,
+            )
+            .unwrap();
+            assert!(ctx.force_skirmish_ai);
+        }
+
+        // The slot's side is changed in place, not duplicated.
+        assert_eq!(sides.sides.len(), 3);
+        let made = &sides.sides[1];
+        assert_eq!(
+            read(&mut keys, &made.dict, "playerName").unwrap(),
+            b"player02"
+        );
+        assert_eq!(
+            read(&mut keys, &made.dict, "playerFaction").unwrap(),
+            b"FactionAmerica"
+        );
+        assert_eq!(made.dict.get(keys.name_to_key(b"playerIsSkirmish")), None);
+        assert_eq!(
+            made.dict.get(keys.name_to_key(b"playerIsHuman")),
+            Some(&DictValue::Bool(false))
+        );
+        assert_eq!(
+            made.dict.get(keys.name_to_key(b"multiplayerStartIndex")),
+            Some(&DictValue::Int(2))
+        );
+        assert_eq!(
+            made.dict.get(keys.name_to_key(b"playerColor")),
+            Some(&DictValue::Int(0x12_3456))
+        );
+        let made_scripts = made.scripts.as_ref().unwrap();
+        assert_eq!(made_scripts.scripts[0].name, b"Build2");
+        // `newPlayerName` is the slot's unqualified `pname`; the original
+        // only makes this player's displayed name `player02`.
+        assert_eq!(
+            made_scripts.scripts[0].actions[0].parameters[0].string,
+            b"player0"
+        );
+
+        let team_names: Vec<_> = sides
+            .teams
+            .iter()
+            .map(|team| read(&mut keys, team, "teamName").unwrap())
+            .collect();
+        // `teamplayer0` belonged to the slot and is removed; the copied
+        // skirmish team keeps the original's unqualified owner.
+        assert_eq!(
+            team_names,
+            [b"Attackers2".to_vec(), b"teamplayer02".to_vec()]
+        );
+        let attackers = &sides.teams[0];
+        // Retail's `initFromDict` owner; the staging player's key is the
+        // qualified name, so `PlayerList::new_game` resolves this owner to
+        // neutral until `player.rs` separates the name from the name key.
+        assert_eq!(read(&mut keys, attackers, "teamOwner").unwrap(), b"player0");
+        assert_eq!(
+            read(&mut keys, attackers, "teamOnCreateScript").unwrap(),
+            b"OnCreate2"
+        );
+        assert_eq!(
+            read(&mut keys, attackers, "teamGenericScriptHook0").unwrap(),
+            b"Hook2"
+        );
+        // Empty scripts stay empty.
+        assert_eq!(
+            read(&mut keys, attackers, "teamProductionCondition").unwrap(),
+            b""
+        );
+        // Staging-only default team for the qualified player name.
+        let default = &sides.teams[1];
+        assert_eq!(read(&mut keys, default, "teamOwner").unwrap(), b"player02");
+        assert_eq!(
+            default.get(keys.name_to_key(b"teamIsSingleton")),
+            Some(&DictValue::Bool(true))
+        );
+
+        let mut ctx = new_context(&mut data, &mut keys, &[], true);
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        assert_eq!(players.player_count, 3);
+        let player = &players.players[1];
+        assert_eq!(player.name, b"player02");
+        assert_eq!(player.player_type, PlayerType::Computer);
+        assert_eq!(player.ai.as_ref().map(|ai| ai.kind), Some(AiKind::Skirmish));
+        assert_eq!(player.mp_start_index, 2);
+        let team = player.default_team.unwrap();
+        let prototype = &teams.prototypes[teams.teams[team].prototype];
+        assert_eq!(prototype.name, b"teamplayer02");
+        assert!(prototype.is_singleton);
+        assert!(teams.teams[team].active);
+    }
+
+    #[test]
+    fn the_first_human_slot_consumes_the_civilian_skirmish_scripts() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let slot = |keys: &mut NameKeyGenerator, name: &str| {
+            dict(
+                keys,
+                &[
+                    ("playerName", text(name)),
+                    ("playerFaction", text("FactionAmerica")),
+                    ("playerIsHuman", DictValue::Bool(true)),
+                    ("playerIsSkirmish", DictValue::Bool(true)),
+                ],
+            )
+        };
+        let first = slot(&mut keys, "player0");
+        let second = slot(&mut keys, "player1");
+        let mut civilian = skirmish_side(&mut keys, "civilian0", "FactionCivilian");
+        civilian.scripts = Some(script_list("CivilianBuild"));
+        let mut skirmish_sides = [civilian];
+        let mut sides = SidesList {
+            sides: vec![side(first.clone()), side(second.clone())],
+            ..SidesList::default()
+        };
+        let force_skirmish_ai;
+        {
+            let mut ctx = new_context(&mut data, &mut keys, &[], false);
+            add_skirmish_player_side(&mut sides, &mut skirmish_sides, &[], &first, 3, &mut ctx)
+                .unwrap();
+            add_skirmish_player_side(&mut sides, &mut skirmish_sides, &[], &second, 4, &mut ctx)
+                .unwrap();
+            force_skirmish_ai = ctx.force_skirmish_ai;
+        }
+
+        assert_eq!(sides.sides.len(), 2);
+        let made = &sides.sides[0];
+        assert_eq!(
+            read(&mut keys, &made.dict, "playerName").unwrap(),
+            b"player0"
+        );
+        assert_eq!(
+            made.dict.get(keys.name_to_key(b"playerIsHuman")),
+            Some(&DictValue::Bool(true))
+        );
+        assert_eq!(
+            made.scripts.as_ref().unwrap().scripts[0].name,
+            b"CivilianBuild3"
+        );
+        // The original deletes the Civilian list after the first transfer,
+        // so the second human gets none.
+        assert_eq!(skirmish_sides[0].scripts, None);
+        assert_eq!(sides.sides[1].scripts, None);
+        assert_eq!(
+            read(&mut keys, &sides.sides[1].dict, "playerName").unwrap(),
+            b"player1"
+        );
+        assert!(!force_skirmish_ai);
+    }
+
+    #[test]
+    fn a_slot_without_a_skirmish_side_is_forced_human() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let slot = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player0")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(false)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+            ],
+        );
+        let mut sides = SidesList {
+            sides: vec![side(slot.clone())],
+            ..SidesList::default()
+        };
+        let force_skirmish_ai;
+        {
+            let mut ctx = new_context(&mut data, &mut keys, &[], false);
+            add_skirmish_player_side(&mut sides, &mut [], &[], &slot, 0, &mut ctx).unwrap();
+            force_skirmish_ai = ctx.force_skirmish_ai;
+        }
+
+        assert_eq!(sides.sides.len(), 1);
+        assert_eq!(
+            sides.sides[0].dict.get(keys.name_to_key(b"playerIsHuman")),
+            Some(&DictValue::Bool(true))
+        );
+        assert_eq!(sides.sides[0].scripts, None);
+        assert!(!force_skirmish_ai);
+    }
+
+    #[test]
+    fn prepare_skirmish_game_sides_saves_the_map_before_adding_the_slots() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let templates = ScriptTemplateKeys::new(&mut keys);
+        let mut map_player = side(dict(
+            &mut keys,
+            &[
+                ("playerName", text("Player_1")),
+                ("playerFaction", text("FactionAmerica")),
+            ],
+        ));
+        map_player.scripts = Some(script_list("MapBuild"));
+        let mut civilian = skirmish_side(&mut keys, "Civilian", "FactionCivilian");
+        civilian.scripts = Some(script_list("CivilianBuild"));
+        let mut sides = SidesList {
+            sides: vec![
+                side(dict(&mut keys, &[("playerName", text(""))])),
+                map_player,
+                civilian,
+            ],
+            teams: vec![dict(
+                &mut keys,
+                &[
+                    ("teamName", text("MapTeam")),
+                    ("teamOwner", text("Player_1")),
+                ],
+            )],
+        };
+        let computer = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player0")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(false)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("multiplayerStartIndex", DictValue::Int(0)),
+            ],
+        );
+        let human = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player1")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(true)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("multiplayerStartIndex", DictValue::Int(1)),
+            ],
+        );
+        let slots = [computer, human];
+        let force_skirmish_ai;
+        {
+            let mut ctx = new_context(&mut data, &mut keys, &[], false);
+            prepare_skirmish_game_sides(&mut sides, &slots, None, &templates, &mut ctx).unwrap();
+            force_skirmish_ai = ctx.force_skirmish_ai;
+        }
+        assert!(force_skirmish_ai);
+
+        let names: Vec<_> = sides
+            .sides
+            .iter()
+            .map(|side| read(&mut keys, &side.dict, "playerName").unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                b"Civilian".to_vec(),
+                b"Player_10".to_vec(),
+                b"player1".to_vec()
+            ]
+        );
+        let computer = &sides.sides[1];
+        assert_eq!(
+            computer.scripts.as_ref().unwrap().scripts[0].name,
+            b"MapBuild0"
+        );
+        let human = &sides.sides[2];
+        assert_eq!(
+            human.scripts.as_ref().unwrap().scripts[0].name,
+            b"CivilianBuild1"
+        );
+        let team_names: Vec<_> = sides
+            .teams
+            .iter()
+            .map(|team| read(&mut keys, team, "teamName").unwrap())
+            .collect();
+        assert_eq!(
+            team_names,
+            [
+                b"teamplayer1".to_vec(),
+                b"MapTeam0".to_vec(),
+                b"teamPlayer_10".to_vec()
+            ]
+        );
+        assert_eq!(
+            read(&mut keys, &sides.teams[1], "teamOwner").unwrap(),
+            b"player0"
+        );
+
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut ctx = new_context(&mut data, &mut keys, &[], force_skirmish_ai);
+        players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        assert_eq!(players.players[2].name, b"Player_10");
+        assert_eq!(
+            players.players[2].ai.as_ref().map(|ai| ai.kind),
+            Some(AiKind::Skirmish)
+        );
+        assert_eq!(players.players[3].player_type, PlayerType::Human);
+    }
+
+    #[test]
+    fn prepare_skirmish_game_sides_merges_the_standard_scripts() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let templates = ScriptTemplateKeys::new(&mut keys);
+        let mut sides = SidesList {
+            sides: vec![
+                side(dict(&mut keys, &[("playerName", text(""))])),
+                side(dict(
+                    &mut keys,
+                    &[
+                        ("playerName", text("player0")),
+                        ("playerFaction", text("FactionAmerica")),
+                    ],
+                )),
+                side(dict(
+                    &mut keys,
+                    &[
+                        ("playerName", text("player1")),
+                        ("playerFaction", text("FactionAmerica")),
+                    ],
+                )),
+                skirmish_side(&mut keys, "Civilian", "FactionCivilian"),
+            ],
+            teams: vec![dict(
+                &mut keys,
+                &[
+                    ("teamName", text("MapTeam")),
+                    ("teamOwner", text("player0")),
+                ],
+            )],
+        };
+        let standard = standard_scripts(
+            &["Build0", "Build1"],
+            &["player0", "player1"],
+            &[("StdTeam", "player0")],
+        );
+        let computer = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player0")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(false)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("multiplayerStartIndex", DictValue::Int(0)),
+            ],
+        );
+        let human = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player1")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(true)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("multiplayerStartIndex", DictValue::Int(1)),
+            ],
+        );
+        let slots = [computer, human];
+        {
+            let mut ctx = new_context(&mut data, &mut keys, &[], false);
+            prepare_skirmish_game_sides(&mut sides, &slots, Some(&standard), &templates, &mut ctx)
+                .unwrap();
+        }
+
+        let names: Vec<_> = sides
+            .sides
+            .iter()
+            .map(|side| read(&mut keys, &side.dict, "playerName").unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                b"Civilian".to_vec(),
+                b"player00".to_vec(),
+                b"player1".to_vec()
+            ]
+        );
+        assert_eq!(
+            sides.sides[1].scripts.as_ref().unwrap().scripts[0].name,
+            b"Build00"
+        );
+        assert_eq!(sides.sides[2].scripts, None);
+        let team_names: Vec<_> = sides
+            .teams
+            .iter()
+            .map(|team| read(&mut keys, team, "teamName").unwrap())
+            .collect();
+        assert_eq!(
+            team_names,
+            [
+                b"teamplayer1".to_vec(),
+                b"StdTeam0".to_vec(),
+                b"teamplayer00".to_vec()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_malformed_standard_script_leaves_the_skirmish_teams_cleared() {
+        let mut data = GameData::default();
+        data.load_ini(TEMPLATES.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let templates = ScriptTemplateKeys::new(&mut keys);
+        let mut sides = SidesList {
+            sides: vec![
+                side(dict(&mut keys, &[("playerName", text(""))])),
+                side(dict(
+                    &mut keys,
+                    &[
+                        ("playerName", text("player0")),
+                        ("playerFaction", text("FactionAmerica")),
+                    ],
+                )),
+                skirmish_side(&mut keys, "Civilian", "FactionCivilian"),
+            ],
+            teams: vec![dict(
+                &mut keys,
+                &[
+                    ("teamName", text("MapTeam")),
+                    ("teamOwner", text("player0")),
+                ],
+            )],
+        };
+        let slot = dict(
+            &mut keys,
+            &[
+                ("playerName", text("player0")),
+                ("playerFaction", text("FactionAmerica")),
+                ("playerIsHuman", DictValue::Bool(false)),
+                ("playerIsSkirmish", DictValue::Bool(true)),
+                ("multiplayerStartIndex", DictValue::Int(0)),
+            ],
+        );
+        let mut ctx = new_context(&mut data, &mut keys, &[], false);
+        prepare_skirmish_game_sides(
+            &mut sides,
+            &[slot],
+            Some(b"not a chunk file"),
+            &templates,
+            &mut ctx,
+        )
+        .unwrap();
+        let names: Vec<_> = sides
+            .teams
+            .iter()
+            .map(|team| read(&mut keys, team, "teamName").unwrap())
+            .collect();
+        // The map's team was cleared before the read, so only the
+        // staging default team remains.
+        assert_eq!(names, [b"teamplayer00".to_vec()]);
+    }
 }

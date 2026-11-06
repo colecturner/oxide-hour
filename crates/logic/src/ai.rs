@@ -45,13 +45,14 @@ use crate::object::{
     set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::closest_object;
+use crate::partition::{closest_object, objects_in_range_of_position_2d};
 use crate::pathfind::{goal_position, update_goal, PATHFIND_CELL_SIZE_F};
 use crate::physics::{
     is_doing_ground_movement, physics_module, relative_angle_2d, APPLY_FRICTION2D_WHEN_AIRBORNE,
     STICK_TO_GROUND,
 };
 use crate::player::{PlayerType, Relationship};
+use crate::properties::DISABLED_HELD;
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
@@ -1359,10 +1360,11 @@ fn maintain_current_position(
 }
 
 /// `Locomotor::handleBehaviorZ`: whether the locomotor needs calling
-/// every frame for its height, and, toward a preferred height over the
-/// surface or absolute (or the goal's, precisely), a lift as a motive
-/// force. Heights over the highest layer, and the other behaviors, are
-/// not ported.
+/// every frame for its height, and either a direct placement at sea level
+/// or a fixed height over the surface, the absolute, or the ground and
+/// the structures on it, or, toward a preferred height over the surface,
+/// absolute or highest layer (or the goal's, precisely), a lift as a
+/// motive force.
 pub(crate) fn handle_behavior_z(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1383,6 +1385,57 @@ pub(crate) fn handle_behavior_z(
     let precise = locomotor.flags & PRECISE_Z_POS != 0;
     match BEHAVIOR_Z_NAMES[loco.behavior_z] {
         "NO_Z_MOTIVE_FORCE" => {}
+        "SEA_LEVEL" => {
+            requires_constant_calling = true;
+            if list.objects[object].disabled_mask & (1 << DISABLED_HELD) == 0 {
+                let pos = list.objects[object].position;
+                let z = match ctx.terrain {
+                    Some(terrain) if terrain.is_underwater(pos[0], pos[1])? => terrain
+                        .water_height(pos[0], pos[1])?
+                        .expect("water height at an underwater point"),
+                    // `getLayerHeight` clips by default: off a wall or a
+                    // bridge of the object's layer is the ground.
+                    _ => clipped_layer_height(
+                        &list.bridges,
+                        &list.pathfinder,
+                        ctx,
+                        pos[0],
+                        pos[1],
+                        list.objects[object].layer,
+                    )?,
+                };
+                set_position(list, ctx, object, [pos[0], pos[1], z])?;
+            }
+        }
+        name @ ("FIXED_SURFACE_RELATIVE_HEIGHT" | "FIXED_ABSOLUTE_HEIGHT") => {
+            requires_constant_calling = true;
+            let pos = list.objects[object].position;
+            let surface = if name == "FIXED_SURFACE_RELATIVE_HEIGHT" {
+                match ctx.terrain {
+                    Some(terrain) => terrain.surface_height(pos[0], pos[1])?,
+                    None => 0.0,
+                }
+            } else {
+                0.0
+            };
+            set_position(
+                list,
+                ctx,
+                object,
+                [pos[0], pos[1], locomotor.preferred_height + surface],
+            )?;
+        }
+        "FIXED_RELATIVE_TO_GROUND_AND_BUILDINGS" => {
+            requires_constant_calling = true;
+            let pos = list.objects[object].position;
+            let surface = ground_or_structure_height(list, ctx, pos[0], pos[1])?;
+            set_position(
+                list,
+                ctx,
+                object,
+                [pos[0], pos[1], locomotor.preferred_height + surface],
+            )?;
+        }
         name @ ("SURFACE_RELATIVE_HEIGHT" | "ABSOLUTE_HEIGHT") => {
             requires_constant_calling = true;
             if locomotor.preferred_height != 0.0 || precise {
@@ -1447,6 +1500,33 @@ pub(crate) fn handle_behavior_z(
         }
     }
     Ok(requires_constant_calling)
+}
+
+/// `PartitionManager::getGroundOrStructureHeight`: the ground's height
+/// plus the tallest `STRUCTURE`'s height above its position within one
+/// unit of the point, measured from the objects' bounding spheres in the
+/// 2D.
+fn ground_or_structure_height(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    x: f32,
+    y: f32,
+) -> io::Result<f32> {
+    let terrain = ground_height(ctx.terrain, x, y);
+    let structures = objects_in_range_of_position_2d(list, [x, y, terrain], 1.0, |other| {
+        Ok(is_kind_of(
+            &ctx.things.templates[list.objects[other].template],
+            "STRUCTURE",
+        ))
+    })?;
+    let mut tallest = 0.0;
+    for structure in structures {
+        let height = max_height_above_position(&list.objects[structure]);
+        if height > tallest {
+            tallest = height;
+        }
+    }
+    Ok(terrain + tallest)
 }
 
 /// `TerrainLogic::getHighestLayerForDestination`, of every bridge: the

@@ -11,8 +11,8 @@
 use crate::ai::dozer::ai_resume_construction;
 use crate::ai::moving::ai_move_to_position_even_if_sleeping;
 use crate::build_assistant::{
-    find_position_around, is_location_legal_to_build, CLEAR_PATH, NO_ENEMY_OBJECT_OVERLAP,
-    NO_OBJECT_OVERLAP, TERRAIN_RESTRICTIONS,
+    adopt_skirmish_build_list, find_position_around, is_location_legal_to_build, CLEAR_PATH,
+    NO_ENEMY_OBJECT_OVERLAP, NO_OBJECT_OVERLAP, TERRAIN_RESTRICTIONS,
 };
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::is_equivalent_to;
@@ -611,34 +611,52 @@ pub fn new_map(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Res
     Ok(())
 }
 
-/// `AIPlayer::newMap`: the factories the player has are put at the head
-/// of its build list as they are found, with no rebuilds; the base's
-/// center and radius are taken from the list; then each entry the list
-/// had before (those it starts from) is built now if initially built,
-/// or else gains a rebuild, as its first build uses one.
+/// `Player::newMap`: an `AISkirmishPlayer` takes its side's build list,
+/// adjusted to the start, and a plain `AIPlayer` puts the factories the
+/// player has at the head of its build list as they are found, with no
+/// rebuilds. The base's center and radius are then taken from the list,
+/// except when a skirmish player has no side list, which is skipped as
+/// is the factory scan. Finally each entry the list starts from is built
+/// now if initially built, or else gains a rebuild, as its first build
+/// uses one; a skirmish player's existing list still goes through this
+/// when no side list was found.
 fn new_map_for(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
 ) -> io::Result<()> {
-    let mut factories = 0;
-    for object in (0..list.objects.len()).rev() {
-        if controlling_player(list, ctx, object) != player || !produces(list, ctx, object) {
-            continue;
+    let skirmish = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a computer player")
+        .kind
+        == AiKind::Skirmish;
+    let first = if skirmish {
+        if adopt_skirmish_build_list(list, ctx, player)? {
+            compute_center_and_radius_of_base(ctx, player);
         }
-        let o = &list.objects[object];
-        let info = BuildListInfo {
-            template_name: ctx.things.templates[o.template].name.clone(),
-            location: o.position,
-            angle: o.orientation,
-            object_id: o.id,
-            ..BuildListInfo::default()
-        };
-        ctx.players.players[player].build_list.insert(0, info);
-        factories += 1;
-    }
-    compute_center_and_radius_of_base(ctx, player);
-    for index in factories..ctx.players.players[player].build_list.len() {
+        0
+    } else {
+        let mut factories = 0;
+        for object in (0..list.objects.len()).rev() {
+            if controlling_player(list, ctx, object) != player || !produces(list, ctx, object) {
+                continue;
+            }
+            let o = &list.objects[object];
+            let info = BuildListInfo {
+                template_name: ctx.things.templates[o.template].name.clone(),
+                location: o.position,
+                angle: o.orientation,
+                object_id: o.id,
+                ..BuildListInfo::default()
+            };
+            ctx.players.players[player].build_list.insert(0, info);
+            factories += 1;
+        }
+        compute_center_and_radius_of_base(ctx, player);
+        factories
+    };
+    for index in first..ctx.players.players[player].build_list.len() {
         let info = &ctx.players.players[player].build_list[index];
         if info.template_name.is_empty() || ctx.things.find_index(&info.template_name).is_none() {
             continue;

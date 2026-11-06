@@ -41,6 +41,8 @@ use crate::player::{PlayerType, Relationship};
 use crate::production::calc_time_to_build;
 use crate::propaganda::attempt_healing_from_sole_benefactor;
 use crate::upgrade::{controlling_player, on_build_complete, update_upgrade_modules};
+use iron_dunes_data::ai_data::BuildListInfo;
+use iron_dunes_data::thing::ThingFactory;
 use std::io;
 
 /// `MIN_ACTION_TOLERANCE`.
@@ -51,6 +53,86 @@ const OBJECT_STATUS_RECONSTRUCTING: u128 = 1 << 21;
 const DISABLED_UNMANNED: u32 = 1 << 5;
 /// `LOGICFRAMES_PER_SECOND`, the divisor of the repair rate.
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// `ThingTemplate::isEquivalentTo` for two build-list plans: the same
+/// template, one reskinned from the other or both from the same one, or
+/// one a build variation of the other.
+fn plans_equivalent(things: &ThingFactory, a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    let (ta, tb) = (&things.templates[a], &things.templates[b]);
+    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+        t.reskinned_from
+            .as_deref()
+            .and_then(|name| things.find_index(name))
+    };
+    let (fa, fb) = (from(ta), from(tb));
+    if fa == Some(b) || fb == Some(a) || (fa.is_some() && fa == fb) {
+        return true;
+    }
+    ta.build_variations
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(&tb.name))
+        || tb
+            .build_variations
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&ta.name))
+}
+
+/// `AISkirmishPlayer::processBaseBuilding`'s choice of one build-list
+/// entry (`reference/ea-AISkirmishPlayer.cpp:212-252`): normally the first
+/// automatic entry with rebuilds left, but the first structural power
+/// plant instead while the player is under-powered or the plant is
+/// automatic, unless that is the ordinary entry's plan or a power plant is
+/// already under construction. As in the original, only the ordinary entry
+/// is gated by `isBuildable`, so a power plant with no rebuilds left can
+/// still be chosen. The dozer, money, technology, location, rebuild-delay
+/// and rebuild-hole checks stay with the caller.
+pub fn choose_skirmish_build_entry(
+    entries: &[BuildListInfo],
+    things: &ThingFactory,
+    under_powered: bool,
+    power_under_construction: bool,
+    is_built: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let mut power: Option<(usize, usize)> = None;
+    let mut ordinary: Option<(usize, usize)> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.template_name.is_empty() {
+            continue;
+        }
+        let Some(plan) = things.find_index(&entry.template_name) else {
+            continue;
+        };
+        if is_built(index) {
+            continue;
+        }
+        let template = &things.templates[plan];
+        if power.is_none()
+            && is_kind_of(template, "FS_POWER")
+            && !is_kind_of(template, "CASH_GENERATOR")
+            && (under_powered || entry.automatically_build)
+        {
+            power = Some((index, plan));
+        }
+        if !entry.automatically_build {
+            continue;
+        }
+        if ordinary.is_none() && entry.num_rebuilds != 0 {
+            ordinary = Some((index, plan));
+        }
+    }
+    match (power, ordinary) {
+        (Some((power, power_plan)), Some((ordinary, ordinary_plan)))
+            if power == ordinary || plans_equivalent(things, power_plan, ordinary_plan) =>
+        {
+            Some(ordinary)
+        }
+        (Some((power, _)), _) if !power_under_construction => Some(power),
+        (_, ordinary) => ordinary.map(|(index, _)| index),
+    }
+}
 
 fn dozer(list: &ObjectList, object: usize, module: usize) -> &DozerIdle {
     ai(list, object, module)

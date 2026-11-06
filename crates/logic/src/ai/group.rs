@@ -672,13 +672,16 @@ pub(crate) fn group_speed(list: &ObjectList, ctx: &NewObjectContext<'_>, group: 
     speed
 }
 
-/// `ContainModuleInterface::getContainedItemsList` for a member whose riders
-/// are ordered to attack: a transport's or garrison's own list, an overlord's
-/// (redirected to its first rider's contain once that is active), a tunnel's
-/// or cave's shared tracker, and for the other open containers, which keep no
-/// list of their own here, the objects contained by it in the order they went
-/// in.
-fn rider_list(list: &ObjectList, ctx: &NewObjectContext<'_>, member: usize) -> Vec<usize> {
+/// `ContainModuleInterface::getContainedItemsList`: a transport's or
+/// garrison's own list, an overlord's (redirected to its first rider's contain
+/// once that is active), a tunnel's or cave's shared tracker, and for the
+/// other open containers, which keep no list of their own here, the objects
+/// contained by it in the order they went in.
+pub(crate) fn rider_list(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    member: usize,
+) -> Vec<usize> {
     let o = &list.objects[member];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     if let Some(module) = o.modules.iter().find(|m| match m.kind {
