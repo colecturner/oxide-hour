@@ -31,7 +31,7 @@ pub const DISABLED_SCRIPT_UNDERPOWERED: usize = 12;
 const _: () = assert!(DISABLED_SCRIPT_UNDERPOWERED < DISABLED_COUNT);
 
 /// `FOREVER`, the frame `setDisabled` disables until.
-pub(crate) const FOREVER: u32 = 0x3fff_ffff;
+pub const FOREVER: u32 = 0x3fff_ffff;
 
 /// `OBJECT_STATUS_UNSELECTABLE`.
 const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
@@ -209,50 +209,181 @@ pub(crate) fn set_script_status(
     }
 }
 
-/// `setDisabled`, until `FOREVER`: the first disabledness runs
-/// `onDisabledEdge`. Not ported: pausing the special powers (never for
-/// `DISABLED_HELD`), a container's rider and a spawner's slaves (which
-/// share it), the drawable's tint, and what an unmanned vehicle loses;
-/// none of the types used yet plays a sound.
-pub(crate) fn set_disabled(
+/// `setDisabledUntil`, until `FOREVER`: a new disabledness pauses every
+/// special-power countdown (never for `DISABLED_HELD`), the container's
+/// `friend_getRider` takes the same disabledness, and a spawner idles
+/// then passes it to its live slaves. The first disabledness of all runs
+/// `onDisabledEdge`. Not ported: the drawable's tint and what an unmanned
+/// vehicle loses; none of the types used yet plays a sound.
+pub fn set_disabled(
     list: &mut ObjectList,
     index: usize,
     disabled: usize,
     ctx: &mut NewObjectContext<'_>,
 ) {
-    let object = &mut list.objects[index];
-    let edge = object.disabled_mask == 0;
-    if object.disabled_till_frame[disabled] != FOREVER {
+    // `setDisabled` is void in the original. Only a slave's unported
+    // `aiIdle` can fail, so callers that can report it use the result.
+    let _ = set_disabled_result(list, index, disabled, ctx);
+}
+
+/// [`set_disabled`]'s fallible form: the disabledness is applied even if
+/// a slave cannot idle, and the first such error is returned.
+pub(crate) fn set_disabled_result(
+    list: &mut ObjectList,
+    index: usize,
+    disabled: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let mut error = None;
+    let edge = list.objects[index].disabled_mask == 0;
+    if list.objects[index].disabled_till_frame[disabled] != FOREVER {
+        if disabled != DISABLED_HELD && list.objects[index].disabled_mask & (1 << disabled) == 0 {
+            crate::special_power::pause_all_special_powers(list, ctx, index, true);
+        }
+        let object = &mut list.objects[index];
         object.disabled_till_frame[disabled] = FOREVER;
         if FOREVER > ctx.frame {
             object.disabled_mask |= 1 << disabled;
         } else {
             object.disabled_mask &= !(1 << disabled);
         }
+        if let Some(rider) = first_contained_rider(list, ctx, index) {
+            if let Err(e) = set_disabled_result(list, rider, disabled, ctx) {
+                error.get_or_insert(e);
+            }
+        }
+        if is_kind_of(
+            &ctx.things.templates[list.objects[index].template],
+            "SPAWNS_ARE_THE_WEAPONS",
+        ) {
+            for slave in live_slaves(list, index) {
+                // `orderSlavesDisabledUntil`: `aiIdle(CMD_FROM_AI)` first.
+                if let Err(e) = crate::ai_player::ai_idle(list, ctx, slave) {
+                    error.get_or_insert(e);
+                }
+                if let Err(e) = set_disabled_result(list, slave, disabled, ctx) {
+                    error.get_or_insert(e);
+                }
+            }
+        }
     }
     if edge && list.objects[index].disabled_mask != 0 {
         on_disabled_edge(list, index, ctx, true);
     }
+    match error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
-/// `Object::clearDisabled`: what is disabled by the type no longer is; if
-/// that leaves nothing, the edge. Not ported, as for [`set_disabled`]:
-/// its rider and a spawner's slaves.
-pub(crate) fn clear_disabled(
+/// `Object::clearDisabled`: a disabledness that was set unpauses every
+/// special-power countdown (never for `DISABLED_HELD`), clears the first
+/// contained rider when the disabledness was forever, and clears a
+/// spawner's live slaves. What is disabled by the type no longer is; if
+/// that leaves nothing, the edge.
+pub fn clear_disabled(
     list: &mut ObjectList,
     index: usize,
     disabled: usize,
     ctx: &mut NewObjectContext<'_>,
 ) {
-    let object = &mut list.objects[index];
-    if object.disabled_mask & (1 << disabled) == 0 {
+    if list.objects[index].disabled_mask & (1 << disabled) == 0 {
         return;
     }
+    if disabled != DISABLED_HELD {
+        crate::special_power::pause_all_special_powers(list, ctx, index, false);
+    }
+    if list.objects[index].disabled_till_frame[disabled] == FOREVER {
+        if let Some(rider) = first_contained_rider(list, ctx, index) {
+            clear_disabled(list, rider, disabled, ctx);
+        }
+    }
+    if is_kind_of(
+        &ctx.things.templates[list.objects[index].template],
+        "SPAWNS_ARE_THE_WEAPONS",
+    ) {
+        for slave in live_slaves(list, index) {
+            clear_disabled(list, slave, disabled, ctx);
+        }
+    }
+    let object = &mut list.objects[index];
     object.disabled_till_frame[disabled] = 0;
     object.disabled_mask &= !(1 << disabled);
     if object.disabled_mask == 0 {
         on_disabled_edge(list, index, ctx, false);
     }
+}
+
+/// `ContainModuleInterface::friend_getRider` of the object's first
+/// container module: the base `OpenContain` returns null, and only
+/// `OverlordContain` and `RiderChangeContain` override it to their first
+/// rider and `HelixContain` to its portable structure. A garrison,
+/// transport or internet center therefore has no rider here.
+fn first_contained_rider(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+) -> Option<usize> {
+    for module in 0..list.objects[index].modules.len() {
+        let Some(data) = module_data(list, ctx, index, module) else {
+            continue;
+        };
+        let contained = match data {
+            ModuleData::OverlordContain(_) => match &list.objects[index].modules[module].state {
+                ModuleState::Overlord(contain) => Some(&contain.contained),
+                _ => None,
+            },
+            ModuleData::RiderChangeContain(_) => match &list.objects[index].modules[module].state {
+                ModuleState::Transport(contain) => Some(&contain.contained),
+                _ => None,
+            },
+            ModuleData::HelixContain(_) => {
+                let contained = match &list.objects[index].modules[module].state {
+                    ModuleState::Transport(contain) => &contain.contained,
+                    _ => return None,
+                };
+                // `m_portableStructureID`, which the port does not keep:
+                // only a portable structure can be the helix's rider.
+                return contained.iter().copied().find(|&rider| {
+                    is_kind_of(
+                        &ctx.things.templates[list.objects[rider].template],
+                        "PORTABLE_STRUCTURE",
+                    )
+                });
+            }
+            // These keep `OpenContain::friend_getRider`'s null.
+            ModuleData::OpenContain(_)
+            | ModuleData::GarrisonContain(_)
+            | ModuleData::TransportContain(_)
+            | ModuleData::HealContain(_)
+            | ModuleData::InternetHackContain(_)
+            | ModuleData::MobNexusContain(_)
+            | ModuleData::TunnelContain(_)
+            | ModuleData::ParachuteContain(_)
+            | ModuleData::CaveContain(_) => return None,
+            _ => continue,
+        };
+        return contained.and_then(|contained| contained.first().copied());
+    }
+    None
+}
+
+/// `SpawnBehaviorInterface`'s `m_spawnIDs`, as objects still in the list.
+fn live_slaves(list: &ObjectList, index: usize) -> Vec<usize> {
+    list.objects[index]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            ModuleState::Spawn(spawn) => Some(
+                spawn
+                    .spawn_ids
+                    .iter()
+                    .filter_map(|&id| list.find(id))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// `onDisabledEdge`: an upgraded `RadarUpgrade` (the first one) takes its

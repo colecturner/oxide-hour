@@ -12,7 +12,7 @@ use iron_dunes_logic::frame;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
 use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
+use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::WorldHeightMap;
@@ -97,7 +97,7 @@ Object Saboteur
   End
 End
 Object Plant
-  KindOf = STRUCTURE
+  KindOf = STRUCTURE FS_POWER
   VisionRange = 0
   Geometry = BOX
   GeometryMajorRadius = 5
@@ -278,9 +278,13 @@ fn another_collide_module_keeps_the_not_ported_error() {
     with_game(|list, ctx| {
         let saboteur_template = ctx.things.find_index(b"Saboteur").expect("a saboteur");
         let plant_template = ctx.things.find_index(b"Plant").expect("a plant");
-        let team = ctx.players.players[1].default_team;
-        let saboteur = new_object(list, ctx, saboteur_template, team, 0).unwrap();
-        let plant = new_object(list, ctx, plant_template, team, 0).unwrap();
+        let plant_team = ctx.players.players[1].default_team;
+        // The generic crate gate asks the module's own `isValidToExecute`
+        // first: an `FS_POWER` structure must also be an enemy, so the
+        // neutral saboteur is made Player_1's enemy.
+        ctx.players.players[0].set_player_relationship(1, Relationship::Enemies);
+        let saboteur = new_object(list, ctx, saboteur_template, None, 0).unwrap();
+        let plant = new_object(list, ctx, plant_template, plant_team, 0).unwrap();
         list.objects[saboteur].position = [100.0, 100.0, 0.0];
         list.objects[plant].position = [103.0, 100.0, 0.0];
         let err = frame::update_objects(list, ctx).unwrap_err();

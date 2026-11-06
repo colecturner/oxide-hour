@@ -11,13 +11,15 @@ use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleKind, ModuleState};
-use crate::object::{find_weapon_template_set, NewObjectContext, ObjectList};
+use crate::object::{
+    find_weapon_template_set, set_orientation, set_position, NewObjectContext, ObjectList,
+};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{CrateCollideModuleData, ModuleData};
 use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
+use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
 /// `LEVEL_LAST`, heroic.
 const LEVEL_LAST: usize = 3;
 use iron_dunes_data::thing::GeometryInfo;
@@ -773,6 +775,260 @@ fn execute_hijack_crate(
     Ok(true)
 }
 
+/// A `WeaponSetFlags` or `ArmorSetFlags` bit by name.
+fn set_flag_bit(names: &[&str], name: &str) -> u32 {
+    1 << names
+        .iter()
+        .position(|&n| n == name)
+        .expect("a known set flag")
+}
+
+/// `Object::testArmorSetFlag`, without an active body having no flags.
+fn armor_set_flags(list: &ObjectList, object: usize) -> u32 {
+    let Some(module) = list.objects[object].body else {
+        return 0;
+    };
+    match &list.objects[object].modules[module].state {
+        ModuleState::ActiveBody(body) => body.armor_set_flags,
+        _ => 0,
+    }
+}
+
+/// `Object::setArmorSetFlag`, `clearArmorSetFlag` and `testArmorSetFlag`.
+fn armor_set_flags_mut(list: &mut ObjectList, object: usize) -> Option<&mut u32> {
+    let module = list.objects[object].body?;
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::ActiveBody(body) => Some(&mut body.armor_set_flags),
+        _ => None,
+    }
+}
+
+/// `SalvageCrateCollide::eligibleForArmorSet`.
+fn salvage_eligible_for_armor_set(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    other: usize,
+) -> bool {
+    let template = &ctx.things.templates[list.objects[other].template];
+    let two = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_TWO");
+    is_kind_of(template, "ARMOR_SALVAGER") && armor_set_flags(list, other) & two == 0
+}
+
+/// `SalvageCrateCollide::eligibleForWeaponSet`.
+fn salvage_eligible_for_weapon_set(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    other: usize,
+) -> bool {
+    let template = &ctx.things.templates[list.objects[other].template];
+    let two = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_TWO");
+    is_kind_of(template, "WEAPON_SALVAGER") && list.objects[other].weapon_set_flags & two == 0
+}
+
+/// `SalvageCrateCollide::eligibleForLevel`: not heroic and trainable.
+fn salvage_eligible_for_level(list: &ObjectList, ctx: &NewObjectContext<'_>, other: usize) -> bool {
+    list.objects[other].veterancy_level != LEVEL_LAST
+        && ctx.things.templates[list.objects[other].template].is_trainable
+}
+
+/// `SalvageCrateCollide::testWeaponChance`: a certain chance draws nothing.
+fn salvage_test_weapon_chance(
+    ctx: &mut NewObjectContext<'_>,
+    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+) -> bool {
+    d.weapon_chance == 1.0 || ctx.random.real_f32(0.0, 1.0) < d.weapon_chance
+}
+
+/// `SalvageCrateCollide::testLevelChance`: a certain chance draws nothing.
+fn salvage_test_level_chance(
+    ctx: &mut NewObjectContext<'_>,
+    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+) -> bool {
+    d.level_chance == 1.0 || ctx.random.real_f32(0.0, 1.0) < d.level_chance
+}
+
+/// `SalvageCrateCollide::doArmorSet`: the first upgrade, then the second.
+fn salvage_do_armor_set(list: &mut ObjectList, other: usize) {
+    let one = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_ONE");
+    let two = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_TWO");
+    if let Some(flags) = armor_set_flags_mut(list, other) {
+        if *flags & one != 0 {
+            *flags &= !one;
+            *flags |= two;
+        } else {
+            *flags |= one;
+        }
+    }
+}
+
+/// `SalvageCrateCollide::doWeaponSet`: the first upgrade, then the second.
+fn salvage_do_weapon_set(list: &mut ObjectList, other: usize) {
+    let one = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_ONE");
+    let two = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_TWO");
+    let flags = &mut list.objects[other].weapon_set_flags;
+    if *flags & one != 0 {
+        *flags &= !one;
+        *flags |= two;
+    } else {
+        *flags |= one;
+    }
+}
+
+/// `SalvageCrateCollide::doMoney`: the range's draw, but none for a
+/// constant one, then a positive amount to the picker's player.
+fn salvage_do_money(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    other: usize,
+    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+) {
+    let money = if d.minimum_money != d.maximum_money {
+        ctx.random.inclusive_i32(d.minimum_money, d.maximum_money)
+    } else {
+        d.minimum_money
+    };
+    if money > 0 {
+        let player = controlling_player(list, ctx, other);
+        let p = &mut ctx.players.players[player];
+        p.money = p.money.wrapping_add(money as u32);
+        p.money_earned = p.money_earned.wrapping_add(money);
+    }
+}
+
+/// `SalvageCrateCollide::executeCrateBehavior`: the first eligible armor
+/// upgrade, else a weapon upgrade when its chance passes, else a level when
+/// its chance passes, else money. It always uses the crate up.
+fn execute_salvage_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    other: usize,
+    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+) -> io::Result<bool> {
+    if salvage_eligible_for_armor_set(list, ctx, other) {
+        salvage_do_armor_set(list, other);
+    } else if salvage_eligible_for_weapon_set(list, ctx, other)
+        && salvage_test_weapon_chance(ctx, d)
+    {
+        salvage_do_weapon_set(list, other);
+    } else if salvage_eligible_for_level(list, ctx, other) && salvage_test_level_chance(ctx, d) {
+        crate::object::gain_exp_for_level(list, other, 1, true, ctx)?;
+    } else {
+        salvage_do_money(list, ctx, other, d);
+    }
+    Ok(true)
+}
+
+/// `UnitCrateCollide::executeCrateBehavior`: `UnitCount` units of the
+/// named template on the picker's player's default team, each near the
+/// picker and at its orientation. A template that does not exist leaves
+/// the crate alone.
+fn execute_unit_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    other: usize,
+    d: &iron_dunes_data::module::UnitCrateCollideModuleData,
+) -> io::Result<bool> {
+    let Some(template) = ctx.things.find_index(&d.unit_type) else {
+        return Ok(false);
+    };
+    let player = controlling_player(list, ctx, other);
+    let team = ctx.players.players[player].default_team.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a unit crate for a player without a default team is not ported",
+        )
+    })?;
+    for _ in 0..d.unit_count {
+        let made = crate::object::new_object(list, ctx, template, Some(team), 0)?;
+        let center = list.objects[other].position;
+        let spot = crate::build_assistant::find_position_around(
+            list,
+            ctx,
+            center,
+            20.0,
+            crate::build_assistant::ANY_Z_DELTA,
+            None,
+        )?
+        .unwrap_or(center);
+        let orientation = list.objects[other].orientation;
+        set_orientation(list, ctx, made, orientation)?;
+        set_position(list, ctx, made, spot)?;
+    }
+    Ok(true)
+}
+
+/// `SabotageCommandCenterCrateCollide::executeCrateBehavior` and
+/// `SabotageSuperweaponCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then every special power of the target recharges. Whether
+/// the crate is used up.
+fn execute_sabotage_recharge_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let player = controlling_player(list, ctx, other);
+    let now = ctx.frame;
+    for module in 0..list.objects[other].modules.len() {
+        let power = match &list.objects[other].modules[module].state {
+            ModuleState::SpecialPower(timer) => timer.power.clone(),
+            _ => continue,
+        };
+        let Some(template) = ctx.special_powers.find(&power) else {
+            continue;
+        };
+        let (shared, name, reload) = (
+            template.shared_synced_timer,
+            template.name.clone(),
+            template.reload_time,
+        );
+        if shared {
+            ctx.players.players[player]
+                .reset_or_start_special_power_ready_frame(&name, reload, now);
+        } else if let ModuleState::SpecialPower(timer) =
+            &mut list.objects[other].modules[module].state
+        {
+            timer.available_on_frame = now.wrapping_add(reload);
+        }
+    }
+    Ok(true)
+}
+
+/// `SabotageSupplyCenterCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then `min(StealCashAmount, target money)` moves from the
+/// target's player to the saboteur's and counts as earned. Whether the
+/// crate is used up.
+fn execute_sabotage_supply_center_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::SabotageSupplyCenterCrateCollideModuleData,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let source_player = controlling_player(list, ctx, object);
+    let target_player = controlling_player(list, ctx, other);
+    let cash = ctx.players.players[target_player]
+        .money
+        .min(d.steal_cash_amount);
+    if cash > 0 {
+        ctx.players.players[target_player].money -= cash;
+        let player = &mut ctx.players.players[source_player];
+        player.money = player.money.wrapping_add(cash);
+        player.money_earned = player.money_earned.wrapping_add(cash as i32);
+    }
+    Ok(true)
+}
+
 /// Whether a behavior module of this name has a collide interface: the
 /// crate collides, every contain, physics (and railroads), toppling,
 /// minefields, prisons and POW trucks, and the weapon and squish
@@ -874,10 +1130,20 @@ pub(crate) fn on_collide(
             }
             continue;
         }
-        if let Some(d) = crate_data(&ctx.things.module_data[nuggets[i].data].data) {
-            if !crate_is_valid_to_execute(list, ctx, object, other, d) {
-                continue;
-            }
+        // Each crate module's own `isValidToExecute`, not just the base one:
+        // a stock unit lists several, and one that does not accept this
+        // target must not stop the later ones or reach the unported stop.
+        if crate_data(&ctx.things.module_data[nuggets[i].data].data).is_some()
+            && !module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            )
+        {
+            continue;
         }
         // ConvertToCarBombCrateCollide::executeCrateBehavior and
         // ConvertToHijackedVehicleCrateCollide::executeCrateBehavior: their
@@ -903,6 +1169,68 @@ pub(crate) fn on_collide(
                 execute_hijack_crate(list, ctx, object, other)?
             };
             if used_up {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if name == b"SabotageCommandCenterCrateCollide"
+            || name == b"SabotageSuperweaponCrateCollide"
+        {
+            if !module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) {
+                continue;
+            }
+            if execute_sabotage_recharge_crate(list, ctx, object, other)? {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SabotageSupplyCenterCrateCollide(d) =
+            &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_supply_center_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SalvageCrateCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_salvage_crate(list, ctx, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::UnitCrateCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_unit_crate(list, ctx, other, d)?
+            {
                 crate::destroy::destroy_object(list, ctx, object)?;
             }
             continue;

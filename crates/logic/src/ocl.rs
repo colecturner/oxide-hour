@@ -240,8 +240,8 @@ pub(crate) fn create_at(
     create_internal(list, ctx, ocl, primary, place, secondary, 0)
 }
 
-/// `createInternal`: each nugget in turn. An `Attack` by an object with AI
-/// or a radius decal to draw is not ported.
+/// `createInternal`: each nugget in turn. An `Attack`'s radius decal is the
+/// client's, so it is not drawn.
 fn create_internal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -276,11 +276,41 @@ fn create_internal(
                 }
                 None
             }
-            OclNugget::Attack(_) => {
-                if secondary.is_some() {
-                    return Err(unsupported(
-                        "an object creation list's attack is not ported",
-                    ));
+            OclNugget::Attack(nugget) => {
+                if let Some(target) = secondary {
+                    if let Some(module) = ai_module(list, primary) {
+                        // `AttackNugget::create` locks the requested slot and
+                        // attacks the secondary position. The original's
+                        // constructor loaded the weapon set before any lock;
+                        // this port loads it on first use.
+                        crate::ai::attack::update_weapon_set(list, ctx, primary);
+                        // `aiAttackPosition` has no failure path in the
+                        // original; the port's unported continue-range and
+                        // turret aim stops happen after the lock and part of
+                        // the attack state are set. Keep the lazy weapon-set
+                        // load (the original's constructor had already made
+                        // it), but put the lock, current slot and AI state
+                        // back so an unsupported attack leaves no command
+                        // behind.
+                        let before = list.objects[primary].clone();
+                        crate::weapon::set_weapon_lock(
+                            &mut list.objects[primary].weapon_set,
+                            nugget.weapon_slot as usize,
+                            crate::weapon::WeaponLock::Temporarily,
+                        );
+                        if let Err(error) = crate::ai::chase::ai_attack_position(
+                            list,
+                            ctx,
+                            primary,
+                            module,
+                            target,
+                            nugget.number_of_shots,
+                            crate::module::CommandSource::Ai,
+                        ) {
+                            list.objects[primary] = before;
+                            return Err(error);
+                        }
+                    }
                 }
                 None
             }

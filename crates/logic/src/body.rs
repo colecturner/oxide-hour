@@ -921,8 +921,8 @@ fn kill_garrisoned(
 /// sending its rider out at once, or destroyed with its rider if it was
 /// moving. Any other vehicle is left unmanned: disabled, idle, on the
 /// neutral player's team and without veterancy; a carbomb blows itself up
-/// instead. The client's deselection, sounds and academy statistics, and
-/// `setDisabled`'s rider/slave/special-power propagation, are not ported.
+/// instead. The client's deselection, sounds and academy statistics are
+/// not ported.
 fn kill_pilot(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -990,7 +990,7 @@ fn kill_pilot(
         return Ok(());
     }
     let disabled = crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize;
-    crate::properties::set_disabled(list, object, disabled, ctx);
+    crate::properties::set_disabled_result(list, object, disabled, ctx)?;
     // `Object::setDisabledUntil(DISABLED_UNMANNED)` on a non-drone: a
     // carbomb has a dead-man's trigger; otherwise the vehicle loses its
     // veterancy and any auto-heal upgrade.
@@ -1266,17 +1266,15 @@ fn attempt_damage_out(
 const DISABLED_SUBDUED: usize = 10;
 
 /// `ActiveBody::onSubdualChange`: anything but a projectile is disabled
-/// while subdued. What `setDisabled` would also do for it is not ported:
-/// pausing its special powers, its rider and its slaves; nor are a
-/// container's riders told to idle or an internet center's to hack again.
-/// A subdued missile is jammed instead.
+/// while subdued, with `setDisabled`'s special-power, rider and slave
+/// side effects. A container's riders are not told to idle, nor an
+/// internet center's to hack again. A subdued missile is jammed instead.
 fn on_subdual_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     now_subdued: bool,
 ) -> io::Result<()> {
-    let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_kind_of(thing, "PROJECTILE") {
         // A missile is jammed; the other projectiles ignore it.
@@ -1291,20 +1289,8 @@ fn on_subdual_change(
         }
         return Ok(());
     }
-    let powers = list.objects[object]
-        .modules
-        .iter()
-        .any(|m| matches!(m.state, ModuleState::SpecialPower(_)));
-    if powers
-        || crate::contain::contain_count(list, ctx, object) > 0
-        || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
-    {
-        return Err(unsupported(
-            "subduing something with special powers, riders or slaves is not ported",
-        ));
-    }
     if now_subdued {
-        crate::properties::set_disabled(list, object, DISABLED_SUBDUED, ctx);
+        crate::properties::set_disabled_result(list, object, DISABLED_SUBDUED, ctx)?;
     } else {
         crate::properties::clear_disabled(list, object, DISABLED_SUBDUED, ctx);
     }

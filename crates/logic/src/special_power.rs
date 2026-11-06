@@ -179,6 +179,19 @@ impl SpecialPowerTimer {
         Ok(())
     }
 
+    /// `pauseCountdown(FALSE)`: an unpause of a paused timer; only the
+    /// last one shifts the ready frame by the time it spent paused.
+    fn unpause_countdown(&mut self, now: u32) {
+        if self.paused_count > 0 {
+            self.paused_count -= 1;
+            if self.paused_count == 0 {
+                self.available_on_frame = self
+                    .available_on_frame
+                    .wrapping_add(now.wrapping_sub(self.paused_on_frame));
+            }
+        }
+    }
+
     /// `getReadyFrame`: the player's shared frame; or a paused or
     /// disabled power's is later by the frames since it paused.
     fn ready_frame(
@@ -391,16 +404,48 @@ pub(crate) fn pause_countdown_for_script(
     if let Some(timer) = timer {
         if pause {
             timer.pause_countdown(template, Some(&mut ctx.players.players[player]), now)?;
-        } else if timer.paused_count > 0 {
-            timer.paused_count -= 1;
-            if timer.paused_count == 0 {
-                timer.available_on_frame = timer
-                    .available_on_frame
-                    .wrapping_add(now.wrapping_sub(timer.paused_on_frame));
-            }
+        } else {
+            timer.unpause_countdown(now);
         }
     }
     Ok(())
+}
+
+/// `Object::pauseAllSpecialPowers`: every special-power module of the
+/// object, in module order, pauses or unpauses its countdown. A pause
+/// that has no template is impossible for a constructed timer; like the
+/// original's null module, it leaves the timer alone.
+pub(crate) fn pause_all_special_powers(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    disabling: bool,
+) {
+    let now = ctx.frame;
+    let controlling = crate::upgrade::controlling_player(list, ctx, object);
+    for module in 0..list.objects[object].modules.len() {
+        let power = if disabling {
+            crate::upgrade::module_data(list, ctx, object, module)
+                .and_then(|data| data.special_power_module())
+                .and_then(|data| data.special_power.as_deref())
+                .and_then(|name| ctx.special_powers.find(name))
+        } else {
+            None
+        };
+        let ModuleState::SpecialPower(timer) = &mut list.objects[object].modules[module].state
+        else {
+            continue;
+        };
+        if disabling {
+            if let Some(power) = power {
+                // `getPercentReady` only fails on impossible module data.
+                let _ =
+                    timer.pause_countdown(power, Some(&mut ctx.players.players[controlling]), now);
+            }
+        } else {
+            timer.unpause_countdown(now);
+        }
+    }
 }
 
 /// `TheOCLCreateLocTypeNames`' `OCLCreateLocType` values.

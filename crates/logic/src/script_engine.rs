@@ -1356,6 +1356,17 @@ fn call_subroutine(
     Ok(())
 }
 
+/// `REALLY_FAR` in ScriptActions.cpp: `100000 * MAP_XY_FACTOR`.
+const REALLY_FAR: f32 = 100000.0 * 10.0;
+
+/// The object's AI module, if it has one.
+fn ai_module_of(list: &ObjectList, object: usize) -> Option<usize> {
+    list.objects[object]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, crate::module::ModuleState::Ai(_)))
+}
+
 /// `executeActions`.
 pub(crate) fn execute_actions(
     list: &mut ObjectList,
@@ -1426,6 +1437,66 @@ pub(crate) fn execute_actions(
                 }
                 if let Some((side, group)) = find_group(list, name) {
                     engine(list).sides[side].groups[group].active = false;
+                }
+            }
+            action::TEAM_INCREASE_PRIORITY | action::TEAM_DECREASE_PRIORITY => {
+                // `doTeamIncreasePriority` and `doTeamDecreasePriority`: the
+                // named team's prototype, the debug message aside.
+                let Some(team) = team_named(list, ctx, &a.parameters[0].string) else {
+                    continue;
+                };
+                let proto = ctx.teams.teams[team].prototype;
+                if a.action_type == action::TEAM_INCREASE_PRIORITY {
+                    ctx.teams.prototypes[proto].increase_ai_priority_for_success();
+                } else {
+                    ctx.teams.prototypes[proto].decrease_ai_priority_for_failure();
+                }
+            }
+            action::TEAM_CAPTURE_NEAREST_UNOWNED_FACTION_UNIT => {
+                // `doTeamCaptureNearestUnownedFactionUnit`: the team's group
+                // center, then the nearest object the affiliation, unmanned
+                // and on-map filters allow, and every group member enters it.
+                let Some(team) = team_named(list, ctx, &a.parameters[0].string) else {
+                    continue;
+                };
+                let group = crate::ai::group::team_group(list, ctx, team);
+                let center = crate::ai::group::group_center(list, &group);
+                let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+                let Some(goal) =
+                    partition::closest_object_to_position(list, center, REALLY_FAR, |other| {
+                        let o = &list.objects[other];
+                        if o.off_map || o.disabled_mask & crate::physics::DISABLED_UNMANNED == 0 {
+                            return Ok(false);
+                        }
+                        // `PartitionFilterPlayerAffiliation`: the owner's
+                        // relationship to the other's team, and an object
+                        // its own player controls passes regardless.
+                        let other_owner = crate::upgrade::controlling_player(list, ctx, other);
+                        let relation = ctx.players.players[owner]
+                            .team_relations
+                            .get(&o.team)
+                            .or_else(|| ctx.players.players[owner].relations.get(&other_owner))
+                            .copied()
+                            .unwrap_or(Relationship::Neutral);
+                        Ok(match relation {
+                            Relationship::Enemies | Relationship::Neutral => true,
+                            Relationship::Allies => other_owner == owner,
+                        })
+                    })?
+                else {
+                    continue;
+                };
+                for member in group {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::ai::moving::ai_enter(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            goal,
+                            crate::module::CommandSource::Script,
+                        )?;
+                    }
                 }
             }
             action::CALL_SUBROUTINE => call_subroutine(list, ctx, &a.parameters[0].string)?,

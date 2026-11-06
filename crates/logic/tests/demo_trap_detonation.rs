@@ -269,11 +269,10 @@ fn a_trigger_in_the_detonation_weapon_slot_fires_and_kills_the_trap() {
         let team = ctx.players.players[human].default_team.unwrap();
         let trap = spawn(list, ctx, b"Trap", team, [100.0, 100.0, 0.0]);
         let trap_id = list.objects[trap].id;
-        let module = trap_module(list, trap);
-        let ModuleState::DemoTrap(state) = &mut list.objects[trap].modules[module].state else {
-            unreachable!("a DemoTrapUpdate")
-        };
-        state.current_slot = 0;
+        // An external command switches the current weapon to the
+        // detonation slot, PRIMARY; `update` reads the slot from the
+        // object's live weapon set.
+        list.objects[trap].weapon_set.current = 0;
 
         update_modules(list, ctx).unwrap();
 

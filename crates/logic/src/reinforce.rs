@@ -15,7 +15,7 @@ use crate::contain::{
     is_valid_for_entering,
 };
 use crate::game_logic::is_kind_of;
-use crate::module::{CommandSource, LOCOMOTORSET_NORMAL};
+use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_orientation, set_position, NewObjectContext, ObjectList};
 use crate::pathfind::ai_module;
 use crate::spawn::choose_locomotor_set;
@@ -27,10 +27,6 @@ use std::io;
 
 /// `DISABLED_HELD`.
 const DISABLED_HELD: u32 = 1 << 3;
-
-fn not_ported(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, format!("{what} is not ported"))
-}
 
 fn location(ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<[f32; 3]> {
     let terrain = ctx.terrain?;
@@ -68,13 +64,39 @@ fn make_at(
     Ok(made)
 }
 
+/// `isEnclosingContainerFor`: an overlord's first rider rides on top, a
+/// garrison answers as its data says, a parachute never encloses, and the
+/// rest enclose all. (`contain::encloses` does not see an overlord's list.)
+fn encloses(list: &ObjectList, ctx: &NewObjectContext<'_>, container: usize, rider: usize) -> bool {
+    let first = list.objects[container]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            ModuleState::Overlord(contain) => Some(contain.contained.first().copied()),
+            _ => None,
+        });
+    if let Some(first) = first {
+        return first != Some(rider);
+    }
+    match crate::contain::contain_module_data(list, ctx, container) {
+        Some(ModuleData::GarrisonContain(data)) => data.is_enclosing_container,
+        Some(ModuleData::ParachuteContain(_)) => false,
+        _ => true,
+    }
+}
+
 /// `ThingFactory->newObject(putInContainerTemplate)`, `setPosition`, and then
 /// `container->getContain()->isValidContainerFor` before
 /// `container->getContain()->addToContain`. A container that cannot take the
 /// unit is left empty in the world, as in the original, and the unit boards
-/// the transport itself. The put-in container is normally a parachute; a
-/// usable container of another kind still needs its riders carried into the
-/// enclosing container, which the shared `contain` code does not do yet.
+/// the transport itself. A parachute keeps its own contain path; another
+/// contain module is entered through the shared dispatch, as the original's
+/// virtual `addToContain` does. The original fills the container before the
+/// transport takes it. The port's enclosing removal does not yet move a
+/// container's riders, so the empty container is carried first; it is put
+/// back at its pre-board position while it is filled, and only then moved to
+/// the transport, so the rider is deployed and `onContainedBy` sees the same
+/// position as the original.
 fn put_in_container(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -82,6 +104,7 @@ fn put_in_container(
     team: usize,
     position: [f32; 3],
     rider: usize,
+    transport: usize,
 ) -> io::Result<Option<usize>> {
     let container = new_object(list, ctx, template, Some(team), 0)?;
     set_position(list, ctx, container, position)?;
@@ -95,7 +118,26 @@ fn put_in_container(
     if has_contain(list, ctx, container)
         && is_valid_for_entering(list, ctx, container, rider, true)?
     {
-        return Err(not_ported("a delivery's container other than a parachute"));
+        let container_position = list.objects[container].position;
+        // A container the constructor already filled (an overlord payload)
+        // still stops here: `remove_obj_from_world` refuses to enclose a
+        // container that has riders.
+        crate::contain::add_entering(list, ctx, transport, container)?;
+        // The transport's redeploy moved the empty container. Put it back
+        // where the original filled it, so the rider is redeployed there.
+        let carried_position = list.objects[container].position;
+        set_position(list, ctx, container, container_position)?;
+        crate::contain::add_entering(list, ctx, container, rider)?;
+        // `addOrRemoveObjFromWorld` takes an enclosed container's riders that
+        // it does not itself enclose out of the world with it: an overlord's
+        // first rider rides on top, the rest are enclosed. The recursion only
+        // happens when the transport encloses the container.
+        if encloses(list, ctx, transport, container) && !encloses(list, ctx, container, rider) {
+            crate::partition::unregister_object(list, rider);
+            crate::pathfind::remove_unit_from_pathfind_map(list, ctx, rider)?;
+        }
+        set_position(list, ctx, container, carried_position)?;
+        return Ok(Some(container));
     }
     Ok(None)
 }
@@ -207,11 +249,16 @@ pub fn do_create_reinforcements(
             }
             let mut rider = member;
             if let Some(template) = put_in_container_template {
-                if let Some(container) = put_in_container(list, ctx, template, team, pos, member)? {
+                if let Some(container) =
+                    put_in_container(list, ctx, template, team, pos, member, current)?
+                {
                     rider = container;
                 }
             }
-            add_entering(list, ctx, current, rider)?;
+            // A non-parachute container was carried while it was still empty.
+            if list.objects[rider].contained_by.is_none() {
+                add_entering(list, ctx, current, rider)?;
+            }
         }
         transport = Some(current);
     }

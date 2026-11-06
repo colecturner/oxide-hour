@@ -337,6 +337,19 @@ internet-hack contain's death, the EMP minefield upgrade, garrison and
 off-ground door exits, structure on-delete cleanup (power plant upgrades,
 missiles), Black Lotus cash stealing and construction and sold model
 conditions, again without claiming a new milestone.
+Round 029 ports more of the AI, flight decks, crates and scripting without
+claiming a new milestone: build-list units through the no-constructor branch
+with their entry scripts, a jet's base dock path, a flight deck's taxi and
+best-parking states with returning-jet space reservation (fixed-wing deck
+runways still stop by name), aircraft goals without a current locomotor, an
+`Attack` object creation list's secondary position (an immobile source still
+idles before firing), the salvage, unit and three sabotage crates, subdual's
+special-power, rider and slave propagation, water locomotors' ground-movement
+answer, a demo trap's live weapon slot, non-parachute reinforcement containers,
+a stealthed slaver's grant, no-target command-button power validity, team
+priority and nearest-capture scripts, and a railroad's end of line and
+contain-agnostic disembark. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

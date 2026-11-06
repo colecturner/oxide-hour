@@ -23,10 +23,6 @@ use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 
 use std::io;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 /// `StateReturnType`, of those a dock's state returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -90,13 +86,13 @@ fn goal_dock(list: &ObjectList, object: usize, module: usize) -> Option<(usize, 
 }
 
 /// `AIUpdateInterface::aiDock`, through `aiDoCommand` and `privateDock`:
-/// the dead and a computer's sleeping units do not listen, and an immobile
-/// or disabled object stays. A unit busy with something else would leave
-/// it, which is not ported. A Chinook, always flying so far, docks as any
-/// truck does.
-/// `AIDockState::onEnter` ignores the dock as an obstacle, and starts the
-/// sub-machine with the approach.
-pub(crate) fn ai_dock(
+/// the dead and a computer's sleeping units do not listen, an immobile or
+/// disabled object stays, and a unit busy with something else leaves it.
+/// Once a jet's command reaches the base class (a parked jet may take off
+/// first), it docks as any mobile unit does; `JetAIUpdate::aiDoCommand` has
+/// no dock special case. `AIDockState::onEnter` ignores the dock as an
+/// obstacle, and starts the sub-machine with the approach.
+pub fn ai_dock(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -111,20 +107,20 @@ pub(crate) fn ai_dock(
     {
         return Ok(());
     }
-    if ai(list, object, module).jet.is_some() {
-        return Err(unsupported("a jet docking is not ported"));
-    }
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+    let mobile = !(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0);
+    let goal_id = list.objects[goal].id;
+    // SupplyTruckAIUpdate::privateDock and WorkerAIUpdate::privateDock call
+    // the base class first, which returns for an immobile or disabled
+    // object, and then remember a player's dock anyway.
+    if source == CommandSource::Player && ai(list, object, module).supply_truck.is_some() {
+        ai_mut(list, object, module).preferred_dock = goal_id;
+    }
+    if !mobile {
         return Ok(());
     }
     if !ai(list, object, module).is_idle() {
         super::moving::exit_state_to_clear(list, ctx, object, module)?;
-    }
-    let goal_id = list.objects[goal].id;
-    // SupplyTruckAIUpdate::privateDock: a player's dock is its favorite.
-    if source == CommandSource::Player && ai(list, object, module).supply_truck.is_some() {
-        ai_mut(list, object, module).preferred_dock = goal_id;
     }
     let goal_position = list.objects[goal].position;
     let m = machine(list, object, module);

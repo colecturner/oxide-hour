@@ -836,8 +836,8 @@ fn exit_via_door(
 
 /// The first slaved update's `onEnslave`: `SlavedUpdate` takes the
 /// slaver, a guard point a random whole number of radians around it, and
-/// makes the slave unselectable (a stealthed slaver's grant of stealth
-/// is not ported); `MobMemberSlavedUpdate` takes the slaver.
+/// makes the slave unselectable, then a stealthed slaver grants the
+/// slave's own stealth; `MobMemberSlavedUpdate` takes the slaver.
 /// The slaves still in the list, as `findObjectByID` finds them.
 fn living_spawns(list: &ObjectList, object: usize, module: usize) -> Vec<usize> {
     let ModuleState::Spawn(spawn) = &list.objects[object].modules[module].state else {
@@ -989,31 +989,35 @@ pub(crate) fn enslave(
     slaver: usize,
 ) -> io::Result<()> {
     let slaver_id = list.objects[slaver].id;
-    let slaver_stealthed = list.objects[slaver].status & OBJECT_STATUS_STEALTHED != 0;
     for module in 0..list.objects[slave].modules.len() {
         match module_data(list, ctx, slave, module) {
             Some(ModuleData::SlavedUpdate(d)) => {
                 let range = d.guard_max_range as f32;
                 // GameLogicRandomValue is the integer one.
                 let direction = ctx.random.inclusive_i32(0, (2.0 * PI) as i32) as f32;
-                let o = &mut list.objects[slave];
-                let ModuleState::Slaved {
-                    slaver,
-                    guard_point_offset,
-                    ..
-                } = &mut o.modules[module].state
-                else {
-                    unreachable!("a SlavedUpdate module");
-                };
-                *slaver = slaver_id;
-                *guard_point_offset = [0.0; 3];
-                guard_point_offset[0] += range * direction.cos();
-                guard_point_offset[1] += range * direction.sin();
-                o.status |= OBJECT_STATUS_UNSELECTABLE;
-                if slaver_stealthed {
-                    return Err(unsupported(
-                        "a stealthed slaver's grant of stealth is not ported",
-                    ));
+                {
+                    let o = &mut list.objects[slave];
+                    let ModuleState::Slaved {
+                        slaver,
+                        guard_point_offset,
+                        ..
+                    } = &mut o.modules[module].state
+                    else {
+                        unreachable!("a SlavedUpdate module");
+                    };
+                    *slaver = slaver_id;
+                    *guard_point_offset = [0.0; 3];
+                    guard_point_offset[0] += range * direction.cos();
+                    guard_point_offset[1] += range * direction.sin();
+                    o.status |= OBJECT_STATUS_UNSELECTABLE;
+                }
+                // `startSlavedEffects`: a stealthed slaver grants the
+                // slave's own `StealthUpdate` true, with no frames. A slave
+                // without one takes nothing and continues.
+                if list.objects[slaver].status & OBJECT_STATUS_STEALTHED != 0 {
+                    if let Some(stealth) = stealth_module(list, ctx, slave) {
+                        crate::stealth::receive_grant(list, ctx, slave, stealth, true, 0)?;
+                    }
                 }
                 return Ok(());
             }
@@ -1030,6 +1034,16 @@ pub(crate) fn enslave(
         }
     }
     Ok(())
+}
+
+/// `Object::getStealth`: the object's first `StealthUpdate` module.
+fn stealth_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::StealthUpdate(_))
+        )
+    })
 }
 
 /// `SpawnBehavior::shouldTryToSpawn`.

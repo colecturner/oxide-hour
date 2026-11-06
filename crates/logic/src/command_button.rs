@@ -88,6 +88,20 @@ fn button_upgrade(ctx: &NewObjectContext<'_>, button: &CommandButton) -> Option<
         .rposition(|u| u.name_key == key)
 }
 
+/// `Object::getSpecialPowerModule`: the object has a module for the power.
+fn has_special_power_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|m| {
+        module_data(list, ctx, object, m)
+            .and_then(ModuleData::special_power_module)
+            .is_some_and(|data| data.special_power.as_deref() == Some(power))
+    })
+}
+
 /// `SpecialPowerStore::canUseSpecialPower`: the object must have a module
 /// for the power, and its controlling player the power's required science.
 fn can_use_special_power(
@@ -96,12 +110,7 @@ fn can_use_special_power(
     object: usize,
     power: &[u8],
 ) -> bool {
-    let has_module = (0..list.objects[object].modules.len()).any(|m| {
-        module_data(list, ctx, object, m)
-            .and_then(ModuleData::special_power_module)
-            .is_some_and(|data| data.special_power.as_deref() == Some(power))
-    });
-    if !has_module {
+    if !has_special_power_module(list, ctx, object, power) {
         return false;
     }
     let Some(template) = ctx.special_powers.find(power) else {
@@ -112,6 +121,35 @@ fn can_use_special_power(
     }
     let player = controlling_player(list, ctx, object);
     ctx.players.players[player].has_science(template.required_science)
+}
+
+/// `ActionManager::canDoSpecialPower` with `checkSourceRequirements` false,
+/// as `CommandButton::isValidToUseOn` calls it: a module for the power and
+/// one of the power kinds that needs no target. Readiness and the required
+/// science are execution checks, not validity checks.
+fn can_do_special_power(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> bool {
+    if !has_special_power_module(list, ctx, object, power) {
+        return false;
+    }
+    let Some(template) = ctx.special_powers.find(power) else {
+        return false;
+    };
+    matches!(
+        SPECIAL_POWER_NAMES.get(template.power_type).copied(),
+        Some(
+            "SPECIAL_REMOTE_CHARGES"
+                | "SPECIAL_CIA_INTELLIGENCE"
+                | "SPECIAL_COMMUNICATIONS_DOWNLOAD"
+                | "SPECIAL_DETONATE_DIRTY_NUKE"
+                | "SPECIAL_CHANGE_BATTLE_PLANS"
+                | "SPECIAL_LAUNCH_BAIKONUR_ROCKET"
+        )
+    )
 }
 
 fn not_ported(button: &CommandButton, at: &str) -> io::Error {
@@ -254,8 +292,9 @@ pub fn do_command_button_at_position(
 
 /// `CommandButton::isValidToUseOn` with no target, by script: for an
 /// upgrade, an object with a queue with no upgrade in it, that the upgrade
-/// would change and that does not have it. Whether a special power could be
-/// used stops the map by name; a button with neither cannot be.
+/// would change and that does not have it. A button that needs a target
+/// cannot be used without one; otherwise `ActionManager::canDoSpecialPower`
+/// must accept its special power, and a button with no power cannot be used.
 pub(crate) fn is_valid_to_use(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -278,10 +317,13 @@ pub(crate) fn is_valid_to_use(
     let need_object = option(b, "NEED_TARGET_ENEMY_OBJECT")
         || option(b, "NEED_TARGET_NEUTRAL_OBJECT")
         || option(b, "NEED_TARGET_ALLY_OBJECT");
-    if need_object || option(b, "NEED_TARGET_POS") || b.special_power.is_none() {
+    if need_object || option(b, "NEED_TARGET_POS") {
         return Ok(false);
     }
-    Err(not_ported(b, " tested as valid to use"))
+    let Some(power) = b.special_power.as_deref() else {
+        return Ok(false);
+    };
+    Ok(can_do_special_power(list, ctx, object, power))
 }
 
 /// `Object::doCommandButtonAtObject`.

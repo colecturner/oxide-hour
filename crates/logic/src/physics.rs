@@ -308,9 +308,12 @@ fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
 /// no current locomotor or one that flies, or a held object. Where the
 /// pathfinder's cells, which pick the current locomotor, are unknown,
 /// the answer is given only when it does not depend on it: no
-/// locomotors, all of them able to fly, or none able to fly and one
-/// for the ground.
-pub(crate) fn is_doing_ground_movement(
+/// locomotors, all of them able to fly, or none able to fly and one for
+/// the ground (the fallback every cell finds). A water-only set can be
+/// left with no current locomotor on a cell it does not match, so an
+/// unknown current answers false there; a set mixing air and non-air
+/// locomotors still needs the pathfinder's choice.
+pub fn is_doing_ground_movement(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -350,13 +353,22 @@ pub(crate) fn is_doing_ground_movement(
     if surfaces.is_empty() || surfaces.iter().all(|&s| s & air != 0) {
         return Ok(false);
     }
-    let ground = surface("GROUND");
-    if !(surfaces.iter().all(|&s| s & air == 0) && surfaces.iter().any(|&s| s & ground != 0)) {
+    // A set mixing air and non-air locomotors answers this way or that
+    // depending on the cell, which the pathfinder has not classified.
+    if surfaces.iter().any(|&s| s & air != 0) {
         return Err(unsupported(
             "the current locomotor, which the pathfinder's cells pick, is not known",
         ));
     }
-    Ok(!held && !falling)
+    // Every possible current locomotor is a non-air one, but only a
+    // ground locomotor is the fallback for a cell none of them matches:
+    // without one, the cell can be left with no locomotor at all, which
+    // is not ground movement.
+    let ground = surface("GROUND");
+    if surfaces.iter().any(|&s| s & ground != 0) {
+        return Ok(!held && !falling);
+    }
+    Ok(false)
 }
 
 /// `Thing::getUnitDirectionVector2D`.

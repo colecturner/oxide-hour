@@ -1130,7 +1130,7 @@ fn claimed(cell: [i32; 2], radius: i32, center: bool) -> impl Iterator<Item = (i
 /// the cell and layer are the same; others take an aircraft goal. On a
 /// layer, it claims that layer's cells, and the ground's too at a
 /// bridge's end.
-pub(crate) fn update_goal(
+pub fn update_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1209,7 +1209,9 @@ fn cells_to_do(list: &ObjectList, object: usize, layer: u8) -> io::Result<(bool,
 }
 
 /// `Pathfinder::updateAircraftGoal`: an aircraft that adjusts its
-/// destination (one hovering or on wings) claims its goal's cells.
+/// destination (one hovering or on wings) claims its goal's cells. It
+/// first gives up any old goal; with no current locomotor,
+/// `isAircraftThatAdjustsDestination` is false, so it claims nothing.
 fn update_aircraft_goal(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1224,11 +1226,6 @@ fn update_aircraft_goal(
     };
     if is_doing_ground_movement(list, ctx, object, ai)? {
         return Ok(());
-    }
-    if !ai.current_locomotor_known {
-        return Err(unsupported(
-            "the current locomotor, which the pathfinder's cells pick, is not known",
-        ));
     }
     if !destination::is_aircraft_that_adjusts_destination(ctx, ai) {
         return Ok(());

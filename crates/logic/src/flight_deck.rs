@@ -35,6 +35,13 @@ fn deck(list: &mut ObjectList, object: usize, module: usize) -> &mut FlightDeck 
         .expect("a flight deck's state")
 }
 
+fn deck_ref(list: &ObjectList, object: usize, module: usize) -> &FlightDeck {
+    ai(list, object, module)
+        .flight_deck
+        .as_ref()
+        .expect("a flight deck's state")
+}
+
 /// `FlightDeckBehavior::buildInfo`, making its jets: none while the
 /// carrier is under construction or sold. Its spaces go by row, then
 /// runway (runway 1 space 1, runway 2 space 1, runway 1 space 2...),
@@ -195,7 +202,9 @@ fn module_data_of<'a>(
     }
 }
 
-/// `calcPPInfo` of the jet's space, on a runway nobody holds yet.
+/// `calcPPInfo` of the jet's space. A jet holding any of the deck's runways
+/// for takeoff starts from its prep point, but the takeoff distance stays
+/// the bone runway start's to the end, as the original caches it first.
 fn calc_pp_info(
     list: &mut ObjectList,
     data: &FlightDeckBehaviorModuleData,
@@ -213,9 +222,13 @@ fn calc_pp_info(
         runway.landing_start,
         runway.landing_end,
     );
+    let reserved_for_takeoff = deck
+        .runways
+        .iter()
+        .any(|runway| runway.in_use_by_for_takeoff == id);
     let height = data.approach_height + data.landing_deck_height_offset;
     let delta = [0, 1, 2].map(|i| start[i] - end[i]);
-    Some(PpInfo {
+    let mut info = PpInfo {
         parking_space: space.prep,
         parking_orientation: space.orientation,
         runway_prep: space.prep,
@@ -233,7 +246,11 @@ fn calc_pp_info(
         ],
         runway_takeoff_dist: (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
             .sqrt(),
-    })
+    };
+    if reserved_for_takeoff {
+        info.runway_start = info.runway_prep;
+    }
+    Some(info)
 }
 
 /// `FlightDeckBehavior::reserveSpace`: the jet's space, or the first empty
@@ -295,6 +312,87 @@ pub(crate) fn creation_locations(
     let deck = deck(list, object, module);
     let space = deck.spaces.iter().find(|s| s.object_in_space == id)?;
     Some(deck.runways[space.runway].creation.clone())
+}
+
+/// `getTaxiLocations`: the taxi bones of the runway the jet's space is on,
+/// or none when it holds no space.
+pub(crate) fn taxi_locations(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) -> Option<Vec<[f32; 3]>> {
+    let deck = deck_ref(list, object, module);
+    let space = deck.spaces.iter().find(|s| s.object_in_space == id)?;
+    Some(deck.runways[space.runway].taxi.clone())
+}
+
+/// Where `calcBestParkingAssignment` sends a jet: whether it moves forward,
+/// and the prep point it heads to (its own when it does not).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BestParkingAssignment {
+    pub promoted: bool,
+    pub pos: [f32; 3],
+}
+
+/// `FlightDeckBehavior::calcBestParkingAssignment`: the front-most space of
+/// the jet's runway with no jet parked in the way, or its own space. A jet
+/// that can give up its space (missing, airborne, or busy on other
+/// business) is no obstacle, but an idle or taxiing one stops the search; a
+/// jet promoted forward swaps spaces with the one in front, if any, which
+/// takes its old space.
+pub fn calc_best_parking_assignment(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    id: crate::object::ObjectId,
+) -> io::Result<Option<BestParkingAssignment>> {
+    // The search may make a blocking jet give up a pending command.
+    let mut spaces = deck(list, object, module).spaces.clone();
+    let Some(my_index) = spaces.iter().position(|s| s.object_in_space == id) else {
+        return Ok(None);
+    };
+    let runway = spaces[my_index].runway;
+    let mut pos = spaces[my_index].prep;
+    let mut best: Option<(usize, crate::object::ObjectId)> = None;
+    let mut check_for_plane_in_way = false;
+    for index in 0..spaces.len() {
+        let non_idle = list.find(spaces[index].object_in_space);
+        if index == my_index {
+            if let Some((best_index, best_id)) = best {
+                spaces[my_index].object_in_space = best_id;
+                spaces[best_index].object_in_space = id;
+                deck(list, object, module).spaces = spaces;
+                return Ok(Some(BestParkingAssignment {
+                    promoted: true,
+                    pos,
+                }));
+            }
+            return Ok(Some(BestParkingAssignment {
+                promoted: false,
+                pos,
+            }));
+        }
+        if spaces[index].runway != runway {
+            continue;
+        }
+        if non_idle.is_none() || is_able_to_give_up_parking_space(list, object, module, non_idle)? {
+            if !check_for_plane_in_way {
+                best = Some((index, spaces[index].object_in_space));
+                check_for_plane_in_way = true;
+                pos = spaces[index].prep;
+            }
+        } else if check_for_plane_in_way {
+            // A plane parked between it and the best spot.
+            check_for_plane_in_way = false;
+            pos = spaces[my_index].prep;
+            best = None;
+        }
+    }
+    Ok(Some(BestParkingAssignment {
+        promoted: false,
+        pos,
+    }))
 }
 
 /// `FlightDeckBehavior::exitObjectViaDoor`: a replacement takes the first
