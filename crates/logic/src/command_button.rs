@@ -7,9 +7,14 @@
 //! is not ported yet stops the map by name.
 
 use crate::ai::moving::ai_enter;
+use crate::collide::would_like_to_collide_with;
 use crate::contain::relationship;
+use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
+use crate::partition::{
+    boundary_distance_2d, objects_near_to_far_by_center, relationship_to_default_team,
+};
 use crate::player::Relationship;
 use crate::production::{
     production_module, queue_create_unit, queue_upgrade, request_unique_unit_id,
@@ -19,6 +24,7 @@ use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, templ
 use crate::weapon::{set_weapon_lock, WeaponLock};
 use iron_dunes_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
 use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
+use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
 use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
@@ -428,8 +434,8 @@ fn set_hunt_button(
 
 /// `CommandButtonHuntUpdate::update`: the hunt ends with an order from anyone
 /// but the AI itself. A weapon hunts and stays locked; a special power or a
-/// way of entering scans for a victim while idle, which is not ported.
-pub(crate) fn hunt_update(
+/// way of entering waits while busy and otherwise scans for a victim.
+pub fn hunt_update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -467,12 +473,461 @@ pub(crate) fn hunt_update(
             );
             Ok(UPDATE_SLEEP_NONE)
         }
-        "SPECIAL_POWER" | "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING" => {
+        "SPECIAL_POWER" => {
             if !crate::ai::deliver::is_idle_state(list, object, ai) {
                 return Ok(data.scan_frames);
             }
-            Err(not_ported(b, " scanning for a victim to hunt"))
+            // `findSpecialAbilityUpdate`: a power with no `SpecialAbilityUpdate`
+            // (an OCL power, for one, which is not an ability) is never
+            // hunted. One whose ability is running is not used again until it
+            // stops.
+            if let Some(power) = b.special_power.as_deref() {
+                let Some((ability, _)) =
+                    crate::special_ability::module_for_power(list, ctx, object, power)
+                else {
+                    return Ok(UPDATE_SLEEP_FOREVER);
+                };
+                if matches!(
+                    &list.objects[object].modules[ability].state,
+                    ModuleState::SpecialAbility(s) if s.active
+                ) {
+                    return Ok(data.scan_frames);
+                }
+            }
+            if let Some(victim) = scan_closest_target(list, ctx, object, button, data)? {
+                do_command_button_at_object(list, ctx, object, button, victim, CommandSource::Ai)?;
+            }
+            Ok(data.scan_frames)
+        }
+        "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING" => {
+            if !crate::ai::deliver::is_idle_state(list, object, ai) {
+                return Ok(data.scan_frames);
+            }
+            if let Some(victim) = scan_closest_target(list, ctx, object, button, data)? {
+                do_command_button_at_object(list, ctx, object, button, victim, CommandSource::Ai)?;
+            }
+            Ok(data.scan_frames)
         }
         _ => Ok(UPDATE_SLEEP_FOREVER),
+    }
+}
+
+/// `OBJECT_STATUS_STEALTHED`.
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+
+/// The modules whose `isSabotageBuildingCrateCollide` is true.
+const SABOTAGE_MODULES: [&[u8]; 8] = [
+    b"SabotageCommandCenterCrateCollide",
+    b"SabotageFakeBuildingCrateCollide",
+    b"SabotageInternetCenterCrateCollide",
+    b"SabotageMilitaryFactoryCrateCollide",
+    b"SabotagePowerPlantCrateCollide",
+    b"SabotageSuperweaponCrateCollide",
+    b"SabotageSupplyCenterCrateCollide",
+    b"SabotageSupplyDropzoneCrateCollide",
+];
+
+/// Whether the template has the named behavior module.
+fn has_behavior(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, name: &[u8]) -> bool {
+    ctx.things.templates[list.objects[object].template]
+        .behavior_modules
+        .iter()
+        .any(|module| module.name == name)
+}
+
+/// `PartitionFilterStealthedAndUndetected(me, FALSE)`: a stealthed,
+/// undetected object is rejected unless it is a disguiser, as is a
+/// container of an enemy's whose occupants are all stealthed and
+/// undetected. A disguised one is hidden unless its look is an enemy's.
+/// A container is hidden through its *apparent* controller: only a
+/// garrison overrides `OpenContain`'s null, so a transport, overlord, cave
+/// or parachute full of hidden riders stays visible.
+fn hidden_by_stealth(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+) -> bool {
+    let o = &list.objects[other];
+    if o.status & OBJECT_STATUS_STEALTHED != 0
+        && o.status & crate::death::status_bit("DETECTED") == 0
+    {
+        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
+            return true;
+        }
+        if o.status & crate::death::status_bit("DISGUISED") != 0 {
+            return !disguised_player_is_enemy(list, ctx, me, other);
+        }
+        return false;
+    }
+    let Some(state) = garrison_state(list, other) else {
+        return false;
+    };
+    let contain = &state.contain;
+    if contain.stealth_units_contained != contain.contained.len() as i32 {
+        return false;
+    }
+    let Some(&first) = contain.contained.first() else {
+        return false;
+    };
+    // One detected rider is enough to expose the whole garrison.
+    if list.objects[first].status & crate::death::status_bit("DETECTED") != 0 {
+        return false;
+    }
+    let observer = controlling_player(list, ctx, me);
+    let Some(apparent) = apparent_controlling_player(list, ctx, other, observer) else {
+        return false;
+    };
+    team_relationship_to_default_team(ctx, list.objects[me].team, apparent) == Relationship::Enemies
+}
+
+/// The object's `GarrisonContain` state, if its contain module is one.
+fn garrison_state(list: &ObjectList, object: usize) -> Option<&crate::contain::GarrisonState> {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Garrison(state) => Some(&**state),
+            _ => None,
+        })
+}
+
+/// `TeamPrototype::getControllingPlayer`: the team's owning player.
+fn team_controlling_player(ctx: &NewObjectContext<'_>, team: usize) -> Option<usize> {
+    let team = ctx.teams.teams.get(team)?;
+    ctx.teams.prototypes.get(team.prototype).map(|p| p.owner)
+}
+
+/// `Player::getRelationship(const Team*)`: the player's own override of that
+/// team first, then its override of the team's controlling player, else
+/// neutral.
+fn player_relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from: usize,
+    to: usize,
+) -> Relationship {
+    let Some(to_team) = ctx.players.players.get(to).and_then(|p| p.default_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(to_owner) = ctx
+        .teams
+        .teams
+        .get(to_team)
+        .and_then(|team| ctx.teams.prototypes.get(team.prototype))
+        .map(|p| p.owner)
+    else {
+        return Relationship::Neutral;
+    };
+    let player = &ctx.players.players[from];
+    player
+        .team_relations
+        .get(&to_team)
+        .or_else(|| player.relations.get(&to_owner))
+        .copied()
+        .unwrap_or(Relationship::Neutral)
+}
+
+/// `Team::getRelationship` toward the default team of a player: the team's
+/// overrides toward that team and its player, then its controlling player's
+/// overrides toward the team, before that player's view of the other.
+fn team_relationship_to_default_team(
+    ctx: &NewObjectContext<'_>,
+    from_team: usize,
+    to: usize,
+) -> Relationship {
+    let Some(to_team) = ctx.players.players.get(to).and_then(|p| p.default_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(team) = ctx.teams.teams.get(from_team) else {
+        return Relationship::Neutral;
+    };
+    let Some(owner) = ctx.teams.prototypes.get(team.prototype).map(|p| p.owner) else {
+        return Relationship::Neutral;
+    };
+    let Some(to_owner) = ctx
+        .teams
+        .teams
+        .get(to_team)
+        .and_then(|team| ctx.teams.prototypes.get(team.prototype))
+        .map(|p| p.owner)
+    else {
+        return Relationship::Neutral;
+    };
+    if let Some(&relation) = team
+        .team_relations
+        .get(&to_team)
+        .or_else(|| team.player_relations.get(&to_owner))
+    {
+        return relation;
+    }
+    player_relationship_to_default_team(ctx, owner, to)
+}
+
+/// `GarrisonContain::getApparentControllingPlayer`: a garrison whose riders
+/// are all stealthed (the `STEALTH_GARRISON` kind, as
+/// `getStealthUnitsContained` counts them) with the first undetected hides
+/// its current controller from players it is not allied with and shows the
+/// team it had before its first rider instead. `OpenContain`, every other
+/// container, returns null.
+fn apparent_controlling_player(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    observing: usize,
+) -> Option<usize> {
+    let state = garrison_state(list, object)?;
+    let current = controlling_player(list, ctx, object);
+    let hidden = !state.contain.contained.is_empty()
+        && state.contain.stealth_units_contained == state.contain.contained.len() as i32
+        && state.contain.contained.first().is_some_and(|&first| {
+            list.objects[first].status & crate::death::status_bit("DETECTED") == 0
+        });
+    if hidden
+        && player_relationship_to_default_team(ctx, current, observing) != Relationship::Allies
+    {
+        if let Some(original_team) = state.original_team {
+            return team_controlling_player(ctx, original_team);
+        }
+    }
+    Some(current)
+}
+
+/// `PartitionFilterStealthedAndUndetected::allow`'s disguised branch: a
+/// stealthed, undetected `DISGUISER` is visible when its disguise's
+/// controlling player's default team is the source's enemy. An object with
+/// no `StealthUpdate`, one not yet disguised, or a disguise index no player
+/// has counts as visible.
+fn disguised_player_is_enemy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+) -> bool {
+    let Some((disguised, index)) =
+        list.objects[victim]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguised,
+                    disguise_as_player_index,
+                    ..
+                } => Some((disguised, disguise_as_player_index)),
+                _ => None,
+            })
+    else {
+        return true;
+    };
+    if !disguised {
+        return true;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return true;
+    };
+    if index >= ctx.players.players.len() {
+        return true;
+    }
+    let source_player = controlling_player(list, ctx, source);
+    relationship_to_default_team(ctx, source_player, index) == Relationship::Enemies
+}
+
+/// The alive, same-map, stealth and relationship filters
+/// `CommandButtonHuntUpdate::scanClosestTarget` builds.
+fn scan_allows(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+    relationship_filter: Option<Relationship>,
+) -> bool {
+    let o = &list.objects[other];
+    if o.effectively_dead || o.off_map != list.objects[me].off_map {
+        return false;
+    }
+    if hidden_by_stealth(list, ctx, me, other) {
+        return false;
+    }
+    relationship_filter.is_none_or(|wanted| relationship(list, ctx, me, other) == wanted)
+}
+
+/// `ActionManager::canHijackVehicle`: a live, enemy vehicle that is not an
+/// aircraft or drone, and a hijack crate the object would like to use on
+/// it. The action-shroud sub-check is not repeated here, as in the existing
+/// enter checks in `moving`.
+fn can_hijack_vehicle(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    let them = &list.objects[other];
+    if them.effectively_dead || relationship(list, ctx, object, other) != Relationship::Enemies {
+        return false;
+    }
+    let thing = &ctx.things.templates[them.template];
+    if !is_kind_of(thing, "VEHICLE") || is_kind_of(thing, "AIRCRAFT") || is_kind_of(thing, "DRONE")
+    {
+        return false;
+    }
+    has_behavior(list, ctx, object, b"ConvertToHijackedVehicleCrateCollide")
+        && would_like_to_collide_with(list, ctx, object, other)
+}
+
+/// `ActionManager::canConvertObjectToCarBomb`: a live object with a
+/// `ConvertToCarBombCrateCollide` module that would like to collide with
+/// it. The partition's relationship filter allows only neutrals.
+fn can_convert_to_carbomb(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    if list.objects[other].effectively_dead {
+        return false;
+    }
+    has_behavior(list, ctx, object, b"ConvertToCarBombCrateCollide")
+        && would_like_to_collide_with(list, ctx, object, other)
+}
+
+/// `ActionManager::canSabotageBuilding`: a live enemy object with a
+/// sabotage crate module that would like to collide with it. The
+/// action-shroud sub-check is not repeated here.
+fn can_sabotage_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    let them = &list.objects[other];
+    if them.effectively_dead || relationship(list, ctx, object, other) != Relationship::Enemies {
+        return false;
+    }
+    SABOTAGE_MODULES
+        .iter()
+        .any(|&name| has_behavior(list, ctx, object, name))
+        && would_like_to_collide_with(list, ctx, object, other)
+}
+
+/// `CommandButtonHuntUpdate::scanClosestTarget`'s enter half: of the live,
+/// same-map, visible objects of the button's relationship, the nearest the
+/// enter predicate accepts.
+fn scan_enter_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+    data: &CommandButtonHuntUpdateModuleData,
+) -> io::Result<Option<usize>> {
+    let command = GUI_COMMAND_NAMES[ctx.commands.buttons[button].command];
+    let relationship_filter = match command {
+        "CONVERT_TO_CARBOMB" => Some(Relationship::Neutral),
+        _ => Some(Relationship::Enemies),
+    };
+    let accepts = |other: usize| match command {
+        "HIJACK_VEHICLE" => can_hijack_vehicle(list, ctx, object, other),
+        "CONVERT_TO_CARBOMB" => can_convert_to_carbomb(list, ctx, object, other),
+        "SABOTAGE_BUILDING" => can_sabotage_building(list, ctx, object, other),
+        _ => false,
+    };
+    let pos = list.objects[object].position;
+    let targets = objects_near_to_far_by_center(list, pos, data.scan_range, |other| {
+        Ok(scan_allows(list, ctx, object, other, relationship_filter) && accepts(other))
+    })?;
+    Ok(targets.first().copied())
+}
+
+/// `CommandButtonHuntUpdate::scanClosestTarget`'s special-power half: the
+/// best live, same-map, visible enemy the object has a module for, using
+/// the attack priority set when there is one and the range otherwise. A
+/// building capture ignores the relationship filter and skips the object's
+/// own and allied buildings, and a Black Lotus vehicle hack skips disabled
+/// vehicles because the hack would do nothing to them again.
+///
+/// The original also accepts a candidate only if
+/// `ActionManager::canDoSpecialPowerAtObject` allows it: the module's
+/// readiness, whether the target is shrouded, and the power's own target
+/// rules (`canCaptureBuilding`, `canDisableVehicleViaHacking` and the rest).
+/// That predicate is not pinned or ported yet, so this scan keeps only
+/// `can_use_special_power`'s module and science checks.
+fn scan_special_power_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+    data: &CommandButtonHuntUpdateModuleData,
+) -> io::Result<Option<usize>> {
+    let Some(power) = ctx.commands.buttons[button].special_power.as_deref() else {
+        return Ok(None);
+    };
+    if !can_use_special_power(list, ctx, object, power) {
+        return Ok(None);
+    }
+    let kind = ctx
+        .special_powers
+        .find(power)
+        .and_then(|template| SPECIAL_POWER_NAMES.get(template.power_type).copied())
+        .unwrap_or("SPECIAL_INVALID");
+    let capture = kind == "SPECIAL_INFANTRY_CAPTURE_BUILDING";
+    let black_lotus = kind == "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK";
+    let relationship_filter = (!capture).then_some(Relationship::Enemies);
+    let info = ai_module(list, object)
+        .and_then(|ai| match &list.objects[object].modules[ai].state {
+            ModuleState::Ai(state) => state.attack_info,
+            _ => None,
+        })
+        .and_then(|info| list.scripts.as_ref()?.attack_infos.get(info));
+    let pos = list.objects[object].position;
+    let targets = objects_near_to_far_by_center(list, pos, data.scan_range, |other| {
+        Ok(scan_allows(list, ctx, object, other, relationship_filter))
+    })?;
+    let (mut effective, mut actual) = (0, 0);
+    let mut best = None;
+    for other in targets {
+        if black_lotus && list.objects[other].disabled_mask != 0 {
+            continue;
+        }
+        if capture {
+            if controlling_player(list, ctx, other) == controlling_player(list, ctx, object) {
+                continue;
+            }
+            if relationship(list, ctx, object, other) == Relationship::Allies {
+                continue;
+            }
+        }
+        let (_, dist_sqr) = boundary_distance_2d(list, object, other, f32::MAX);
+        let dist = dist_sqr.sqrt();
+        let mut priority = (data.scan_range - dist) as i32;
+        if let Some(info) = info {
+            priority = info.priority(list.objects[other].template);
+        }
+        if priority == 0 {
+            continue; // do not attack zero priority targets.
+        }
+        let modifier = (dist / ctx.ai_data.attack_priority_distance_modifier) as i32;
+        let modified = (priority - modifier).max(1);
+        if modified > effective || (modified == effective && priority > actual) {
+            effective = modified;
+            actual = priority;
+            best = Some(other);
+        }
+    }
+    Ok(best)
+}
+
+/// `CommandButtonHuntUpdate::scanClosestTarget`: the victim of the button's
+/// hunt, if there is one.
+fn scan_closest_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+    data: &CommandButtonHuntUpdateModuleData,
+) -> io::Result<Option<usize>> {
+    match GUI_COMMAND_NAMES[ctx.commands.buttons[button].command] {
+        "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING" => {
+            scan_enter_target(list, ctx, object, button, data)
+        }
+        "SPECIAL_POWER" => scan_special_power_target(list, ctx, object, button, data),
+        _ => Ok(None),
     }
 }

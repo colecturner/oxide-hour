@@ -2066,7 +2066,11 @@ same order.
    move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
    has no pending command (nothing gives one yet), and its machine's
    unpacking, hacking and packing states are entered only by one; then
-   the AI update, every frame. `DeliverPayloadAIUpdate`,
+   the AI update, every frame. A player's move, attack move, enter, follow
+   path and waypoint path to a stock China Hacker reach the base AI dispatch
+   instead of stopping by name: the original queues a pending command only
+   in its `HACK_INTERNET` or `PACKING` state, and neither state nor a
+   pending command exists here. `DeliverPayloadAIUpdate`,
    with no delivery started, has no delivery state machine and dives
    once within its dive start distance of its target, both 0 until a
    delivery sets them, so only an aircraft at the origin dives (an
@@ -2646,8 +2650,9 @@ same order.
    move or path command clears `ACTIVELY_CONSTRUCTING`, and a player's
    also cancels the build or repair task it is running before the base
    command and resets its primary machine to idle (a dozer idles; a
-   worker moves to its own position). The forbidden-command gate still
-   applies only to position moves. Entering
+   worker moves to its own position). The forbidden-command gate applies
+   to position moves and entering, not yet to the other moving commands.
+   Entering
    (`AIMoveToState`, `AIInternalMoveToState::onEnter`): the current
    locomotor restarts its donut timer (an ultra-accurate one keeps the
    destination as given), the AI starts moving, the destination moves
@@ -2854,8 +2859,15 @@ same order.
    With no path yet it follows the one whose end is closest to it
    (`pickAndMoveToInitialLocation`, over as many first slots as paths
    were found) and is in transit; within 5 of that end, or idle, it no
-   longer is. The dock it opens as it arrives is not kept: only docking
-   reads it, and a `RailedTransportDockUpdate` with no one docking or
+   longer is. `RailedTransportAIUpdate::aiDoCommand` ignores a player's
+   move, move to an object, attack move, enter, follow path, waypoint path
+   and get-healed command before the base AI dispatch, leaving the machine,
+   its goal and its last command source unchanged; the two commands it lets
+   through, execute-railed-transport and evacuate, are not modelled. AI and
+   script commands take the base path. A player's `STOP` still clears its
+   machine, and the player attack, guard and dock paths outside `moving` do
+   not consult the filter. The dock it opens as it arrives is not kept:
+   only docking reads it, and a `RailedTransportDockUpdate` with no one docking or
    unloading does nothing.
 8. The partition's closest object query (`getClosestObjects`, with
    `FASTER_GCO` defined) is ported for distances between bounding
@@ -3036,15 +3048,17 @@ A dozer's task machine now builds and repairs. `DozerActionPickActionPosState` t
 
 A jet with a space reserved on its carrier taxis, healing while idle there at the deck's rate (`getProducerLocation`, `setHealee`, the deck's heal frames). A jet allowed to fly goes back to its first position once its idle time is up (`JetOrHeliReturningToDeadAirfieldState`), with `findSuitableAirfield` finding no airfield; landing at one is not ported.
 
-A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`); its own attacks are not ported. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
+A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`). Standing, when the nexus's last command came from the AI, it has spawned members and fewer than its `Squirrelliness` share (clamped to `[0, 1]`) of them self task, a member last ordered by anything but the AI takes its next mood target; one different from its victim starts a 999-shot AI attack and marks it self tasking, and the mark clears only when the member has no victim. The original's remembered master victim (`m_primaryVictim`) is not kept, so the member does not re-attack it when it has none. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
 
 A train brakes to a stop at a station, a wall on the pathfinder while it waits, tells every car's riders to leave through their AI (not instantly) down the trailer chain (`disembark`, `CMD_FROM_AI`), and leaves again; it clears its own `disembark` flag only after the whole chain has been ordered, and a riderless train does nothing (`makeAWallOutOfThisTrain`). A car whose contain module is not one the port's `orderAllPassengersToExit` covers still stops by name. A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps; the train's disembark also has `crates/logic/tests/train_disembark.rs`.
 
 A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). `addTargeter` (a jet's attackers missing after it has attacked) and the `FiringTracker`'s continuous fire are not kept.
 
+A weapon with a positive `ContinueAttackRange` whose shot destroyed or effectively killed its victim, or masked a mine, retargets: `getClosestObject` from the attack state's original victim position, not the current victim's, within that range and `FROM_CENTER_2D`, keeping what `getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, …, getLastCommandSource())` allows, the cleared victim's controlling player and the firing object's off-map status. A hit becomes both machine goals and, on the next `AIAttackState::update`, the AI's current victim, while `m_originalVictimPos` stays put; no hit finishes the shot normally. A turret's fire state has no original-victim position (`TurretAI::getOriginalVictimPos` returns `NULL`), so it never retargets.
+
 A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states: it turns and pitches to its victim, sweeping once it has fired, and fires when lined up and in range. An idle turret's mood target is its own attack of opportunity, which ends after one shot as the original's goal gives way to the AI's current victim. A computer's crusher with a turret chases what it can squish, which is not ported any further than chasing is.
 
-A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget, a turret's aim at a position, an enclosing garrison's best fire point for one and a missile's approach stop by name. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. Its victimless `computeAttackPath` call is not ported, so a non-contact weapon's queued path to a position still stops by name, and a ground unit needing line of sight still stops in the approach's position view check. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim, and an in-range approach failure is recovered into aim. `chase::ai_attack_position` still starts in the approach, so an immobile unit's position attack ends idle, and the helper is not wired to an order. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
+A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget of a fixed-position attack, a turret's aim at a position, an enclosing garrison's best fire point for one and a missile's approach stop by name. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. Its victimless `computeAttackPath` call is not ported, so a non-contact weapon's queued path to a position still stops by name, and a ground unit needing line of sight still stops in the approach's position view check. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim, and an in-range approach failure is recovered into aim. `chase::ai_attack_position` still starts in the approach, so an immobile unit's position attack ends idle, and the helper is not wired to an order. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
 
 An out-of-range mobile portable structure that can attack does not pursue or stop: `CHASE_TARGET` is a `ContinueState` that waits, returning to `AIM_AT_TARGET` only when the weapon is back in range, and a victim that leaves while `FIRE_WEAPON` is preparing cancels the pre-attack delay without a shot. A Helix's own portable structure is not an enclosing container, so its aim uses the weapon's normal range rather than a container fire point.
 
@@ -3064,7 +3078,7 @@ Damage modules now hear of a new damage state: bone effects restart their timers
 
 Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. Attacks are not: one at a secondary position, as stock ones use, stops with an unsupported error. A delivery's delayed start and its special-power tracking stop with an unsupported error too.
 
-A human player's truck now shuns what is shrouded, worked out from the cells each object covers; whether a player ever saw a fogged building is the one part of that status not kept, and stops with an unsupported error.
+A human player's truck now shuns what is shrouded, worked out from the cells each object covers. A fogged enemy building stays fogged once the player has seen it (`m_everSeenByPlayer`, forced off when every cell is shrouded or it is off the map), a neutral immobile object in fog stays fogged, an enemy mine in fog is shrouded even once seen, and an `ALWAYS_VISIBLE` object is clear; the path no longer stops with an unsupported error. A `MAP_SWITCH_BORDER` reset keeps each object's seen flags, though the port has no ghost/snapshot state, so retail's restore of a previous status (which marks a never-seen fogged ghost seen) is not reproduced.
 
 A Chinook gathers supplies as a truck does when its container is empty, with its Upgrade_AmericaSupplyLines boost; its landing, evacuation and combat-drop states are described below.
 
@@ -3199,6 +3213,23 @@ dozer-construct buttons on a factory queue the unit through `ProductionUpdate`,
 taking its production id before the queue's checks, and a computer player binds
 a work order to the factory only when the queue accepts it.
 
+`TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_OBJECTTYPE` takes the team's button
+source object as `AIGroup::getSpecialPowerSourceObject`/`getCommandButtonSourceObject`
+does (with no such member it does nothing) and searches from the group's
+`getCenter` (the AI members' centroid, or every non-held member's centroid when
+none has an AI) for the closest object of
+the named template within `REALLY_FAR` that is on the source's map status and
+is an enemy or neutral to the team's player (or a team that player owns, but
+not another player's ally); a name that is not a template is looked up as an
+`ObjectTypes` list instead, taking the nearest object of each type in list
+order and keeping the strictly closer one. A template with no match returns
+before issuing the button; a missing list, or no match in it, still issues the
+button with a null target, so `STOP` idles each member and the other
+object-target buttons do nothing. `PartitionFilterValidCommandButtonTarget` is
+not reproduced because it needs the unported
+`ActionManager::canDoSpecialPowerAtObject`; a special-power button can pick a
+target it would reject, and a special power with a null target is not run.
+
 Scripts set units guarding where they stand, a position, an object or a trigger area
 (`AIGuardState` and its machine). A guard returns, waits, attacks what comes within
 its inner range, chases within its outer range until `GuardChaseUnitsDuration` runs
@@ -3262,7 +3293,21 @@ where the port had taken the destination's layer.
 
 `TEAM_HUNT_WITH_COMMAND_BUTTON` sets `CommandButtonHuntUpdate`: a weapon button hunts
 with its weapon locked until someone other than the AI gives an order. A special power
-or a way of entering scans for a victim while idle, which stops by name.
+with a `SpecialAbilityUpdate` scans every `ScanRate` while idle and its ability
+inactive, and otherwise waits `ScanRate`; a hijack, carbomb or sabotage button
+scans for the nearest object its predicate accepts (`CONVERT_TO_CARBOMB` allows
+neutrals). Both apply the partition's
+alive, same-map and undetected-stealth filters, then the button's relationship
+(neutrals only for carbomb; a capture power skips the caster's and allied buildings
+instead), order the victim through `doCommandButtonAtObject` from the AI, and sleep
+rather than stop when nothing is found. A special power with no ability update (an
+`OCLSpecialPower`, for one) sleeps forever, as `findSpecialAbilityUpdate` returning
+null does. The special-power scan uses the attack-priority ordering and the
+capture/Black-Lotus exceptions but still omits
+`ActionManager::canDoSpecialPowerAtObject`'s readiness, shroud and per-power target
+checks. A container's hidden riders hide it only through
+`GarrisonContain::getApparentControllingPlayer`; an overlord, transport, cave or
+parachute full of undetected stealth riders stays visible.
 
 A player's tunnels share a `TunnelTracker`: units enter and leave any of them, heal
 inside, and die in the cave-in when the last one goes. A tunnel remembers an enemy that

@@ -322,6 +322,16 @@ keeps a move-and-evacuate order given during a flight or combat drop pending
 until idle, and a member's death runs its team prototype's
 `teamOnUnitDestroyedScript`. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 027 ports more of the AI and scripting without claiming a new milestone:
+a hacker's ordinary commands and a railed transport's AI and script commands
+through the base AI dispatch (a player stop still clears the railed transport's
+machine), `CommandButtonHuntUpdate`'s special-power and enter hunts, the
+continue-attack range retarget after a victim is cleared, a mob member's own
+mood target and self-tasking mark,
+`TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_OBJECTTYPE`, and the per-player memory
+that keeps a fogged enemy building fogged (a map-border switch keeps the seen
+flags rather than restoring a ghost snapshot). The remaining limitations are
+the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

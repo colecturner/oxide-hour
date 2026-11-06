@@ -29,9 +29,9 @@ use crate::module::{
 };
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::boundary_distance_2d_to_position;
+use crate::partition::{boundary_distance_2d_to_position, closest_object_to_position};
 use crate::pathfind::destination::can_crush_or_squish;
 use crate::pathfind::search::{
     is_view_blocked_by_obstacle, is_view_blocked_by_obstacle_at_position,
@@ -989,7 +989,9 @@ pub(super) fn enter_fire_weapon(
 /// if it is one's: the shot, when the weapon is ready and, on a turret, is
 /// one of that turret's. A goal other than the AI's current victim, as a
 /// turret's own target is, gives way to the current victim, if any. A
-/// weapon that keeps on through nearby targets is not ported.
+/// weapon that keeps on through nearby targets retargets after a cleared
+/// victim to the closest object it could attack around the original
+/// victim's position.
 pub(super) fn fire_weapon(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1051,14 +1053,48 @@ pub(super) fn fire_weapon(
     }
     let o = &mut list.objects[object];
     o.status &= !status_bit("IGNORING_STEALTH");
+    // `AIAttackFireWeaponState::update`: a shot that cleared its victim, by
+    // destroying it or by masking a mine, with a weapon that keeps on
+    // through nearby targets, looks around the *original* victim's
+    // position (not the current one) for the closest object the AI could
+    // attack as a new target, controlled by the same player and with the
+    // same map status. A hit becomes the machine goals, and the AI's
+    // current victim on its next update; the original victim position stays
+    // the first one. A turret's fire state has no original-victim position,
+    // so it never retargets.
     let v = &list.objects[victim];
     let cleared = v.effectively_dead
+        || v.status & OBJECT_STATUS_DESTROYED != 0
         || (is_kind_of(&ctx.things.templates[v.template], "MINE")
             && v.status & status_bit("MASKED") != 0);
-    if continue_range > 0.0 && cleared {
-        return Err(unsupported(
-            "a weapon keeping on through nearby targets is not ported",
-        ));
+    if turret.is_none() && continue_range > 0.0 && cleared {
+        let original_pos = attack(list, object, module).original_victim_pos;
+        let last_source = ai(list, object, module).last_command_source;
+        let victim_player = controlling_player(list, ctx, victim);
+        let off_map = list.objects[object].off_map;
+        let found = closest_object_to_position(list, original_pos, continue_range, |other| {
+            Ok(
+                is_able_to_attack_specific_object(list, ctx, object, other, last_source)?
+                    && controlling_player(list, ctx, other) == victim_player
+                    && list.objects[other].off_map == off_map,
+            )
+        })?;
+        if let Some(new_victim) = found {
+            let id = list.objects[new_victim].id;
+            let position = list.objects[new_victim].position;
+            // `AIAttackState::notifyNewVictimChosen`: the machine goal and
+            // the attack sub-machine goal, without touching
+            // `m_originalVictimPos`. The AI's current victim is not set
+            // here; `AIAttackState::update` copies the machine goal into it
+            // on the next update.
+            attack(list, object, module).goal = id;
+            let machine = ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine");
+            machine.goal_object = id;
+            machine.goal_position = position;
+        }
     }
     if let Some(slot) = turret {
         ai_mut(list, object, module).turrets[slot]

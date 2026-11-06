@@ -56,6 +56,10 @@ const OBJECT_STATUS_RECONSTRUCTING: u128 = 1 << 21;
 /// `SPAWN_UPDATE_RATE`: half a second between spawning checks.
 const SPAWN_UPDATE_RATE: i32 = 15;
 
+/// `MAX_SQUIRRELLINESS`: the most of a mob whose members may go off on
+/// their own.
+const MAX_SQUIRRELLINESS: f32 = 1.0;
+
 /// `NONE_SPAWNED_YET`.
 pub const NONE_SPAWNED_YET: u32 = 0xffff_ffff;
 
@@ -1757,6 +1761,33 @@ pub(crate) fn update_slaved(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `SpawnBehavior::maySpawnSelfTaskAI`: whether a spawner lets one more
+/// member go off on its own. It never does with no spawned members or no
+/// squirrelliness to spare, nor when the spawner was last told what to do
+/// by other than the AI; otherwise the share already self tasking must be
+/// below the member's ratio. The spawner's count starts at
+/// `NONE_SPAWNED_YET`, as in the original, not zero.
+fn may_spawn_self_task_ai(
+    list: &ObjectList,
+    master: usize,
+    spawner: usize,
+    max_self_taskers_ratio: f32,
+) -> bool {
+    let ModuleState::Spawn(state) = &list.objects[master].modules[spawner].state else {
+        unreachable!("a SpawnBehavior module");
+    };
+    if state.spawn_count == 0 || max_self_taskers_ratio == 0.0 {
+        return false;
+    }
+    let Some(master_ai) = ai_module(list, master) else {
+        return false;
+    };
+    if ai(list, master, master_ai).last_command_source != CommandSource::Ai {
+        return false;
+    }
+    state.self_tasking_spawn_count as f32 / (state.spawn_count as f32) < max_self_taskers_ratio
+}
+
 /// `MobMemberSlavedUpdate::update`, every frame: a member whose mob is
 /// gone is killed (its slaved effects are the client's).
 /// With both AIs (and drawables, which every member has), a member with
@@ -1767,9 +1798,14 @@ pub(crate) fn update_slaved(
 /// already, or the nexus itself when that stands still or its goal is
 /// near the map's origin; critically far, it may give up and die, and
 /// first heads straight for the nexus. Moving with the mob, it may change
-/// its locomotors. Standing, it stops when the nexus idles. No one has a
-/// victim yet, as an attack is not ported, nor a member a mood target of
-/// its own, when told to do something by other than the AI.
+/// its locomotors. Standing, it stops when the nexus idles. A member the
+/// nexus lets go its own way below its squirrelliness, and which no other
+/// command of its own has touched, looks for a mood target: one different
+/// from its victim starts an attack with 999 shots from the AI and marks
+/// it self tasking. With no target, with the share reached or without
+/// squirrelliness, it starts no new attack; the mark is cleared only
+/// when it has no victim. The original's remembered master victim (its
+/// `m_primaryVictim`) is not kept, as a member has no state for it.
 pub(crate) fn update_mob_member(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1822,7 +1858,8 @@ pub(crate) fn update_mob_member(
     };
     let (must_catch_up_radius, squirrelliness, bail_time) = (
         data.must_catch_up_radius as f32,
-        data.squirrelliness_ratio,
+        // `onObjectCreated`: `MIN(MAX_SQUIRRELLINESS, MAX(0, ratio))`.
+        data.squirrelliness_ratio.clamp(0.0, MAX_SQUIRRELLINESS),
         data.catch_up_crisis_bail_time,
     );
     let master_distance = locomotor_distance_to_goal(list, ctx, master, master_ai)?;
@@ -1889,26 +1926,39 @@ pub(crate) fn update_mob_member(
         }
         return Ok(UPDATE_SLEEP_NONE);
     }
-    let has_spawner = (0..list.objects[master].modules.len()).any(|m| {
+    let Some(spawner) = (0..list.objects[master].modules.len()).find(|&m| {
         matches!(
-            module_data(list, ctx, master, m),
-            Some(ModuleData::SpawnBehavior(_))
+            &list.objects[master].modules[m].state,
+            ModuleState::Spawn(_)
         )
-    });
-    if !has_spawner {
+    }) else {
         return Ok(UPDATE_SLEEP_NONE);
-    }
+    };
     if ai(list, master, master_ai).is_idle() {
         crate::ai_player::ai_idle(list, ctx, object)?;
         return Ok(UPDATE_SLEEP_NONE);
     }
-    // maySpawnSelfTaskAI, with the mob's last command from the AI and a
-    // count of those self tasking, only matters to one told otherwise.
-    if squirrelliness != 0.0
-        && ai(list, master, master_ai).last_command_source == CommandSource::Ai
+    // `maySpawnSelfTaskAI`, then the member's own last command: one the
+    // player or a script has directed more recently than the AI keeps to
+    // it.
+    let victim = list.find(ai(list, object, my_ai).current_victim);
+    let mut self_tasked = false;
+    if may_spawn_self_task_ai(list, master, spawner, squirrelliness)
         && ai(list, object, my_ai).last_command_source != CommandSource::Ai
     {
-        return Err(unsupported("a mob member's own mood target is not ported"));
+        let new_target = crate::ai::mood::next_mood_target(list, ctx, object, my_ai, false, false)?;
+        if let Some(new_target) = new_target.filter(|&new_target| Some(new_target) != victim) {
+            crate::ai::attack::ai_attack_object_with_max_shots(
+                list,
+                ctx,
+                object,
+                my_ai,
+                new_target,
+                999,
+                CommandSource::Ai,
+            )?;
+            self_tasked = true;
+        }
     }
     let ModuleState::MobMemberSlaved {
         is_self_tasking, ..
@@ -1916,7 +1966,14 @@ pub(crate) fn update_mob_member(
     else {
         unreachable!("a MobMemberSlavedUpdate module");
     };
-    *is_self_tasking = false;
+    // `if (!victim)`: only a member with no victim loses the mark; after a
+    // self task the new target stands in for its `victim`, as in the
+    // original.
+    if self_tasked {
+        *is_self_tasking = true;
+    } else if victim.is_none() {
+        *is_self_tasking = false;
+    }
     Ok(UPDATE_SLEEP_NONE)
 }
 

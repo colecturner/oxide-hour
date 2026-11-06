@@ -105,14 +105,23 @@ const AI_AGGRESSIVE: i32 = 2;
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
 /// the transport's, which only adds attack orders for its passengers.
-const MOVING_AI_MODULES: [&[u8]; 11] = [
+/// A hacker's ordinary commands are the base's: `HackInternetAIUpdate::
+/// aiDoCommand` keeps a command pending only in its `HACK_INTERNET` or
+/// `PACKING` state, and the port has neither state, nor anything that gives
+/// a hacker a pending command (`frame.rs`), so that branch is unreachable
+/// and every command reaches the base. A railed transport's AI and script
+/// commands are the base's, while [`railed_transport_ignores_player_command`]
+/// keeps its player commands from reaching it.
+const MOVING_AI_MODULES: [&[u8]; 13] = [
     b"ChinookAIUpdate",
     b"DeliverPayloadAIUpdate",
     b"DeployStyleAIUpdate",
+    b"HackInternetAIUpdate",
     b"JetAIUpdate",
     b"MissileAIUpdate",
     b"AIUpdateInterface",
     b"DozerAIUpdate",
+    b"RailedTransportAIUpdate",
     b"WorkerAIUpdate",
     b"SupplyTruckAIUpdate",
     b"TransportAIUpdate",
@@ -175,6 +184,34 @@ pub(super) fn is_computer_controlled(
 ) -> bool {
     let player = controlling_player(list, ctx, object);
     ctx.players.players[player].player_type == PlayerType::Computer
+}
+
+/// `RailedTransportAIUpdate::aiDoCommand`: a command from the player other
+/// than `AICMD_EXECUTE_RAILED_TRANSPORT` and `AICMD_EVACUATE` is ignored
+/// before the base command, leaving the machine unchanged. Neither command
+/// is modelled in the port, so every player command that reaches this
+/// moving dispatch is ignored. `aiIdle` (`ai_player::ai_idle_from`) does
+/// not consult this filter yet, so a player's `STOP` still clears a railed
+/// transport's machine; AI and script commands continue to the base
+/// command.
+fn railed_transport_ignores_player_command(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> bool {
+    if source != CommandSource::Player {
+        return false;
+    }
+    let o = &list.objects[object];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    ctx.things.templates[o.template].behavior_modules[i]
+        .name
+        .as_slice()
+        == b"RailedTransportAIUpdate"
 }
 
 /// `AIUpdateInterface::setGoalPositionClipped`: a position from a player
@@ -308,6 +345,9 @@ pub fn ai_move_to_position_even_if_sleeping(
         // modules that forbid player commands ignore them before dispatch.
         return Ok(());
     }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
     if !MOVING_AI_MODULES.contains(&name) {
         return Err(unsupported(&format!(
             "moving a unit with {}, to a position, is not ported",
@@ -378,6 +418,9 @@ pub(crate) fn ai_move_to_object(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
     let id = list.objects[goal].id;
     if intercept_command(
         list,
@@ -446,6 +489,9 @@ pub fn ai_follow_path(
         return Ok(());
     }
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
         return Ok(());
     }
     let command = AiCommand::FollowPath {
@@ -1059,6 +1105,9 @@ pub fn ai_attack_move_to_position(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
     if intercept_command(
         list,
         ctx,
@@ -1135,6 +1184,9 @@ pub(crate) fn ai_get_healed(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
     let thing = &ctx.things.templates[o.template];
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
@@ -1148,7 +1200,10 @@ pub(crate) fn ai_get_healed(
     private_enter(list, ctx, object, module, heal_pad, source)
 }
 
-/// `aiEnter`, through `aiDoCommand`.
+/// `aiEnter`, through `aiDoCommand`: `isAllowedToRespondToAiCommands`
+/// rejects the dead, a computer player's sleeping units and a player's
+/// command to a module that forbids them before the railed transport's
+/// player filter and any dispatch.
 pub fn ai_enter(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1158,6 +1213,19 @@ pub fn ai_enter(
     source: CommandSource,
 ) -> io::Result<()> {
     if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
+    {
+        return Ok(());
+    }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
         return Ok(());
     }
     let id = list.objects[goal].id;
@@ -1774,6 +1842,9 @@ pub(super) fn check_can_follow(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(false);
+    }
     // AssaultTransportAIUpdate::aiDoCommand: any other command from
     // outside the AI resets it, forgetting its members.
     if source != CommandSource::Ai {
@@ -1798,10 +1869,7 @@ pub(super) fn check_can_follow(
     };
     let name = thing.behavior_modules[i].name.as_slice();
     // An assault transport's machine is the plain AIStateMachine.
-    if !MOVING_AI_MODULES.contains(&name)
-        && name != b"RailedTransportAIUpdate"
-        && name != b"AssaultTransportAIUpdate"
-    {
+    if !MOVING_AI_MODULES.contains(&name) && name != b"AssaultTransportAIUpdate" {
         return Err(unsupported(&format!(
             "a unit with {} following a waypoint path is not ported",
             String::from_utf8_lossy(name)

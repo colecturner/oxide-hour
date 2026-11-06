@@ -29,6 +29,7 @@ use iron_dunes_core::fast_math::{
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 
@@ -199,6 +200,12 @@ pub struct PartitionData {
     /// The cell holding the object's position when its cells were last
     /// updated.
     pub last_cell: Option<usize>,
+    /// `m_everSeenByPlayer`: set when a status query finds one of the
+    /// object's cells clear, cleared when it finds every cell shrouded or
+    /// no cells at all. A fogged enemy building stays fogged only if its
+    /// viewer has seen it. Like the original's lazy cached status query,
+    /// asking for the status writes this.
+    pub ever_seen_by_player: [Cell<bool>; MAX_PLAYER_COUNT],
 }
 
 /// `PartitionManager`.
@@ -761,6 +768,7 @@ pub(crate) fn register_object(list: &mut ObjectList, object: usize) {
         coi_array_count: calc_max_coi(pm, geometry.major_radius, geometry.minor_radius),
         dirty: DirtyStatus::NotDirty,
         last_cell: None,
+        ever_seen_by_player: std::array::from_fn(|_| Cell::new(false)),
     });
     pm.make_dirty(object, true);
 }
@@ -821,6 +829,23 @@ pub(crate) fn set_active_boundary(
         .rev()
         .filter(|&o| list.objects[o].id != crate::object::INVALID_ID)
         .collect();
+    // `unRegisterObject` deletes each object's data and a new
+    // `PartitionData` starts every player's `m_everSeenByPlayer` false. The
+    // original's ghost objects put the old status back after the reset with
+    // `friend_setShroudednessPrevious`, so a player keeps a building it saw
+    // in fog. Keep the flags across the rebuild.
+    let ever_seen: Vec<[bool; MAX_PLAYER_COUNT]> = objects
+        .iter()
+        .map(|&object| {
+            list.partition
+                .data
+                .get(object)
+                .and_then(Option::as_ref)
+                .map_or([false; MAX_PLAYER_COUNT], |data| {
+                    std::array::from_fn(|player| data.ever_seen_by_player[player].get())
+                })
+        })
+        .collect();
     for &object in &objects {
         unregister_object(list, object);
         list.objects[object].sightings = Sightings::default();
@@ -863,6 +888,17 @@ pub(crate) fn set_active_boundary(
         crate::object::set_off_map(list, ctx, object);
     }
     restore(&mut list.partition, true);
+    // `restorePartitionData`'s `friend_setShroudednessPrevious`: after the
+    // objects and cells are back, give each object back the memory the
+    // reset dropped.
+    for (i, &object) in objects.iter().enumerate() {
+        let data = list.partition.data[object]
+            .as_mut()
+            .expect("a registered object");
+        for (flag, seen) in data.ever_seen_by_player.iter().zip(ever_seen[i]) {
+            flag.set(seen);
+        }
+    }
 }
 
 /// `PartitionManager::update`: each dirty object, from the front of the
@@ -1057,9 +1093,10 @@ pub(crate) fn relationship_to_default_team(
 /// viewer's controlling player: every cell the object is on is shrouded, or
 /// it is off the map, or the cells are at best fogged and a ghost object
 /// (only what is immobile and not drawn by default has one) shows no such
-/// thing in fog. Whether the player ever saw another's building, which
-/// decides whether it shows in fog, is not kept, and not ported.
-pub(crate) fn is_shrouded_for(
+/// thing in fog. A fogged enemy building stays fogged once the player has
+/// seen it (`m_everSeenByPlayer`); a fogged enemy mine is always shrouded,
+/// while the neutral test answers a neutral mine first.
+pub fn is_shrouded_for(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     viewer: usize,
@@ -1076,16 +1113,21 @@ pub(crate) fn is_shrouded_for(
     if !pm.updated_since_last_reset {
         return Ok(false);
     }
+    let player = crate::upgrade::controlling_player(list, ctx, viewer);
+    let ever_seen = &data.ever_seen_by_player[player];
     if data.cells.is_empty() {
+        // Stuff off the map has no COIs: force it as never seen.
+        ever_seen.set(false);
         return Ok(true);
     }
-    let player = crate::upgrade::controlling_player(list, ctx, viewer);
     let status = |cell: &usize| pm.cells[*cell].shroud_status(player);
     if data
         .cells
         .iter()
         .all(|c| status(c) == CellShroudStatus::Shrouded)
     {
+        // Every cell is shrouded: force it as never seen.
+        ever_seen.set(false);
         return Ok(true);
     }
     if data
@@ -1093,6 +1135,8 @@ pub(crate) fn is_shrouded_for(
         .iter()
         .any(|c| status(c) == CellShroudStatus::Clear)
     {
+        // Clear, or at least partly clear: the player has seen it.
+        ever_seen.set(true);
         return Ok(false);
     }
     let immobile = is_kind_of(thing, "IMMOBILE");
@@ -1105,15 +1149,16 @@ pub(crate) fn is_shrouded_for(
         return Ok(false);
     }
     if crate::contain::relationship(list, ctx, viewer, object) == Relationship::Neutral {
+        // Anything neutral that moves around is not rendered inside fog.
         return Ok(!immobile);
     }
+    // An enemy unit is always shrouded unless it is a building the player
+    // has already seen. A fogged enemy mine is always shrouded, seen or
+    // not; the neutral branch above has already answered neutral mines.
     if is_kind_of(thing, "MINE") {
         return Ok(true);
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "whether a player ever saw a fogged building is not ported",
-    ))
+    Ok(!(immobile && ever_seen.get()))
 }
 
 /// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_FOGGED` or worse

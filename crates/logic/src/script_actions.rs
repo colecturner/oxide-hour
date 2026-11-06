@@ -20,6 +20,7 @@ use crate::script_engine::{
     player_named, remove_all_object_sequential_scripts, set_sequential_timer, team_named,
     unit_named, SequentialScript,
 };
+use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
@@ -800,6 +801,193 @@ fn nearest_target(
         }
     }
     Ok(best)
+}
+
+/// `AIGroup::getSpecialPowerSourceObject` or `getCommandButtonSourceObject`:
+/// the first member of the group that has the button's power module, or
+/// whose command set has a button of the button's command type.
+fn command_button_source_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    group: &[usize],
+    button: usize,
+) -> Option<usize> {
+    let b = &ctx.commands.buttons[button];
+    if let Some(power) = b.special_power.as_deref() {
+        return group.iter().copied().find(|&member| {
+            (0..list.objects[member].modules.len()).any(|module| {
+                crate::upgrade::module_data(list, ctx, member, module)
+                    .and_then(ModuleData::special_power_module)
+                    .is_some_and(|data| data.special_power.as_deref() == Some(power))
+            })
+        });
+    }
+    let command = b.command;
+    group.iter().copied().find(|&member| {
+        crate::command_button::command_buttons_of(list, ctx, member)
+            .into_iter()
+            .any(|button| ctx.commands.buttons[button].command == command)
+    })
+}
+
+/// `Player::getRelationship(team)`: the player's override for the team, then
+/// for the team's controlling player, else neutral.
+fn player_team_relationship(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    team: usize,
+) -> Relationship {
+    let player_data = &ctx.players.players[player];
+    if let Some(&relationship) = player_data.team_relations.get(&team) {
+        return relationship;
+    }
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    player_data
+        .relations
+        .get(&owner)
+        .copied()
+        .unwrap_or(Relationship::Neutral)
+}
+
+/// `PartitionFilterPlayerAffiliation` with `ALLOW_ENEMIES | ALLOW_NEUTRAL`
+/// and `match`: enemies and neutrals pass; an ally passes only when it is
+/// the asking player's own, as the filter's final same-player check does.
+fn player_affiliation_allowed(ctx: &NewObjectContext<'_>, player: usize, team: usize) -> bool {
+    match player_team_relationship(ctx, player, team) {
+        Relationship::Enemies | Relationship::Neutral => true,
+        Relationship::Allies => {
+            ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner == player
+        }
+    }
+}
+
+/// `AIGroup::getCenter`: the average of the members with an AI that are not
+/// held. When no member has an AI, it averages every non-held member, as
+/// the original's fallback for a team of structures does.
+fn team_center(list: &ObjectList, group: &[usize]) -> [f32; 3] {
+    fn add(center: &mut [f32; 3], count: &mut usize, position: [f32; 3]) {
+        for (sum, value) in center.iter_mut().zip(position) {
+            *sum += value;
+        }
+        *count += 1;
+    }
+
+    let mut center = [0.0; 3];
+    let mut count = 0;
+    for &member in group {
+        if list.objects[member].disabled_mask & (1 << DISABLED_HELD) != 0
+            || ai_module_of(list, member).is_none()
+        {
+            continue;
+        }
+        add(&mut center, &mut count, list.objects[member].position);
+    }
+    if count == 0 {
+        for &member in group {
+            if list.objects[member].disabled_mask & (1 << DISABLED_HELD) != 0 {
+                continue;
+            }
+            add(&mut center, &mut count, list.objects[member].position);
+        }
+    }
+    center.map(|value| value / count as f32)
+}
+
+/// A candidate of `doTeamUseCommandButtonOnNearestObjectType`: the player's
+/// enemy or neutral, on the source object's map status, whose template is
+/// the named one. `PartitionFilterValidCommandButtonTarget` is not
+/// reproduced: its `isValidToUseOn` needs the unported
+/// `ActionManager::canDoSpecialPowerAtObject`, and the pinned check rejects
+/// every weapon, stop and enter button anyway because those have no special
+/// power template. `do_command_button_at_object` rechecks a weapon button's
+/// relationship options after the search.
+fn command_button_target_allowed(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    off_map: bool,
+    template: usize,
+    other: usize,
+) -> bool {
+    let o = &list.objects[other];
+    o.off_map == off_map
+        && player_affiliation_allowed(ctx, player, o.team)
+        && crate::contain::is_equivalent_to(ctx, template, o.template)
+}
+
+/// The template branch of `doTeamUseCommandButtonOnNearestObjectType`: the
+/// closest object of the template, or none. The original returns before
+/// issuing the button when this branch finds nothing.
+fn nearest_template_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    player: usize,
+    off_map: bool,
+    template: usize,
+) -> io::Result<Option<usize>> {
+    crate::partition::closest_object_to_position(list, from, REALLY_FAR, |other| {
+        Ok(command_button_target_allowed(
+            list, ctx, player, off_map, template, other,
+        ))
+    })
+}
+
+/// The `ObjectTypes` fallback of `doTeamUseCommandButtonOnNearestObjectType`:
+/// the nearest object of each named type in list order, keeping the strictly
+/// closer one. `None` is passed on to the group as the original's null
+/// target, so the caller must still issue the button.
+fn nearest_object_type_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    player: usize,
+    off_map: bool,
+    types: &[Vec<u8>],
+) -> io::Result<Option<usize>> {
+    let mut best = None;
+    let mut closest_dist_sqr = 0.0f32;
+    for name in types {
+        let Some(template) = ctx.things.find_index(name) else {
+            continue;
+        };
+        let Some(found) =
+            crate::partition::closest_object_to_position(list, from, REALLY_FAR, |other| {
+                Ok(command_button_target_allowed(
+                    list, ctx, player, off_map, template, other,
+                ))
+            })?
+        else {
+            continue;
+        };
+        let p = list.objects[found].position;
+        let (dx, dy) = (p[0] - from[0], p[1] - from[1]);
+        let dist_sqr = dx * dx + dy * dy;
+        if best.is_none() || dist_sqr < closest_dist_sqr {
+            best = Some(found);
+            closest_dist_sqr = dist_sqr;
+        }
+    }
+    Ok(best)
+}
+
+/// `AIGroup::groupDoCommandButtonAtObject` with the fallback's null target:
+/// `Object::doCommandButtonAtObject` idles for `STOP`; the other object-target
+/// cases either do nothing without an object or need one (the special-power,
+/// combat-drop and enter paths pass it on).
+fn command_button_at_no_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    button: usize,
+) -> io::Result<()> {
+    if GUI_COMMAND_NAMES[ctx.commands.buttons[button].command] != "STOP" {
+        return Ok(());
+    }
+    for &member in group {
+        crate::command_button::do_command_button(list, ctx, member, button, CommandSource::Script)?;
+    }
+    Ok(())
 }
 
 /// `chooseLocomotorSet(LOCOMOTORSET_NORMAL)` and then `aiMoveToObject`;
@@ -2392,6 +2580,59 @@ pub(crate) fn execute_action(
                     button,
                     CommandSource::Script,
                 )?;
+            }
+            Ok(())
+        }
+        action::TEAM_ALL_USE_COMMANDBUTTON_ON_NEAREST_OBJECTTYPE => {
+            // doTeamUseCommandButtonOnNearestObjectType: the team's group,
+            // its button source object for the filters, and one target for
+            // every member, carrying the button or not.
+            let (Some(team), Some(button)) = (
+                team_named(list, ctx, &p[0].string),
+                ctx.commands.find_button(&p[1].string),
+            ) else {
+                return Ok(());
+            };
+            let group = crate::ai::group::team_group(list, ctx, team);
+            if group.is_empty() {
+                return Ok(());
+            }
+            let Some(source) = command_button_source_object(list, ctx, &group, button) else {
+                return Ok(());
+            };
+            let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+            let center = team_center(list, &group);
+            let off_map = list.objects[source].off_map;
+            let object_type = &p[2].string;
+            // A template by name first; only when none exists does the
+            // original fall back to the named ObjectTypes list.
+            let target = if let Some(template) = ctx.things.find_index(object_type) {
+                let Some(target) =
+                    nearest_template_target(list, ctx, center, player, off_map, template)?
+                else {
+                    return Ok(());
+                };
+                Some(target)
+            } else {
+                let types = object_type_list(list, object_type).unwrap_or_default();
+                nearest_object_type_target(list, ctx, center, player, off_map, &types)?
+            };
+            match target {
+                Some(target) => {
+                    for member in group {
+                        crate::command_button::do_command_button_at_object(
+                            list,
+                            ctx,
+                            member,
+                            button,
+                            target,
+                            CommandSource::Script,
+                        )?;
+                    }
+                }
+                // The original still calls groupDoCommandButtonAtObject
+                // with a null target on this branch.
+                None => command_button_at_no_object(list, ctx, &group, button)?,
             }
             Ok(())
         }
