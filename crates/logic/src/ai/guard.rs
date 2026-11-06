@@ -43,6 +43,8 @@ const MAX_TRANSITIONS: usize = 20;
 
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
+const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 /// `DISABLED_UNMANNED`, as a mask.
 const DISABLED_UNMANNED: u32 = 1 << 5;
 
@@ -317,18 +319,84 @@ fn can_hijack_vehicle(
     crate::collide::would_like_to_collide_with(list, ctx, object, other)
 }
 
+/// `ActionManager::canEnterObject`'s aircraft/airfield special case: a
+/// deck-height aircraft at or below its carrier's deck cannot enter, nor
+/// can one not above its own layer. Then only an airfield of the same
+/// player that already holds its space, or can reserve one for its
+/// template, lets it in. A `FlightDeckBehavior` is a
+/// `ParkingPlaceBehaviorInterface` too, so both are asked in module order.
+fn can_enter_airfield(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+) -> io::Result<bool> {
+    let (o, pad) = (&list.objects[object], &list.objects[target]);
+    if o.status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0
+        && crate::physics::carrier_deck_height(list, ctx, object) >= o.position[2]
+    {
+        return Ok(false);
+    }
+    let [x, y, z] = o.position;
+    // `Object::isAboveTerrain` measures against `getLayerHeight` clipped to
+    // the object's layer.
+    if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, o.layer)?
+        <= 0.0
+    {
+        return Ok(false);
+    }
+    if controlling_player(list, ctx, object) != controlling_player(list, ctx, target) {
+        return Ok(false);
+    }
+    for m in 0..pad.modules.len() {
+        match module_data(list, ctx, target, m) {
+            Some(ModuleData::ParkingPlaceBehavior(_)) => {
+                if crate::parking_place::has_reserved_space(list, target, m, o.id) {
+                    return Ok(true);
+                }
+                if crate::parking_place::should_reserve_door_when_queued(ctx, o.template)
+                    && crate::parking_place::has_available_space_for(
+                        list, ctx, target, m, o.template,
+                    )
+                {
+                    return Ok(true);
+                }
+            }
+            Some(ModuleData::FlightDeckBehavior(_)) => {
+                let ModuleState::Ai(ai) = &pad.modules[m].state else {
+                    continue;
+                };
+                let Some(deck) = ai.flight_deck.as_ref() else {
+                    continue;
+                };
+                if crate::flight_deck::has_reserved_space(deck, o.id) {
+                    return Ok(true);
+                }
+                if crate::flight_deck::should_reserve_door_when_queued()
+                    && crate::flight_deck::has_available_space_for(list, target, m)
+                {
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// `ActionManager::canEnterObject`, from the AI and without the capacity
 /// check for the search: not the dead, nor what is under construction or
 /// sold; no mob, cargo plane, structure or immobile object, nor at what a
 /// microwave tank subdues. Infantry may take over an unmanned vehicle. A
 /// unit with a crate's collide module may want to collide with the goal
-/// instead, and an aircraft looks for a place at an airfield, neither of
-/// which is ported. It must have a contain: a heal pad wants the hurt,
-/// another player's container must be empty of all but stealthed riders
-/// (whose capacity is not checked) and not a faction structure; then the
-/// unit must be transportable, and the container valid. The action-shroud
-/// sub-check is not repeated here, as in `moving`'s enter checks.
-fn can_enter_object(
+/// instead, and an aircraft may only enter an airfield that holds or can
+/// reserve a place for it. It must have a contain: a heal pad wants the
+/// hurt, another player's container must be empty of all but stealthed
+/// riders (whose capacity is not checked) and not a faction structure; then
+/// the unit must be transportable, and the container valid. The
+/// action-shroud sub-check is not repeated here, as in `moving`'s enter
+/// checks.
+pub fn can_enter_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -360,10 +428,7 @@ fn can_enter_object(
         return Ok(true);
     }
     if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "an aircraft entering an airfield is not ported",
-        ));
+        return can_enter_airfield(list, ctx, object, target);
     }
     if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
         return Ok(true);

@@ -573,11 +573,21 @@ pub struct AiState {
     /// default `AS_DOZER`.
     pub worker_as_supply_truck: bool,
     /// `ChinookAIUpdate`'s `m_flightStatus`: flying (even on the ground)
-    /// as made, the only status ported; it has no pending command nor
-    /// airfield for healing.
+    /// as made.
     pub chinook: Option<ChinookFlightStatus>,
     /// `ChinookAIUpdate`'s `m_pendingCommand`, while `m_hasPendingCommand`.
     pub chinook_pending: Option<(AiCommand, CommandSource)>,
+    /// The `AICMD_GET_REPAIRED` arm of `ChinookAIUpdate`'s
+    /// `m_pendingCommand`, while `m_hasPendingCommand`: its repair depot
+    /// and source, kept while the Chinook takes off or finishes a landing
+    /// or drop. (`AiCommand` has no repair variant yet.)
+    pub chinook_pending_repair: Option<(crate::object::ObjectId, CommandSource)>,
+    /// `ChinookAIUpdate`'s `m_airfieldForHealing`: the repair depot the
+    /// Chinook registered with, or `INVALID_ID`.
+    pub airfield_for_healing: crate::object::ObjectId,
+    /// Whether the current move is `MOVE_TO_AND_LAND`, which becomes
+    /// `LANDING` on arrival even after the airfield for healing is cleared.
+    pub chinook_to_land: bool,
     /// `hasObjectsWantingToEnterOrExit`, of a Chinook's container, as of its
     /// last update.
     pub chinook_waiting: bool,
@@ -1464,6 +1474,9 @@ impl AiState {
             worker_as_supply_truck: false,
             chinook: None,
             chinook_pending: None,
+            chinook_pending_repair: None,
+            airfield_for_healing: crate::object::INVALID_ID,
+            chinook_to_land: false,
             chinook_waiting: false,
             assault_transport: None,
             allowed_to_chase: false,
@@ -1486,6 +1499,7 @@ impl AiState {
         // ChinookAIUpdate::isIdle: scripts rely on it never claiming to be
         // idle briefly between take-off or landing and what comes next.
         if self.chinook_pending.is_some()
+            || self.chinook_pending_repair.is_some()
             || (self.chinook == Some(ChinookFlightStatus::Landed) && self.chinook_waiting)
         {
             return false;

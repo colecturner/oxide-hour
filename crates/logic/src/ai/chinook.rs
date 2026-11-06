@@ -6,28 +6,44 @@
 //! enter or leave it and taking off again for anything else. It brings a
 //! reinforcement team to a destination, lands, empties its container, sets the
 //! team active and takes off, and with `TransportsExit` it then heads back off
-//! the map. An airfield for healing is not ported.
+//! the map. It can also register with a repair-depot airfield, land there and
+//! heal until full health.
 
 use super::evacuate;
 use super::jet::{do_command, set_locomotor_flags, set_max_lift};
 use super::locomotion::scrub_velocity_2d;
-use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
+use super::moving::{
+    enter_idle, exit_state_to_clear, internal_on_enter, locomotor_distance_to_goal, machine,
+    new_move_to, wake_up_now,
+};
 use super::{ai, ai_mut, layer_height};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::capture::remove_all_contained;
+use crate::contain::relationship;
+use crate::flight_deck;
+use crate::game_logic::is_kind_of;
 use crate::locomotor::{PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType, ModuleState,
     LOCOMOTORSET_NORMAL, LOCOMOTORSET_TAXIING,
 };
-use crate::object::{set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
+use crate::object::{
+    set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use crate::parking_place;
+use crate::partition::is_fogged_for;
 use crate::pathfind::destination::adjust_to_landing_destination;
 use crate::physics::physics_module;
-use crate::upgrade::module_data;
+use crate::player::{PlayerType, Relationship};
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::locomotor::BIGNUM;
 use iron_dunes_data::module::ModuleData;
 use std::io;
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// `chooseLocomotorSet`.
 fn choose_set(
@@ -107,11 +123,287 @@ pub(super) fn evac_and_exit(list: &ObjectList, object: usize, module: usize) -> 
     }
 }
 
+/// A `ParkingPlaceBehaviorInterface`: the airfield's index and its module.
+#[derive(Clone, Copy)]
+enum HealingPlace {
+    FlightDeck(usize, usize),
+    Airfield(usize, usize),
+}
+
+/// `getPP`: a live `FS_AIRFIELD`'s first parking place behavior. The
+/// original does not look at the sold status here.
+fn get_pp(list: &ObjectList, ctx: &NewObjectContext<'_>, id: ObjectId) -> Option<HealingPlace> {
+    let airfield = list.find(id)?;
+    let a = &list.objects[airfield];
+    if a.effectively_dead || !is_kind_of(&ctx.things.templates[a.template], "FS_AIRFIELD") {
+        return None;
+    }
+    (0..a.modules.len()).find_map(|m| match module_data(list, ctx, airfield, m) {
+        Some(ModuleData::FlightDeckBehavior(_)) => Some(HealingPlace::FlightDeck(airfield, m)),
+        Some(ModuleData::ParkingPlaceBehavior(_)) => Some(HealingPlace::Airfield(airfield, m)),
+        _ => None,
+    })
+}
+
+/// `ParkingPlaceBehaviorInterface::setHealee`.
+fn set_healee(list: &mut ObjectList, place: HealingPlace, id: ObjectId, add: bool, now: u32) {
+    match place {
+        HealingPlace::FlightDeck(airfield, module) => {
+            let deck = ai_mut(list, airfield, module).flight_deck.as_mut();
+            flight_deck::set_healee(deck.expect("a flight deck's state"), id, add, now);
+        }
+        HealingPlace::Airfield(airfield, module) => {
+            parking_place::set_healee(list, airfield, module, id, add, now);
+        }
+    }
+}
+
+/// `setAirfieldForHealing`: de-register with the old airfield, if it is a
+/// different one still found, then remember the new one.
+fn set_airfield_for_healing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    id: ObjectId,
+) {
+    let old = ai(list, object, module).airfield_for_healing;
+    if old != INVALID_ID && old != id {
+        if let Some(place) = get_pp(list, ctx, old) {
+            let chinook = list.objects[object].id;
+            set_healee(list, place, chinook, false, ctx.frame);
+        }
+    }
+    ai_mut(list, object, module).airfield_for_healing = id;
+}
+
+/// `Thing::isAboveTerrain`, on the object's own layer.
+fn is_above_terrain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<bool> {
+    let o = &list.objects[object];
+    let [x, y, z] = o.position;
+    Ok(z - layer_height(list, ctx, x, y, o.layer)? > 0.0)
+}
+
+fn is_computer_controlled(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    ctx.players.players[controlling_player(list, ctx, object)].player_type == PlayerType::Computer
+}
+
+/// `ActionManager::canGetRepairedAt`, in the original's order.
+fn can_get_repaired_at(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    repair_depot: usize,
+    source: CommandSource,
+) -> io::Result<bool> {
+    if relationship(list, ctx, object, repair_depot) != Relationship::Allies {
+        return Ok(false);
+    }
+    let (o, depot) = (&list.objects[object], &list.objects[repair_depot]);
+    if o.effectively_dead
+        || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+        || o.disabled_mask != 0
+    {
+        return Ok(false);
+    }
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+        || depot.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
+    {
+        return Ok(false);
+    }
+    let (thing, depot_thing) = (
+        &ctx.things.templates[o.template],
+        &ctx.things.templates[depot.template],
+    );
+    if !is_kind_of(thing, "VEHICLE") {
+        return Ok(false);
+    }
+    if is_kind_of(thing, "AIRCRAFT") {
+        if !is_above_terrain(list, ctx, object)? || !is_kind_of(depot_thing, "FS_AIRFIELD") {
+            return Ok(false);
+        }
+    } else if !is_kind_of(depot_thing, "REPAIR_PAD") {
+        return Ok(false);
+    }
+    if crate::body::health(o) == crate::body::max_health(o) {
+        return Ok(false);
+    }
+    if ctx.players.players[controlling_player(list, ctx, object)].player_type == PlayerType::Human
+        && source != CommandSource::Script
+        && is_fogged_for(list, ctx, object, repair_depot)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// `AIUpdateInterface::setGoalPositionClipped`: a player's position stays
+/// half a partition cell inside the map; an aircraft significantly above
+/// the terrain also keeps its preferred height from the edge.
+fn goal_position_clipped(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> [f32; 3] {
+    let mut pos = pos;
+    if source == CommandSource::Player {
+        let mut fudge = list.partition.cell_size * 0.5;
+        if is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "AIRCRAFT",
+        ) && super::chase::is_significantly_above_terrain(list, ctx, object)
+        {
+            if let Some(current) = ai(list, object, module).current_locomotor {
+                let preferred =
+                    ai(list, object, module).locomotor_set.locomotors[current].preferred_height;
+                fudge = fudge.max(preferred);
+            }
+        }
+        let [hi_x, hi_y] =
+            crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        pos[0] = pos[0].max(fudge).min(hi_x - fudge);
+        pos[1] = pos[1].max(fudge).min(hi_y - fudge);
+    }
+    pos
+}
+
+/// `ChinookAIUpdate::privateGetRepaired`: while not already landing or
+/// landed, and only where it may get repaired, register with the depot,
+/// pick a clear position around it and enter `MOVE_TO_AND_LAND`.
+fn private_get_repaired(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    repair_depot: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let status = ai(list, object, module).chinook.expect("a Chinook");
+    if matches!(
+        status,
+        ChinookFlightStatus::Landing | ChinookFlightStatus::Landed
+    ) {
+        return Ok(());
+    }
+    if !can_get_repaired_at(list, ctx, object, repair_depot, source)? {
+        return Ok(());
+    }
+    let depot_id = list.objects[repair_depot].id;
+    set_airfield_for_healing(list, ctx, object, module, depot_id);
+    let mut pos = list.objects[repair_depot].position;
+    let radius = bounding_circle_radius(&list.objects[repair_depot].geometry) * 100.0;
+    if let Some(found) = find_position_around(list, ctx, pos, radius, ANY_Z_DELTA, None)? {
+        pos = found;
+    }
+    // setMyState(MOVE_TO_AND_LAND, NULL, &pos, cmdSource): `clear` ends a
+    // Chinook evacuation or head-off leg first, then the machine.
+    evacuate::end_chinook_leg_for_command(list, object, module);
+    exit_state_to_clear(list, ctx, object, module)?;
+    let pos = goal_position_clipped(list, ctx, object, module, pos, source);
+    let m = machine(list, object, module);
+    m.goal_object = INVALID_ID;
+    m.goal_position = pos;
+    m.sleep_till = 0;
+    ai_mut(list, object, module).last_command_source = source;
+    ai_mut(list, object, module).chinook_to_land = true;
+    let mut move_to = new_move_to(list, object, module, pos, true);
+    internal_on_enter(list, ctx, object, module, &mut move_to)?;
+    machine(list, object, module).state = AiStateId::MoveTo(move_to);
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `AIUpdateInterface::aiGetRepaired` through `ChinookAIUpdate::aiDoCommand`:
+/// de-register first, as every command does, then either start the repair
+/// or keep the order while taking off, landing or combat dropping.
+pub fn ai_get_repaired(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    repair_depot: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == super::AI_SLEEP
+    {
+        return Ok(());
+    }
+    if source == CommandSource::Player {
+        if let Some(ModuleData::ChinookAiUpdate(data)) = module_data(list, ctx, object, module) {
+            if data.supply.ai.forbid_player_commands {
+                return Ok(());
+            }
+        }
+    }
+    let Some(status) = ai(list, object, module).chinook else {
+        return Ok(());
+    };
+    if matches!(
+        status,
+        ChinookFlightStatus::TakingOff
+            | ChinookFlightStatus::Landing
+            | ChinookFlightStatus::DoingCombatDrop
+    ) {
+        ai_mut(list, object, module).chinook_pending = None;
+        ai_mut(list, object, module).chinook_pending_repair = Some((repair_depot, source));
+        return Ok(());
+    }
+    if status != ChinookFlightStatus::Flying {
+        ai_mut(list, object, module).chinook_pending = None;
+        ai_mut(list, object, module).chinook_pending_repair = Some((repair_depot, source));
+        set_flight_state(list, ctx, object, module, false)?;
+        return Ok(());
+    }
+    let Some(depot) = list.find(repair_depot) else {
+        return Ok(());
+    };
+    ai_mut(list, object, module).chinook_pending = None;
+    ai_mut(list, object, module).chinook_pending_repair = None;
+    private_get_repaired(list, ctx, object, module, depot, source)
+}
+
+/// Whether the `MOVE_TO_AND_LAND` move has reached its goal, as
+/// `AIInternalMoveToState`'s arrival check would find.
+fn move_to_land_arrived(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let (on_path, has_path, close) = {
+        let state = ai(list, object, module);
+        let close = state
+            .current_locomotor
+            .map_or(0.0, |l| state.locomotor_set.locomotors[l].close_enough_dist);
+        (
+            state.locomotor_goal == LocomotorGoalType::PositionOnPath,
+            state.path.is_some(),
+            close,
+        )
+    };
+    if !on_path || !has_path {
+        return Ok(false);
+    }
+    Ok(locomotor_distance_to_goal(list, ctx, object, module)? < close)
+}
+
 /// `aiDoCommand` before the supply truck's: whether the Chinook took the
-/// command to itself. Taking off, landing or dropping it waits. To idle or leave a
-/// factory it passes through; anything else, on the ground, waits for it to
-/// take off. Forgetting an airfield for healing changes nothing, none being
-/// set. The caller has asked `isAllowedToRespondToAiCommands`.
+/// command to itself. Every command first forgets the airfield for healing,
+/// as the original does. Taking off, landing or dropping it waits. To idle
+/// or leave a factory it passes through; anything else, on the ground, waits
+/// for it to take off. The caller has asked `isAllowedToRespondToAiCommands`.
 pub(super) fn intercept_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -121,12 +413,15 @@ pub(super) fn intercept_command(
     source: CommandSource,
 ) -> io::Result<bool> {
     let status = ai(list, object, module).chinook.expect("a Chinook");
+    // `setAirfieldForHealing(INVALID_ID)` first: every command resets it.
+    set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
     let store = |list: &mut ObjectList, command| {
         // A command replaces any pending command, as `m_pendingCommand` is
         // overwritten, and the pending evacuation marker goes with it. A
         // state in progress keeps its own goal marker.
         machine(list, object, module).goal_path.clear();
         ai_mut(list, object, module).chinook_pending = Some((command, source));
+        ai_mut(list, object, module).chinook_pending_repair = None;
     };
     if matches!(
         status,
@@ -155,6 +450,8 @@ pub(super) fn intercept_command(
     // it, unlike the other transports' states of the same ported kinds.
     evacuate::end_chinook_leg_for_command(list, object, module);
     ai_mut(list, object, module).chinook_pending = None;
+    ai_mut(list, object, module).chinook_pending_repair = None;
+    ai_mut(list, object, module).chinook_to_land = false;
     Ok(false)
 }
 
@@ -184,6 +481,7 @@ pub(super) fn begin_flight(
     module: usize,
     landing: bool,
 ) -> io::Result<()> {
+    ai_mut(list, object, module).chinook_to_land = false;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
@@ -402,18 +700,67 @@ fn attack_passengers(
     Ok(())
 }
 
-/// `ChinookAIUpdate::update`, with no airfield for healing. With a container,
-/// when idle: a pending command goes ahead, it lands for those wanting to
-/// enter or leave, and with none it takes off again. On every tenth frame, a
-/// rider with no victim joins its own attack, if the container lets passengers
-/// fire. Its rotor wash (a client effect, drawing from the client random
-/// stream) is only near the ground. Then the supply truck update.
+/// `ChinookAIUpdate::update`. A registered repair depot first: while not
+/// landed it is not healed, while landed it is, and at full health, with no
+/// command waiting, it de-registers and takes off. A depot gone or no longer
+/// an airfield clears the registration. Then, with a container, when idle: a
+/// pending command goes ahead, it lands for those wanting to enter or leave,
+/// and with none (and no airfield for healing) it takes off again. A
+/// `MOVE_TO_AND_LAND` that has arrived becomes `LANDING`. On every tenth
+/// frame, a rider with no victim joins its own attack, if the container lets
+/// passengers fire. Its rotor wash (a client effect, drawing from the client
+/// random stream) is only near the ground. Then the supply truck update.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
+    let now = ctx.frame;
+    let mut airfield = ai(list, object, module).airfield_for_healing;
+    // An EVAC or head-off command replaces whatever was in progress. Those
+    // setters are elsewhere; make sure a stale repair registration or
+    // `MOVE_TO_AND_LAND` marker cannot survive them.
+    if matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_))
+    ) && airfield != INVALID_ID
+    {
+        set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
+        ai_mut(list, object, module).chinook_pending_repair = None;
+        ai_mut(list, object, module).chinook_to_land = false;
+        airfield = INVALID_ID;
+    }
+    if let Some(place) = get_pp(list, ctx, airfield) {
+        let status = ai(list, object, module).chinook.expect("a Chinook");
+        let pending = ai(list, object, module).chinook_pending.is_some()
+            || ai(list, object, module).chinook_pending_repair.is_some();
+        let id = list.objects[object].id;
+        if status == ChinookFlightStatus::Landed
+            && !pending
+            && crate::body::health(&list.objects[object])
+                == crate::body::max_health(&list.objects[object])
+        {
+            // We are completely healed, so take off again.
+            set_healee(list, place, id, false, now);
+            set_flight_state(list, ctx, object, module, false)?;
+        } else {
+            set_healee(list, place, id, status == ChinookFlightStatus::Landed, now);
+        }
+    } else {
+        set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
+    }
+    let moving_to_land = matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::MoveTo(_))
+    );
+    if ai(list, object, module).chinook_to_land
+        && ai(list, object, module).chinook == Some(ChinookFlightStatus::Flying)
+        && moving_to_land
+        && move_to_land_arrived(list, ctx, object, module)?
+    {
+        set_flight_state(list, ctx, object, module, true)?;
+    }
     if crate::contain::contain_module_data(list, ctx, object).is_some() {
         let waiting = has_objects_wanting_to_enter_or_exit(list, object);
         let idle = {
@@ -425,6 +772,12 @@ pub(crate) fn update(
             let status = ai(list, object, module).chinook.expect("a Chinook");
             let pending = ai_mut(list, object, module).chinook_pending.take();
             if let Some((command, source)) = pending {
+                // A later command replaces the one pending slot, including a
+                // pending repair order.
+                ai_mut(list, object, module).chinook_pending_repair = None;
+                // The reconstituted order goes through `aiDoCommand`, which
+                // resets the airfield before it dispatches.
+                set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
                 // A move-and-evacuate order that waited for a flight leg, or
                 // for the take-off a far landing needed, is reconstituted
                 // here; the original's `aiDoCommand` would run it now. Its
@@ -449,9 +802,16 @@ pub(crate) fn update(
                 } else {
                     do_command(list, ctx, object, module, command, source)?;
                 }
+            } else if let Some((depot, source)) =
+                ai_mut(list, object, module).chinook_pending_repair.take()
+            {
+                ai_get_repaired(list, ctx, object, module, depot, source)?;
             } else if waiting && status != ChinookFlightStatus::Landed {
                 set_flight_state(list, ctx, object, module, true)?;
-            } else if !waiting && status == ChinookFlightStatus::Landed {
+            } else if !waiting
+                && status == ChinookFlightStatus::Landed
+                && ai(list, object, module).airfield_for_healing == INVALID_ID
+            {
                 set_flight_state(list, ctx, object, module, false)?;
             }
         }

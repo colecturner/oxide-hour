@@ -8,13 +8,21 @@
 use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
 use super::{ai, ai_mut, template};
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, CommandSource, LocomotorGoalType};
+use crate::module::{AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 use crate::physics::relative_angle_2d;
 use std::io;
 
 /// `aiFaceObject` and `aiFacePosition` through `aiDoCommand`: the dead
-/// ignore it; a jet or Chinook would take it to itself (not ported).
+/// ignore it. A jet takes it when its `JetAIUpdate::aiDoCommand` passes it
+/// to the base update: allowed to fly, not taking off, landing or taxiing,
+/// with no command waiting (the original would replace one, which is not
+/// modelled) and a locomotor. A Chinook takes it when flying with no
+/// command waiting, as its `ChinookAIUpdate::aiDoCommand` does. A flying
+/// Chinook's evacuation or head-off-map leg is cleared first, as that
+/// command path does. The flight legs themselves, and a landed Chinook
+/// that would take off first, still need the command kept for later,
+/// which is not ported.
 pub fn ai_face_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -30,11 +38,72 @@ pub fn ai_face_command(
     if !super::deliver::is_accepting_commands(list, object, module) {
         return Ok(());
     }
-    let state = ai(list, object, module);
-    if state.jet.is_some() || state.chinook.is_some() {
-        return Err(super::unsupported(
-            "a jet or Chinook told to face something is not ported",
-        ));
+    let (jet, chinook) = {
+        let state = ai(list, object, module);
+        (
+            state.jet.as_ref().map(|jet| {
+                (
+                    jet.allow_air_loco,
+                    jet.takeoff_in_progress,
+                    jet.landing_in_progress,
+                    jet.taxi_in_progress,
+                    jet.has_pending_command,
+                    state.current_locomotor.is_some(),
+                )
+            }),
+            state
+                .chinook
+                .map(|status| (status, state.chinook_pending.is_some())),
+        )
+    };
+    if let Some((allow_air_loco, takeoff, landing, taxi, pending, has_locomotor)) = jet {
+        if takeoff || landing || taxi {
+            return Err(super::unsupported(
+                "a jet taking off, landing or taxiing told to face something is not ported",
+            ));
+        }
+        if !allow_air_loco {
+            return Err(super::unsupported(
+                "a jet that may not fly told to face something is not ported",
+            ));
+        }
+        if pending {
+            return Err(super::unsupported(
+                "a jet with a pending command told to face something is not ported",
+            ));
+        }
+        if !has_locomotor {
+            return Err(super::unsupported(
+                "a jet with no current locomotor told to face something is not ported",
+            ));
+        }
+    } else if let Some((status, pending)) = chinook {
+        if status != ChinookFlightStatus::Flying {
+            return Err(super::unsupported(match status {
+                ChinookFlightStatus::Landed => {
+                    "a landed Chinook told to face something is not ported"
+                }
+                ChinookFlightStatus::TakingOff => {
+                    "a Chinook taking off told to face something is not ported"
+                }
+                ChinookFlightStatus::Landing => {
+                    "a Chinook landing told to face something is not ported"
+                }
+                ChinookFlightStatus::DoingCombatDrop => {
+                    "a Chinook doing a combat drop told to face something is not ported"
+                }
+                ChinookFlightStatus::Flying => unreachable!(),
+            }));
+        }
+        if pending {
+            return Err(super::unsupported(
+                "a Chinook with a pending command told to face something is not ported",
+            ));
+        }
+        // A flying Chinook passes the command to `SupplyTruckAIUpdate`, which
+        // clears the machine. Its evacuation and head-off-map legs do not
+        // lock it, unlike the other transports' states of those kinds.
+        super::evacuate::end_chinook_leg_for_command(list, object, module);
     }
     ai_face(list, ctx, object, module, target, pos, source)
 }
@@ -77,10 +146,14 @@ pub(crate) fn ai_face(
         enter_idle(list, ctx, object, module);
         return Ok(());
     }
-    machine(list, object, module).state = AiStateId::Face {
+    let m = machine(list, object, module);
+    m.state = AiStateId::Face {
         object: target.is_some(),
         can_turn_in_place,
     };
+    // `StateMachine::internalSetState`: anytime the state changes, stop
+    // sleeping.
+    m.sleep_till = 0;
     wake_up_now(list, ctx, object, module);
     Ok(())
 }

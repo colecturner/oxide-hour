@@ -285,8 +285,10 @@ fn can_transfer_supplies_at(
     Ok(true)
 }
 
-/// `isAvailableForSupplying`: a Chinook only with a container, not
-/// overlord-style, and empty. Nothing wanting to enter it starts yet.
+/// `isAvailableForSupplying`: a Chinook only with a container, nobody
+/// wanting to enter or leave it, empty, and not overlord-style. The want is
+/// the container's state in the Chinook's last update, as
+/// `ChinookAIUpdate::update` keeps it.
 fn is_available_for_supplying(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -296,14 +298,22 @@ fn is_available_for_supplying(
     if ai(list, object, module).chinook.is_none() {
         return true;
     }
-    match crate::contain::contain_module_data(list, ctx, object) {
-        None | Some(ModuleData::OverlordContain(_) | ModuleData::HelixContain(_)) => return false,
-        _ => {}
+    let Some(contain) = crate::contain::contain_module_data(list, ctx, object) else {
+        return false;
+    };
+    if ai(list, object, module).chinook_waiting {
+        return false;
     }
-    !list.objects[object].modules.iter().any(|m| match &m.state {
+    if list.objects[object].modules.iter().any(|m| match &m.state {
         ModuleState::Transport(t) => !t.contained.is_empty(),
         _ => false,
-    })
+    }) {
+        return false;
+    }
+    !matches!(
+        contain,
+        ModuleData::OverlordContain(_) | ModuleData::HelixContain(_)
+    )
 }
 
 /// `computeRelativeCost`: the squared distance `FROM_CENTER_3D`, for a

@@ -218,6 +218,9 @@ fn update_module(
         Some(ModuleData::StructureCollapseUpdate(d)) => {
             crate::death::update_structure_collapse(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::StructureToppleUpdate(d)) => {
+            crate::structure_topple::update(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)
         }

@@ -2,14 +2,15 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `StructureToppleUpdate`'s die side: a structure that loses all its hit
-//! points waits a moment and then starts to fall. The falling frames are
-//! not ported here.
+//! `StructureToppleUpdate`: a structure that loses all its hit points
+//! waits a moment, then falls over, crushing what lies beneath it.
 
 use crate::body::DamageInfo;
 use crate::object::{NewObjectContext, ObjectList};
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
 use iron_dunes_data::module::StructureToppleUpdateModuleData;
+use iron_dunes_data::weapon::WeaponTemplate;
 use std::io;
 
 const PI: f32 = std::f32::consts::PI;
@@ -17,11 +18,7 @@ const PI: f32 = std::f32::consts::PI;
 /// `StructureTopplePhaseType`, in the order of `TheStructureTopplePhaseNames`
 /// and the module data's list arrays.
 pub(crate) const STPHASE_INITIAL: usize = 0;
-/// Used by the falling update task.
-#[allow(dead_code)]
 pub(crate) const STPHASE_DELAY: usize = 1;
-/// Used by the falling update task.
-#[allow(dead_code)]
 pub(crate) const STPHASE_FINAL: usize = 2;
 
 /// `StructureToppleUpdate.h`'s `StructureToppleStateType`.
@@ -80,6 +77,17 @@ impl Default for StructureTopple {
 
 fn structure_topple(list: &ObjectList, object: usize, module: usize) -> &StructureTopple {
     match &list.objects[object].modules[module].state {
+        crate::module::ModuleState::StructureTopple(t) => t,
+        _ => unreachable!("a StructureToppleUpdate module"),
+    }
+}
+
+fn structure_topple_mut(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> &mut StructureTopple {
+    match &mut list.objects[object].modules[module].state {
         crate::module::ModuleState::StructureTopple(t) => t,
         _ => unreachable!("a StructureToppleUpdate module"),
     }
@@ -243,4 +251,263 @@ pub(crate) fn on_die(
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
     begin_structure_topple(list, ctx, object, module, d, info)
+}
+
+/// `StructureToppleUpdate::doToppleDelayBurstFX`: the delay phase's OCLs at
+/// the burst point. The FX list and the bone particle systems are the
+/// client's.
+fn do_topple_delay_burst_fx(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &StructureToppleUpdateModuleData,
+) -> io::Result<()> {
+    let target = structure_topple(list, object, module).delay_burst_location;
+    do_phase_stuff(list, ctx, object, d, STPHASE_DELAY, target)
+}
+
+/// `StructureToppleUpdate::applyCrushingDamage`: once the building is
+/// within `PI/6` of the ground, fire the crushing weapon along lines
+/// perpendicular to the fall, 25 units apart, from the last place it
+/// crushed up to the furthest point it can now reach. The last line is
+/// always fired, even when it repeats one. Each line's centre also runs
+/// the FINAL phase's OCLs, as the original does for its debris.
+fn apply_crushing_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &StructureToppleUpdateModuleData,
+    theta: f32,
+) -> io::Result<()> {
+    // `THETA_CEILING`: this weapon does no damage above the ceiling.
+    const THETA_CEILING: f32 = PI / 6.0;
+    // The spacing between weapon firing locations, perpendicular to the
+    // direction the building is falling in.
+    const WEAPON_SPACING_PERPENDICULAR: f32 = 25.0;
+    if theta > THETA_CEILING {
+        return Ok(());
+    }
+    let (orientation_angle, geometry) = {
+        let building = &list.objects[object];
+        (building.orientation, building.geometry)
+    };
+    let (topple_direction, last_crushed_location, building_height) = {
+        let t = structure_topple(list, object, module);
+        (
+            t.topple_direction,
+            t.last_crushed_location,
+            t.building_height,
+        )
+    };
+    let topple_angle = crate::terrain::to_angle(topple_direction);
+    // The projection of the building's boundary along the fall direction.
+    let angle = orientation_angle - topple_angle;
+    let minor_component = geometry.minor_radius * angle.cos();
+    let major_component = geometry.major_radius * angle.sin();
+    let facing_width =
+        (major_component * major_component + minor_component * minor_component).sqrt() / 2.0;
+
+    // `findWeaponTemplate` keys the name even when no weapon has it.
+    let weapons = ctx.weapons;
+    let Some(key) = weapons.find(&d.crushing_weapon_name, ctx.name_keys) else {
+        return Ok(());
+    };
+    let Some(wt) = weapons.get(key) else {
+        return Ok(());
+    };
+    let max_distance = building_height * (1.0 - theta.sin());
+    let mut j = last_crushed_location;
+    while j < max_distance {
+        let jcos = j * topple_angle.cos();
+        let jsin = j * topple_angle.sin();
+        do_damage_line(
+            list,
+            ctx,
+            object,
+            d,
+            wt,
+            jcos,
+            jsin,
+            facing_width,
+            topple_angle,
+        )?;
+        j += WEAPON_SPACING_PERPENDICULAR;
+    }
+    let jcos = max_distance * topple_angle.cos();
+    let jsin = max_distance * topple_angle.sin();
+    do_damage_line(
+        list,
+        ctx,
+        object,
+        d,
+        wt,
+        jcos,
+        jsin,
+        facing_width,
+        topple_angle,
+    )?;
+    structure_topple_mut(list, object, module).last_crushed_location = j;
+    Ok(())
+}
+
+/// `StructureToppleUpdate::doDamageLine`: fire the crushing weapon across
+/// the building's face at 25-unit spacing, ending on its far edge, then run
+/// the FINAL phase's OCLs at the line's centre. The FX lists are the
+/// client's.
+#[allow(clippy::too_many_arguments)]
+fn do_damage_line(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &StructureToppleUpdateModuleData,
+    wt: &WeaponTemplate,
+    jcos: f32,
+    jsin: f32,
+    facing_width: f32,
+    topple_angle: f32,
+) -> io::Result<()> {
+    // The spacing between weapon firing locations, parallel to the
+    // direction the building is falling in.
+    const WEAPON_SPACING_PARALLEL: f32 = 25.0;
+    let mut i = -facing_width;
+    while i < facing_width {
+        let position = list.objects[object].position;
+        let x = position[0] + jcos + i * topple_angle.sin();
+        let y = position[1] + jsin + i * topple_angle.cos();
+        let target = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
+        crate::weapon::fire_temp_weapon_at_position(list, ctx, object, wt, target)?;
+        i += WEAPON_SPACING_PARALLEL;
+    }
+    let position = list.objects[object].position;
+    let x = position[0] + jcos + facing_width * topple_angle.sin();
+    let y = position[1] + jsin + facing_width * topple_angle.cos();
+    let target = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
+    crate::weapon::fire_temp_weapon_at_position(list, ctx, object, wt, target)?;
+    let position = list.objects[object].position;
+    let x = position[0] + jcos;
+    let y = position[1] + jsin;
+    let target = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
+    do_phase_stuff(list, ctx, object, d, STPHASE_FINAL, target)
+}
+
+/// `StructureToppleUpdate::doToppleDoneStuff`: stop the building's BoneFX
+/// timers, then stand it upright at its current z rotation and turn it
+/// about z to the fall direction, so the rubble lies flat along the side
+/// it fell toward.
+fn do_topple_done_stuff(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    crate::bonefx::stop_all_bone_fx(list, ctx, object);
+    let orig_angle = list.objects[object].orientation;
+    crate::object::set_orientation(list, ctx, object, orig_angle)?;
+    let topple_angle =
+        crate::terrain::to_angle(structure_topple(list, object, module).topple_direction);
+    let mut xfrm = crate::art::object_transform(list, object);
+    xfrm.pre_rotate_z(topple_angle - orig_angle);
+    crate::object::set_transform_matrix(list, ctx, object, &xfrm)
+}
+
+/// `StructureToppleUpdate::update`: wait for the drawn topple frame while
+/// scheduling the purely-visual delay bursts, then accelerate the fall as
+/// the structural integrity decays, crush what is beneath it, run the FINAL
+/// phase and flatten the rubble at `PI/2`. The model conditions, the body
+/// particle systems and the FX lists are the client's. The burst interval
+/// uses `MinToppleBurstDelay` because there is no client random stream; the
+/// DELAY phase's own OCLs still draw from the logic stream when present.
+pub(crate) fn update(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &StructureToppleUpdateModuleData,
+) -> io::Result<u32> {
+    // `TOPPLE_ACCELERATION_FACTOR`.
+    const TOPPLE_ACCELERATION_FACTOR: f32 = 0.02;
+    if structure_topple(list, object, module).state == StructureToppleState::Standing {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let now = ctx.frame;
+    if structure_topple(list, object, module).state == StructureToppleState::WaitingForToppleStart {
+        if now >= structure_topple(list, object, module).next_burst_frame as u32 {
+            do_topple_delay_burst_fx(list, ctx, object, module, d)?;
+            // `GameClientRandomValue(MinToppleBurstDelay,
+            // MaxToppleBurstDelay)` has no client stream here; the minimum
+            // is the deterministic stand-in.
+            let next = now.wrapping_add(d.min_topple_burst_delay) as i32;
+            structure_topple_mut(list, object, module).next_burst_frame = next;
+        }
+        if now >= structure_topple(list, object, module).topple_frame {
+            let t = structure_topple_mut(list, object, module);
+            t.state = StructureToppleState::Toppling;
+            t.structural_integrity = d.structural_integrity;
+        }
+    }
+    if structure_topple(list, object, module).state == StructureToppleState::Toppling {
+        let (accumulated_angle, mut topple_velocity, mut structural_integrity) = {
+            let t = structure_topple(list, object, module);
+            (
+                t.accumulated_angle,
+                t.topple_velocity,
+                t.structural_integrity,
+            )
+        };
+        let topple_acceleration =
+            TOPPLE_ACCELERATION_FACTOR * (accumulated_angle.sin() * (1.0 - structural_integrity));
+        topple_velocity += topple_acceleration;
+        // A structural integrity below zero makes no sense.
+        if structural_integrity > 0.0 {
+            structural_integrity *= d.structural_decay;
+            if structural_integrity < 0.0 {
+                structural_integrity = 0.0;
+            }
+        }
+        // doAngleFX(accumulated, accumulated + velocity) is the client's.
+        let accumulated_angle = accumulated_angle + topple_velocity;
+        {
+            let t = structure_topple_mut(list, object, module);
+            t.topple_velocity = topple_velocity;
+            t.structural_integrity = structural_integrity;
+            t.accumulated_angle = accumulated_angle;
+        }
+        apply_crushing_damage(list, ctx, object, module, d, PI / 2.0 - accumulated_angle)?;
+        if accumulated_angle >= PI / 2.0 {
+            {
+                let t = structure_topple_mut(list, object, module);
+                t.topple_velocity -= t.accumulated_angle - PI / 2.0;
+                t.accumulated_angle = PI / 2.0;
+                t.state = StructureToppleState::WaitingForDone;
+            }
+            // `applyCrushingDamage(0.0)`, then the FINAL phase at the
+            // building. The done FX is the client's.
+            apply_crushing_damage(list, ctx, object, module, d, 0.0)?;
+            let target = list.objects[object].position;
+            do_phase_stuff(list, ctx, object, d, STPHASE_FINAL, target)?;
+            structure_topple_mut(list, object, module).topple_frame = ctx.frame;
+        }
+        if now >= structure_topple(list, object, module).next_burst_frame as u32 {
+            do_topple_delay_burst_fx(list, ctx, object, module, d)?;
+            let next = now.wrapping_add(d.min_topple_burst_delay) as i32;
+            structure_topple_mut(list, object, module).next_burst_frame = next;
+        }
+        let mut xfrm = crate::art::object_transform(list, object);
+        let t = structure_topple(list, object, module);
+        xfrm.pre_rotate_x(-t.topple_velocity * t.topple_direction[1]);
+        xfrm.pre_rotate_y(t.topple_velocity * t.topple_direction[0]);
+        crate::object::set_transform_matrix(list, ctx, object, &xfrm)?;
+    }
+    if structure_topple(list, object, module).state == StructureToppleState::WaitingForDone
+        && structure_topple(list, object, module).topple_frame <= ctx.frame
+    {
+        // The model conditions and the body particle systems are the
+        // client's.
+        do_topple_done_stuff(list, ctx, object, module)?;
+        structure_topple_mut(list, object, module).state = StructureToppleState::Done;
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }

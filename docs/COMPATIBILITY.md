@@ -1539,9 +1539,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      `ToppleUpdate` (upright), and `SlowDeathBehavior` with the four derived from it
      (each rejecting a `ProbabilityModifier` below 1). Their own state is
      not modelled.
-    - `StructureToppleUpdate`: never wakes; it keeps its standing topple
-      state and the building height taken from the constructor's geometry
-      until its death starts the fall.
+    - `StructureToppleUpdate`: sleeps forever while standing; it keeps its
+      standing topple state and the building height taken from the
+      constructor's geometry until its death starts the fall, after which
+      its falling update runs every frame until it sleeps forever.
    - `PhysicsBehavior` wakes next frame in the physics phase
      (`SLEEPY_PHYSICS` is defined).
 
@@ -2026,9 +2027,10 @@ same order.
    even when the object is immobile or disabled, because their
    `privateDock` sets it after the base class returns. A `RepairDockUpdate`
    and a `RailedTransportDockUpdate` update as no-ops every frame: nothing
-   docks at them yet, and a real repair depot still cannot be entered.
-   `AICMD_DOCK` and `AICMD_GET_REPAIRED` have no command dispatch in the
-   port yet. Only a really damaged `SupplyWarehouseCripplingBehavior`
+   docks at them yet, and a unit still cannot enter a real repair depot. A
+   Chinook's repair airfield instead uses `aiGetRepaired` and a parking
+   place (below). `AICMD_DOCK` and `AICMD_GET_REPAIRED` have no command
+   dispatch in the port yet. Only a really damaged `SupplyWarehouseCripplingBehavior`
    cripples its
    warehouse's dock; the flag clears when the body leaves
    `BODY_REALLYDAMAGED`. `AutoDepositUpdate` updates every
@@ -2108,10 +2110,11 @@ same order.
    moves, idle and attack commands still do not drop them. `SupplyTruckAIUpdate`
    runs its supply truck machine, then the AI update, every frame (nothing
    forces it busy). Its commands
-   are the base AI's. `ChinookAIUpdate`, without an airfield for healing,
-   follows a pending command, lands for objects waiting to enter or exit its
-   container or takes off when none do, and runs its flight state; it then is
-   the supply truck update. Every tenth frame it gives its current victim to
+   are the base AI's. `ChinookAIUpdate` follows a pending command, lands for
+   objects waiting to enter or exit its container or takes off when none do,
+   runs its flight state, and, when registered with a repair airfield, lands
+   there and heals until full health before taking off again; it then is the
+   supply truck update. Every tenth frame it gives its current victim to
    each rider whose AI has none, when the container lets passengers fire. Its
    rotor wash is the client's (drawn only near the ground). `StealthUpdate`
    sleeps forever while disabled and otherwise runs every frame: with
@@ -2489,8 +2492,13 @@ same order.
    `INFANTRY` when its first slaved update (`SlavedUpdate` or
    `MobMemberSlavedUpdate`) names a live slaver whose `DISABLED_SUBDUED`
    bit is set; an invalid or missing slaver falls through. A contained
-   rider's detection change still stops by name before recalculating the
-   garrison. `BridgeBehavior` waits every frame while living; a dead
+   rider's detection change recalculates its container when it is
+   garrisonable: the garrison remembers its team the first time, joins the
+   first rider's controlling player's default team while anyone is inside,
+   and returns to the remembered team when the last rider leaves. The
+   hide-garrisoned-state flag, model condition and UI colour are not
+   modelled; the apparent controller is read live from the riders' stealth
+   state. `BridgeBehavior` waits every frame while living; a dead
    bridge's `onDie` sets its death frame and moves or kills the units on
    its deck, and its timed effects launch after the delay. `StealthDetectorUpdate`: dead or sold it sleeps
    forever, being built it waits a frame, and contained where it may
@@ -3449,9 +3457,16 @@ at -50 the owner receives `RefundValue` or `calcCostToBuild *
 SellPercentage` through the original truncating `REAL_TO_UNSIGNEDINT`
 without adding to `money_earned`, production is cancelled again and the
 object destroyed. An object destroyed during the sale leaves the list
-without a refund. `Player::sellEverythingUnderTheSun` walks the player's
-team prototypes, instances and members in `iterateObjects` order, selling
-every faction structure, command center and `FS_POWER` structure; the
+without a refund. When a capture changes ownership to a skirmish AI player
+and the captured object is a faction structure, `Object::onCapture` calls
+the same `sellObject`; `KINDOFMASK_FS` has the fourteen faction kinds and
+excludes `FS_POWER`, so a pure captured power plant does not sell (one also
+carrying another faction kind does), while human captures, skirmish captures
+of non-faction or non-structure objects start no sale. `addObjectCaptured`
+score accounting is not modelled. `Player::sellEverythingUnderTheSun` walks
+the player's team prototypes, instances and members in `iterateObjects`
+order, selling every faction structure, command center and `FS_POWER`
+structure; the
 `PLAYER_SELL_EVERYTHING` script action calls it, while the sell command
 button still stops the map. A host must copy `GlobalData::SellPercentage`
 into `ObjectList::sell_percentage`, which defaults to 1.0.
@@ -3460,7 +3475,7 @@ Dozers and workers obey moves from the AI; a move part of the way along a clear 
 
 An object's death runs its die modules. `DamDie` clears `DISABLED_DEFAULT` on every `KINDOF_WAVEGUIDE` object and leaves its other disabled types, and `TechBuildingBehavior` clears the captured model condition and puts the dead building on the neutral player's default team without a die-mux check. `DestroyDie` was the first ported; objects killed by weapons, by resting on the ground or by losing their mob die now reach the ported die modules. A neutron blast (`NeutronBlastBehavior::onDie`) takes the live objects of its map status within `BlastRadius` (center to center in 2D), except itself, aircraft and airborne targets when `AffectAirborne=No` and allies when `AffectAllies=No`: infantry die; every rider of every container is killed through `killAllContained` (an Overlord only through the contain on its first rider, and none when it is not redirecting; a transport's, heal pad's or `InternetHackContain`'s riders are erased and killed in place, without the exit path's re-registration or positioning, while a garrison's, cave's and tunnel's riders take those containers' own removal path); and each non-drone vehicle is left `DISABLED_UNMANNED`, idle and on the neutral player's default team, while a `CLIFF_JUMPER` bike is killed whole. `FlightDeckBehavior::onDie` kills each live jet in one of its spaces unless it is above the terrain and not taking off or landing. `HijackerUpdate` and `EMPUpdate` never implemented `DieModuleInterface`, and `NeutronMissileUpdate::onDie` clears only a client decal, so their deaths run their other die modules. After the die modules, the spawner notification and partition maintenance, a member's death runs its team prototype's `teamOnUnitDestroyedScript` as that team, with the prototype's controlling player current (`Team::notifyTeamOfObjectDeath` → `ScriptEngine::runScript`), before the rebuild-hole restart. An empty or `<none>` name, a missing or non-subroutine script, or no loaded script engine is a no-op. The remaining die modules are not ported.
 
-`StructureToppleUpdate`'s die side checks its die mux, marks an existing AI dead, draws the topple delay from the logic stream, aims away from the attacker with a random `-PI/8` to `PI/8` spread (or a full random angle with no attacker), applies a scripted named-object topple direction when the engine has one, puts the delay-burst point at 90 percent of the average major and minor radius on the ground and runs the INITIAL phase's OCLs, then enters `WaitingForToppleStart`; the burst point uses the pre-script angle, a second death after the module has started is a no-op, and an OCL count above a nonempty phase's list is rejected as invalid data rather than reproducing the original's endless loop. Its falling update, client FX and deselection are not ported; the burst interval uses `MinToppleBurstDelay` because there is no client random stream, and stock data defines no DELAY OCL. `UpgradeDie` removes its producer's named object upgrade when its die mux applies: it looks up the producer and the `UpgradeToRemove` name, and a missing producer, unknown name or producer without the upgrade is a no-op. Removing the upgrade clears the producer's completed bit and resets each triggered upgrade module's mux without undoing the upgrade's effects.
+`StructureToppleUpdate`'s die side checks its die mux, marks an existing AI dead, draws the topple delay from the logic stream, aims away from the attacker with a random `-PI/8` to `PI/8` spread (or a full random angle with no attacker), applies a scripted named-object topple direction when the engine has one, puts the delay-burst point at 90 percent of the average major and minor radius on the ground and runs the INITIAL phase's OCLs, then enters `WaitingForToppleStart`; the burst point uses the pre-script angle, a second death after the module has started is a no-op, and an OCL count above a nonempty phase's list is rejected as invalid data rather than reproducing the original's endless loop. Its falling update waits for the drawn topple frame, runs the DELAY phase's OCLs on each burst interval (the interval uses `MinToppleBurstDelay` as the deterministic stand-in for the client random stream), then accelerates by `0.02 * sin(angle) * (1 - structural integrity)` while multiplying the integrity by `StructuralDecay` and clamping it at zero. Once `PI/2 - accumulatedAngle` is at most `PI/6` it fires `CrushingWeaponName` without a target at 25-unit spacing across each damage line and runs that line's FINAL phase OCLs, then clamps the accumulated angle to `PI/2`, applies a final crushing pass and the FINAL phase once more, stops the BoneFX timers, stands the rubble upright at its current z rotation and turns it about z to the topple direction, and sleeps forever on that same update. The model conditions, body particle systems, FX lists, particle systems, deselection and client random stream are not modelled. `UpgradeDie` removes its producer's named object upgrade when its die mux applies: it looks up the producer and the `UpgradeToRemove` name, and a missing producer, unknown name or producer without the upgrade is a no-op. Removing the upgrade clears the producer's completed bit and resets each triggered upgrade module's mux without undoing the upgrade's effects.
 
 Point defense lasers fire at their targets with the temporary weapon's range checks, and their lasers' damage lands at once; self-healers wake when hurt; PoisonedBehavior takes its dose again until the poison runs out or healing cures it.
 
@@ -3542,7 +3557,7 @@ Object creation lists make their objects as retail does (their dispositions, for
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers. A fogged enemy building stays fogged once the player has seen it (`m_everSeenByPlayer`, forced off when every cell is shrouded or it is off the map), a neutral immobile object in fog stays fogged, an enemy mine in fog is shrouded even once seen, and an `ALWAYS_VISIBLE` object is clear; the path no longer stops with an unsupported error. A `MAP_SWITCH_BORDER` reset keeps each object's seen flags, though the port has no ghost/snapshot state, so retail's restore of a previous status (which marks a never-seen fogged ghost seen) is not reproduced.
 
-A Chinook gathers supplies as a truck does when its container is empty, with its Upgrade_AmericaSupplyLines boost; its landing, evacuation and combat-drop states are described below.
+A Chinook gathers supplies as a truck does when `ChinookAIUpdate::isAvailableForSupplying` allows it: its container exists, holds nobody, has nobody wanting to enter or leave it (the snapshot kept by its last update), and is not an Overlord- or Helix-style container; its Upgrade_AmericaSupplyLines boost applies. Its landing, evacuation and combat-drop states are described below.
 
 A kill now brings skill points (with ranks, their purchase points and sciences), any bounty and experience as retail reckons them. A `GarrisonHitKillCount` projectile, dumb or missile, that hits an occupied, non-immune `GarrisonContain` kills its eligible riders in contained order, first to last and no more than the count, crediting the launcher for each, then leaves without detonating; an immune one detonates as usual. `DumbProjectileBehavior` and `MissileAIUpdate` share the same clearance helper, so their ordering and arithmetic stay identical; an overlord's redirected container is not handled. Damage of type `KILL_GARRISONED` kills `floor(amount)` living riders of an occupied, garrisonable, non-immune container in contained order, crediting the source, and the building itself takes no health damage (even when empty or immune). The clearance FX and the academy's cleared-building record are not modelled. Damage of type `KILL_PILOT` takes no health. A moving `RiderChangeContain` bike is destroyed with its rider; a stationary one exposes its stealth riders and is evacuated instantly (unless it is subdued), and its rider is then killed, scuttling it. Any other non-drone vehicle becomes `DISABLED_UNMANNED`, idle, on the neutral player's default team, with a trainable one's experience and level cleared and its first `AutoHealBehavior` undone; a carbomb weapon set self-destructs instead. `STATUS` damage still stops by name, as do the client's deselection, sounds and academy record.
 
@@ -3641,8 +3656,9 @@ reads the collided module's own list — a transport's or overlord's contained
 list, a garrison's, or a heal pad's riders in entry order; tunnel and cave
 riders stay on the shared tracker and are not seen. A heal pad's rider
 leaves by the base `exitObjectViaDoor`. A contained stealth rider whose AI
-exit waits still reaches `StealthUpdate`'s
-`recalcApparentControllingPlayer` stop. Inside a `GarrisonContain` a unit is
+exit waits reaches `StealthUpdate`'s
+`recalcApparentControllingPlayer`, which applies the garrison team
+recalculation above without stopping the map. Inside a `GarrisonContain` a unit is
 held at the center with its garrisoned weapon bonus, and the building joins the
 rider's player until the last rider leaves. A garrison that dies follows
 `OpenContain::onDie`: its `DamagePercentToUnits` share is dealt to each rider,
@@ -3764,7 +3780,17 @@ is not reached, since nothing tells a unit of one. A template with
 without a capacity check and, when it also has `HijackGuard`, for the
 closest live enemy vehicle that is neither aircraft nor drone and that
 `canHijackVehicle` (its `ConvertToHijackedVehicleCrateCollide`) accepts;
-otherwise only a neutral enterable object qualifies. Its inner state runs
+otherwise only a neutral enterable object qualifies. The guard's
+`canEnterObject` now applies the aircraft/airfield case: an aircraft with
+`DECK_HEIGHT_OFFSET` is refused when its z is at or below its carrier's deck
+height, and any aircraft is refused when it is not above its own layer;
+otherwise an `FS_AIRFIELD` must belong to the same
+controlling player and already hold its id or be able to reserve a space for
+its template through a `ParkingPlaceBehavior` or `FlightDeckBehavior`; a
+helipad unit needs that reservation rather than merely an empty space, and
+an airfield whose parking info is not built has none. The guard's follow-on
+`moving` enter check still stops a selected airfield by name, so a guarded
+aircraft still cannot enter one. Its inner state runs
 an `AIEnterState` for that nemesis, checking capacity, until it enters or
 fails, or an enemy takes the goal and the guard attacks it; leaving
 clears the ignored obstacle, the move and the goal, and drops the team
@@ -3892,7 +3918,7 @@ Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack, an attack-follow, a position attack or a guard, with its busy state and turrets, is ported.
 
-A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). A reinforcement evacuation runs in its own states (`MOVE_TO_AND_EVAC`, `LAND_AND_EVAC`, `EVAC_AND_TAKEOFF`, and with `TransportsExit` `TAKEOFF_AND_EXIT` then `HEAD_OFF_MAP`), emptying its container with `removeAllContained(FALSE)` and activating its team, and returning to the position recorded when the order began before leaving the map; unlike the other transports' locked `AIMoveAndEvacuate`/`AIMoveAndDelete` states, its legs are ordinary states that a command ends. An evacuation order given while it is already taking off, landing or combat dropping is kept pending in the machine's `goal_path` (its goal object and position stay with the live drop or run) and is re-run through `ChinookAIUpdate::aiDoCommand` when the flight reaches `AI_IDLE`. An order given during an evacuation landing therefore waits through `EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT` and the take-off that follows; after `TAKEOFF_AND_EXIT` it is dropped as the Chinook enters `HEAD_OFF_MAP`. Paths that clear the machine without `ChinookAIUpdate::aiDoCommand` (`aiFace`, `aiBusy`, docking, joining a team) still stop by name. A healing airfield is not ported. On every tenth frame a Chinook with a current victim gives it to each rider whose AI has none (`aiAttackObject(victim, 999, CMD_FROM_AI)`), when the container lets passengers fire; a rider already attacking keeps its own victim.
+A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do unless a repair airfield is healing it, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). A reinforcement evacuation runs in its own states (`MOVE_TO_AND_EVAC`, `LAND_AND_EVAC`, `EVAC_AND_TAKEOFF`, and with `TransportsExit` `TAKEOFF_AND_EXIT` then `HEAD_OFF_MAP`), emptying its container with `removeAllContained(FALSE)` and activating its team, and returning to the position recorded when the order began before leaving the map; unlike the other transports' locked `AIMoveAndEvacuate`/`AIMoveAndDelete` states, its legs are ordinary states that a command ends. An evacuation order given while it is already taking off, landing or combat dropping is kept pending in the machine's `goal_path` (its goal object and position stay with the live drop or run) and is re-run through `ChinookAIUpdate::aiDoCommand` when the flight reaches `AI_IDLE`. An order given during an evacuation landing therefore waits through `EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT` and the take-off that follows; after `TAKEOFF_AND_EXIT` it is dropped as the Chinook enters `HEAD_OFF_MAP`. A script face order on a flying Chinook clears its evacuation or head-off-map leg first and then faces; the other paths that clear the machine without `ChinookAIUpdate::aiDoCommand` (`aiBusy`, docking, joining a team) still stop by name. A Chinook given a repair order through `aiGetRepaired` runs `ActionManager::canGetRepairedAt`, records the airfield for healing, and flies to a clear position around it to land (`MOVE_TO_AND_LAND`). Its parking place lists it as a healee while it is landed and heals it; at full health, with no pending command, it de-registers and takes off. An ordinary Chinook command resets the registration first, as `ChinookAIUpdate::aiDoCommand` does; a script face order bypasses that path and leaves any repair registration in place. A dead, missing or non-airfield depot clears the registration while a landing move already begun still finishes. An evacuation or head-off order replaces a pending repair, and its state clears a registration and stale landing marker on the next update. A repair order given while landed, taking off, landing or combat dropping waits in the pending command slot and runs when the Chinook is idle; a landed Chinook takes off first. The `AICMD_GET_REPAIRED` command-button/UI dispatch is not yet wired, and client healing effects are not modelled. On every tenth frame a Chinook with a current victim gives it to each rider whose AI has none (`aiAttackObject(victim, 999, CMD_FROM_AI)`), when the container lets passengers fire; a rider already attacking keeps its own victim.
 
 Deleting or killing an Overlord follows `OverlordContain::onDelete` and `onDie`: a rider with no contain goes as a transport's riders do, and one with a contain is handled apart, in the order the original sets. A jet gives up its airfield's or flight deck's place when deleted (`JetAIUpdate::onDelete`).
 
@@ -4065,8 +4091,8 @@ contain module (a heal pad refuses a source at full health) and must not be a
 faction structure. A target fogged or worse for a human player is refused too.
 As in the original, the container's own acceptance and capacity are not
 checked. AI and script drops skip this player-only gate. A player's drop into
-an `FS_AIRFIELD` still stops by name because the parking-space branch is not
-ported. A drop by any other unit without Chinook state runs
+an `FS_AIRFIELD` still stops by name because the combat-drop path does not use
+the ported parking-space gate. A drop by any other unit without Chinook state runs
 `AIUpdateInterface::privateCombatDrop`'s default: it calls its own container's
 removal (`removeAllContained(FALSE)`) through the transport, garrison,
 redirected Overlord, tunnel, cave or heal path, empties it, and leaves its AI
@@ -4104,8 +4130,16 @@ container encloses launches its projectiles from where it stands. Redeploying
 riders as the building's model changes and the gun barrels shown at the points
 (client side) are not ported; a turret's aim at a position still stops by name.
 
-Scripts can turn a named unit or a team to face a named unit or a waypoint;
-a jet or Chinook told to stops by name.
+Scripts can turn a named unit or a team to face a named unit or a waypoint.
+A jet allowed to fly, not taking off, landing or taxiing, with no command
+waiting and a current locomotor takes the order through `AIUpdateInterface`,
+as does a flying Chinook with no command waiting in its main pending slot
+(the face gate does not see a pending repair); a flying Chinook's
+evacuation or head-off-map leg is cleared first, as
+`ChinookAIUpdate::aiDoCommand` does. A jet that may not fly (including one
+that has not run its first update), a jet taking off, landing or taxiing, one
+with a pending command or no current locomotor, and a Chinook landed, taking
+off, landing, combat dropping or with a pending command still stop by name.
 
 A special power button that needs no target forces
 `Object::doSpecialPower` when a script pushes it; any other source first
@@ -4357,8 +4391,8 @@ than the target player has, after the stock preparation; a target gone or
 stealthed and undetected before the trigger gives nothing. Construction adds
 the scaffold condition and suppresses damage conditions, awaiting
 construction at zero; sold objects keep theirs. `StructureToppleUpdate`'s
-falling update and the other unported special-ability kinds still stop by
-name.
+falling update is ported; the other unported special-ability kinds still
+stop by name.
 
 Round 030 ports more of the AI, death, production and scripting without
 claiming a new milestone: team generic hooks (computer players only), a

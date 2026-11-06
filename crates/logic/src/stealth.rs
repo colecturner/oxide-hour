@@ -221,12 +221,57 @@ pub(crate) fn update(
     } else {
         o.status &= !OBJECT_STATUS_DETECTED;
     }
-    if detected != was_detected && o.contained_by.is_some() {
-        return Err(unsupported(
-            "a garrison recalculating its apparent controlling player is not ported",
-        ));
+    let contained_by = o.contained_by;
+    if detected != was_detected {
+        if let Some(container) = contained_by {
+            if is_garrisonable(list, ctx, container) {
+                recalc_apparent_controlling_player(list, ctx, container)?;
+            }
+        }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `GarrisonContain::recalcApparentControllingPlayer` for a container a
+/// stealth owner has just been detected in or cleared in: remember its team
+/// the first time, join the first rider's player while anyone is inside,
+/// and go back to the remembered team once empty. Other garrisonable
+/// containers (an overlord redirecting to a garrison) inherit the base
+/// `OpenContain` no-op.
+fn recalc_apparent_controlling_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let Some(module) = list.objects[container]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Garrison(_)))
+    else {
+        return Ok(());
+    };
+    let (original, rider) = {
+        let own_team = list.objects[container].team;
+        let ModuleState::Garrison(state) = &mut list.objects[container].modules[module].state
+        else {
+            unreachable!("a GarrisonContain module");
+        };
+        (
+            *state.original_team.get_or_insert(own_team),
+            state.contain.contained.first().copied(),
+        )
+    };
+    let team = match rider {
+        Some(rider) => {
+            let player = controlling_player(list, ctx, rider);
+            ctx.players.players[player].default_team
+        }
+        None => Some(original),
+    };
+    if let Some(team) = team {
+        crate::capture::set_team(list, ctx, container, team)?;
+    }
+    Ok(())
 }
 
 /// `StealthUpdate::calcStealthOwner`: with `UseRiderStealth`, the first

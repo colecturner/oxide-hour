@@ -426,6 +426,16 @@ positions, border-only and footprint minefields, the combat-drop default
 container removal, squish-collide TNT and defector guards, and the light-CRC
 building blocks for objects, players and the game-logic seed. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 037 ports more of aircraft, structures and capture without claiming a
+new milestone: a guard's aircraft/airfield entry gate (the follow-on enter
+still stops by name), the Chinook containment gate for supplying, Chinook
+repair-airfield landing and healing (the `AICMD_GET_REPAIRED` dispatch is not
+yet wired), jet and flying Chinook face orders, a garrison's
+apparent-controller recalculation when a contained rider's detection changes,
+`StructureToppleUpdate`'s falling update and frame dispatch, and a skirmish
+AI's asynchronous sale of a captured faction structure (a pure power plant is
+not a faction structure). The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

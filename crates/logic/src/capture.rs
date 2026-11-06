@@ -20,6 +20,7 @@ use crate::properties::{set_script_status, OBJECT_STATUS_SCRIPT_UNSELLABLE};
 use crate::update::{Phase, UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::thing::ThingTemplate;
 use std::io;
 
 /// `Object::UNDETECTED_DEFECTOR`, one of the object's private status bits,
@@ -420,6 +421,32 @@ fn team_owner(ctx: &NewObjectContext<'_>, team: usize) -> usize {
     ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner
 }
 
+/// `KINDOFMASK_FS`: the fourteen kinds `Object::isFactionStructure` tests.
+/// `FS_POWER` is also an `FS_` kind but is not in the mask; the original
+/// checks it separately where it matters.
+const FACTION_STRUCTURE_KINDS: [&str; 14] = [
+    "FS_FACTORY",
+    "FS_BASE_DEFENSE",
+    "FS_TECHNOLOGY",
+    "FS_SUPPLY_DROPZONE",
+    "FS_SUPERWEAPON",
+    "FS_BLACK_MARKET",
+    "FS_SUPPLY_CENTER",
+    "FS_STRATEGY_CENTER",
+    "FS_FAKE",
+    "FS_INTERNET_CENTER",
+    "FS_ADVANCED_TECH",
+    "FS_BARRACKS",
+    "FS_WARFACTORY",
+    "FS_AIRFIELD",
+];
+
+fn is_faction_structure(thing: &ThingTemplate) -> bool {
+    FACTION_STRUCTURE_KINDS
+        .iter()
+        .any(|&kind| crate::game_logic::is_kind_of(thing, kind))
+}
+
 /// `Object::onCapture`.
 fn on_capture(
     list: &mut ObjectList,
@@ -499,15 +526,17 @@ fn on_capture(
     // A power plant's upgrade gives no bonus yet, so has none to move.
     handle_partition_cell_maintenance(list, ctx, object);
     set_script_status(list, object, OBJECT_STATUS_SCRIPT_UNSELLABLE, false, ctx);
-    let thing = &ctx.things.templates[list.objects[object].template];
+    // `Object::onCapture`'s tail. The score keeper's `addObjectCaptured`
+    // call is not modelled; a skirmish computer hands a captured faction
+    // structure to the build assistant to sell asynchronously.
     let skirmish = ctx.players.players[new_owner]
         .ai
         .as_ref()
         .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish);
-    if old_owner != new_owner && skirmish && crate::body::is_faction_structure(thing) {
-        return Err(not_ported(
-            "a skirmish computer selling a captured building",
-        ));
+    let faction_structure =
+        is_faction_structure(&ctx.things.templates[list.objects[object].template]);
+    if old_owner != new_owner && skirmish && faction_structure {
+        crate::sell::sell_object(list, ctx, object)?;
     }
     Ok(())
 }
