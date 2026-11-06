@@ -1400,7 +1400,7 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      `BaseRegenHealthPercentPerSecond` is 0, otherwise next frame.
    - `MinefieldBehavior` wakes next frame and makes the object
      `NO_ATTACK_FROM_AI`; its state (the regeneration and virtual mines
-     from its data, no scooting or immunes) is ported, and
+     from its data, and its scoot state and immunity list) is ported, and
      `GenerateMinefieldBehavior`'s (no target, nothing generated), which
      sets no wake frame.
    - Constructors that set only a wake frame. Next frame:
@@ -1606,18 +1606,24 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     moved by two jitter draws) is followed by growing a mine's diameter,
     until the bounding circle reaches the distance around the object
     (`StandardMinefieldDistance` by default). Each mine
-    (`placeMineAt`): none underwater (the highest water area holding the
-    point rounded to whole units, from 0 up, above the ground) or on a
-    cliff cell (the cell holding the point, clamped); the orientation
-    draw; then the structure check, which asks the partition manager for
-    potential collisions. The partition puts objects in its cells only
-    when it updates, and a new game first updates it after all the map
-    objects, so during the map pass it finds nothing in both trees and
-    no mine is skipped; the query itself is not ported, and is an error
-    once the partition has updated. The mine is made on the default team
-    of the object's controlling player (its constructors draw), placed
-    (on the ground, as it sticks to the slope; the tilt is not
-    modelled), oriented, given its producer, and scooted
+    (`placeMineAt`): the point's highest layer
+    (`getHighestLayerForDestination` with its z raised to 99999) gates
+    only the underwater and cliff skips: none underwater (the highest
+    water area holding the point rounded to whole units, from 0 up,
+    above the ground) or on a cliff cell (the cell holding the point,
+    clamped) when that layer is the ground, so a bridge or wall at the
+    point does not by itself skip the mine; the orientation draw; then
+    the structure check, which asks the partition manager for a 3D
+    bounding-sphere search 10% past the mine's footprint, shrunk by
+    `SkipIfThisMuchUnderStructure` (the central part of its radius), and
+    skips the mine if a `KINDOF_STRUCTURE` there would collide with it.
+    The partition puts objects in its cells only when it updates, and a
+    new game first updates it after all the map objects, so during the
+    map pass the search finds nothing and no mine is skipped. The mine is
+    made on the default team of the object's controlling player (its
+    constructors draw), placed on the ground (it sticks to the slope; the
+    tilt is not modelled; its layer is never changed, as the original
+    never calls `setLayer`), oriented, given its producer, and scooted
     (`setScootParms`: a mine below its start falls for at least
     `ceil(sqrt(2 dz / |gravity|))` frames; with no time or nowhere to go
     it is put at its end on the ground, otherwise it starts at its
@@ -1626,17 +1632,22 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     state is ported, with no detonators at first. Its `onCollide` ignores
     the dead, an exhausted field, immune objects (noting their collide
     time), workers unless they detonate it, relationships it is not set
-    off by, and anything while it scoots; an attacking unit (which may be
-    clearing mines) is an error. A repeat detonator must have moved more
-    than the threshold (in 3D) since; a new one is noted, and the
-    detonation itself is an error. Not ported:
+    off by, and anything while it scoots. An attacking unit clearing
+    mines (its current weapon has `WEAPON_ANTI_MINE`) with a goal object
+    does not set it off, even against another mine: one not yet immune
+    takes a free slot of the three the module keeps and wakes the mine,
+    while with all three taken by others nothing is stored and the mine is
+    not woken. An attacking unit without both conditions carries on to the
+    ordinary rules. A repeat detonator must have moved more than the
+    threshold (in 3D) since; a new one is noted, and the mine then fires
+    its detonation weapon at the nearest point of its footprint, uses a
+    virtual mine, destroys itself when none are left and it does not
+    regenerate, otherwise lowers its health to the share left (at least
+    `MIN_HEALTH`), masks itself with none left, and runs its creation
+    list. Not ported:
     border-only, rectangular and footprint minefields (none in the stock
     data, which are all circular smart borders, and errors here), the
-    bridge and wall layers (`getHighestLayerForDestination`, which
-    would place a mine on a bridge or wall without the water and cliff
-    checks; a mine within 200 units of a bridge's line or of a bridge or
-    wall object is an error instead, and none of the stock fields is),
-    the water grid's height (an error on maps with `WaveGuide1`), the
+    water grid's height (an error on maps with `WaveGuide1`), the
     upgrade to the EMP mines, which the frame loop runs, and the
     generation FX, a client effect. Cos and Sin are `cosf` and `sinf`
     here, as everywhere so far, so the mines' positions are provisional.
@@ -1892,10 +1903,11 @@ same order.
    carries no boxes to drop for clearing mines. `SupplyTruckAIUpdate`
    runs its supply truck machine, then the AI update, every frame (nothing
    forces it busy). Its commands
-   are the base AI's. `ChinookAIUpdate`, flying with no airfield
-   for healing, pending command, objects waiting to enter or exit or
-   victim, neither lands nor takes off, makes no rotor wash (only near
-   the ground), and then is the supply truck update. `StealthUpdate`
+   are the base AI's. `ChinookAIUpdate`, without an airfield for healing or a
+   victim for its passengers, follows a pending command, lands for objects
+   waiting to enter or exit its container or takes off when none do, and runs
+   its flight state; it then is the supply truck update. Its rotor wash is the
+   client's (drawn only near the ground). `StealthUpdate`
    sleeps forever while disabled and otherwise runs every frame: with
    its own rules (with `UseRiderStealth`, `calcStealthOwner` makes the
    first rider in the object's contained list the owner: a transport's or
@@ -2874,7 +2886,7 @@ A unit off the map going off it takes a straight path, as it cannot search.
 
 SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs each phase's weapon and destroys it; the level of detail's slow death scale is taken as 1, and object creation lists in a phase are not ported. The helicopter's, battle bus's and jet's variants are ported.
 
-Mines follow their health with detonations, drain once their creator dies and expire immunities; missile launchers open their doors by their power's timer; FireWeaponWhenDeadBehavior fires its weapon. Mines' creation lists and units clearing mines are not ported.
+Mines follow their health with detonations, drain once their creator dies, expire immunities and run their detonation creation lists; missile launchers open their doors by their power's timer; FireWeaponWhenDeadBehavior fires its weapon. Units clearing mines do not set them off: they take or refresh immunity and, with a free slot, wake the mine.
 
 FireWeaponWhenDamagedBehavior's reaction and continuous weapons fire by the body's damage state; a hijacker converts only its AI's goal object, which no ported state has.
 
@@ -2916,11 +2928,13 @@ A mob member catches up with its nexus, on its panic or wander locomotors, or di
 
 A train brakes to a stop at a station, a wall on the pathfinder while it waits, and leaves again (`makeAWallOutOfThisTrain`, its riders disembarking not ported). A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps, with no test of their own.
 
-A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). Turning to aim, chasing a victim, a turret's aim, fire points and the firing tracker are not ported.
+A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). `addTargeter` (a jet's attackers missing after it has attacked) and the `FiringTracker`'s continuous fire are not kept.
 
 A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states: it turns and pitches to its victim, sweeping once it has fired, and fires when lined up and in range. An idle turret's mood target is its own attack of opportunity, which ends after one shot as the original's goal gives way to the AI's current victim. A computer's crusher with a turret chases what it can squish, which is not ported any further than chasing is.
 
-A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a position and an aircraft's approach are not ported.
+A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget, a turret's aim at a position and a non-contact weapon's path to a position stop by name; the position aim and fire states are not driven, so a contact weapon's attack set up on a position ends idle on its next update; and `chase::ai_attack_position` is not wired to an order. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
+
+An out-of-range mobile portable structure that can attack does not pursue or stop: `CHASE_TARGET` is a `ContinueState` that waits, returning to `AIM_AT_TARGET` only when the weapon is back in range, and a victim that leaves while `FIRE_WEAPON` is preparing cancels the pre-attack delay without a shot. A Helix's own portable structure is not an enclosing container, so its aim uses the weapon's normal range rather than a container fire point.
 
 A unit whose weapon is not on a turret turns to its victim before firing: in place, as `setLocomotorGoalOrientation`, or heading for it if its locomotor has a least speed, as `setLocomotorGoalPositionExplicit`.
 
@@ -2980,7 +2994,7 @@ The script engine's core runs when a game asks for it: each side's scripts and g
 
 Scripts ask about named objects, teams, players, polygon trigger areas and sightings. Objects now note the areas they enter and leave; a built object's script runs.
 
-Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; a captured transport orders its riders out through their AI (or ejects them at once when sniped), a captured tunnel moves between tracker registrations, and capturing an overcharge behavior, a spy vision or a carrier with riders stops the map by name. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported). A unit or team told to move towards the nearest object type (`UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`, `TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`) goes to the closest object of the named template or `ObjectTypes` list inside the named polygon trigger and on the same map status, with the normal locomotor set; a team measures from its first member's position and orders every member that has an AI.
+Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; a captured transport orders its riders out through their AI (or ejects them at once when sniped), a captured tunnel moves between tracker registrations, and an Overlord takes its first rider along. An overcharge or spy-vision module is always in the inactive state its constructor leaves (nothing turns either on yet): `OverchargeBehavior::onCapture` returns before moving any power bonus, and `SpyVisionUpdate::onCapture` marks no player's units spied. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported). A unit or team told to move towards the nearest object type (`UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`, `TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`) goes to the closest object of the named template or `ObjectTypes` list inside the named polygon trigger and on the same map status, with the normal locomotor set; a team measures from its first member's position and orders every member that has an AI.
 
 Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. Nothing notes a special power as triggered yet, as powers are not fired.
 
@@ -3007,8 +3021,8 @@ rider's player until the last rider leaves. A garrison that dies follows
 `GarrisonContain::removeAllContained` then empties it without exposing stealth
 riders (its rally-point validation is not modelled). These stop the map by name: a rider
 firing from a garrison point, leaving a garrison other than by being destroyed,
-station points of non-enclosing garrisons, healing garrisons, and entering
-overlords, helixes and tunnels.
+station points of non-enclosing garrisons, healing garrisons, entering
+overlords and a Helix's portable structure.
 
 Scripted units wander along a path or panic along it (`TEAM_WANDER`,
 `TEAM_PANIC`), mill around where they stand (`TEAM_WANDER_IN_PLACE`), and follow
@@ -3027,8 +3041,9 @@ parachute if the transport delivers from the air. An airborne delivery goes by
 `deliverPayloadViaModuleData`; a ground transport moves in `AI_MOVE_AND_EVACUATE`,
 lets its riders out through its door and exit paths on arrival, activates the
 team, and with `teamTransportsExit` returns in `AI_MOVE_AND_DELETE` to vanish. An
-order to a transport locked into those states, and a team that starts full with
-transports of its own (`PartitionSolver`), stop the map by name.
+order to a non-Chinook transport locked into those states, and a team that
+starts full with transports of its own (`PartitionSolver`), stop the map by
+name.
 
 A computer player allowed to build units now builds teams (`AIPlayer`'s
 `selectTeamToBuild`, `selectTeamToReinforce`, `queueUnits`, `checkQueuedTeams`
@@ -3128,11 +3143,11 @@ its absolute end frame.
 
 A group on the ground moves in columns: `friend_computeGroundPath`, `Pathfinder::findGroundPath` (a search for a path six cells wide, narrower only at a cost) and `Path::optimizeGroundPath`, then `friend_moveInfantryToPos` and `friend_moveVehicleToPos`, with their column evening, their priorities on foot and their places at the goal. The original leaves the cost of a step onto the goal cell unset, which takes the cost last worked out; the port keeps that. Formations, which belong to a human player's orders, are still not ported.
 
-Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and take the garrisoned bonus, and lose both on leaving; when it dies they come out, and capturing it leaves them inside. It takes a portable structure as valid but putting one in, or a payload, stops by name, since none is carried in stock maps yet.
+Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and take the garrisoned bonus, and lose both on leaving; when it dies they come out, and capturing it leaves them inside. It takes a portable structure as valid, but putting one in, or a payload, stops by name: `m_portableStructureID` is not modelled and no stock map carries one. An attack already under way from a Helix's portable structure uses the weapon's own range and may fire even though it is not infantry; auto-acquisition, guard and move-to-attack still treat the Helix rider as unable to attack.
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack, an attack-follow or a guard, with its busy state and turrets, is ported.
 
-A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). An order to move to evacuate stops by name. A healing airfield and its passengers joining its attacks are not ported.
+A Chinook lands for those wanting to enter or leave (`ChinookTakeoffOrLandingState`, `adjustToLandingDestination`), takes off when none do, and keeps an order given on the ground or in between for after (`ChinookAIUpdate::aiDoCommand`). A reinforcement evacuation runs in its own states (`MOVE_TO_AND_EVAC`, `LAND_AND_EVAC`, `EVAC_AND_TAKEOFF`, and with `TransportsExit` `TAKEOFF_AND_EXIT` then `HEAD_OFF_MAP`), emptying its container with `removeAllContained(FALSE)` and activating its team, and returning to the position recorded when the order began before leaving the map; unlike the other transports' locked `AIMoveAndEvacuate`/`AIMoveAndDelete` states, its legs are ordinary states that a command ends. An evacuation order given while it is already taking off, landing or combat dropping, and paths that clear the machine without `ChinookAIUpdate::aiDoCommand` (`aiFace`, `aiBusy`, docking, joining a team), still stop by name. A healing airfield and its passengers joining its attacks are not ported.
 
 Deleting or killing an Overlord follows `OverlordContain::onDelete` and `onDie`: a rider with no contain goes as a transport's riders do, and one with a contain is handled apart, in the order the original sets. A jet gives up its airfield's place when deleted (`JetAIUpdate::onDelete`); a flight deck's stops by name.
 
@@ -3155,7 +3170,7 @@ tunnel taken by an enemy while a unit walks to it ends the walk.
 `DeployStyleAIUpdate` is ported in full: it deploys with a victim in range or while
 idly guarding, packs to move, reverses either part way, centers its turrets first
 when it must, and holds its other states busy while it does. Attacking a position
-stops by name elsewhere, so it has no position to measure range to.
+is not wired to any order, so it has no position to measure range to.
 
 `canEnterObject` now asks a unit's crate modules whether they would like to collide
 with the goal, by each one's `isValidToExecute`, so hijackers, terrorists, saboteurs,
@@ -3188,8 +3203,16 @@ spaces. Its runways themselves, launches, landing on it, and moving a jet up sto
 
 `CleanupHazardUpdate` is whole: a unit near a hazard attacks it, and a `CleanupAreaPower` at a
 location (`NAMED_FIRE_SPECIAL_POWER_AT_WAYPOINT`) walks it there to clean the area, busy while it
-waits, and gives up for anyone else's order. `AI_BUSY` is now a state. Other special powers fired
-at a location stop by name.
+waits, and gives up for anyone else's order. `AI_BUSY` is now a state. An `OCLSpecialPower` whose
+template has no view object works at a location and at an object: it takes the first `UpgradeOCL`
+whose science the controlling player has, otherwise `OCL`; a disabled object returns before
+anything; a paused power skips intent, trigger and recharge but still creates its list; the target
+moves to the first clear ring position only when `OCLAdjustPositionToPassable` asks; and the list
+is created at the module's `CreateLocation` (nearest source or target edge, farthest extent corner
+plus 300 Z, the target, 300 above the target, or the target for `USE_OWNER_OBJECT`, which still
+creates a delivery's transport). An OCL power with a view object stops by name. Object-target
+buttons reach this, as does a script's fire-at-waypoint; player and AI location buttons still stop
+by name.
 
 A unit told to do a special ability at an object now does what
 `SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
@@ -3229,7 +3252,12 @@ aims and shoots from inside it: only a garrison has fire points (still not
 ported for an enclosing garrison), so elsewhere a contact weapon is never in
 range from inside. Every kind of container now answers whether its passengers
 may fire, by `OpenContain`'s flag unless it has its own rule; the
-`PassengersFireUpgrade` that sets the flag is not ported.
+`PassengersFireUpgrade` that sets the flag is not ported. A Helix's own
+portable structure may fire although it is not infantry, while nested
+containment still denies it. `m_portableStructureID` is not modelled and a
+portable structure cannot yet enter a Helix, so this permission is consulted
+only for an attack already under way; auto-acquisition, guard and
+move-to-attack still treat the Helix rider as unable to attack.
 
 A script can have a player buy a science, as the player could: with the
 points, the rank and the prerequisites it needs.
@@ -3249,7 +3277,9 @@ A script can push a special power button that needs no target
 (`Object::doSpecialPower`, forced). A plain `SpecialPower` module tells its
 ability and, unless the ability starts the attack, triggers the power. A
 `BaikonurLaunchPower` does the same and then sets `DOOR_1_OPENING`, even
-while the power is paused: the rocket lifts off. A disabled object does
+while the power is paused: the rocket lifts off. An `OCLSpecialPower` creates
+its list at its own position and ignores its `CreateLocation`; a delivery that
+would reuse the owner as its transport stops by name. A disabled object does
 nothing. Other power modules stop by name, and so does such a button
 pushed by anyone other than a script.
 
@@ -3261,9 +3291,11 @@ longer waiting for one fails, as the original's does.
 
 A script can tell a team to attack a named unit (TEAM_ATTACK_NAMED,
 `AIGroup::groupAttackObject`). Members that are not held attack, nearest
-the victim first. Riders of a container that lets them fire attack too,
-if they could. A spawner's slaves without free will are told to attack.
-Riders of a container whose list is not ported stop by name.
+the victim first. Riders of an overlord, transport, garrison, tunnel,
+cave or other open container that lets them fire attack too, if they
+could, in the container's rider order; a tunnel's or cave's riders are
+its shared tunnel-system list. A spawner's slaves without free will are
+told to attack.
 
 A weapon that kills its firer (`SUICIDE`) does so. With a damage radius,
 the firer is given a huge amount of the weapon's damage when it comes up

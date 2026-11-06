@@ -11,7 +11,7 @@ use super::moving::{ai_follow_path, ai_move_to_position};
 use super::{ai, layer_height};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, ModuleState};
+use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND,
 };
@@ -672,6 +672,66 @@ pub(crate) fn group_speed(list: &ObjectList, ctx: &NewObjectContext<'_>, group: 
     speed
 }
 
+/// `ContainModuleInterface::getContainedItemsList` for a member whose riders
+/// are ordered to attack: a transport's or garrison's own list, an overlord's
+/// (redirected to its first rider's contain once that is active), a tunnel's
+/// or cave's shared tracker, and for the other open containers, which keep no
+/// list of their own here, the objects contained by it in the order they went
+/// in.
+fn rider_list(list: &ObjectList, ctx: &NewObjectContext<'_>, member: usize) -> Vec<usize> {
+    let o = &list.objects[member];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    if let Some(module) = o.modules.iter().find(|m| match m.kind {
+        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        _ => false,
+    }) {
+        match &module.state {
+            ModuleState::Overlord(contain) => {
+                // `OverlordContain::getRedirectedContain`: a portable structure
+                // turns redirection on, and its own contain answers for the
+                // overlord if it has one.
+                if contain.redirection_activated {
+                    if let Some(&first) = contain.contained.first() {
+                        if crate::contain::has_contain(list, ctx, first) {
+                            return rider_list(list, ctx, first);
+                        }
+                    }
+                }
+                return contain.contained.clone();
+            }
+            ModuleState::Transport(contain) => return contain.contained.clone(),
+            ModuleState::Garrison(state) => return state.contain.contained.clone(),
+            _ => {}
+        }
+    }
+    // `TunnelContain::getContainedItemsList` and `CaveContain`'s override use
+    // the shared tracker, not the contain module's own list.
+    if crate::contain::has_tunnel_contain(list, ctx, member) {
+        if let Some(cave) = o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::Cave(cave) => Some(cave),
+            _ => None,
+        }) {
+            return usize::try_from(cave.cave_index)
+                .ok()
+                .and_then(|index| list.cave_trackers.get(index))
+                .and_then(Option::as_ref)
+                .map_or_else(Vec::new, |tracker| tracker.contained.clone());
+        }
+        return ctx.players.players[controlling_player(list, ctx, member)]
+            .tunnel_system
+            .as_ref()
+            .map_or_else(Vec::new, |tracker| tracker.contained.clone());
+    }
+    // `OpenContain::m_containList`'s push order, which only the object's
+    // containment frame and index still record.
+    let mut riders: Vec<(u32, usize)> = (0..list.objects.len())
+        .filter(|&rider| list.objects[rider].contained_by == Some(member))
+        .map(|rider| (list.objects[rider].contained_by_frame, rider))
+        .collect();
+    riders.sort_unstable_by_key(|&(frame, rider)| (frame, rider));
+    riders.into_iter().map(|(_, rider)| rider).collect()
+}
+
 /// `AIGroup::groupAttackObject`, not forced: the members not held, nearest
 /// the victim first (a stable sort of the original's list, each insertion
 /// at its head). The riders of a container that lets them fire attack too,
@@ -704,16 +764,7 @@ pub fn group_attack_object(
         if crate::contain::has_contain(list, ctx, member)
             && crate::contain::is_passenger_allowed_to_fire(list, ctx, member, None)?
         {
-            let riders = match crate::contain::contained_items(list, member) {
-                Some(items) => items.to_vec(),
-                None if list.objects.iter().any(|o| o.contained_by == Some(member)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "telling the riders of this container to attack is not ported",
-                    ));
-                }
-                None => Vec::new(),
-            };
+            let riders = rider_list(list, ctx, member);
             for rider in riders {
                 if crate::ai::mood::is_able_to_attack_specific_object(
                     list, ctx, rider, victim, source,

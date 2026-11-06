@@ -1,10 +1,12 @@
 //! `AIAttackState` (AIStates.cpp) with its `AttackStateMachine`, attacking
 //! an object: the weapon chosen each frame by `WeaponSet`, the aim and the
 //! shot, a weapon on a turret left to the turret, and a unit out of range
-//! going after its victim ([`chase`]). A weapon fired from inside a
-//! container aims its own way, which is not ported. `addTargeter` only matters to a jet,
-//! whose attackers miss after it has attacked, and the `FiringTracker`'s
-//! continuous fire is not kept.
+//! going after its victim ([`chase`]). A mobile portable structure that
+//! can attack is a rider that cannot steer its container, so its chase
+//! only waits for the victim to come back into range. A weapon fired from
+//! inside an enclosing container asks it for a fire point. `addTargeter`
+//! only matters to a jet, whose attackers miss after it has attacked, and
+//! the `FiringTracker`'s continuous fire is not kept.
 
 use super::chase;
 use super::mood::{
@@ -21,7 +23,10 @@ use crate::module::{
     AiCommand, AiStateId, AttackMoveToState, AttackStage, AttackState, CommandSource,
     LocomotorGoalType,
 };
-use crate::object::{find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::object::{
+    find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::pathfind::destination::can_crush_or_squish;
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -430,7 +435,8 @@ fn init_sub_state(
 /// range or wanting to squish its victim chases it, and one unable to
 /// attack leaves. The chase pursues, then approaches, which succeeds back
 /// into aim and fails out of the machine. An immobile unit's chase fails;
-/// one riding a mobile object, which only waits, is not ported.
+/// a mobile portable structure that can attack only waits in aim, since a
+/// rider cannot steer its container.
 fn sub_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -446,13 +452,27 @@ fn sub_transitions(
             }
             (Step::Continue, _) => {
                 let goal = attack(list, object, module).goal;
-                if out_of_weapon_range(list, ctx, object, module, goal)?
-                    || want_to_squish_target(list, ctx, object, module)
-                {
+                let out_of_range = out_of_weapon_range(list, ctx, object, module, goal)?;
+                if out_of_range || want_to_squish_target(list, ctx, object, module) {
                     exit_sub_state(list, ctx, object, module)?;
-                    chase_target(list, ctx, object)?;
                     if is_immobile(list, ctx, object) {
                         return Ok(Step::Failure);
+                    }
+                    if chases_in_place(list, ctx, object) {
+                        // `CHASE_TARGET`'s `ContinueState`: its only condition
+                        // goes back to `AIM_AT_TARGET` when the weapon is in
+                        // range, and otherwise it keeps waiting. A chase that
+                        // begins already in range turns straight back into aim.
+                        if out_of_range {
+                            // Leaving `FIRE_WEAPON` for the wait must read as
+                            // aim: otherwise the next frame would fire without
+                            // checking range again, which the fire state never
+                            // does.
+                            attack(list, object, module).stage = AttackStage::Aim;
+                            return Ok(Step::Continue);
+                        }
+                        step = enter_aim(list, ctx, object, module)?;
+                        continue;
                     }
                     attack(list, object, module).stage = AttackStage::Pursue;
                     step = chase::enter_pursue(list, ctx, object, module)?;
@@ -523,16 +543,14 @@ pub(super) fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
     )
 }
 
-/// The kinds of `CHASE_TARGET`'s state not ported.
-fn chase_target(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<()> {
+/// Whether `CHASE_TARGET` is the ported waiting `ContinueState`: a mobile
+/// portable structure that can attack rides on a mobile object and cannot
+/// control its own motion.
+fn chases_in_place(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_kind_of(thing, "IMMOBILE")
+    !is_kind_of(thing, "IMMOBILE")
         && is_kind_of(thing, "PORTABLE_STRUCTURE")
         && is_kind_of(thing, "CAN_ATTACK")
-    {
-        return Err(unsupported("a rider's wait to chase is not ported"));
-    }
-    Ok(())
 }
 
 /// The current state's `onExit` in the `AttackStateMachine`.
@@ -629,8 +647,9 @@ fn turrets_linked(
 
 /// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place; its
 /// turret, or all linked ones, told of the victim; otherwise a contact
-/// weapon in range does not aim; a rider's range is from its container's
-/// best fire point, which only a garrison has.
+/// weapon in range does not aim; a rider in an enclosing container uses
+/// its best fire point, which only a garrison has, and one outside it, as
+/// a Helix's portable structure, uses the weapon's range.
 fn enter_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -673,13 +692,16 @@ fn enter_aim(
                 (first != Some(object)).then_some(false)
             }
             Some(ModuleData::HelixContain(_)) => {
+                // `HelixContain::isEnclosingContainerFor` is false for the
+                // portable structure it carries, so that rider asks the
+                // weapon, not the container's fire point. Infantry behind
+                // it still get the base `OpenContain` answer, false.
                 let thing = &ctx.things.templates[list.objects[object].template];
                 if is_kind_of(thing, "PORTABLE_STRUCTURE") {
-                    return Err(unsupported(
-                        "a helix's portable structure aiming is not ported",
-                    ));
+                    None
+                } else {
+                    Some(false)
                 }
-                Some(false)
             }
             _ => Some(false),
         };
@@ -984,6 +1006,38 @@ pub(crate) fn is_attack_view_blocked_at(
     is_view_blocked_by_obstacle(list, object, at, victim, victim_pos)
 }
 
+/// `HelixContain::isPassengerAllowedToFire`'s rider rule: a Helix's own
+/// portable structure may always fire, whatever `PassengersAllowedToFire`
+/// says. The shared container helper does not keep the Helix's
+/// `m_portableStructureID` yet, so its answer is supplied here, with
+/// `Object::isAbleToAttack`'s other automatic false conditions.
+fn helix_portable_structure_may_attack(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    let Some(container) = list.objects[object].contained_by else {
+        return false;
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if !is_kind_of(thing, "PORTABLE_STRUCTURE") || !is_kind_of(thing, "CAN_ATTACK") {
+        return false;
+    }
+    if !matches!(
+        crate::contain::contain_module_data(list, ctx, container),
+        Some(ModuleData::HelixContain(_))
+    ) || list.objects[container].contained_by.is_some()
+    {
+        return false;
+    }
+    let o = &list.objects[object];
+    // `DISABLED_HACKED`, `DISABLED_EMP` and `DISABLED_SUBDUED`.
+    const DISABLED_HACKED_EMP_SUBDUED: u32 = (1 << 1) | (1 << 2) | (1 << 10);
+    o.status & status_bit("NO_ATTACK") == 0
+        && o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | status_bit("SOLD")) == 0
+        && o.disabled_mask & DISABLED_HACKED_EMP_SUBDUED == 0
+}
+
 /// `cannotPossiblyAttackObject`, continuing its target.
 fn cannot_possibly_attack(
     list: &mut ObjectList,
@@ -995,8 +1049,9 @@ fn cannot_possibly_attack(
         return Ok(false);
     };
     let source = ai(list, object, module).last_command_source;
-    Ok(!is_able_to_attack(list, ctx, object)?
-        || !is_able_to_attack_specific_object(list, ctx, object, victim, source)?)
+    let able = is_able_to_attack(list, ctx, object)?
+        || helix_portable_structure_may_attack(list, ctx, object);
+    Ok(!able || !is_able_to_attack_specific_object(list, ctx, object, victim, source)?)
 }
 
 /// `AIAttackState::update`, every frame; its ending idles the unit.
@@ -1108,14 +1163,29 @@ pub(super) fn attack_step(
         Some(weapon) if weapon.max_shot_count > 0 => {}
         _ => return Ok(Step::Failure),
     }
-    let step = match attack(list, object, module).stage {
-        AttackStage::Aim => update_aim(list, ctx, object, module)?,
-        AttackStage::Fire => {
-            let goal = attack(list, object, module).goal;
-            fire_weapon(list, ctx, object, module, goal, None)?
+    let goal = attack(list, object, module).goal;
+    let stage = attack(list, object, module).stage;
+    // A waiting portable-structure rider is in `CHASE_TARGET`'s
+    // `ContinueState`, marked by `IS_AIMING_WEAPON` being clear while the
+    // stage reads as aim: the aim exit cleared it on the way to fire, and a
+    // fire state that finds its victim out of range returns here as aim. Its
+    // only condition goes back into `AIM_AT_TARGET` when the weapon is in
+    // range; until then it does nothing at all.
+    let waiting = stage == AttackStage::Aim
+        && chases_in_place(list, ctx, object)
+        && list.objects[object].status & status_bit("IS_AIMING_WEAPON") == 0;
+    let step = if waiting {
+        if out_of_weapon_range(list, ctx, object, module, goal)? {
+            return Ok(Step::Continue);
         }
-        AttackStage::Pursue => chase::update_pursue(list, ctx, object, module)?,
-        AttackStage::Approach => chase::update_approach(list, ctx, object, module)?,
+        enter_aim(list, ctx, object, module)?
+    } else {
+        match stage {
+            AttackStage::Aim => update_aim(list, ctx, object, module)?,
+            AttackStage::Fire => fire_weapon(list, ctx, object, module, goal, None)?,
+            AttackStage::Pursue => chase::update_pursue(list, ctx, object, module)?,
+            AttackStage::Approach => chase::update_approach(list, ctx, object, module)?,
+        }
     };
     sub_transitions(list, ctx, object, module, step)
 }

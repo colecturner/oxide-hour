@@ -3,22 +3,26 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `ChinookAIUpdate`: a supply truck that flies, landing for those who want to
-//! enter or leave it and taking off again for anything else. An airfield for
-//! healing, passengers joining its attacks, combat drops and its evacuation
-//! runs are not ported; the last of these stops by name.
+//! enter or leave it and taking off again for anything else. It brings a
+//! reinforcement team to a destination, lands, empties its container, sets the
+//! team active and takes off, and with `TransportsExit` it then heads back off
+//! the map. An airfield for healing, passengers joining its attacks and combat
+//! drops are not ported.
 
+use super::evacuate;
 use super::jet::{do_command, set_locomotor_flags, set_max_lift};
 use super::locomotion::scrub_velocity_2d;
 use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
 use super::{ai, ai_mut, layer_height};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
+use crate::capture::remove_all_contained;
 use crate::locomotor::{PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType, ModuleState,
     LOCOMOTORSET_NORMAL, LOCOMOTORSET_TAXIING,
 };
-use crate::object::{set_layer, NewObjectContext, ObjectList, LAYER_GROUND};
+use crate::object::{set_layer, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::pathfind::destination::adjust_to_landing_destination;
 use crate::physics::physics_module;
 use crate::upgrade::module_data;
@@ -50,6 +54,51 @@ fn choose_set(
     );
 }
 
+/// The state machine goal object that marks an evacuation-and-exit run. It is
+/// not an object: `AIMoveAndEvacuateState` only uses the goal position, and the
+/// Chinook sequence keeps its original position there. `INVALID_ID` is no run,
+/// the Chinook's own ID is a run that stays, and this is a run that leaves.
+pub(super) const EVAC_EXIT_MARKER: ObjectId = u32::MAX;
+
+/// Keep the evacuation run's origin and whether it exits in the machine's goal
+/// fields while `ChinookFlight` stands for `LAND_AND_EVAC` or `TAKING_OFF`.
+pub(super) fn mark_evac(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    origin: [f32; 3],
+    and_exit: bool,
+) {
+    let id = list.objects[object].id;
+    let m = machine(list, object, module);
+    m.goal_position = origin;
+    m.goal_object = if and_exit { EVAC_EXIT_MARKER } else { id };
+    m.goal_path.clear();
+}
+
+/// Forget an evacuation run, if any. The machine's goal fields are otherwise
+/// zero and empty during a flight.
+pub(super) fn clear_evac_markers(list: &mut ObjectList, object: usize, module: usize) {
+    let m = machine(list, object, module);
+    m.goal_position = [0.0; 3];
+    m.goal_object = INVALID_ID;
+    m.goal_path.clear();
+}
+
+/// Whether the current flight belongs to an evacuation run, and whether it
+/// leaves afterwards.
+pub(super) fn evac_and_exit(list: &ObjectList, object: usize, module: usize) -> Option<bool> {
+    let id = list.objects[object].id;
+    let m = ai(list, object, module).machine.as_ref()?;
+    if m.goal_object == id {
+        Some(false)
+    } else if m.goal_object == EVAC_EXIT_MARKER {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// `aiDoCommand` before the supply truck's: whether the Chinook took the
 /// command to itself. Taking off, landing or dropping it waits. To idle or leave a
 /// factory it passes through; anything else, on the ground, waits for it to
@@ -65,6 +114,11 @@ pub(super) fn intercept_command(
 ) -> io::Result<bool> {
     let status = ai(list, object, module).chinook.expect("a Chinook");
     let store = |list: &mut ObjectList, command| {
+        // A command during the take-off of an evacuation run replaces its
+        // pending run, as `m_pendingCommand` is overwritten.
+        if !machine(list, object, module).goal_path.is_empty() {
+            clear_evac_markers(list, object, module);
+        }
         ai_mut(list, object, module).chinook_pending = Some((command, source));
     };
     if matches!(
@@ -89,25 +143,44 @@ pub(super) fn intercept_command(
         set_flight_state(list, ctx, object, module, false)?;
         return Ok(true);
     }
+    // `aiDoCommand` passes the command to the base update, which clears the
+    // machine. A Chinook's `MOVE_TO_AND_EVAC` and `HEAD_OFF_MAP` do not lock
+    // it, unlike the other transports' states of the same ported kinds.
+    evacuate::end_chinook_leg_for_command(list, object, module);
     ai_mut(list, object, module).chinook_pending = None;
     Ok(false)
 }
 
-/// `setMyState` to `TAKING_OFF` or `LANDING`, from the AI, and
-/// `ChinookTakeoffOrLandingState::onEnter`: on transport duty it loses its
-/// supplies, and it stops drifting. It lands at the nearest clear place below
-/// and takes off to its locomotor's height.
-fn set_flight_state(
+/// `setMyState` to `TAKING_OFF` or `LANDING`, from the AI: the machine is
+/// cleared and the flight state entered. A Chinook's evacuation legs clear
+/// first as their own unlocked states do, not as the locked transport ones.
+pub(super) fn set_flight_state(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     landing: bool,
 ) -> io::Result<()> {
+    evacuate::end_chinook_leg_for_command(list, object, module);
     exit_state_to_clear(list, ctx, object, module)?;
+    begin_flight(list, ctx, object, module, landing)
+}
+
+/// `ChinookTakeoffOrLandingState::onEnter`: on transport duty it loses its
+/// supplies, and it stops drifting. It lands at the nearest clear place below
+/// and takes off to its locomotor's height. `MOVE_TO_AND_EVAC` enters it
+/// without clearing the state machine first.
+pub(super) fn begin_flight(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    landing: bool,
+) -> io::Result<()> {
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
-    m.goal_object = crate::object::INVALID_ID;
+    m.goal_object = INVALID_ID;
+    m.goal_path.clear();
     m.sleep_till = 0;
     wake_up_now(list, ctx, object, module);
     let state = ai_mut(list, object, module);
@@ -155,14 +228,19 @@ fn set_flight_state(
 }
 
 /// `ChinookTakeoffOrLandingState::update`: within three units of its place, or
-/// dead, it goes idle.
+/// dead, it goes on. A landing of `LAND_AND_EVAC` empties the container and
+/// sets the team active (`EVAC_AND_TAKEOFF`), then `TAKING_OFF` starts; a
+/// take-off of `TAKING_OFF` goes idle, of `TAKEOFF_AND_EXIT` heads off the
+/// map. A take-off with a pending evacuation run (`MOVE_TO_AND_EVAC` after a
+/// landing farther than three units) goes idle first, as the original's
+/// pending command is taken on the next update.
 pub(super) fn update_flight(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    let AiStateId::ChinookFlight { dest, .. } = machine(list, object, module).state else {
+    let AiStateId::ChinookFlight { dest, landing } = machine(list, object, module).state else {
         unreachable!("a Chinook's flight");
     };
     let mut done = list.objects[object].effectively_dead;
@@ -172,10 +250,56 @@ pub(super) fn update_flight(
         let d = [0, 1, 2].map(|i| pos[i] - dest[i]);
         done = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 3.0 * 3.0;
     }
-    if done {
-        exit_flight(list, ctx, object, module)?;
-        enter_idle(list, ctx, object, module);
+    if !done {
+        return Ok(());
     }
+    exit_flight(list, ctx, object, module)?;
+    let dead = list.objects[object].effectively_dead;
+    let evac = evac_and_exit(list, object, module);
+    if dead || evac.is_none() {
+        clear_evac_markers(list, object, module);
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    let and_exit = evac.expect("an evacuation run");
+    let origin = ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine")
+        .goal_position;
+    if landing {
+        // `EVAC_AND_TAKEOFF`/`EVAC_AND_EXIT` then `TAKING_OFF`/`TAKEOFF_AND_EXIT`.
+        remove_all_contained(list, ctx, object, false)?;
+        let team = list.objects[object].team;
+        ctx.teams.teams[team].set_active();
+        begin_flight(list, ctx, object, module, false)?;
+        mark_evac(list, object, module, origin, and_exit);
+        return Ok(());
+    }
+    // A pending evacuation run takes off first and goes on next update.
+    let resuming = {
+        let m = ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine");
+        match (
+            ai(list, object, module).chinook_pending.as_ref(),
+            m.goal_path.as_slice(),
+        ) {
+            (Some((AiCommand::MoveTo(destination), _)), [goal]) => destination == goal,
+            _ => false,
+        }
+    };
+    if resuming {
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    if and_exit {
+        clear_evac_markers(list, object, module);
+        return evacuate::enter_chinook_head_off_map(list, ctx, object, module, origin);
+    }
+    clear_evac_markers(list, object, module);
+    enter_idle(list, ctx, object, module);
     Ok(())
 }
 
@@ -240,12 +364,47 @@ pub(crate) fn update(
 ) -> io::Result<u32> {
     if crate::contain::contain_module_data(list, ctx, object).is_some() {
         let waiting = has_objects_wanting_to_enter_or_exit(list, object);
-        let state = ai_mut(list, object, module);
-        state.chinook_waiting = waiting;
-        if state.is_idle_base() {
-            let status = state.chinook.expect("a Chinook");
-            if let Some((command, source)) = state.chinook_pending.take() {
-                do_command(list, ctx, object, module, command, source)?;
+        let idle = {
+            let state = ai_mut(list, object, module);
+            state.chinook_waiting = waiting;
+            state.is_idle_base()
+        };
+        if idle {
+            let status = ai(list, object, module).chinook.expect("a Chinook");
+            let pending = ai_mut(list, object, module).chinook_pending.take();
+            if let Some((command, source)) = pending {
+                // A take-off first for a landing farther than three units
+                // leaves `MOVE_TO_AND_EVAC` pending; the original's
+                // `aiDoCommand` would run it now.
+                let resume = match (&command, evac_and_exit(list, object, module)) {
+                    (AiCommand::MoveTo(destination), Some(and_exit)) => {
+                        let m = ai(list, object, module)
+                            .machine
+                            .as_ref()
+                            .expect("a machine");
+                        (m.goal_path.len() == 1 && m.goal_path[0] == *destination)
+                            .then_some((*destination, and_exit))
+                    }
+                    _ => None,
+                };
+                if let Some((destination, and_exit)) = resume {
+                    let origin = ai(list, object, module)
+                        .machine
+                        .as_ref()
+                        .expect("a machine")
+                        .goal_position;
+                    evacuate::resume_chinook_move_and_evacuate(
+                        list,
+                        ctx,
+                        object,
+                        module,
+                        destination,
+                        origin,
+                        and_exit,
+                    )?;
+                } else {
+                    do_command(list, ctx, object, module, command, source)?;
+                }
             } else if waiting && status != ChinookFlightStatus::Landed {
                 set_flight_state(list, ctx, object, module, true)?;
             } else if !waiting && status == ChinookFlightStatus::Landed {

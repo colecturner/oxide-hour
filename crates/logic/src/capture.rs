@@ -420,9 +420,18 @@ fn on_capture(
                 ctx.players.players[old_owner].remove_radar(d.is_disable_proof);
                 ctx.players.players[new_owner].add_radar(d.is_disable_proof);
             }
-            Some(ModuleData::OverchargeBehavior(_)) => {
-                return Err(not_ported("capturing an overcharge behavior"));
-            }
+            // `OverchargeBehavior::onCapture` returns at once while
+            // `m_overchargeActive` is false, which is the constructor's
+            // state and the only one the port models: nothing turns an
+            // overcharge on yet. The old owner's ordinary production has
+            // already moved in `becoming_team_member`; the active path's
+            // `removePowerBonus`/`addPowerBonus` and its disabled check
+            // remain unported with the toggle.
+            Some(ModuleData::OverchargeBehavior(_)) => {}
+            // `SpyVisionUpdate::onCapture` only flicks the switch while
+            // `m_currentlyActive`; activation is not modelled either, so
+            // it stays false and no player's units are marked spied.
+            Some(ModuleData::SpyVisionUpdate(_)) => {}
             Some(ModuleData::TunnelContain(_)) => {
                 crate::contain::tunnel_on_capture(list, ctx, object, old_owner, new_owner)?;
             }

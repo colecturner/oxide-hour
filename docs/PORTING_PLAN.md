@@ -246,6 +246,20 @@ parachute rider's hunt or rally point, the rider stealth rules, the AI
 supply-center recount, wall-piece removal, blocked-path patching and the
 layer-aware attack view. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 021 ports more of the AI and the frame without claiming a new milestone:
+a fixed-position attack's goal and contact path (a victim lost after its
+attack path is queued no longer stops the frame), mobile portable-structure
+riders' waiting `CHASE_TARGET` and a Helix rider's fire permission, a
+Chinook's reinforcement evacuation with its head-off-map return, a team's
+container riders (including a tunnel's or cave's shared list), minefield
+placement's highest-layer gate and structure check with mine clearers'
+immunity, `OCLSpecialPower` at a location, at an object and with no target,
+and the inactive overcharge and spy-vision capture callbacks. The position
+aim and fire states, a non-contact victimless attack search, a turret's
+position aim, location special-power buttons, a Helix portable structure's
+entry and automatic attack, and active overcharge and spy vision remain
+unported. The remaining limitations are the ones listed in `COMPATIBILITY.md`
+and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

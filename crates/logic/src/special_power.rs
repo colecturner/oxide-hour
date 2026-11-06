@@ -7,22 +7,37 @@
 //! power module derives from) and `ParticleUplinkCannonUpdate`, the
 //! particle cannon's charge cycle around its power's timer.
 
+use crate::ai_player::potential_collisions;
 use crate::art::condition_bit;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::partition::{active_extent_hi, real_to_int_ceil, real_to_int_floor};
+use crate::pathfind::{maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
 use crate::player::Player;
+use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::command::COMMAND_OPTION_NAMES;
 use iron_dunes_data::module::{
-    MissileLauncherBuildingUpdateModuleData, ModuleData, ParticleUplinkCannonUpdateModuleData,
-    SpecialPowerModuleData,
+    MissileLauncherBuildingUpdateModuleData, ModuleData, OclSpecialPowerModuleData,
+    ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData,
 };
+use iron_dunes_data::ocl::OclNugget;
 use iron_dunes_data::science::ScienceType;
 use iron_dunes_data::special_power::{SpecialPowerStore, SpecialPowerTemplate};
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use std::f32::consts::TAU;
 use std::io;
 
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+
+/// `CREATE_ABOVE_LOCATION_HEIGHT`.
+const CREATE_ABOVE_LOCATION_HEIGHT: f32 = 300.0;
+/// `MAX_ADJUST_RADIUS`.
+const MAX_ADJUST_RADIUS: f32 = 500.0;
+/// `ringSpacing` in `PartitionManager::findPositionAround`.
+const POSITION_RING_SPACING: f32 = 5.0;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
@@ -366,9 +381,258 @@ pub(crate) fn pause_countdown_for_script(
     Ok(())
 }
 
+/// `TheOCLCreateLocTypeNames`' `OCLCreateLocType` values.
+const CREATE_AT_EDGE_NEAR_SOURCE: usize = 0;
+const CREATE_AT_EDGE_NEAR_TARGET: usize = 1;
+const CREATE_AT_LOCATION: usize = 2;
+const USE_OWNER_OBJECT: usize = 3;
+const CREATE_ABOVE_LOCATION: usize = 4;
+const CREATE_AT_EDGE_FARTHEST_FROM_TARGET: usize = 5;
+
+/// `OCLSpecialPower::findOCL`: the first `UpgradeOCL` whose science the
+/// controlling player has, otherwise the default list.
+fn find_ocl(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    data: &OclSpecialPowerModuleData,
+) -> Option<NameKey> {
+    let player = controlling_player(list, ctx, object);
+    for upgrade in &data.upgrade_ocl {
+        if ctx.players.players[player].has_science(upgrade.science) {
+            return upgrade.ocl;
+        }
+    }
+    data.default_ocl
+}
+
+/// `TerrainLogic::findFarthestEdgePoint`: the extent corner diagonally
+/// farthest from the point, at the ground's height.
+fn find_farthest_edge_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    farthest_from: [f32; 3],
+) -> [f32; 3] {
+    let hi = active_extent_hi(list.partition.active_boundary, ctx.terrain);
+    let mut point = farthest_from;
+    point[0] = if farthest_from[0] < hi[0] / 2.0 {
+        hi[0]
+    } else {
+        0.0
+    };
+    point[1] = if farthest_from[1] < hi[1] / 2.0 {
+        hi[1]
+    } else {
+        0.0
+    };
+    point[2] = ground_height(ctx.terrain, point[0], point[1]);
+    point
+}
+
+fn geometry_type(name: &str) -> usize {
+    GEOMETRY_NAMES
+        .iter()
+        .position(|n| *n == name)
+        .expect("a geometry type")
+}
+
+/// `PartitionManager::tryPosition` with `FPF_CLEAR_CELLS_ONLY`: the ground
+/// there, not a cliff, a clear pathfind cell, not underwater, and clear of
+/// every object's 5-unit sphere.
+fn try_passable_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    center: [f32; 3],
+    dist: f32,
+    angle: f32,
+) -> io::Result<Option<[f32; 3]>> {
+    let (x, y) = (
+        dist * angle.cos() + center[0],
+        dist * angle.sin() + center[1],
+    );
+    let pos = [x, y, ground_height(ctx.terrain, x, y)];
+    if (pos[2] - center[2]).abs() > 1e10 {
+        return Ok(None);
+    }
+    if ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
+        return Ok(None);
+    }
+    let cell = |v: f32| real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+    match list.pathfinder.cell(cell(x), cell(y)) {
+        Some(c) if c.kind == CellType::Clear => {}
+        _ => return Ok(None),
+    }
+    if let Some(terrain) = ctx.terrain {
+        if terrain.is_underwater(x, y)? {
+            return Ok(None);
+        }
+    }
+    let geometry = GeometryInfo {
+        geometry_type: geometry_type("SPHERE"),
+        is_small: true,
+        height: 5.0,
+        major_radius: 5.0,
+        minor_radius: 5.0,
+    };
+    if !potential_collisions(list, geometry, pos, angle, true)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(pos))
+}
+
+/// `PartitionManager::findPositionAround` with `FPF_CLEAR_CELLS_ONLY`, a
+/// random start angle and rings outward from the center. Off the map the
+/// center itself. None when no clear spot is within `MAX_ADJUST_RADIUS`.
+fn find_passable_position_around(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+) -> io::Result<Option<[f32; 3]>> {
+    let hi = maximum_pathfind_extent(ctx);
+    if !(0.0 < center[0] && center[0] < hi[0] && 0.0 < center[1] && center[1] < hi[1]) {
+        return Ok(Some(center));
+    }
+    let start_angle = ctx.random.real_f32(0.0, TAU);
+    let mut dist = 0.0;
+    while dist <= MAX_ADJUST_RADIUS {
+        let angle_spacing = if dist == 0.0 {
+            TAU
+        } else {
+            (POSITION_RING_SPACING / (dist + 1.0)) * (TAU / 6.0)
+        };
+        let samples = real_to_int_ceil((TAU / angle_spacing) / 2.0);
+        for i in 0..samples {
+            let turn = angle_spacing * i as f32;
+            if let Some(found) = try_passable_position(list, ctx, center, dist, start_angle + turn)?
+            {
+                return Ok(Some(found));
+            }
+            if i != 0 {
+                if let Some(found) =
+                    try_passable_position(list, ctx, center, dist, start_angle - turn)?
+                {
+                    return Ok(Some(found));
+                }
+            }
+        }
+        dist += POSITION_RING_SPACING;
+    }
+    Ok(None)
+}
+
+/// Whether the list has a `DeliverPayload` nugget. Only the location-less
+/// `OCLSpecialPower::doSpecialPower` passes `createOwner == false` (the
+/// five-argument `Bool` overload), and then the delivery's transport is
+/// the source object itself, which the ported creation path cannot
+/// express.
+fn has_deliver_payload(ctx: &NewObjectContext<'_>, ocl: Option<NameKey>) -> bool {
+    ocl.and_then(|key| ctx.ocls.lists.get(&key))
+        .is_some_and(|ocl| {
+            ocl.nuggets
+                .iter()
+                .any(|n| matches!(n, OclNugget::DeliverPayload(_)))
+        })
+}
+
+/// `OCLSpecialPower::doSpecialPowerAtLocation`: the disabled check, the
+/// optional passable adjustment, the base `SpecialPowerModule` action (its
+/// paused gate still lets the OCL run afterwards) and the creation at the
+/// module's `CreateLocation`. `OCLSpecialPower::doSpecialPower` has no
+/// target: it skips the adjustment and `CreateLocation`, and creates at
+/// the source with `createOwner` false (`locationless`). The creation's
+/// angle is the caller's; the ported callers all pass `INVALID_ANGLE`.
+#[allow(clippy::too_many_arguments)]
+fn ocl_do_special_power_at_location(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    power: &[u8],
+    data: &OclSpecialPowerModuleData,
+    loc: [f32; 3],
+    angle: Option<f32>,
+    locationless: bool,
+) -> io::Result<()> {
+    if list.objects[object].disabled_mask != 0 {
+        return Ok(());
+    }
+    let mut target = loc;
+    if !locationless && data.is_ocl_adjust_position_to_passable {
+        if let Some(adjusted) = find_passable_position_around(list, ctx, target)? {
+            target = adjusted;
+        }
+    }
+    // `createViewObject` is a separate stop: no OCL power with a view
+    // object is ported, whether or not an update module would trigger it.
+    if let Some(template) = ctx.special_powers.find(power) {
+        if template.view_object_range != 0.0 && template.view_object_duration != 0 {
+            return Err(unsupported("a special power's view object is not ported"));
+        }
+    }
+    // `SpecialPowerModule::doSpecialPowerAtLocation`: a paused power tells
+    // no update module and does not trigger or recharge. `OCLSpecialPower`
+    // still runs its list afterwards.
+    let paused = match &list.objects[object].modules[module].state {
+        ModuleState::SpecialPower(timer) => timer.paused_count > 0,
+        _ => false,
+    };
+    if !paused {
+        if let Some((at, ability)) =
+            crate::special_ability::module_for_power(list, ctx, object, power)
+        {
+            crate::special_ability::initiate_intent(
+                list,
+                ctx,
+                object,
+                at,
+                ability,
+                None,
+                Some(target),
+            )?;
+        }
+        if !data.power.update_module_starts_attack {
+            mark_triggered(list, ctx, object, power)?;
+        }
+    }
+    let ocl = find_ocl(list, ctx, object, data);
+    let source = list.objects[object].position;
+    let mut creation = target;
+    // `doSpecialPowerAtLocation` and its object form create the owner;
+    // only the location-less `doSpecialPower` passes `createOwner` false.
+    let create_owner = !locationless;
+    if !locationless {
+        match data.create_loc {
+            CREATE_AT_EDGE_NEAR_SOURCE => {
+                creation = crate::ocl::find_closest_edge_point(list, ctx, source)
+            }
+            CREATE_AT_EDGE_NEAR_TARGET => {
+                creation = crate::ocl::find_closest_edge_point(list, ctx, target)
+            }
+            CREATE_AT_LOCATION => {}
+            // The six-argument call in retail resolves to the `Real angle`
+            // overload, so its `false` is `lifetimeFrames`, not
+            // `createOwner`: a delivery still creates its transport.
+            USE_OWNER_OBJECT => {}
+            CREATE_ABOVE_LOCATION => creation[2] += CREATE_ABOVE_LOCATION_HEIGHT,
+            CREATE_AT_EDGE_FARTHEST_FROM_TARGET => {
+                creation = find_farthest_edge_point(list, ctx, target);
+                creation[2] += CREATE_ABOVE_LOCATION_HEIGHT;
+            }
+            _ => return Ok(()),
+        }
+    }
+    if !create_owner && has_deliver_payload(ctx, ocl) {
+        return Err(unsupported(
+            "an object creation list's delivery at its owner object is not ported",
+        ));
+    }
+    crate::ocl::create_at(list, ctx, ocl, object, creation, Some(target), angle)?;
+    Ok(())
+}
+
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
-/// of what it finds. Only `CleanupAreaPower`, which has nothing of the base
-/// class's, is ported.
+/// of what it finds. `CleanupAreaPower` and `OCLSpecialPower` with no view
+/// object are ported; the other subclasses remain stops.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -379,19 +643,22 @@ pub fn do_special_power_at_location(
     if ctx.special_powers.find(power).is_none() {
         return Ok(());
     }
-    let data = (0..list.objects[object].modules.len())
-        .filter_map(|m| module_data(list, ctx, object, m))
-        .find(|d| {
-            d.special_power_module()
-                .is_some_and(|p| p.special_power.as_deref() == Some(power))
-        });
-    match data {
+    let found = (0..list.objects[object].modules.len()).find_map(|m| {
+        let data = module_data(list, ctx, object, m)?;
+        data.special_power_module()
+            .is_some_and(|p| p.special_power.as_deref() == Some(power))
+            .then_some((m, data))
+    });
+    match found {
         None => Ok(()),
-        Some(ModuleData::CleanupAreaPower(d)) => {
+        Some((_, ModuleData::CleanupAreaPower(d))) => {
             if list.objects[object].disabled_mask != 0 {
                 return Ok(());
             }
             crate::heal::set_cleanup_area_parameters(list, ctx, object, pos, d.cleanup_move_range)
+        }
+        Some((module, ModuleData::OclSpecialPower(d))) => {
+            ocl_do_special_power_at_location(list, ctx, object, module, power, d, pos, None, false)
         }
         Some(_) => Err(unsupported(
             "doing this special power at a location is not ported",
@@ -401,8 +668,9 @@ pub fn do_special_power_at_location(
 
 /// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
 /// while paused or disabled; its ability is told, and a power that does not
-/// wait for its ability is triggered at the target. Only a `SpecialAbility`
-/// is ported, and a battle plan reads the button's options.
+/// wait for its ability is triggered at the target. `SpecialAbility` and
+/// `OCLSpecialPower` are ported, and a battle plan reads the button's
+/// options.
 pub fn do_special_power_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -537,6 +805,20 @@ fn do_special_power_on(
     };
     let launch = match data {
         ModuleData::SpecialPower(_) => false,
+        ModuleData::OclSpecialPower(d) => {
+            let pos = target.map_or(list.objects[object].position, |t| list.objects[t].position);
+            return ocl_do_special_power_at_location(
+                list,
+                ctx,
+                object,
+                timer,
+                power,
+                d,
+                pos,
+                None,
+                target.is_none(),
+            );
+        }
         ModuleData::BaikonurLaunchPower(_) if target.is_none() => true,
         _ => {
             let at = if target.is_some() {

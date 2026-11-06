@@ -19,16 +19,13 @@ use iron_dunes_data::module::{
     GenerateMinefieldBehaviorModuleData, MinefieldBehaviorModuleData, ModuleData,
 };
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use iron_dunes_data::weapon::WEAPON_ANTI_MINE;
 use std::io;
 
 const PI: f32 = std::f32::consts::PI;
 
 /// `MAX_IMMUNITY`.
 const MAX_IMMUNITY: usize = 3;
-
-/// How near a bridge or a wall piece a mine may be placed before the
-/// layers, which are not ported, could matter.
-const LAYER_GUARD_DISTANCE: f32 = 200.0;
 
 /// The `GlobalData` values minefields, physics and locomotors read.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -141,11 +138,13 @@ const OBJECT_STATUS_IS_ATTACKING: u128 = 1 << 23;
 /// dead object, or once no virtual mines are left. An immune object has
 /// its collide time noted. Workers do not set it off unless they
 /// detonate it, nor do objects whose relationship it is not set off by,
-/// nor anything while it scoots. A unit clearing mines (attacking with
-/// an anti-mine weapon) would gain immunity, which is not ported. An
-/// object that set it off before and has moved less than the repeat
-/// threshold since does not; otherwise its place is noted, and the mine
-/// detonates at the nearest point of its footprint.
+/// nor anything while it scoots. A unit attacking with an anti-mine
+/// weapon and a goal object is clearing mines: it gains or refreshes
+/// immunity and wakes the mine, even if this is not the mine it is
+/// clearing, and no detonation follows. An object that set it off before
+/// and has moved less than the repeat threshold since does not;
+/// otherwise its place is noted, and the mine detonates at the nearest
+/// point of its footprint.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -159,39 +158,61 @@ pub(crate) fn on_collide(
     }
     let now = ctx.frame;
     let other_id = list.objects[other].id;
-    let relationship = crate::contain::relationship(list, ctx, object, other);
+    if minefield(list, object, module).virtual_mines_remaining == 0 {
+        return Ok(());
+    }
+    if let Some(immune) = minefield(list, object, module)
+        .immunes
+        .iter_mut()
+        .find(|(id, _)| *id == other_id)
+    {
+        immune.1 = now;
+        return Ok(());
+    }
     let them = &list.objects[other];
     let thing = &ctx.things.templates[them.template];
     let worker = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "DOZER");
     let attacking = them.status & OBJECT_STATUS_IS_ATTACKING != 0;
-    let has_ai = them
-        .modules
-        .iter()
-        .any(|m| matches!(m.state, ModuleState::Ai(_)));
+    let ai = crate::pathfind::ai_module(list, other);
     let position = them.position;
-    let m = minefield(list, object, module);
-    if m.virtual_mines_remaining == 0 {
-        return Ok(());
-    }
-    if let Some(immune) = m.immunes.iter_mut().find(|(id, _)| *id == other_id) {
-        immune.1 = now;
-        return Ok(());
-    }
     if !data.workers_detonate && worker {
         return Ok(());
     }
+    let relationship = crate::contain::relationship(list, ctx, object, other);
     if data.detonated_by & (1 << relationship as u32) == 0 {
         return Ok(());
     }
-    if m.scoot_frames_left > 0 {
+    if minefield(list, object, module).scoot_frames_left > 0 {
         return Ok(());
     }
-    if has_ai && attacking {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "an attacking unit touching a mine is not ported",
-        ));
+    // Things clearing mines are immune to detonation, even if this is not
+    // the mine they are trying to clear. They must have a real mine or
+    // position to clear, so an attack without a goal object grants none.
+    if attacking && is_clearing_mines(list, ctx, other) {
+        if let Some(ai) = ai {
+            let goal = crate::ai::attack::goal_object(list, other, ai);
+            if goal != INVALID_ID {
+                let m = minefield(list, object, module);
+                let stored = if let Some(immune) = m
+                    .immunes
+                    .iter_mut()
+                    .find(|(id, _)| *id == INVALID_ID || *id == other_id)
+                {
+                    immune.0 = other_id;
+                    immune.1 = now;
+                    true
+                } else {
+                    false
+                };
+                if stored {
+                    let sleep = calc_sleep_time(minefield(list, object, module), data, now);
+                    set_wake_frame(list, ctx, object, module, sleep);
+                }
+                return Ok(());
+            }
+        }
     }
+    let m = minefield(list, object, module);
     if let Some(at) = m.detonators.iter_mut().find(|(id, _)| *id == other_id) {
         let (dx, dy, dz) = (
             position[0] - at.1[0],
@@ -382,6 +403,40 @@ pub(crate) fn on_damage(
     }
     set_masked(list, object, left == 0);
     Ok(())
+}
+
+/// `AIUpdateInterface::isClearingMines`: attacking with a current weapon
+/// that has the anti-mine bit. The goal object is checked separately.
+fn is_clearing_mines(list: &ObjectList, ctx: &NewObjectContext<'_>, other: usize) -> bool {
+    if list.objects[other].status & OBJECT_STATUS_IS_ATTACKING == 0 {
+        return false;
+    }
+    let Some(weapon) = crate::ai::attack::current_weapon_template(list, ctx, other) else {
+        return false;
+    };
+    weapon.anti_mask & WEAPON_ANTI_MINE != 0
+}
+
+/// `setWakeFrame` of the mine's update module, in its own phase.
+fn set_wake_frame(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    sleep: u32,
+) {
+    let made = &list.objects[object];
+    let phase =
+        made.modules[module].update_phase(&ctx.things.templates[made.template].behavior_modules);
+    if made.modules[module].update.is_some() {
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            UpdateRef { object, module },
+            ctx.frame,
+            sleep,
+            phase,
+        );
+    }
 }
 
 /// `MinefieldBehavior::calcSleepTime`: every frame while draining, scooting
@@ -623,36 +678,19 @@ fn place_mines_around_circle(
     Ok(())
 }
 
-/// Whether a point could be on a bridge or a wall, whose layers
-/// `getHighestLayerForDestination` would choose and which are not ported.
-fn near_bridge_or_wall(list: &ObjectList, ctx: &NewObjectContext<'_>, pt: [f32; 3]) -> bool {
-    let terrain_bridge = ctx
-        .terrain
-        .is_some_and(|t| t.near_bridge(pt[0], pt[1], LAYER_GUARD_DISTANCE));
-    terrain_bridge
-        || list.objects.iter().any(|o| {
-            let thing = &ctx.things.templates[o.template];
-            if o.id == crate::object::INVALID_ID
-                || (!thing.is_bridge && !is_kind_of(thing, "WALK_ON_TOP_OF_WALL"))
-            {
-                return false;
-            }
-            let reach = bounding_circle_radius(&o.geometry) + LAYER_GUARD_DISTANCE;
-            let (dx, dy) = (o.position[0] - pt[0], o.position[1] - pt[1]);
-            dx * dx + dy * dy < reach * reach
-        })
-}
-
-/// `placeMineAt`: on the ground, not underwater or on a cliff cell; with
-/// a random orientation; not mostly under a structure; made on the
-/// default team of the object's controlling player, placed, with the
-/// object as its producer, then scooted from it.
+/// `placeMineAt`: the highest layer the point is on, used only to decide
+/// whether the point is underwater or on a cliff cell; with a random
+/// orientation; not mostly under a structure; made on the default team of
+/// the object's controlling player, placed on the ground (the original
+/// never changes a new mine's layer), with the object as its producer,
+/// then scooted from it.
 ///
-/// Whether the mine would be under a structure asks the partition
-/// manager, which holds no objects in its cells until its first update;
-/// a new game runs that after all the map objects are made, so nothing
-/// is found then. Once the partition updates this is an error, as the
-/// query is not ported.
+/// The structure check asks the partition manager for the structures that
+/// the mine's footprint, shrunk by `SkipIfThisMuchUnderStructure`, would
+/// collide with, from a 3D search 10% past its bounding sphere. A
+/// partition that has not yet updated holds no objects in its cells, so
+/// nothing is found then; a new game runs that after all the map objects
+/// are made.
 fn place_mine_at(
     list: &mut ObjectList,
     object: usize,
@@ -662,19 +700,46 @@ fn place_mine_at(
     data: &GenerateMinefieldBehaviorModuleData,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
-    if near_bridge_or_wall(list, ctx, pt) {
-        return Err(unsupported(
-            "a mine near a bridge or a wall, whose layers are not ported",
-        ));
-    }
-    if let Some(terrain) = ctx.terrain {
-        if terrain.is_underwater(pt[0], pt[1])? || terrain.is_cliff_cell(pt[0], pt[1]) {
-            return Ok(());
+    let layer = crate::ai::highest_layer_for_destination(list, ctx, [pt[0], pt[1], 99999.0])?;
+    if layer == crate::object::LAYER_GROUND {
+        if let Some(terrain) = ctx.terrain {
+            if terrain.is_underwater(pt[0], pt[1])? || terrain.is_cliff_cell(pt[0], pt[1]) {
+                return Ok(());
+            }
         }
     }
     let orient = ctx.random.real_f32(-PI, PI);
-    if list.partition.updated_since_last_reset {
-        return Err(unsupported("the partition's collision query is not ported"));
+
+    // "Mostly" under a structure means its central part would overlap.
+    let mut geom = ctx.things.templates[mine].geometry;
+    let mine_radius = bounding_circle_radius(&geom);
+    expand_footprint(
+        &mut geom,
+        mine_radius * -(1.0 - data.skip_if_this_much_under_structure),
+    );
+    let max_dist = crate::physics::bounding_sphere_radius(&geom) * 1.1;
+    let in_range = crate::partition::objects_in_range_of_position_3d(list, pt, max_dist, |them| {
+        Ok(is_kind_of(
+            &ctx.things.templates[list.objects[them].template],
+            "STRUCTURE",
+        ))
+    })?;
+    let would_collide = |them: usize| {
+        let them = &list.objects[them];
+        let this = crate::collide::CollideInfo {
+            position: pt,
+            geom,
+            angle: orient,
+        };
+        let that = crate::collide::CollideInfo {
+            position: them.position,
+            geom: them.geometry,
+            angle: them.orientation,
+        };
+        crate::collide::geom_collides_with_geom(&this, &that)
+    };
+    if in_range.into_iter().any(would_collide) {
+        return Ok(());
     }
 
     let player = controlling_player(list, ctx, object);
@@ -704,7 +769,8 @@ fn place_mine_at(
 
 /// `Thing::setPosition`: an object that sticks to the terrain's slope
 /// (`alignOnTerrain`, on the ground) is put on the ground; its tilt is
-/// not modelled. A move sets the off-map status.
+/// not modelled. A move dirties the partition cells and sets the off-map
+/// status.
 fn set_position(list: &mut ObjectList, index: usize, pos: [f32; 3], ctx: &NewObjectContext<'_>) {
     let object = &mut list.objects[index];
     let old = object.position;
@@ -717,6 +783,9 @@ fn set_position(list: &mut ObjectList, index: usize, pos: [f32; 3], ctx: &NewObj
     }
     let new = list.objects[index].position;
     if (0..3).any(|i| (old[i] - new[i]).abs() > 0.01) {
+        if list.partition.data.get(index).is_some_and(Option::is_some) {
+            list.partition.make_dirty(index, true);
+        }
         crate::object::set_off_map(list, ctx, index);
     }
 }
