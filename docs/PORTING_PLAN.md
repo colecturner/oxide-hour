@@ -274,6 +274,17 @@ exit actions, a player's combat-drop gate, `NAMED_HAS_FREE_CONTAINER_SLOTS`, a
 reinforcement joining a busy team, and a train's riders disembarking. The
 remaining limitations are the ones listed in `COMPATIBILITY.md` and the handoff
 below.
+Round 023 ports more of command buttons and the AI's attack search without claiming a new milestone:
+a command button's untargeted and location `SPECIAL_POWER` dispatch (a script
+forces the power, anyone else passes `SpecialPowerStore::canUseSpecialPower`)
+and `Pathfinder::findAttackPath`'s victimless form with the position aim and
+fire states. A non-contact weapon's queued path to a position still stops by
+name, a ground unit needing line of sight still stops in the approach's
+position view check, an immobile unit's position attack ends idle,
+`chase::ai_attack_position` is not wired to an order, and a turret's position
+aim and an enclosing garrison's position fire point remain unported. The
+remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

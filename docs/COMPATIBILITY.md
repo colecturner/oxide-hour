@@ -2976,7 +2976,7 @@ A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet
 
 A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states: it turns and pitches to its victim, sweeping once it has fired, and fires when lined up and in range. An idle turret's mood target is its own attack of opportunity, which ends after one shot as the original's goal gives way to the AI's current victim. A computer's crusher with a turret chases what it can squish, which is not ported any further than chasing is.
 
-A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget, a turret's aim at a position and a non-contact weapon's path to a position stop by name; the position aim and fire states are not driven, so a contact weapon's attack set up on a position ends idle on its next update; and `chase::ai_attack_position` is not wired to an order. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
+A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's goal-position clip, a continue-range retarget, a turret's aim at a position, an enclosing garrison's best fire point for one and a missile's approach stop by name. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. Its victimless `computeAttackPath` call is not ported, so a non-contact weapon's queued path to a position still stops by name, and a ground unit needing line of sight still stops in the approach's position view check. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim, and an in-range approach failure is recovered into aim. `chase::ai_attack_position` still starts in the approach, so an immobile unit's position attack ends idle, and the helper is not wired to an order. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list. An aircraft's approach is not ported.
 
 An out-of-range mobile portable structure that can attack does not pursue or stop: `CHASE_TARGET` is a `ContinueState` that waits, returning to `AIM_AT_TARGET` only when the weapon is back in range, and a victim that leaves while `FIRE_WEAPON` is preparing cancels the pre-attack delay without a shot. A Helix's own portable structure is not an enclosing container, so its aim uses the weapon's normal range rather than a container fire point.
 
@@ -3046,7 +3046,7 @@ Scripts move objects between teams (`Object::setTeam` with `onCapture`), which p
 
 `NAMED_EXIT_ALL`, `TEAM_EXIT_ALL`, `TEAM_EXIT_ALL_BUILDINGS`, `NAMED_EXIT_BUILDING` and `PLAYER_EXIT_ALL_BUILDINGS` order exits through the AI instead of emptying containers at once. `NAMED_EXIT_ALL` selects the normal locomotor set and evacuates the named transport's riders. A team evacuation sends ground units' riders out now, and an airborne aircraft to the highest layer's landing point to empty on arrival (`TEAM_EXIT_ALL`'s Chinook move-and-evacuate still stops by name). The building actions put each named or team member with an AI into its `AIExitState` from whatever contains it. `PLAYER_EXIT_ALL_BUILDINGS` follows `Player::ungarrisonAllUnits` and visits only `KINDOF_STRUCTURE` members, so transports stay loaded. Every order keeps `CMD_FROM_SCRIPT`. Issuing the order itself no longer stops the map; a rider actually leaving a garrison still does, by name.
 
-Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. Nothing notes a special power as triggered yet, as powers are not fired.
+Attack priority sets are made and applied by scripts and teach a unit's mood search to weigh its targets. With no camera or audio yet, `CAMERA_MOVEMENT_FINISHED`, `HAS_FINISHED_SPEECH` and `HAS_FINISHED_AUDIO` answer true at once, where retail waits for the camera or the sound's length, so those scripts run early: a known difference until the client exists. A special power that triggers is noted as such, which the triggered-special-power conditions consume.
 
 Sequential scripts run a team's or an object's script an action at a time, waiting while it is busy, for a frame count, or until no member is contained, looping as asked. A team's group holds members as `AIGroup::add` does.
 
@@ -3121,9 +3121,11 @@ the upgrade's price and time, refunds on cancelling) for script command buttons 
 a named unit or a team and for `AI_PLAYER_BUILD_UPGRADE`; `PLAYER_BUILT_UPGRADE`
 and its named form hear of them. `STOP`, `SWITCH_WEAPON` (the permanent weapon
 lock), firing at an object and the hijack, carbomb and sabotage buttons work.
-Firing at a position, sell and hack buttons, and special powers whose effects
-are not ported, stop the map, naming the button. A combat drop at an object
-works; one at a position or with no target is ignored. Unit-build and
+Firing at a position, sell and hack buttons stop the map, naming the button;
+a special power button runs its power's module (a non-script one only after
+`SpecialPowerStore::canUseSpecialPower`), and an effect that is not ported
+stops by name. A combat drop at an object works; one at a position or with no
+target is ignored. Unit-build and
 dozer-construct buttons on a factory queue the unit through `ProductionUpdate`,
 taking its production id before the queue's checks, and a computer player binds
 a work order to the factory only when the queue accepts it.
@@ -3277,8 +3279,9 @@ moves to the first clear ring position only when `OCLAdjustPositionToPassable` a
 is created at the module's `CreateLocation` (nearest source or target edge, farthest extent corner
 plus 300 Z, the target, 300 above the target, or the target for `USE_OWNER_OBJECT`, which still
 creates a delivery's transport). An OCL power with a view object stops by name. Object-target
-buttons reach this, as does a script's fire-at-waypoint; player and AI location buttons still stop
-by name.
+buttons reach this, as does a script's fire-at-waypoint; a player's or AI's location button also
+reaches it after `SpecialPowerStore::canUseSpecialPower`, while `doSpecialPowerAtLocation` stops
+any other module by name.
 
 A unit told to do a special ability at an object now does what
 `SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
@@ -3358,15 +3361,18 @@ and the gun barrels shown at the points (client side) are not ported.
 Scripts can turn a named unit or a team to face a named unit or a waypoint;
 a jet or Chinook told to stops by name.
 
-A script can push a special power button that needs no target
-(`Object::doSpecialPower`, forced). A plain `SpecialPower` module tells its
-ability and, unless the ability starts the attack, triggers the power. A
-`BaikonurLaunchPower` does the same and then sets `DOOR_1_OPENING`, even
-while the power is paused: the rocket lifts off. An `OCLSpecialPower` creates
-its list at its own position and ignores its `CreateLocation`; a delivery that
-would reuse the owner as its transport stops by name. A disabled object does
-nothing. Other power modules stop by name, and so does such a button
-pushed by anyone other than a script.
+A special power button that needs no target forces
+`Object::doSpecialPower` when a script pushes it; any other source first
+passes `SpecialPowerStore::canUseSpecialPower` (the object has a module for
+the power and its controlling player has the power's required science), does
+nothing if that fails and otherwise runs the same module action. A plain
+`SpecialPower` module, unless paused, tells its ability and, unless the
+ability starts the attack, triggers the power. A `BaikonurLaunchPower` does
+the same when not paused and sets `DOOR_1_OPENING` even while paused: the
+rocket lifts off. An `OCLSpecialPower` creates its list at its own position
+and ignores its `CreateLocation`; a delivery that would reuse the owner as
+its transport stops by name. A disabled object does nothing. Other power
+modules stop by name.
 
 A unit given new orders while it moves out of someone's way keeps that
 move, as in retail. It updates in place of the new state until it ends,

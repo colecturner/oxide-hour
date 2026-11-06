@@ -19,7 +19,10 @@ use super::{
     ai_module, radius_and_center, valid_surfaces_for_cell_type, CellFlags, CellType, PathfindCell,
     Pathfinder, PATHFIND_CELL_SIZE_F,
 };
-use crate::ai::attack::is_attack_view_blocked_at;
+use crate::ai::attack::{
+    attack_distance_to_position, goal_pos_within_attack_range_to_position,
+    is_attack_view_blocked_at, is_attack_view_blocked_at_position,
+};
 use crate::ai::chase::{
     attack_distance, is_goal_pos_within_attack_range, is_significantly_above_terrain,
 };
@@ -728,6 +731,64 @@ pub(crate) fn is_view_blocked_by_obstacle(
     // are standing on.
     let mut skip_count = if above_ground { 3 } else { 0 };
     if above_ground && layer == LAYER_GROUND {
+        layer = a.layer;
+    }
+    let ret = iterate_cells_along_line_on(pathfinder, layer, start, end, |_, to| {
+        if skip_count > 0 {
+            skip_count -= 1;
+            return Ok(0);
+        }
+        let Some(to) = pathfinder.cell_on(layer, to[0], to[1]) else {
+            return Ok(0);
+        };
+        if to.kind != CellType::Obstacle
+            || ignored.iter().any(|&id| is_obstacle_present(to, id))
+            || to.info.is_some_and(|info| info.obstacle_is_transparent)
+        {
+            return Ok(0);
+        }
+        Ok(1)
+    })?;
+    Ok(ret != 0)
+}
+
+/// `Pathfinder::isAttackViewBlockedByObstacle`'s obstacle part with no
+/// victim: the line is on the ground layer, and only the attacker, its
+/// container, its slaver and the obstacle holding the target's cell are
+/// ignored. The target is a position, so it has no id to ignore and no
+/// layer of its own.
+pub(crate) fn is_view_blocked_by_obstacle_at_position(
+    list: &ObjectList,
+    attacker: usize,
+    attacker_pos: [f32; 3],
+    target_pos: [f32; 3],
+) -> io::Result<bool> {
+    let a = &list.objects[attacker];
+    let (start, _) = world_to_cell(list, attacker_pos);
+    let (end, target_overflow) = world_to_cell(list, target_pos);
+    let pathfinder = &list.pathfinder;
+    let mut layer = LAYER_GROUND;
+    // The callback is given the target's cell whatever its object; for a
+    // position that cell is on the ground layer.
+    let target_cell = if target_overflow {
+        None
+    } else {
+        pathfinder.cell_on(layer, end[0], end[1])
+    };
+    let target_cell_obstacle = target_cell.map_or(INVALID_ID, |c| {
+        c.info.map_or(INVALID_ID, |info| info.obstacle)
+    });
+    let container =
+        |o: &crate::object::Object| o.contained_by.map_or(INVALID_ID, |c| list.objects[c].id);
+    let ignored = [
+        a.id,
+        container(a),
+        slaver_id(list, attacker),
+        target_cell_obstacle,
+    ];
+    let above_ground = a.layer != LAYER_GROUND;
+    let mut skip_count = if above_ground { 3 } else { 0 };
+    if above_ground {
         layer = a.layer;
     }
     let ret = iterate_cells_along_line_on(pathfinder, layer, start, end, |_, to| {
@@ -1533,6 +1594,47 @@ pub(crate) fn find_attack_path(
     victim_pos: [f32; 3],
     weapon: &WeaponTemplate,
 ) -> io::Result<Option<Path>> {
+    find_attack_path_inner(
+        list,
+        ctx,
+        object,
+        surfaces,
+        from,
+        Some(victim),
+        victim_pos,
+        weapon,
+    )
+}
+
+/// `Pathfinder::findAttackPath` with no victim: a short path to a place the
+/// unit can attack a fixed position from. The position stands in for the
+/// victim's place: its range and view checks have no target object, the
+/// search's goal cell is the position's, and a position always needs the
+/// view. This is `computeAttackPath(pathfinder, NULL, victimPos)`.
+#[allow(clippy::too_many_arguments)]
+pub fn find_attack_path_to_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    from: [f32; 3],
+    position: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<Option<Path>> {
+    find_attack_path_inner(list, ctx, object, surfaces, from, None, position, weapon)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_attack_path_inner(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    surfaces: u32,
+    from: [f32; 3],
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<Option<Path>> {
     known_zones(list)?;
     if !list.pathfinder.map_ready {
         return Ok(None);
@@ -1544,7 +1646,8 @@ pub(crate) fn find_attack_path(
     let (radius, center) = radius_and_center(&o.geometry);
     // Quick check: see if moving a couple of cells toward the victim will do.
     let cur = o.position;
-    let goal_pos = list.objects[victim].position;
+    // `victim ? victim->getPosition() : *victimPos`.
+    let goal_pos = victim.map_or(victim_pos, |v| list.objects[v].position);
     let mut delta = [goal_pos[0] - cur[0], goal_pos[1] - cur[1]];
     let length = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
     if length != 0.0 {
@@ -1567,9 +1670,19 @@ pub(crate) fn find_attack_path(
         {
             break;
         }
-        if !is_goal_pos_within_attack_range(list, ctx, object, test, victim, weapon)?
-            || is_attack_view_blocked_at(list, ctx, object, test, victim, victim_pos)?
-        {
+        let in_range = match victim {
+            Some(victim) => {
+                is_goal_pos_within_attack_range(list, ctx, object, test, victim, weapon)?
+            }
+            None => goal_pos_within_attack_range_to_position(
+                list, ctx, object, test, victim_pos, weapon,
+            )?,
+        };
+        let blocked = match victim {
+            Some(victim) => is_attack_view_blocked_at(list, ctx, object, test, victim, victim_pos)?,
+            None => is_attack_view_blocked_at_position(list, ctx, object, test, victim_pos)?,
+        };
+        if !in_range || blocked {
             continue;
         }
         let mut path = Path {
@@ -1593,7 +1706,10 @@ pub(crate) fn find_attack_path(
     {
         list.pathfinder.set_all_passable(true);
     }
-    let attack_distance = attack_distance(list, ctx, object, victim, weapon)? as i32
+    let attack_distance = match victim {
+        Some(victim) => attack_distance(list, ctx, object, victim, weapon)?,
+        None => attack_distance_to_position(list, ctx, object, weapon)?,
+    } as i32
         + 3 * PATHFIND_CELL_SIZE_F as i32;
     let mut obj_pos = list.objects[object].position;
     if center {
@@ -1627,7 +1743,9 @@ pub(crate) fn find_attack_path(
         radius,
         center,
     };
-    let check_los = !is_significantly_above_terrain(list, ctx, victim);
+    // `!victim` is always a view check; a victim high above the terrain needs
+    // no view.
+    let check_los = victim.is_none_or(|v| !is_significantly_above_terrain(list, ctx, v));
     let release = |pf: &mut Pathfinder| {
         if pf.c(goal).info.is_some() && !pf.on_list(goal) {
             pf.release(goal);
@@ -1640,11 +1758,38 @@ pub(crate) fn find_attack_path(
         let xy = list.pathfinder.xy(parent);
         let on = list.pathfinder.layer_of(parent);
         let cell_center = adjust_coord_to_cell(list, ctx, xy, center, on)?;
-        if is_goal_pos_within_attack_range(list, ctx, object, cell_center, victim, weapon)?
-            && check_destination(list, ctx, object, xy, on, radius, center)?
-        {
+        let in_range = match victim {
+            Some(victim) => {
+                is_goal_pos_within_attack_range(list, ctx, object, cell_center, victim, weapon)?
+            }
+            None => goal_pos_within_attack_range_to_position(
+                list,
+                ctx,
+                object,
+                cell_center,
+                victim_pos,
+                weapon,
+            )?,
+        };
+        if in_range && check_destination(list, ctx, object, xy, on, radius, center)? {
             let mut blocked = check_los
-                && is_attack_view_blocked_at(list, ctx, object, cell_center, victim, victim_pos)?;
+                && match victim {
+                    Some(victim) => is_attack_view_blocked_at(
+                        list,
+                        ctx,
+                        object,
+                        cell_center,
+                        victim,
+                        victim_pos,
+                    )?,
+                    None => is_attack_view_blocked_at_position(
+                        list,
+                        ctx,
+                        object,
+                        cell_center,
+                        victim_pos,
+                    )?,
+                };
             if parent == start_cell {
                 blocked = true;
             } else {

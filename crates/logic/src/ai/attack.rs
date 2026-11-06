@@ -1,16 +1,19 @@
 //! `AIAttackState` (AIStates.cpp) with its `AttackStateMachine`, attacking
 //! an object: the weapon chosen each frame by `WeaponSet`, the aim and the
 //! shot, a weapon on a turret left to the turret, and a unit out of range
-//! going after its victim ([`chase`]). A mobile portable structure that
-//! can attack is a rider that cannot steer its container, so its chase
-//! only waits for the victim to come back into range. A weapon fired from
-//! inside an enclosing container asks it for a fire point. `addTargeter`
-//! only matters to a jet, whose attackers miss after it has attacked, and
-//! the `FiringTracker`'s continuous fire is not kept.
+//! going after its victim ([`chase`]). Attacking a fixed position has no
+//! victim to check or target: the primary weapon is chosen, the aim and fire
+//! states face and shoot the machine's goal position, and being out of range
+//! goes to the approach. A mobile portable structure that can attack is a
+//! rider that cannot steer its container, so its chase only waits for the
+//! victim to come back into range. A weapon fired from inside an enclosing
+//! container asks it for a fire point. `addTargeter` only matters to a jet,
+//! whose attackers miss after it has attacked, and the `FiringTracker`'s
+//! continuous fire is not kept.
 
 use super::chase;
 use super::mood::{
-    current_weapons, estimate_weapon_damage, eyes, is_able_to_attack,
+    attack_range, current_weapons, estimate_weapon_damage, eyes, is_able_to_attack,
     is_able_to_attack_specific_object, is_pitch_limited, is_within_attack_range,
     is_within_target_pitch, victim_anti_mask,
 };
@@ -19,6 +22,7 @@ use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
+use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, AttackMoveToState, AttackStage, AttackState, CommandSource,
     LocomotorGoalType,
@@ -27,16 +31,19 @@ use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use crate::partition::boundary_distance_2d_to_position;
 use crate::pathfind::destination::can_crush_or_squish;
-use crate::pathfind::search::is_view_blocked_by_obstacle;
+use crate::pathfind::search::{
+    is_view_blocked_by_obstacle, is_view_blocked_by_obstacle_at_position,
+};
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::physics::{is_doing_ground_movement, relative_angle_2d};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::{
-    compute_bonus, fire_weapon_at_object, Weapon, WeaponLock, WeaponStatus, BONUS_PRE_ATTACK,
-    NO_MAX_SHOTS_LIMIT,
+    compute_bonus, fire_current_weapon_at_position, fire_weapon_at_object, Weapon, WeaponLock,
+    WeaponStatus, BONUS_PRE_ATTACK, NO_MAX_SHOTS_LIMIT,
 };
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::ModuleData;
@@ -209,6 +216,30 @@ pub(super) fn choose_best_weapon(
 
 /// `CMD_DEFAULT_SWITCH_WEAPON`, the bit in a weapon set's sources.
 const CMD_DEFAULT_SWITCH_WEAPON: u32 = 1 << 4;
+
+/// `StateMachine::getGoalPosition`.
+fn goal_position(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {
+    ai(list, object, module)
+        .machine
+        .as_ref()
+        .map_or([0.0; 3], |m| m.goal_position)
+}
+
+/// `WeaponSet::chooseBestWeaponForTarget` with no victim: a locked weapon is
+/// kept; otherwise the primary slot is chosen, whatever it can do. This is
+/// the whole of the original's null-victim branch.
+fn choose_best_weapon_for_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    update_weapon_set(list, ctx, object);
+    if list.objects[object].weapon_set.lock != WeaponLock::NotLocked {
+        return true;
+    }
+    list.objects[object].weapon_set.current = 0;
+    true
+}
 
 pub(crate) fn current_weapon_template<'a>(
     list: &ObjectList,
@@ -452,6 +483,27 @@ fn sub_transitions(
             }
             (Step::Continue, _) => {
                 let goal = attack(list, object, module).goal;
+                if goal == INVALID_ID {
+                    // Position conditions: only `outOfWeaponRangePosition`
+                    // moves to the chase, which for a position is the
+                    // approach itself (there is no pursue state).
+                    if !out_of_weapon_range_position(list, ctx, object, module)? {
+                        return Ok(Step::Continue);
+                    }
+                    exit_sub_state(list, ctx, object, module)?;
+                    if is_immobile(list, ctx, object) {
+                        return Ok(Step::Failure);
+                    }
+                    if chases_in_place(list, ctx, object) {
+                        // The portable-structure rider cannot steer its
+                        // container; it waits in aim until in range.
+                        attack(list, object, module).stage = AttackStage::Aim;
+                        return Ok(Step::Continue);
+                    }
+                    attack(list, object, module).stage = AttackStage::Approach;
+                    step = chase::enter_approach(list, ctx, object, module)?;
+                    continue;
+                }
                 let out_of_range = out_of_weapon_range(list, ctx, object, module, goal)?;
                 if out_of_range || want_to_squish_target(list, ctx, object, module) {
                     exit_sub_state(list, ctx, object, module)?;
@@ -784,6 +836,91 @@ fn update_aim(
     Ok(Step::Continue)
 }
 
+/// `AIAttackAimAtTargetState::onEnter` with no victim object: a weapon on a
+/// turret has no aim at a position in the port, and an enclosing garrison's
+/// best fire point for a position is not ported; otherwise a contact weapon
+/// already in range succeeds, and the rest keep aiming.
+fn enter_position_aim(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let state = ai(list, object, module);
+    let can_turn_in_place = state
+        .current_locomotor
+        .is_some_and(|l| template(ctx, &state.locomotor_set.locomotors[l]).min_speed == 0.0);
+    let position = goal_position(list, object, module);
+    let attack_state = attack(list, object, module);
+    attack_state.stage = AttackStage::Aim;
+    attack_state.can_turn_in_place = can_turn_in_place;
+    attack_state.set_locomotor = false;
+    let Some(weapon) = current_template(list, ctx, object) else {
+        return Ok(Step::Failure);
+    };
+    if let Some(container) = list.objects[object].contained_by {
+        if matches!(
+            crate::contain::contain_module_data(list, ctx, container),
+            Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container
+        ) {
+            return Err(unsupported(
+                "a garrison's best fire point for a position is not ported",
+            ));
+        }
+    }
+    if turrets_linked(list, ctx, object, module)
+        || turret_for_current_weapon(list, ctx, object, module).is_some()
+    {
+        return Err(unsupported("a turret's aim at a position is not ported"));
+    }
+    if is_contact_weapon(weapon) && is_within_attack_range_at(list, ctx, object, position, weapon)?
+    {
+        return Ok(Step::Success);
+    }
+    list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
+    Ok(Step::Continue)
+}
+
+/// `AIAttackAimAtTargetState::update` with no victim object: face the goal
+/// position, turning in place or heading for it, and succeed once aimed.
+fn update_position_aim(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let Some(weapon) = current_template(list, ctx, object) else {
+        return Ok(Step::Failure);
+    };
+    if turrets_linked(list, ctx, object, module)
+        || turret_for_current_weapon(list, ctx, object, module).is_some()
+    {
+        return Err(unsupported("a turret's aim at a position is not ported"));
+    }
+    let position = goal_position(list, object, module);
+    const REL_THRESH: f32 = 0.035;
+    let rel = relative_angle_2d(&list.objects[object], position);
+    let aim_delta = weapon.aim_delta.max(REL_THRESH);
+    if attack(list, object, module).can_turn_in_place {
+        if rel.abs() > aim_delta {
+            let desired = list.objects[object].orientation + rel;
+            ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::Angle(desired);
+            attack(list, object, module).set_locomotor = true;
+        }
+    } else {
+        ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::PositionExplicit(position);
+    }
+    if rel.abs() < aim_delta {
+        return Ok(Step::Success);
+    }
+    if list.objects[object].disabled_mask & (1 << crate::properties::DISABLED_HELD) != 0
+        && !is_within_attack_range_at(list, ctx, object, position, weapon)?
+    {
+        return Ok(Step::Failure);
+    }
+    Ok(Step::Continue)
+}
+
 fn enter_fire(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -932,6 +1069,50 @@ pub(super) fn fire_weapon(
     Ok(Step::Success)
 }
 
+/// `AIAttackFireWeaponState::update` with no victim object: fire the current
+/// weapon at the machine's goal position once it is ready, and succeed. The
+/// position form has no victim to retarget or to keep firing through.
+fn fire_position_weapon(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<Step> {
+    let position = goal_position(list, object, module);
+    let now = ctx.frame;
+    let current = list.objects[object].weapon_set.current;
+    let Some(weapon) = list.objects[object].weapon_set.weapons[current].as_mut() else {
+        return Ok(Step::Failure);
+    };
+    match weapon.get_status(now) {
+        WeaponStatus::PreAttack => return Ok(Step::Continue),
+        WeaponStatus::ReadyToFire => {}
+        _ => return Ok(Step::Failure),
+    }
+    fire_current_weapon_at_position(list, ctx, object, position)?;
+    list.objects[object].status &= !status_bit("IGNORING_STEALTH");
+    let set = &mut list.objects[object].weapon_set;
+    if set.weapons[current]
+        .as_ref()
+        .is_some_and(|w| w.status == WeaponStatus::ReloadingClip)
+        && set.lock == WeaponLock::Temporarily
+    {
+        set.lock = WeaponLock::NotLocked;
+    }
+    Ok(Step::Success)
+}
+
+/// Whether the current weapon can fire at the machine's goal position from
+/// where the unit is, in range and in view.
+fn position_in_range(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    Ok(!out_of_weapon_range_position(list, ctx, object, module)?)
+}
+
 /// `outOfWeaponRangeObject` for its machine's goal: its view blocked, or out
 /// of range. A weapon's leech range is not ported.
 pub(super) fn out_of_weapon_range(
@@ -973,6 +1154,116 @@ pub(super) fn out_of_weapon_range(
     Ok(!is_within_attack_range(list, ctx, object, victim, weapon)?)
 }
 
+/// `outOfWeaponRangePosition`: a weapon's view of the machine's goal position
+/// blocked, or the position out of its range. A contained unit on the ground
+/// or in a structure counts as on the ground; an immobile one always is.
+pub(super) fn out_of_weapon_range_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let Some(weapon) = current_template(list, ctx, object) else {
+        return Ok(false);
+    };
+    let position = goal_position(list, object, module);
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    let mut on_ground = is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
+    if is_kind_of(thing, "IMMOBILE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+        on_ground = true;
+    }
+    if let Some(container) = o.contained_by {
+        let c = &list.objects[container];
+        let structure = is_kind_of(&ctx.things.templates[c.template], "STRUCTURE");
+        if structure || c.status & super::OBJECT_STATUS_AIRBORNE_TARGET == 0 {
+            on_ground = true;
+        }
+    }
+    if on_ground && is_attack_view_blocked_at_position(list, ctx, object, o.position, position)? {
+        return Ok(true);
+    }
+    Ok(!is_within_attack_range_at(
+        list, ctx, object, position, weapon,
+    )?)
+}
+
+/// `Weapon::isWithinAttackRange` from a position: the 2D distance between
+/// the unit's bounds and the position (which has none), between the
+/// minimum range and the weapon's range. This is the same arithmetic as the
+/// chase's position form, kept here for the attack states that use it.
+pub(crate) fn is_within_attack_range_at(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    pos: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let dist_sqr = boundary_distance_2d_to_position(list, source, pos);
+    let minimum = (weapon.minimum_attack_range - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
+    let range = attack_range(weapon, &bonus);
+    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+}
+
+/// `Weapon::getAttackDistance` with no victim object: the weapon's range
+/// alone. The victim's bounds are not there to add (`getAttackDistance` adds
+/// neither the source's nor the victim's bounds when `victimObj` is null).
+pub(crate) fn attack_distance_to_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<f32> {
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    Ok(attack_range(weapon, &bonus))
+}
+
+/// `getGoalDistanceSquared(source, goalPos, targetPos, ...)`: the squared 2D
+/// distance between a place the unit could stand and a position, shrunk by
+/// the unit's bounding circle (the position has none).
+fn goal_distance_squared_to_position(
+    list: &ObjectList,
+    source: usize,
+    goal: [f32; 3],
+    target: [f32; 3],
+) -> f32 {
+    let dx = target[0] - goal[0];
+    let dy = target[1] - goal[1];
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&list.objects[source].geometry);
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        }
+    } else {
+        actual
+    }
+}
+
+/// `Weapon::isGoalPosWithinAttackRange` with no target object: the goal's
+/// distance to the target position, a quarter of a cell inside either limit.
+pub(crate) fn goal_pos_within_attack_range_to_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    goal: [f32; 3],
+    target_pos: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    let quarter = PATHFIND_CELL_SIZE_F * 0.25;
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let range = attack_range(weapon, &bonus) - quarter;
+    let dist_sqr = goal_distance_squared_to_position(list, source, goal, target_pos);
+    // `getMinimumAttackRange()` is the raw minimum a quarter cell in, then
+    // the oversize puts that quarter back: `max(raw, quarter)`.
+    let minimum = (weapon.minimum_attack_range - quarter).max(0.0) + quarter;
+    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+}
+
 /// `Pathfinder::isAttackViewBlockedByObstacle`, were the attacker at `at`:
 /// only for those that need the sight, the terrain from the top of a mobile
 /// attacker to the victim's center, then the obstacles along the line.
@@ -1004,6 +1295,31 @@ pub(crate) fn is_attack_view_blocked_at(
         }
     }
     is_view_blocked_by_obstacle(list, object, at, victim, victim_pos)
+}
+
+/// [`is_attack_view_blocked_at`] with no victim object: the terrain from the
+/// top of a mobile attacker to the target position, then the obstacles along
+/// the line. A target position is where it is, with no geometry center.
+pub(crate) fn is_attack_view_blocked_at_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    at: [f32; 3],
+    target: [f32; 3],
+) -> io::Result<bool> {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
+        return Ok(false);
+    }
+    if !is_kind_of(thing, "IMMOBILE") {
+        if let Some(terrain) = ctx.terrain {
+            let above = eyes(list, object)[2] - list.objects[object].position[2];
+            if !terrain.is_clear_line_of_sight([at[0], at[1], at[2] + above], target) {
+                return Ok(true);
+            }
+        }
+    }
+    is_view_blocked_by_obstacle_at_position(list, object, at, target)
 }
 
 /// `HelixContain::isPassengerAllowedToFire`'s rider rule: a Helix's own
@@ -1129,6 +1445,51 @@ pub(super) fn attack_step(
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_out_of_ammo(list, ctx, object) && !is_kind_of(thing, "PROJECTILE") {
         return Ok(Step::Failure);
+    }
+    // `AIAttackState::update` with no goal object: no victim checks, the
+    // primary weapon (or the locked one), and the same sub-machine.
+    if attack(list, object, module).goal == INVALID_ID {
+        choose_best_weapon_for_position(list, ctx, object);
+        let current = list.objects[object].weapon_set.current;
+        if attack(list, object, module)
+            .locked_weapon_on_enter
+            .is_some_and(|locked| locked != current)
+        {
+            return Ok(Step::Failure);
+        }
+        match &list.objects[object].weapon_set.weapons[current] {
+            Some(weapon) if weapon.max_shot_count > 0 => {}
+            _ => return Ok(Step::Failure),
+        }
+        let stage = attack(list, object, module).stage;
+        let waiting = stage == AttackStage::Aim
+            && chases_in_place(list, ctx, object)
+            && list.objects[object].status & status_bit("IS_AIMING_WEAPON") == 0;
+        let step = if waiting {
+            if out_of_weapon_range_position(list, ctx, object, module)? {
+                return Ok(Step::Continue);
+            }
+            enter_position_aim(list, ctx, object, module)?
+        } else {
+            match stage {
+                AttackStage::Aim => update_position_aim(list, ctx, object, module)?,
+                AttackStage::Fire => fire_position_weapon(list, ctx, object, module)?,
+                AttackStage::Pursue => chase::update_pursue(list, ctx, object, module)?,
+                AttackStage::Approach => {
+                    let step = chase::update_approach(list, ctx, object, module)?;
+                    // `privateAttackPosition` enters the approach directly
+                    // in the port; EA's sub-machine starts in aim, so an
+                    // in-range position attack that the approach cannot
+                    // take is aimed and fired from here.
+                    if step == Step::Failure && position_in_range(list, ctx, object, module)? {
+                        enter_position_aim(list, ctx, object, module)?
+                    } else {
+                        step
+                    }
+                }
+            }
+        };
+        return sub_transitions(list, ctx, object, module, step);
     }
     let victim = victim_of(list, object, module).filter(|&v| !list.objects[v].effectively_dead);
     let Some(victim) = victim else {

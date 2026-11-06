@@ -15,7 +15,7 @@ use crate::production::{
     production_module, queue_create_unit, queue_upgrade, request_unique_unit_id,
 };
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::{affected_by_upgrade, module_data, template_mask};
+use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, template_mask};
 use crate::weapon::{set_weapon_lock, WeaponLock};
 use iron_dunes_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
 use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
@@ -82,6 +82,32 @@ fn button_upgrade(ctx: &NewObjectContext<'_>, button: &CommandButton) -> Option<
         .rposition(|u| u.name_key == key)
 }
 
+/// `SpecialPowerStore::canUseSpecialPower`: the object must have a module
+/// for the power, and its controlling player the power's required science.
+fn can_use_special_power(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> bool {
+    let has_module = (0..list.objects[object].modules.len()).any(|m| {
+        module_data(list, ctx, object, m)
+            .and_then(ModuleData::special_power_module)
+            .is_some_and(|data| data.special_power.as_deref() == Some(power))
+    });
+    if !has_module {
+        return false;
+    }
+    let Some(template) = ctx.special_powers.find(power) else {
+        return false;
+    };
+    if template.required_science == iron_dunes_data::science::SCIENCE_INVALID {
+        return true;
+    }
+    let player = controlling_player(list, ctx, object);
+    ctx.players.players[player].has_science(template.required_science)
+}
+
 fn not_ported(button: &CommandButton, at: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
@@ -143,10 +169,12 @@ pub fn do_command_button(
             }
         }
         "SPECIAL_POWER" if b.special_power.is_some() => {
-            if source != CommandSource::Script {
-                return Err(not_ported(b, " from other than a script"));
-            }
             let power = b.special_power.as_deref().expect("a special power");
+            // `Object::doCommandButton` forces the power only from a script;
+            // anyone else must pass `SpecialPowerStore::canUseSpecialPower`.
+            if source != CommandSource::Script && !can_use_special_power(list, ctx, object, power) {
+                return Ok(());
+            }
             crate::special_power::do_special_power_with_options(
                 list, ctx, object, power, b.options,
             )?;
@@ -199,7 +227,11 @@ pub fn do_command_button_at_position(
     let ai = ai_module(list, object);
     match (GUI_COMMAND_NAMES[b.command], ai) {
         ("SPECIAL_POWER", _) if b.special_power.is_some() => {
-            return Err(not_ported(b, " at a position"))
+            let power = b.special_power.as_deref().expect("a special power");
+            if source != CommandSource::Script && !can_use_special_power(list, ctx, object, power) {
+                return Ok(());
+            }
+            crate::special_power::do_special_power_at_location(list, ctx, object, power, pos)?;
         }
         ("ATTACK_MOVE", Some(ai)) => {
             crate::ai::moving::ai_attack_move_to_position(list, ctx, object, ai, pos, source)?;
