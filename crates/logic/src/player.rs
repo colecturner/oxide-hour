@@ -742,6 +742,14 @@ pub struct PlayerList {
     /// `VictoryConditions`' `m_victoryConditions`: `VICTORY_NOBUILDINGS`
     /// and/or `VICTORY_NOUNITS`; 0 until a new game sets them.
     pub victory_conditions: i32,
+    /// `VictoryConditions::m_singleAllianceRemaining`: set once a single
+    /// alliance is left, and not checked again.
+    pub single_alliance_remaining: bool,
+    /// `VictoryConditions::m_endFrame`: the frame the single alliance was
+    /// decided on.
+    pub end_frame: u32,
+    /// `VictoryConditions::m_isDefeated`, by player index.
+    pub is_defeated: [bool; MAX_PLAYER_COUNT],
 }
 
 impl PlayerList {
@@ -753,6 +761,9 @@ impl PlayerList {
             player_count: 1,
             local: 0,
             victory_conditions: 0,
+            single_alliance_remaining: false,
+            end_frame: 0,
+            is_defeated: [false; MAX_PLAYER_COUNT],
         };
         let empty = name_keys.name_to_key(b"");
         for player in &mut list.players {
@@ -873,6 +884,9 @@ impl PlayerList {
             player.init(None, ctx);
         }
         self.local = 0;
+        self.single_alliance_remaining = false;
+        self.end_frame = 0;
+        self.is_defeated = [false; MAX_PLAYER_COUNT];
     }
 
     /// `Player::initFromDict`.
@@ -922,7 +936,9 @@ impl PlayerList {
             }
         }
 
+        // `initFromDict` resets both relationship maps.
         player.relations.clear();
+        player.team_relations.clear();
         if let Some(color) = int(dict, key(ctx, "playerColor")) {
             player.color = color as u32 | 0xff00_0000;
             player.night_color = player.color;

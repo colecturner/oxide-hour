@@ -16,6 +16,7 @@ pub mod capture;
 pub mod checkpoint;
 pub mod collide;
 pub mod command_button;
+pub mod command_list;
 pub mod contain;
 pub mod countermeasures;
 pub mod death;

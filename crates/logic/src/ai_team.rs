@@ -859,6 +859,9 @@ fn queue_supply_truck(
         }
         let can_build_units = ctx.players.players[player].can_build_units;
         ctx.players.players[player].can_build_units = true;
+        // `ThingFactory::firstTemplate` walks the original's list from the
+        // head, where each newly loaded template was linked; the port keeps
+        // templates in definition order, so its head is the last one.
         let truck = (0..ctx.things.templates.len()).rev().find_map(|thing| {
             if !is_kind_of(&ctx.things.templates[thing], "HARVESTER") {
                 return None;

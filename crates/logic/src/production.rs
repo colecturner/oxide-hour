@@ -14,8 +14,12 @@ use crate::contain::is_equivalent_to;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
-use crate::parking_place::{has_available_space_for, should_reserve_door_when_queued};
+use crate::object::{
+    new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
+use crate::parking_place::{
+    has_available_space_for, should_reserve_door_when_queued, ParkingExitDoor,
+};
 use crate::player::Player;
 use crate::properties::{OBJECT_STATUS_SCRIPT_DISABLED, OBJECT_STATUS_SCRIPT_UNPOWERED};
 use crate::spawn::{exit_object_via_door, reserve_door_for_exit};
@@ -46,6 +50,10 @@ pub struct ProductionEntry {
     /// and a flight deck its one door when the unit is queued; the other
     /// exits ported have one door and reserve it when the unit is done.
     pub exit_door: Option<usize>,
+    /// `DOOR_NONE_NEEDED` (`m_exitDoor` is -2): a helipad unit needs no
+    /// door or parking space, which is distinct from `exit_door == None`
+    /// (`DOOR_NONE_AVAILABLE`, needing one that is not free yet).
+    pub exit_door_none_needed: bool,
     /// Whether `exit_door` is a parking place's space, which
     /// `ParkingPlaceBehavior::unreserveDoorForExit` releases. A flight
     /// deck's `DOOR_1` holds no space.
@@ -169,46 +177,24 @@ pub(crate) fn request_unique_unit_id(
     id
 }
 
-/// `ParkingPlaceBehavior::reserveDoorForExit` for a unit queued at a
-/// factory: the dead are cleared from the spaces first, then the first
-/// empty, unreserved space is held for the exit and its door returned.
-/// `None` is `DOOR_NONE_AVAILABLE`.
-fn reserve_parking_space_for_exit(
-    list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
-    factory: usize,
-    module: usize,
-) -> io::Result<Option<usize>> {
-    crate::parking_place::purge_dead(list, ctx, factory, module)?;
-    let ModuleState::ParkingPlace(state) = &mut list.objects[factory].modules[module].state else {
-        unreachable!("a parking place");
-    };
-    let Some(space) = state
-        .spaces
-        .iter_mut()
-        .find(|s| s.object_in_space == INVALID_ID && !s.reserved_for_exit)
-    else {
-        return Ok(None);
-    };
-    space.object_in_space = INVALID_ID;
-    space.reserved_for_exit = true;
-    Ok(Some(space.door))
-}
-
-/// `ParkingPlaceBehavior::unreserveDoorForExit`: the space with that door
-/// is empty and unreserved again. The other exits ported have nothing to
-/// release.
+/// `ParkingPlaceBehavior::unreserveDoorForExit` for a space held at a
+/// factory: the space with that door is empty and unreserved again. The
+/// other exits ported have nothing to release.
 fn unreserve_parking_door(list: &mut ObjectList, factory: usize, door: usize) {
     for module in 0..list.objects[factory].modules.len() {
-        let ModuleState::ParkingPlace(state) = &mut list.objects[factory].modules[module].state
-        else {
+        if !matches!(
+            list.objects[factory].modules[module].state,
+            ModuleState::ParkingPlace(_)
+        ) {
             continue;
-        };
-        if let Some(space) = state.spaces.iter_mut().find(|s| s.door == door) {
-            space.object_in_space = INVALID_ID;
-            space.reserved_for_exit = false;
-            return;
         }
+        crate::parking_place::unreserve_door_for_exit(
+            list,
+            factory,
+            module,
+            ParkingExitDoor::Door(door),
+        );
+        return;
     }
 }
 
@@ -279,17 +265,20 @@ pub(crate) fn queue_create_unit(
     // place, which holds a space; a failed reservation refuses the queue. A
     // flight deck uses the same door for all production and holds no space.
     let mut exit_door = None;
+    let mut exit_door_none_needed = false;
     let mut parking_space_reserved = false;
     for m in 0..list.objects[factory].modules.len() {
         match module_data(list, ctx, factory, m) {
             Some(ModuleData::ParkingPlaceBehavior(_)) => {
                 if should_reserve_door_when_queued(ctx, unit) {
-                    match reserve_parking_space_for_exit(list, ctx, factory, m) {
-                        Ok(Some(door)) => {
+                    // `ParkingPlaceBehavior::reserveDoorForExit`.
+                    match crate::parking_place::reserve_door_for_exit(list, ctx, factory, m, unit) {
+                        Ok(ParkingExitDoor::Door(door)) => {
                             exit_door = Some(door);
                             parking_space_reserved = true;
                         }
-                        Ok(None) | Err(_) => return false,
+                        Ok(ParkingExitDoor::NoneNeeded) => exit_door_none_needed = true,
+                        Ok(ParkingExitDoor::NoneAvailable) | Err(_) => return false,
                     }
                     break;
                 }
@@ -324,6 +313,7 @@ pub(crate) fn queue_create_unit(
         production_id,
         quantity_total: quantity,
         exit_door,
+        exit_door_none_needed,
         parking_space_reserved,
         ..ProductionEntry::default()
     });
@@ -640,6 +630,121 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// The object's parking place, if it has one
+/// (`getParkingPlaceBehaviorInterface`, the first behavior that has one).
+fn parking_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&m| {
+        matches!(
+            module_data(list, ctx, object, m),
+            Some(ModuleData::ParkingPlaceBehavior(_))
+        )
+    })
+}
+
+/// `ParkingPlaceBehavior::exitObjectViaDoor` for a unit leaving a
+/// factory's parking place. A space held for that door takes the unit;
+/// `DOOR_NONE_NEEDED` (no door) holds none. The unit then stands on the
+/// hangar's internal bone, or on a helipad's `HeliPark01` bone, and its AI
+/// follows the exit production path to the parking space (a helipad's
+/// moves there instead). With no space to take, the original falls back to
+/// the airfield's own position and orientation.
+fn exit_parking(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+    exit_door: Option<usize>,
+) -> io::Result<()> {
+    let id = list.objects[made].id;
+    if let Some(door) = exit_door {
+        let ModuleState::ParkingPlace(state) = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a parking place");
+        };
+        let Some(space) = state
+            .spaces
+            .iter_mut()
+            .find(|s| s.object_in_space == INVALID_ID && s.reserved_for_exit && s.door == door)
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a parking place made a unit with no space reserved for its door",
+            ));
+        };
+        space.object_in_space = id;
+        space.reserved_for_exit = false;
+    }
+    let parking_offset = crate::ai::jet::parking_offset(list, ctx, made);
+    let produced_at_helipad = is_kind_of(
+        &ctx.things.templates[list.objects[made].template],
+        "PRODUCED_AT_HELIPAD",
+    );
+    let (hangar_internal, hangar_internal_orient, parking_space) = if produced_at_helipad {
+        // `getSingleLogicalBonePosition("HeliPark01")`; without the bone the
+        // airfield's position and orientation stand in.
+        let (position, angle) =
+            crate::parking_place::bone_position_and_angle(list, ctx, object, b"HeliPark01")?;
+        (position, angle, position)
+    } else {
+        let info =
+            crate::parking_place::reserve_space(list, ctx, object, module, id, parking_offset)?;
+        let space = {
+            let ModuleState::ParkingPlace(state) = &list.objects[object].modules[module].state
+            else {
+                unreachable!("a parking place");
+            };
+            state
+                .spaces
+                .iter()
+                .find(|s| s.object_in_space == id)
+                .cloned()
+        };
+        match (info, space) {
+            // `calcPPInfo` fills `hangarInternal` from the space.
+            (Some(info), Some(space)) => (
+                space.hangar_start,
+                space.hangar_start_orient,
+                info.parking_space,
+            ),
+            _ => {
+                let airfield = &list.objects[object];
+                (airfield.position, airfield.orientation, airfield.position)
+            }
+        }
+    };
+    set_position(list, ctx, made, hangar_internal)?;
+    set_orientation(list, ctx, made, hangar_internal_orient)?;
+    crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
+    if let Some(ai) = crate::pathfind::ai_module(list, made) {
+        if produced_at_helipad {
+            // No rally point is set, so the original's fallback moves to the
+            // parking space.
+            crate::ai::moving::ai_move_to_position(
+                list,
+                ctx,
+                made,
+                ai,
+                parking_space,
+                crate::module::CommandSource::Ai,
+            )?;
+        } else {
+            let airfield = list.objects[object].id;
+            crate::ai::moving::ai_follow_path(
+                list,
+                ctx,
+                made,
+                ai,
+                vec![parking_space],
+                airfield,
+                crate::module::CommandSource::Ai,
+                true,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// `ProductionUpdate::update` with a unit done: each one left to make, a
 /// door still unreserved is reserved (`m_exitDoor == DOOR_NONE_AVAILABLE`)
 /// and opened, and the construction complete condition comes on; with the
@@ -658,36 +763,71 @@ fn finish_unit(
     let entry = state(list, object, module).queue[0];
     let number_to_try = entry.quantity_total - entry.quantity_produced;
     for _ in 0..number_to_try {
-        // A parking place reserved the space when the unit was queued; the
-        // other exits ported reserve their one door now.
-        if state(list, object, module).queue[0].exit_door.is_none() {
-            let reserved = reserve_door_for_exit(list, ctx, object)?;
-            let entry = &mut state(list, object, module).queue[0];
-            entry.exit_door = reserved.then_some(0);
-            entry.parking_space_reserved = false;
+        // `m_exitDoor == DOOR_NONE_AVAILABLE`: a parking place reserves the
+        // space now (a helipad needs none), and the other exits ported
+        // reserve their one door.
+        let needs_door = {
+            let entry = &state(list, object, module).queue[0];
+            entry.exit_door.is_none() && !entry.exit_door_none_needed
+        };
+        if needs_door {
+            if let Some(parking) = parking_module(list, ctx, object) {
+                match crate::parking_place::reserve_door_for_exit(list, ctx, object, parking, unit)?
+                {
+                    ParkingExitDoor::Door(door) => {
+                        let entry = &mut state(list, object, module).queue[0];
+                        entry.exit_door = Some(door);
+                        entry.exit_door_none_needed = false;
+                        entry.parking_space_reserved = true;
+                    }
+                    ParkingExitDoor::NoneNeeded => {
+                        let entry = &mut state(list, object, module).queue[0];
+                        entry.exit_door = None;
+                        entry.exit_door_none_needed = true;
+                        entry.parking_space_reserved = false;
+                    }
+                    ParkingExitDoor::NoneAvailable => continue,
+                }
+            } else {
+                let reserved = reserve_door_for_exit(list, ctx, object)?;
+                let entry = &mut state(list, object, module).queue[0];
+                entry.exit_door = reserved.then_some(0);
+                entry.exit_door_none_needed = false;
+                entry.parking_space_reserved = false;
+            }
         }
-        let Some(exit_door) = state(list, object, module).queue[0].exit_door else {
-            continue;
+        let (exit_door, none_needed) = {
+            let entry = &state(list, object, module).queue[0];
+            (entry.exit_door, entry.exit_door_none_needed)
+        };
+        // `m_exitDoor == DOOR_NONE_NEEDED` goes out with no door; no free
+        // door yet waits for the next frame.
+        let door = match (exit_door, none_needed) {
+            (Some(door), _) => Some(door),
+            (None, true) => None,
+            (None, false) => continue,
         };
         let p = state(list, object, module);
         // A door number past the four the original animates has no
         // `DoorInfo`, so it is made without waiting on an animation.
-        if d.num_door_animations > 0 && exit_door < DOOR_COUNT_MAX {
-            let door = &mut p.doors[exit_door];
-            if door.opened_frame == 0 && door.wait_open_frame == 0 && door.closed_frame == 0 {
-                door.opened_frame = now;
-                p.set_flags |= condition_bit(OPENING_FLAGS[exit_door]);
-                p.flags_dirty = true;
-            } else if door.wait_open_frame != 0 {
-                door.wait_open_frame = now;
-            } else if door.closed_frame != 0 {
-                door.wait_open_frame = now;
-                p.clear_flags |= condition_bit(OPENING_FLAGS[exit_door])
-                    | condition_bit(CLOSING_FLAGS[exit_door]);
-                p.set_flags &= !(condition_bit(OPENING_FLAGS[exit_door])
-                    | condition_bit(CLOSING_FLAGS[exit_door]));
-                p.set_flags |= condition_bit(WAITING_OPEN_FLAGS[exit_door]);
-                p.flags_dirty = true;
+        if let Some(exit_door) = door {
+            if d.num_door_animations > 0 && exit_door < DOOR_COUNT_MAX {
+                let door = &mut p.doors[exit_door];
+                if door.opened_frame == 0 && door.wait_open_frame == 0 && door.closed_frame == 0 {
+                    door.opened_frame = now;
+                    p.set_flags |= condition_bit(OPENING_FLAGS[exit_door]);
+                    p.flags_dirty = true;
+                } else if door.wait_open_frame != 0 {
+                    door.wait_open_frame = now;
+                } else if door.closed_frame != 0 {
+                    door.wait_open_frame = now;
+                    p.clear_flags |= condition_bit(OPENING_FLAGS[exit_door])
+                        | condition_bit(CLOSING_FLAGS[exit_door]);
+                    p.set_flags &= !(condition_bit(OPENING_FLAGS[exit_door])
+                        | condition_bit(CLOSING_FLAGS[exit_door]));
+                    p.set_flags |= condition_bit(WAITING_OPEN_FLAGS[exit_door]);
+                    p.flags_dirty = true;
+                }
             }
         }
         if p.construction_complete_frame == 0 {
@@ -696,8 +836,9 @@ fn finish_unit(
             p.flags_dirty = true;
         }
         if d.num_door_animations != 0
-            && exit_door < DOOR_COUNT_MAX
-            && p.doors[exit_door].wait_open_frame == 0
+            && door.is_some_and(|exit_door| {
+                exit_door < DOOR_COUNT_MAX && p.doors[exit_door].wait_open_frame == 0
+            })
         {
             continue;
         }
@@ -705,9 +846,14 @@ fn finish_unit(
         let team = ctx.players.players[player].default_team;
         let made = new_object(list, ctx, unit, team, 0)?;
         list.objects[made].producer = list.objects[object].id;
-        exit_object_via_door(list, ctx, object, made)?;
+        if let Some(parking) = parking_module(list, ctx, object) {
+            exit_parking(list, ctx, object, parking, made, door)?;
+        } else {
+            exit_object_via_door(list, ctx, object, made)?;
+        }
         let entry = &mut state(list, object, module).queue[0];
         entry.exit_door = None;
+        entry.exit_door_none_needed = false;
         entry.parking_space_reserved = false;
         on_unit_produced(list, ctx, player, object, made)?;
         on_build_complete(list, made, ctx)?;

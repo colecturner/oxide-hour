@@ -17,8 +17,8 @@ use crate::partition::SightingInfo;
 use crate::player::{PlayerType, Relationship};
 use crate::script_engine::{
     append_sequential_script, engine, find_script_by_name, notify_of_team_destruction,
-    player_named, remove_all_object_sequential_scripts, set_sequential_timer, team_named,
-    unit_named, SequentialScript,
+    player_named, remove_all_object_sequential_scripts, set_sequential_timer,
+    skirmish_enemy_player, team_named, unit_named, SequentialScript,
 };
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::module::ModuleData;
@@ -219,6 +219,42 @@ fn closest_waypoint_on_path(
         }
     }
     closest.map(|(i, _)| i)
+}
+
+/// The team's center, the average of every member's position as the
+/// skirmish approach actions compute it. None when the team is empty.
+fn team_member_average(list: &ObjectList, members: &[usize]) -> Option<[f32; 3]> {
+    if members.is_empty() {
+        return None;
+    }
+    let mut sum = [0.0f32; 3];
+    for &member in members {
+        for (total, value) in sum.iter_mut().zip(list.objects[member].position) {
+            *total += value;
+        }
+    }
+    Some(sum.map(|total| total / members.len() as f32))
+}
+
+/// `doTeamFollowSkirmishApproachPath`'s and
+/// `doTeamMoveToSkirmishApproachPath`'s common waypoint: the team's center,
+/// then `waypointPathLabel + (enemyPlayer->getMpStartIndex() + 1)` as
+/// `AsciiString::format` makes it.
+fn skirmish_approach_waypoint(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    path_label: &[u8],
+) -> Option<usize> {
+    let center = team_member_average(list, &ctx.teams.teams[team].members)?;
+    let enemy = skirmish_enemy_player(list, ctx)?;
+    let mut label = path_label.to_vec();
+    label.extend_from_slice(
+        (ctx.players.players[enemy].mp_start_index + 1)
+            .to_string()
+            .as_bytes(),
+    );
+    closest_waypoint_on_path(ctx, center, &label)
 }
 
 /// The object's AI module, if it has one.
@@ -2434,6 +2470,59 @@ pub(crate) fn execute_action(
                     follow_waypoints(list, ctx, member, way, false)?;
                 }
             }
+            Ok(())
+        }
+        action::SKIRMISH_FOLLOW_APPROACH_PATH => {
+            // doTeamFollowSkirmishApproachPath. The current player's
+            // checkBridges on the first member is not ported, so a broken
+            // bridge on the path is not repaired here.
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(way) = skirmish_approach_waypoint(list, ctx, team, &p[1].string) else {
+                return Ok(());
+            };
+            let as_team = p[2].int != 0;
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                if as_team {
+                    if let Some(module) = ai_module_of(list, member) {
+                        crate::ai::moving::ai_follow_waypoint_path_as_team(
+                            list,
+                            ctx,
+                            member,
+                            module,
+                            way,
+                            CommandSource::Script,
+                        )?;
+                    }
+                } else {
+                    follow_waypoints(list, ctx, member, way, false)?;
+                }
+            }
+            Ok(())
+        }
+        action::SKIRMISH_MOVE_TO_APPROACH_PATH => {
+            // doTeamMoveToSkirmishApproachPath: the group goes to the
+            // waypoint's own location, not a waypoint looked up by name.
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(way) = skirmish_approach_waypoint(list, ctx, team, &p[1].string) else {
+                return Ok(());
+            };
+            let location = ctx
+                .terrain
+                .expect("a waypoint came from the terrain")
+                .waypoints[way]
+                .location;
+            let group = crate::ai::group::team_group(list, ctx, team);
+            crate::ai::group::group_move_to_position(
+                list,
+                ctx,
+                &group,
+                location,
+                CommandSource::Script,
+            )?;
             Ok(())
         }
         action::NAMED_FOLLOW_WAYPOINTS_EXACT => {

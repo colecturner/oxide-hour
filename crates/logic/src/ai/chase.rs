@@ -8,7 +8,7 @@
 
 use super::attack::{
     attack, current_template, exit_attack, goal_pos_within_attack_range_to_position,
-    is_attack_view_blocked_at, is_contact_weapon, Step,
+    is_attack_view_blocked_at, is_attack_view_blocked_at_position, is_contact_weapon, Step,
 };
 use super::locomotion::{current_locomotor_speed, forward_speed_of};
 use super::mood::{self, attack_range, is_within_attack_range};
@@ -246,26 +246,20 @@ fn is_within_attack_range_at(
 }
 
 /// `Pathfinder::isAttackViewBlockedByObstacle` with no victim object: whether
-/// the unit's view of a position is blocked. Its line-of-sight terrain and
-/// obstacle walk take a victim object in the port, so the position form is
-/// not ported; a unit that needs neither is unblocked.
+/// the unit's view of a position is blocked. The original only checks it for
+/// a unit doing ground movement, from where it stands to the machine's goal
+/// position.
 fn position_view_blocked(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
-    if !ctx.ai_data.attack_uses_line_of_sight {
-        return Ok(false);
-    }
-    let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
-        return Ok(false);
-    }
     if !is_doing_ground_movement(list, ctx, object, ai(list, object, module))? {
         return Ok(false);
     }
-    Err(unsupported("an attack's view of a position is not ported"))
+    let position = machine_goal_position(list, object, module);
+    is_attack_view_blocked_at_position(list, ctx, object, list.objects[object].position, position)
 }
 
 /// The state's own `AIInternalMoveToState`.

@@ -20,7 +20,7 @@ use crate::ocl;
 use crate::partition;
 use crate::pathfind;
 use crate::physics;
-use crate::player::{VICTORY_NOBUILDINGS, VICTORY_NOUNITS};
+use crate::player::{Relationship, VICTORY_NOBUILDINGS, VICTORY_NOUNITS};
 use crate::spawn;
 use crate::stealth;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -734,38 +734,99 @@ fn is_victory_player(
     p.template.is_some() && p.template != civilian_template
 }
 
-/// `VictoryConditions::hasSinglePlayerBeenDefeated` under
-/// `VICTORY_NOBUILDINGS`: the player has no living undestroyed building
-/// of kind `MP_COUNT_FOR_VICTORY` (the mask also requires `STRUCTURE`).
+/// `VictoryConditions::areAllies`: both players must name the other's
+/// default team as allied. A missing default team, half of the pair or a
+/// player with no relationship entry counts as neutral.
+fn are_allies(ctx: &NewObjectContext<'_>, p1: usize, p2: usize) -> bool {
+    if p1 == p2 {
+        return false;
+    }
+    let (Some(team1), Some(team2)) = (
+        ctx.players.players[p1].default_team,
+        ctx.players.players[p2].default_team,
+    ) else {
+        return false;
+    };
+    // `Player::getRelationship(const Team *)`: a team override first, then
+    // the relationship to that team's controlling player, else neutral.
+    let relationship = |from: usize, team: usize| {
+        let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+        ctx.players.players[from]
+            .team_relations
+            .get(&team)
+            .copied()
+            .or_else(|| ctx.players.players[from].relations.get(&owner).copied())
+            .unwrap_or(Relationship::Neutral)
+    };
+    relationship(p1, team2) == Relationship::Allies
+        && relationship(p2, team1) == Relationship::Allies
+}
+
+/// `VictoryConditions::hasSinglePlayerBeenDefeated`: combined conditions
+/// ask for any object that `hasAnyObjects` counts, units alone for a unit,
+/// and buildings alone for a living undestroyed `MP_COUNT_FOR_VICTORY`
+/// structure.
 fn has_single_player_been_defeated(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
 ) -> bool {
-    let mask = kind_of_mask("STRUCTURE") | kind_of_mask("MP_COUNT_FOR_VICTORY");
-    !ctx.players.players[player].has_any_buildings_with(list, ctx.teams, ctx.things, mask)
+    let conditions = ctx.players.victory_conditions;
+    let no_units = conditions & VICTORY_NOUNITS != 0;
+    let no_buildings = conditions & VICTORY_NOBUILDINGS != 0;
+    if no_units && no_buildings {
+        !crate::player::has_any_objects(list, ctx, player)
+    } else if no_units {
+        !crate::player::has_any_units(list, ctx, player)
+    } else if no_buildings {
+        let mask = kind_of_mask("STRUCTURE") | kind_of_mask("MP_COUNT_FOR_VICTORY");
+        !ctx.players.players[player].has_any_buildings_with(list, ctx.teams, ctx.things, mask)
+    } else {
+        false
+    }
 }
 
-/// `VictoryConditions::UPDATE`'s per-player elimination pass. Only the
-/// `VICTORY_NOBUILDINGS` rule is ported: the single-alliance end frame,
-/// the local-player and slot bookkeeping, the client's messages and sounds,
-/// and the recorder's multiplayer gate are not. A player already defeated
-/// is not defeated again.
+/// `VictoryConditions::UPDATE`'s single-alliance scan and per-player
+/// elimination pass. The recorder's multiplayer gate, the local-player and
+/// slot bookkeeping, the client's messages and sounds, and the later
+/// `hasAchievedVictory`/`hasBeenDefeated` queries are not ported. The scan
+/// runs before eliminations, as in the original, and an already-defeated
+/// player is not defeated again.
 pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
-    if ctx.players.victory_conditions & VICTORY_NOUNITS != 0 {
-        return Err(unsupported(
-            "VICTORY_NOUNITS and combined victory conditions are not ported".to_owned(),
-        ));
-    }
-    if ctx.players.victory_conditions & VICTORY_NOBUILDINGS == 0 {
+    if ctx.players.victory_conditions & (VICTORY_NOUNITS | VICTORY_NOBUILDINGS) == 0 {
         return Ok(());
     }
     let civilian = civilian_template(ctx);
+    if !ctx.players.single_alliance_remaining {
+        let mut multiple_alliances = false;
+        let mut alive: Option<usize> = None;
+        for player in 1..ctx.players.player_count {
+            if !is_victory_player(ctx, player, civilian) {
+                continue;
+            }
+            if has_single_player_been_defeated(list, ctx, player) {
+                continue;
+            }
+            if let Some(first) = alive {
+                if !are_allies(ctx, first, player) {
+                    multiple_alliances = true;
+                    break;
+                }
+            } else {
+                alive = Some(player);
+            }
+        }
+        if !multiple_alliances {
+            ctx.players.single_alliance_remaining = true;
+            ctx.players.end_frame = ctx.frame;
+        }
+    }
     for player in 1..ctx.players.player_count {
         if !is_victory_player(ctx, player, civilian) {
             continue;
         }
-        if has_single_player_been_defeated(list, ctx, player) {
+        if !ctx.players.is_defeated[player] && has_single_player_been_defeated(list, ctx, player) {
+            ctx.players.is_defeated[player] = true;
             crate::player::Player::kill_player(list, ctx, player)?;
         }
     }

@@ -694,9 +694,9 @@ fn ocl_do_special_power_at_location(
 }
 
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
-/// of what it finds. `CleanupAreaPower`, `CashHackSpecialPower` (which only
-/// allows objects) and `OCLSpecialPower`, including its view object, are
-/// ported; the other subclasses remain stops.
+/// of what it finds. `CleanupAreaPower`, `CashHackSpecialPower` and
+/// `DefectorSpecialPower` (which only allow objects) and `OCLSpecialPower`,
+/// including its view object, are ported; the other subclasses remain stops.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -725,6 +725,7 @@ pub fn do_special_power_at_location(
             ocl_do_special_power_at_location(list, ctx, object, module, power, d, pos, None, false)
         }
         Some((_, ModuleData::CashHackSpecialPower(_))) => Ok(()),
+        Some((_, ModuleData::DefectorSpecialPower(_))) => Ok(()),
         Some(_) => Err(unsupported(
             "doing this special power at a location is not ported",
         )),
@@ -732,9 +733,11 @@ pub fn do_special_power_at_location(
 }
 
 /// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
-/// while paused or disabled; its ability is told, and a power that does not
-/// wait for its ability is triggered at the target. `SpecialAbility`,
-/// `CashHackSpecialPower` and `OCLSpecialPower` are ported, and a battle plan
+/// while disabled; while paused its ability is not told and its power is not
+/// triggered, though an extending module's own action still runs. Its ability
+/// is told, and a power that does not wait for its ability is triggered at
+/// the target. `SpecialAbility`, `CashHackSpecialPower`,
+/// `DefectorSpecialPower` and `OCLSpecialPower` are ported, and a battle plan
 /// reads the button's options.
 pub fn do_special_power_at_object(
     list: &mut ObjectList,
@@ -911,8 +914,9 @@ fn do_special_power_on(
         return Ok(());
     };
     let launch = match data {
-        ModuleData::SpecialPower(_) => false,
-        ModuleData::CashHackSpecialPower(_) => false,
+        ModuleData::SpecialPower(_)
+        | ModuleData::CashHackSpecialPower(_)
+        | ModuleData::DefectorSpecialPower(_) => false,
         ModuleData::OclSpecialPower(d) => {
             let pos = target.map_or(list.objects[object].position, |t| list.objects[t].position);
             return ocl_do_special_power_at_location(
@@ -955,6 +959,24 @@ fn do_special_power_on(
             let location = target.map(|target| list.objects[target].position);
             mark_triggered_at(list, ctx, object, power, location)?;
         }
+    }
+    if let (ModuleData::DefectorSpecialPower(_), Some(target)) = (data, target) {
+        // `DefectorSpecialPower::doSpecialPowerAtObject` calls the base and
+        // then defects even when the base returned early for a paused power;
+        // only the trigger and recharge are skipped then.
+        let detection_time = ctx
+            .special_powers
+            .find(power)
+            .expect("the special power")
+            .detection_time;
+        let player = controlling_player(list, ctx, object);
+        let team = ctx.players.players[player].default_team.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a defector's player has no default team",
+            )
+        })?;
+        crate::capture::defect_with_detection(list, ctx, target, team, detection_time)?;
     }
     if launch {
         list.objects[object].module_conditions |= condition_bit("DOOR_1_OPENING");

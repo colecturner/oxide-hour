@@ -512,7 +512,10 @@ pub(crate) fn player_named(
 
 /// `getSkirmishEnemyPlayer`: the current player's enemy, else the first
 /// human.
-fn skirmish_enemy_player(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Option<usize> {
+pub(crate) fn skirmish_enemy_player(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
     let player = e.current_player?;
     ctx.players.players[player].current_enemy.or_else(|| {

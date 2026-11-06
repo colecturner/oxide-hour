@@ -341,6 +341,25 @@ fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
     objects
 }
 
+/// `Player::getRelationship(const Team*)`: the player's override for the
+/// team, then for its controlling player, else neutral.
+fn player_team_relationship(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    team: usize,
+) -> crate::player::Relationship {
+    let player_data = &ctx.players.players[player];
+    if let Some(&relationship) = player_data.team_relations.get(&team) {
+        return relationship;
+    }
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    player_data
+        .relations
+        .get(&owner)
+        .copied()
+        .unwrap_or(crate::player::Relationship::Neutral)
+}
+
 /// Whether any of the player's teams had a member enter or exit an area.
 fn any_team_entered_or_exited(
     list: &ObjectList,
@@ -670,6 +689,64 @@ fn player_has_units_in_area(
     Ok(answer)
 }
 
+/// `evaluateSkirmishSuppliesWithinDistancePerimeter`: the most valuable
+/// warehouse of the player's or the neutral side within the trigger's
+/// radius plus the distance, strictly above the value.
+fn supplies_value_within_distance(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    c: &Condition,
+) -> io::Result<bool> {
+    let p = &c.parameters;
+    let Some(player) = player_from_param(list, ctx, &p[0]) else {
+        return Ok(false);
+    };
+    let Some(trigger) = trigger_named(list, ctx, &p[2].string)
+        .and_then(|area| ctx.terrain?.polygon_triggers.get(area))
+    else {
+        return Ok(false);
+    };
+    let [x, y] = trigger.center();
+    let center = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
+    let distance = trigger.radius() + p[1].real;
+    let mut max_value = 0.0f32;
+    let found = crate::partition::objects_in_range_of_position(list, center, distance, |them| {
+        let o = &list.objects[them];
+        let relationship = player_team_relationship(ctx, player, o.team);
+        Ok(kind_of(list, ctx, them, "STRUCTURE")
+            && !o.off_map
+            && (relationship == crate::player::Relationship::Neutral
+                || crate::upgrade::controlling_player(list, ctx, them) == player))
+    })?;
+    for them in found {
+        let Some(boxes) = list.objects[them]
+            .modules
+            .iter()
+            .enumerate()
+            .find_map(
+                |(at, module)| match crate::upgrade::module_data(list, ctx, them, at) {
+                    Some(iron_dunes_data::module::ModuleData::SupplyWarehouseDockUpdate(_)) => {
+                        match &module.state {
+                            crate::module::ModuleState::Dock(dock) => Some(dock.boxes_stored),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+            )
+        else {
+            continue;
+        };
+        // `Player::getSupplyBoxValue` is `UnsignedInt`, so the product is
+        // unsigned before it becomes a `Real`.
+        let value = (ctx.base_value_per_supply_box as u32).wrapping_mul(boxes as u32) as f32;
+        if value > max_value {
+            max_value = value;
+        }
+    }
+    Ok(max_value > p[3].real)
+}
+
 /// `OverlordContain::getContainCount` and `getContainMax` of an activated
 /// overlord both forward to the contain on its first rider; the condition
 /// asks that same pair. A container kind whose accessors are not ported yet
@@ -889,6 +966,9 @@ pub(crate) fn evaluate_condition(
             ctx.sciences.find(science).is_some_and(|_| {
                 ctx.players.players[player].is_capable_of_purchasing_science(ctx.sciences, science)
             })
+        }
+        condition::SKIRMISH_SUPPLIES_VALUE_WITHIN_DISTANCE => {
+            supplies_value_within_distance(list, ctx, c)?
         }
         condition::SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE => {
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
@@ -1348,6 +1428,16 @@ pub(crate) fn evaluate_condition(
                     partition::is_garrisonable(list, ctx, m)
                         && crate::contain::contain_count(list, ctx, m) > 0
                 })
+                .count() as i32;
+            compare(p[1].int, count, p[2].int)
+        }
+        condition::SKIRMISH_PLAYER_HAS_COMPARISON_CAPTURED_UNITS => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let count = player_objects(ctx, player)
+                .into_iter()
+                .filter(|&m| list.objects[m].captured)
                 .count() as i32;
             compare(p[1].int, count, p[2].int)
         }

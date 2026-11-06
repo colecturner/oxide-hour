@@ -24,7 +24,10 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, ModuleState};
-use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL};
+use crate::object::{
+    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    LAYER_WALL,
+};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Bridge, Terrain};
@@ -821,6 +824,103 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
         classify_object_footprint(list, ctx, list.registered[at]);
     }
     list.pathfinder.map_ready = true;
+}
+
+/// `Pathfinder::findBrokenBridge`: the bridge whose repair would join the
+/// two points for these surfaces, if the terrain does not already. The
+/// zones are compared as terrain and back through the surfaces, so an
+/// obstacle at either end does not hide a joined terrain; then a destroyed
+/// layer joins the two zones if the ground cells its entry points lead to
+/// are in both. The layer's bridge object is returned, or none if no
+/// destroyed bridge spans them.
+pub fn find_broken_bridge(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    surfaces: u32,
+    from: [f32; 3],
+    to: [f32; 3],
+) -> io::Result<Option<ObjectId>> {
+    let destination_layer = layer_for_destination(list, ctx, to)?;
+    let from_layer = layer_for_destination(list, ctx, from)?;
+    let (from_cell, _) = destination::world_to_cell(list, from);
+    let (to_cell, _) = destination::world_to_cell(list, to);
+    let parent = *list
+        .pathfinder
+        .cell_on(from_layer, from_cell[0], from_cell[1])
+        .expect("a clipped cell");
+    let goal = *list
+        .pathfinder
+        .cell_on(destination_layer, to_cell[0], to_cell[1])
+        .expect("a clipped cell");
+
+    let zones = &list.pathfinder.zones;
+    let mut zone1 = zones.effective_zone(surfaces, false, parent.zone);
+    let mut zone2 = zones.effective_zone(surfaces, false, goal.zone);
+    zone1 = zones.effective_terrain_zone(zone1);
+    zone2 = zones.effective_terrain_zone(zone2);
+    zone1 = zones.effective_zone(surfaces, false, zone1);
+    zone2 = zones.effective_zone(surfaces, false, zone2);
+
+    // If the terrain is connected using this locomotor set, we can path
+    // somehow.
+    if zone1 == zone2 {
+        return Ok(None);
+    }
+
+    for index in 0..=layer::LAYER_LAST {
+        let layer = &list.pathfinder.layers[index];
+        if layer.destroyed && layer_connects_zones(list, surfaces, zone1, zone2, layer) {
+            let Some(bridge) = layer.bridge else {
+                continue;
+            };
+            return Ok(list.bridges[bridge].object);
+        }
+    }
+    Ok(None)
+}
+
+/// `PathfindLayer::connectsZones`: whether the layer's ground-connected
+/// cells lead to both zones, the cells' zones compared for a crusher and
+/// then as terrain.
+fn layer_connects_zones(
+    list: &ObjectList,
+    surfaces: u32,
+    zone1: u16,
+    zone2: u16,
+    layer: &layer::PathfindLayer,
+) -> bool {
+    if !layer.destroyed {
+        return false;
+    }
+    let mut found1 = false;
+    let mut found2 = false;
+    let [width, height] = layer.size;
+    for i in 0..width {
+        for j in 0..height {
+            let cell = &layer.cells[layer.at(i, j)];
+            if cell.connect_layer != LAYER_GROUND {
+                continue;
+            }
+            let Some(ground) = list
+                .pathfinder
+                .cell(i + layer.origin[0], j + layer.origin[1])
+            else {
+                continue;
+            };
+            let zone = list
+                .pathfinder
+                .zones
+                .effective_zone(surfaces, true, ground.zone);
+            let zone = list.pathfinder.zones.effective_terrain_zone(zone);
+            if zone == zone1 {
+                found1 = true;
+            }
+            if zone == zone2 {
+                found2 = true;
+            }
+        }
+    }
+    found1 && found2
 }
 
 /// `Pathfinder::processPathfindQueue`: once the zones' frame has come,

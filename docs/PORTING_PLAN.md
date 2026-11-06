@@ -370,6 +370,16 @@ Chinook passenger attacks, rappel layers over rubble bridges,
 heal-pad ejection on defection, rectangular box minefields, and stealth over
 open-container riders. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 032 ports more of victory conditions, skirmish scripting, production,
+airfields, powers and replays without claiming a new milestone: no-units and
+single-alliance victory, skirmish approach-path actions, supply and
+captured-unit skirmish conditions, a supply-truck template order check (the
+reverse scan already matches the retail head-first list; no code change),
+power-brownout radar, position-attack line of sight, position fire buttons,
+`Pathfinder::findBrokenBridge`, the Defector power, parking-place production
+exits, the remaining upgrade effects and a replay header/command reader with
+the replay command queue. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

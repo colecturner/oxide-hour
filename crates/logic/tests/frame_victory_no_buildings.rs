@@ -16,7 +16,6 @@ use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS, VICTORY_NOUNITS};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io::ErrorKind;
 
 const GAME: &str = "\
 PlayerTemplate FactionAmerica
@@ -394,7 +393,7 @@ fn an_already_dead_player_is_not_processed_again() {
 }
 
 #[test]
-fn no_units_victory_conditions_stay_explicitly_unported() {
+fn combined_victory_conditions_keep_a_player_with_a_unit_alive() {
     let mut game = Fixture::new();
     game.run(|list, ctx| {
         ctx.players
@@ -402,8 +401,7 @@ fn no_units_victory_conditions_stay_explicitly_unported() {
         let player = player_index(ctx, "Player_1");
         let dozer = make(list, ctx, b"AmericaDozer", player);
 
-        let error = update_objects(list, ctx).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        update_objects(list, ctx).unwrap();
         assert!(!ctx.players.players[player].is_player_dead);
         assert!(!destroyed(list, dozer));
     });

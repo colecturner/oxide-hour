@@ -282,8 +282,25 @@ pub fn do_command_button_at_position(
         }
         ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
         ("DOZER_CONSTRUCT", _) => return Err(not_ported(b, " at a position")),
-        ("FIRE_WEAPON", Some(_)) if option(b, "NEED_TARGET_POS") => {
-            return Err(not_ported(b, " at a position"))
+        ("FIRE_WEAPON", Some(ai)) if option(b, "NEED_TARGET_POS") => {
+            // The original's constructor has loaded the weapon set by now;
+            // this port loads it lazily, so make the slot the lock names
+            // exist before taking it.
+            crate::ai::attack::update_weapon_set(list, ctx, object);
+            set_weapon_lock(
+                &mut list.objects[object].weapon_set,
+                b.weapon_slot as usize,
+                WeaponLock::Temporarily,
+            );
+            crate::ai::chase::ai_attack_position(
+                list,
+                ctx,
+                object,
+                ai,
+                pos,
+                b.max_shots_to_fire,
+                source,
+            )?;
         }
         _ => {}
     }

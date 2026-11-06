@@ -214,10 +214,73 @@ fn give_self_upgrade(
     Ok(())
 }
 
+/// `Object::setStatus` as `StatusBitsUpgrade` uses it: the bits change
+/// first; then a change of any of the three stealth bits maintains the
+/// partition cell of an object that reveals itself to all, and a change
+/// of the construction status destroys the mines where the object now
+/// stands and makes its partition data dirty. `clearStatus` is
+/// `setStatus(..., false)`. The original also sleeps the repulsor helper
+/// when `REPULSOR` goes on; that helper's state is not modelled.
+fn set_object_status(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    object_status: u128,
+    set: bool,
+) -> io::Result<()> {
+    let old = list.objects[object].status;
+    if set {
+        list.objects[object].status |= object_status;
+    } else {
+        list.objects[object].status &= !object_status;
+    }
+    if list.objects[object].status == old {
+        return Ok(());
+    }
+    let stealth = crate::death::status_bit("STEALTHED")
+        | crate::death::status_bit("DETECTED")
+        | crate::death::status_bit("DISGUISED");
+    if object_status & stealth != 0
+        && ctx.things.templates[list.objects[object].template].shroud_reveal_to_all_range > 0.0
+    {
+        crate::partition::handle_partition_cell_maintenance(list, ctx, object);
+    }
+    let under_construction = list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
+    if under_construction == (old & OBJECT_STATUS_UNDER_CONSTRUCTION != 0) {
+        return Ok(());
+    }
+    let (geometry, position, orientation) = {
+        let o = &list.objects[object];
+        (o.geometry, o.position, o.orientation)
+    };
+    for them in
+        crate::ai_player::potential_collisions(list, geometry, position, orientation, false)?
+    {
+        if !crate::game_logic::is_kind_of(
+            &ctx.things.templates[list.objects[them].template],
+            "MINE",
+        ) {
+            continue;
+        }
+        if crate::contain::relationship(list, ctx, object, them)
+            == crate::player::Relationship::Enemies
+        {
+            crate::death::kill(list, ctx, them)?;
+        } else {
+            crate::destroy::destroy_object(list, ctx, them)?;
+        }
+    }
+    if list.partition.data.get(object).is_some_and(Option::is_some) {
+        list.partition.make_dirty(object, true);
+    }
+    Ok(())
+}
+
 /// `upgradeImplementation`, for the ported modules: those that wake next
-/// frame, experience and max-health modifiers, cost modifiers, radars,
-/// command sets, weapon sets, locomotor sets and minefields. The others'
-/// effects are not ported, though they count as executed.
+/// frame, experience, max-health, science, status-bit and shroud-range
+/// changes, cost modifiers, radars, command sets, weapon sets, locomotor
+/// sets and minefields. The others' effects are not ported, though they
+/// count as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
     object: usize,
@@ -251,6 +314,37 @@ fn upgrade_implementation(
                 max_health,
                 change,
             );
+        }
+        // `GrantScienceUpgrade`: the module's science is looked up from
+        // its name (the original caches the result, as the name cannot
+        // change). `getScienceFromInternalName` gives an empty name
+        // `SCIENCE_INVALID` without keying it; `grantScience` then
+        // refuses a science that is unknown or not grantable.
+        ModuleData::GrantScienceUpgrade(d) => {
+            let science = if d.grant_science_name.is_empty() {
+                iron_dunes_data::science::SCIENCE_INVALID
+            } else {
+                ctx.name_keys.name_to_key(&d.grant_science_name)
+            };
+            if ctx
+                .sciences
+                .find(science)
+                .is_some_and(|info| info.grantable)
+            {
+                crate::special_power::add_science(list, ctx, player, science)?;
+            }
+        }
+        // `StatusBitsUpgrade`: `setStatus` first, then `clearStatus`; both
+        // carry the object's side effects, not just the bits.
+        ModuleData::StatusBitsUpgrade(d) => {
+            set_object_status(list, ctx, object, d.status_to_set, true)?;
+            set_object_status(list, ctx, object, d.status_to_clear, false)?;
+        }
+        // `ActiveShroudUpgrade`: the new range, then the partition
+        // maintenance that shrouds where the object is without waiting.
+        ModuleData::ActiveShroudUpgrade(d) => {
+            list.objects[object].shroud_range = d.new_shroud_range;
+            crate::partition::handle_partition_cell_maintenance(list, ctx, object);
         }
         ModuleData::GenerateMinefieldBehavior(d) => {
             minefield::place_mines(list, object, module, d, ctx)?;

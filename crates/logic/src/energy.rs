@@ -24,6 +24,22 @@ impl Player {
         }
         self.energy_production as f32 / self.energy_consumption as f32
     }
+
+    /// `Player::hasRadar`: a brownout takes the radar away unless a
+    /// disable-proof radar remains, and the player must still own one.
+    pub fn has_radar(&self) -> bool {
+        !(self.radar_disabled && self.disable_proof_radar_count == 0) && self.radar_count > 0
+    }
+
+    /// `Player::disableRadar`; the "radar offline" sound is not logical.
+    pub fn disable_radar(&mut self) {
+        self.radar_disabled = true;
+    }
+
+    /// `Player::enableRadar`; the "radar online" sound is not logical.
+    pub fn enable_radar(&mut self) {
+        self.radar_disabled = false;
+    }
 }
 
 /// `Object::friend_adjustPowerForPlayer` and `objectEnteringInfluence` or
@@ -64,7 +80,11 @@ pub fn adjust_power(
         p.energy_consumption -= sign * delta;
     }
     let brown_out = p.energy_production < p.energy_consumption;
-    p.radar_disabled = brown_out;
+    if brown_out {
+        p.disable_radar();
+    } else {
+        p.enable_radar();
+    }
     for object in 0..list.objects.len() {
         if !list.is_live(object)
             || controlling_player(list, ctx, object) != player
