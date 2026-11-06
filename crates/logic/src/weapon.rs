@@ -1149,14 +1149,15 @@ pub(crate) fn update_delayed_damage(
 }
 
 /// `WeaponTemplate::fireWeaponTemplate`: out of range (or inside its
-/// minimum range) it does not fire. A
-/// bridge's attack points are not ported. A scatter (or inaccuracy against
-/// infantry) picks a random point on the ground around the target for a
-/// projectile or a laser. With no projectile, or for a projectile's
-/// detonation, a laser (on the firer's default team, at the firer; the
-/// beam is the client's) hits at once, as does a shot that takes under a
-/// frame to arrive, a later one being remembered; otherwise a projectile
-/// is launched. A jet's sneaky offset is never set, as nothing sets it.
+/// minimum range) it does not fire. A bridge is measured and aimed at its
+/// nearer attack point, while the bridge object remains the victim. A
+/// scatter (or inaccuracy against infantry) picks a random point on the
+/// ground around the target for a projectile or a laser. With no
+/// projectile, or for a projectile's detonation, a laser (on the firer's
+/// default team, at the firer; the beam is the client's) hits at once, as
+/// does a shot that takes under a frame to arrive, a later one being
+/// remembered; otherwise a projectile is launched. A jet's sneaky offset
+/// is never set, as nothing sets it.
 fn fire_template(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1169,12 +1170,29 @@ fn fire_template(
     let bonus = shot.bonus;
     let source_id = list.objects[source].id;
     let source_pos = list.objects[source].position;
+    let mut victim_pos = victim_pos;
     let dist_sqr = match victim {
         Some(v) => {
             if is_kind_of(&ctx.things.templates[list.objects[v].template], "BRIDGE") {
-                return Err(unsupported("firing at a bridge is not ported"));
+                let points = crate::terrain::get_bridge_attack_points(
+                    &list.bridges,
+                    list.objects[v].id,
+                    list.objects[v].position,
+                );
+                let mut dist_sqr =
+                    partition::boundary_distance_2d_to_position(list, source, points[0]);
+                victim_pos = points[0];
+                let dist_sqr2 =
+                    partition::boundary_distance_2d_to_position(list, source, points[1]);
+                if dist_sqr > dist_sqr2 {
+                    dist_sqr = dist_sqr2;
+                    victim_pos = points[1];
+                }
+                dist_sqr
+            } else {
+                victim_pos = list.objects[v].position;
+                partition::boundary_distance_2d(list, source, v, f32::MAX).1
             }
-            partition::boundary_distance_2d(list, source, v, f32::MAX).1
         }
         None => partition::boundary_distance_2d_to_position(list, source, victim_pos),
     };
@@ -1186,7 +1204,8 @@ fn fire_template(
         }
     }
     if !shot.ignore_ranges {
-        let minimum = template.minimum_attack_range;
+        // `getMinimumAttackRange()` is a quarter cell inside the raw value.
+        let minimum = (template.minimum_attack_range - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
         if dist_sqr < minimum * minimum && !shot.is_projectile_detonation {
             return Ok(());
         }
@@ -1201,7 +1220,6 @@ fn fire_template(
         let ocl = ctx.ocls.find(name, ctx.name_keys);
         crate::ocl::create(list, ctx, ocl, source, None, 0)?;
     }
-    let victim_pos = victim.map_or(victim_pos, |v| list.objects[v].position);
     let mut destination = victim_pos;
     let mut scatter = 0.0;
     let victim_is = |list: &ObjectList, kind: &str| {

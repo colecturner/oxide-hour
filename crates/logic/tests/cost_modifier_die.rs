@@ -327,21 +327,15 @@ fn capture_moves_the_change_and_destruction_takes_it_from_the_new_owner() {
 }
 
 #[test]
-fn an_upgraded_power_plant_still_stops_as_unsupported() {
+fn an_upgraded_power_plant_is_destroyed() {
     with_game(|list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
         let plant = spawn_under_construction(list, ctx, b"PowerPlant", team);
         build(list, ctx, plant);
         assert!(upgrade_executed(list, plant));
 
-        let result = destroy_object(list, ctx, plant);
-        let Err(error) = result else {
-            panic!("a PowerPlantUpgrade's onDelete is still not ported");
-        };
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert!(
-            error.to_string().contains("PowerPlantUpgrade"),
-            "the stop names the unported module: {error}"
-        );
+        // `PowerPlantUpgrade::onDelete` is ported (tests/structure_on_delete.rs
+        // covers the energy it gives back).
+        destroy_object(list, ctx, plant).unwrap();
     });
 }

@@ -4,12 +4,13 @@
 // See LICENSE.md.
 //! `SpecialAbilityUpdate`: what a unit does for a special power it must walk
 //! up to and work at: approach, unpack, prepare, trigger, pack, finish. Of the
-//! powers, a bomb truck's disguise, Black Lotus's and the infantry's capture
-//! of a building and the mine-clearing charges (TNT, timed, booby trap and
-//! remote) are ported; the rest stop by name when ordered, as does persistent
-//! preparation. A targetless remote trigger blows the charges already placed
-//! without revealing a saboteur that loses stealth on triggering. Sounds and
-//! the capture's laser and flashing are the client's.
+//! powers, a bomb truck's disguise, Black Lotus's cash theft and capture of a
+//! building, the infantry's capture of a building and the mine-clearing
+//! charges (TNT, timed, booby trap and remote) are ported; the rest stop by
+//! name when ordered, as does persistent preparation. A targetless remote
+//! trigger blows the charges already placed without revealing a saboteur that
+//! loses stealth on triggering. Sounds, the laser drawables and the capture's
+//! flashing are the client's.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -28,6 +29,9 @@ const HUGE_DISTANCE: f32 = 10_000_000.0;
 
 /// `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING`.
 const BLACKLOTUS_CAPTURE: &str = "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING";
+
+/// `SPECIAL_BLACKLOTUS_STEAL_CASH_HACK`.
+const BLACKLOTUS_STEAL_CASH: &str = "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK";
 
 /// `SPECIAL_INFANTRY_CAPTURE_BUILDING`.
 const INFANTRY_CAPTURE: &str = "SPECIAL_INFANTRY_CAPTURE_BUILDING";
@@ -118,6 +122,29 @@ fn kill_special_objects(
     Ok(())
 }
 
+/// `SpecialAbilityUpdate::endPreparation`: the powers whose special object is
+/// a laser or data stream do not keep it past the preparation; placed charges
+/// do.
+fn end_preparation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> io::Result<()> {
+    match power_type(ctx, data) {
+        Some(
+            "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES"
+            | "SPECIAL_HACKER_DISABLE_BUILDING"
+            | "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK"
+            | BLACKLOTUS_CAPTURE
+            | BLACKLOTUS_STEAL_CASH
+            | INFANTRY_CAPTURE,
+        ) => kill_special_objects(list, ctx, object, module),
+        _ => Ok(()),
+    }
+}
+
 /// `SpecialAbilityUpdate::createSpecialObject`: at the ability owner's
 /// position and orientation, on its team, its experience going to the
 /// ability's owner, with the physics tweaks that let a charge settle;
@@ -192,8 +219,9 @@ fn power_type(
 /// for the power: the target is taken, and the unit goes idle, packed unless
 /// it has no unpacking to do, and wakes. The original's other mutually
 /// exclusive abilities on the object are told to stop; its list leaves
-/// disguise alone. Disguise, both building captures and the charge abilities
-/// are the powers this module admits.
+/// disguise alone. Disguise, Black Lotus's cash theft and building capture,
+/// the infantry's building capture and the charge abilities are the powers
+/// this module admits.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -208,6 +236,7 @@ pub(crate) fn initiate_intent(
     };
     if kind != "SPECIAL_DISGUISE_AS_VEHICLE"
         && kind != BLACKLOTUS_CAPTURE
+        && kind != BLACKLOTUS_STEAL_CASH
         && kind != INFANTRY_CAPTURE
         && !CHARGE_ABILITIES.contains(&kind)
     {
@@ -247,22 +276,28 @@ pub(crate) fn initiate_intent(
     // The original tells its listed mutually exclusive abilities on this
     // object to exit after starting this one.
     for other in 0..list.objects[object].modules.len() {
-        if other != module
-            && matches!(
+        if other == module
+            || !matches!(
                 list.objects[object].modules[other].state,
                 ModuleState::SpecialAbility(_)
             )
-            && crate::upgrade::module_data(list, ctx, object, other)
-                .and_then(|d| match d {
-                    ModuleData::SpecialAbilityUpdate(d) => d.special_power.as_deref(),
-                    _ => None,
-                })
-                .and_then(|name| ctx.special_powers.find(name))
-                .is_some_and(|power| {
-                    EXCLUSIVE_ABILITIES.contains(&SPECIAL_POWER_NAMES[power.power_type])
-                })
         {
-            on_exit(list, object, other);
+            continue;
+        }
+        let Some(ModuleData::SpecialAbilityUpdate(other_data)) =
+            crate::upgrade::module_data(list, ctx, object, other)
+        else {
+            continue;
+        };
+        let exclusive = other_data
+            .special_power
+            .as_deref()
+            .and_then(|name| ctx.special_powers.find(name))
+            .is_some_and(|power| {
+                EXCLUSIVE_ABILITIES.contains(&SPECIAL_POWER_NAMES[power.power_type])
+            });
+        if exclusive {
+            on_exit(list, ctx, object, other, other_data)?;
         }
     }
     crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
@@ -270,17 +305,25 @@ pub(crate) fn initiate_intent(
 }
 
 /// `SpecialAbilityUpdate::onExit`.
-fn on_exit(list: &mut ObjectList, object: usize, module: usize) {
+fn on_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> io::Result<()> {
     clear_conditions(
         list,
         object,
         &["UNPACKING", "PACKING", "FIRING_A", "RAISING_FLAG"],
     );
     list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
+    end_preparation(list, ctx, object, module, data)?;
     let s = state(list, object, module);
     s.active = false;
     s.within_start_ability_range = false;
     s.packing = PackingState::None;
+    Ok(())
 }
 
 /// `handlePackingProcessing`: true while an animation runs. Unpacked, it may
@@ -578,6 +621,21 @@ fn start_preparation(
             clear_conditions(list, object, &["UNPACKING"]);
             list.objects[object].module_conditions |= condition_bit("RAISING_FLAG");
         }
+        Some(BLACKLOTUS_STEAL_CASH) => {
+            let target = state(list, object, module).target;
+            if let Some(target) = list.find(target) {
+                if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
+                    return Ok(());
+                }
+                // The original makes the special object and hands it to a
+                // client laser; the beam itself is the client's. The
+                // `FIRING_A` condition only follows a made object.
+                if create_special_object(list, ctx, object, module, data)?.is_some() {
+                    clear_conditions(list, object, &["UNPACKING"]);
+                    list.objects[object].module_conditions |= condition_bit("FIRING_A");
+                }
+            }
+        }
         _ => {}
     }
     if let Some(power) = data.special_power.as_deref() {
@@ -695,6 +753,23 @@ fn trigger_ability_effect(
                 if kind == Some(BLACKLOTUS_CAPTURE) {
                     start_power_recharge(list, ctx, object, data)?;
                 }
+            }
+        }
+        Some(BLACKLOTUS_STEAL_CASH) => {
+            // The original's `desiredAmount` is a hardcoded 1000; the stock
+            // `EffectValue` is never read here.
+            const DESIRED_CASH: u32 = 1000;
+            let Some(target) = list.find(target) else {
+                return Ok(());
+            };
+            let target_player = crate::upgrade::controlling_player(list, ctx, target);
+            let source_player = crate::upgrade::controlling_player(list, ctx, object);
+            let cash = ctx.players.players[target_player].money.min(DESIRED_CASH);
+            if cash > 0 {
+                ctx.players.players[target_player].money -= cash;
+                let source = &mut ctx.players.players[source_player];
+                source.money = source.money.wrapping_add(cash);
+                source.money_earned = source.money_earned.wrapping_add(cash as i32);
             }
         }
         Some("SPECIAL_DISGUISE_AS_VEHICLE") => {
@@ -842,7 +917,7 @@ fn finish_ability(
     } else if ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
     }
-    on_exit(list, object, module);
+    on_exit(list, ctx, object, module, data)?;
     Ok(())
 }
 
@@ -870,7 +945,7 @@ pub(crate) fn update(
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<u32> {
     if list.objects[object].effectively_dead {
-        on_exit(list, object, module);
+        on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     if !state(list, object, module).active {
@@ -880,11 +955,11 @@ pub(crate) fn update(
         validate_special_objects(list, object, module);
     }
     let Some(ai) = ai_module(list, object) else {
-        on_exit(list, object, module);
+        on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     };
     if crate::ai::ai(list, object, ai).last_command_source != CommandSource::Ai {
-        on_exit(list, object, module);
+        on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     // Capture is broken by movement just as by a direct command. Facing the
@@ -895,7 +970,7 @@ pub(crate) fn update(
         let s = state(list, object, module);
         let in_use = s.packing != PackingState::None && s.within_start_ability_range;
         if in_use && !s.facing_initiated && crate::ai::ai(list, object, ai).is_moving() {
-            on_exit(list, object, module);
+            on_exit(list, ctx, object, module, data)?;
             return Ok(calc_sleep_time(list, object, module, data));
         }
     }
@@ -913,8 +988,8 @@ pub(crate) fn update(
             .find(target)
             .is_some_and(|t| list.objects[t].team == list.objects[object].team);
     // A hidden target slips away before the preparation completes; one still
-    // hidden once it has is caught.
-    let target_hidden = capture
+    // hidden once it has is caught. Cash theft shares the capture abort.
+    let target_hidden = (capture || kind == Some(BLACKLOTUS_STEAL_CASH))
         && state(list, object, module).prep_frames != 0
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
@@ -931,7 +1006,7 @@ pub(crate) fn update(
     });
     if target_dead || target_allied || target_hidden || !has_power {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
-        on_exit(list, object, module);
+        on_exit(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     if data.persistent_prep_frames > 0 {
@@ -943,9 +1018,11 @@ pub(crate) fn update(
         state(list, object, module).prep_frames -= 1;
         if state(list, object, module).prep_frames == 0 {
             trigger_ability_effect(list, ctx, object, module, data)?;
+            end_preparation(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
         } else if !continue_preparation(list, ctx, object, module, data)? {
+            end_preparation(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
             after_trigger(list, ctx, object, module, data)?;
         }
@@ -963,6 +1040,7 @@ pub(crate) fn update(
             start_preparation(list, ctx, object, module, data)?;
             if state(list, object, module).prep_frames == 0 {
                 trigger_ability_effect(list, ctx, object, module, data)?;
+                end_preparation(list, ctx, object, module, data)?;
                 list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
                 after_trigger(list, ctx, object, module, data)?;
             }

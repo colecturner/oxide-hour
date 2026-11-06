@@ -8,7 +8,9 @@
 //! container itself is still being made, and those a `TransportContain`
 //! makes at its first update; and a tunnel's exit, which its spawns
 //! leave by.
-use crate::ai::locomotion::{current_locomotor_surfaces, valid_movement_terrain};
+use crate::ai::locomotion::{
+    current_locomotor_surfaces, valid_movement_terrain, valid_movement_terrain_on_layer,
+};
 use crate::ai::moving::{ai_follow_path, ai_move_to_position};
 use crate::ai::{apply_motive_force, layer_height};
 use crate::art::{condition_bit, model_condition};
@@ -25,7 +27,7 @@ use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{
     new_object, set_layer, set_orientation, set_position, set_transform_matrix, NewObjectContext,
-    ObjectList, LAYER_GROUND,
+    ObjectList,
 };
 use crate::partition::{handle_partition_cell_maintenance, register_object, unregister_object};
 use crate::pathfind::destination::adjust_to_possible_destination;
@@ -1327,7 +1329,8 @@ fn process_damage_to_riders(
 /// anyone leaving a dead delivery craft, or one not over its target, or a
 /// Chinook not landed, unless it drops riders that can rappel. Anyone may
 /// leave what flies; otherwise a rider needs an AI and a locomotor that
-/// can stand where the container is (an amphibious transport).
+/// can stand where the container is (an amphibious transport), on the
+/// container's layer.
 pub(crate) fn is_specific_rider_free_to_exit(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1377,14 +1380,9 @@ pub(crate) fn is_specific_rider_free_to_exit(
     let Some(surfaces) = current_locomotor_surfaces(list, ctx, rider, ai) else {
         return Ok(false);
     };
-    if list.objects[container].layer != LAYER_GROUND {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a rider leaving a container on a bridge is not ported",
-        ));
-    }
-    Ok(valid_movement_terrain(
+    Ok(valid_movement_terrain_on_layer(
         list,
+        list.objects[container].layer,
         surfaces,
         list.objects[container].position,
     ))
@@ -1935,8 +1933,8 @@ pub(crate) fn has_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
 }
 
 /// `TransportContain::isExitBusy`: exits are spaced out, and some wait to
-/// be down. A garrison, a bike and a tunnel inherit `OpenContain`'s false;
-/// other containers are not ported.
+/// be down. Any other container inherits `OpenContain`'s false: a
+/// garrison, a bike, a tunnel or a heal pad.
 pub(crate) fn is_exit_busy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1960,10 +1958,10 @@ pub(crate) fn is_exit_busy(
         return Ok(false);
     }
     let Some((module, d)) = transport_module(list, ctx, container) else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "leaving a container other than a transport is not ported",
-        ));
+        // `OpenContain::isExitBusy` itself, which every other container
+        // inherits. Its exit may still stop by name where that is not
+        // ported.
+        return Ok(false);
     };
     let [x, y, z] = list.objects[container].position;
     if d.is_delay_exit_in_air && z - ground_height(ctx.terrain, x, y) > 0.0 {

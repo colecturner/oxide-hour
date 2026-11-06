@@ -28,7 +28,9 @@ use crate::module::{
     FAST_AS_POSSIBLE,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList, INVALID_ID};
-use crate::partition::{boundary_distance_2d, boundary_distance_2d_to_position};
+use crate::partition::{
+    boundary_distance_2d, boundary_distance_2d_to_position, boundary_distance_3d_from,
+};
 use crate::pathfind::destination::{
     adjust_destination, can_crush_or_squish, client_safe_quick_does_path_exist,
 };
@@ -146,9 +148,34 @@ fn is_too_close(list: &ObjectList, object: usize, victim: usize, weapon: &Weapon
     dist_sqr < minimum * minimum
 }
 
+/// `PartitionManager::getGoalDistanceSquared` with a target position: the
+/// source's bounding circle at the goal against the point.
+fn goal_distance_2d_to_position(
+    list: &ObjectList,
+    source: usize,
+    goal: [f32; 3],
+    target: [f32; 3],
+) -> f32 {
+    let (dx, dy) = (target[0] - goal[0], target[1] - goal[1]);
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&list.objects[source].geometry);
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        }
+    } else {
+        actual
+    }
+}
+
 /// `Weapon::isGoalPosWithinAttackRange` of an object: its range from a place
-/// the attacker may go, a quarter of a cell inside either limit.
-pub(crate) fn is_goal_pos_within_attack_range(
+/// the attacker may go, a quarter of a cell inside either limit. A bridge
+/// is measured to the first of its attack points from which the goal is in
+/// range, as the original tries the other only then.
+pub fn is_goal_pos_within_attack_range(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
@@ -157,16 +184,25 @@ pub(crate) fn is_goal_pos_within_attack_range(
     weapon: &WeaponTemplate,
 ) -> io::Result<bool> {
     let quarter = PATHFIND_CELL_SIZE_F * 0.25;
-    if is_kind_of(
+    let bonus = crate::weapon::compute_bonus(list, ctx, source, weapon)?;
+    let range = attack_range(weapon, &bonus) - quarter;
+    let dist_sqr = if is_kind_of(
         &ctx.things.templates[list.objects[target].template],
         "BRIDGE",
     ) {
-        return Err(unsupported("a bridge's attack points are not ported"));
-    }
-    let bonus = crate::weapon::compute_bonus(list, ctx, source, weapon)?;
-    let range = attack_range(weapon, &bonus) - quarter;
-    let dist_sqr = crate::partition::boundary_distance_2d_at(list, source, goal, target);
-    let minimum = weapon.minimum_attack_range + quarter;
+        let (id, position) = (list.objects[target].id, list.objects[target].position);
+        let points = crate::terrain::get_bridge_attack_points(&list.bridges, id, position);
+        let mut dist_sqr = goal_distance_2d_to_position(list, source, goal, points[0]);
+        if dist_sqr > range * range {
+            dist_sqr = goal_distance_2d_to_position(list, source, goal, points[1]);
+        }
+        dist_sqr
+    } else {
+        crate::partition::boundary_distance_2d_at(list, source, goal, target)
+    };
+    // `getMinimumAttackRange()` is the raw minimum a quarter cell in; the
+    // goal's oversize puts that quarter back: `max(raw, quarter)`.
+    let minimum = (weapon.minimum_attack_range - quarter).max(0.0) + quarter;
     Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
 }
 
@@ -1041,10 +1077,19 @@ pub(super) fn compute_attack_path(
         ));
     };
     let v = &list.objects[victim];
-    if is_kind_of(&ctx.things.templates[v.template], "BRIDGE") {
-        return Err(unsupported("a bridge's attack points are not ported"));
-    }
-    let [x, y, _] = v.position;
+    let position = if is_kind_of(&ctx.things.templates[v.template], "BRIDGE") {
+        let points = crate::terrain::get_bridge_attack_points(&list.bridges, v.id, v.position);
+        let dist_sqr1 = boundary_distance_3d_from(list, points[0], object, f32::MAX).1;
+        let dist_sqr2 = boundary_distance_3d_from(list, points[1], object, f32::MAX).1;
+        if dist_sqr2 < dist_sqr1 {
+            points[1]
+        } else {
+            points[0]
+        }
+    } else {
+        v.position
+    };
+    let (x, y) = (position[0], position[1]);
     let height = super::layer_height(list, ctx, x, y, v.layer)?;
     let local = [x, y, height];
     let [ox, oy, oz] = list.objects[object].position;

@@ -66,100 +66,31 @@ are the available handoff record.
 
 ## Current handoff
 
-The prior milestone's AI adoption of a lost building's hole and
-`onStructureProduced` reattachment are in history. The pending tree adds:
+Claude supervised batches `claude-019a` to `claude-063` (logs under
+`.deepseek/batches/`), merging ten reviewed and validated waves into `main`.
+The pattern: implementers in an isolated worktree off `main`, one read-only
+reviewer per task, fix workers for confirmed findings, a rebase onto the
+latest `main` with a 3-way apply, then one validator and one docs worker.
+The last committed wave (wave-028: bridge attack points, structure collapse
+and the China EMP minefield, garrison and non-ground door exits, on-delete for
+power plants and missiles, Black Lotus cash stealing, construction and sold
+model conditions) was validated by the supervisor: fmt, Clippy with warnings
+denied, fixture regeneration with no diff, and debug and release workspace
+tests, **952 passed, 0 failed, 0 ignored**. Its `COMPATIBILITY.md` and
+`PORTING_PLAN.md` updates were not written; the proposed wording is in the
+worker submissions under `.deepseek/batches/claude-056`, `-057`, `-060` and
+`-061`.
 
-- The rebuild-hole lifecycle: after `WorkerRespawnDelay` the hole spawns
-  `WorkerObjectName` on its team at its position; the worker builds a free
-  `UNDER_CONSTRUCTION | RECONSTRUCTING` replacement or resumes the existing one.
-  Attackers move to the reconstruction before masking, its producer is the
-  hole, mines' sticky bombs retarget, and completion transfers the name and
-  destroys the worker and hole. Masking only sets `MASKED` and does not
-  unregister the partition. Deleting a hole without a death destroys its
-  tracked worker when the hole leaves the list at the end of the frame.
-- The reconstruction-loss callback: a dying `RECONSTRUCTING` object finds its
-  producer, restarts the hole's rebuild process (killing a tracked worker,
-  resetting the wait and unmasking) and transfers attackers back. A missing
-  producer does nothing; a producer without rebuild behavior still receives
-  the attackers.
-- Black Lotus `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` and the `Object::defect`
-  it needs: production is cancelled and refunded, the target and its parked
-  units defect, `isKickOutOnCapture` riders leave (a garrisonable building is
-  emptied instead of changing team), and the private `UNDETECTED_DEFECTOR`
-  status is read by `Object::getRelationship` and cleared by firing
-  (`preFireCurrentWeapon`/`fireCurrentWeapon`) or by the object's absolute
-  `ObjectDefectionHelper` timer. That helper is a Normal-phase scheduled module,
-  so it updates after the Initial-phase AI rather than in a post-loop scan.
-  Client laser, flashing, EVA and audio remain unported.
-- `GarrisonContain::onDie`: riders take the configured share of their greatest
-  health and are then removed through `GarrisonContain::removeAllContained`;
-  its kill override is the base's empty one and stealth riders are not exposed
-  on death.
-- Captured containers: `TransportContain::onCapture` (and
-  `RiderChangeContain::onCapture`, which extends it) ejects everyone at once
-  when the transport was sniped (`DISABLED_UNMANNED`), otherwise orders each
-  rider out through its AI over updates. `RiderChangeContain` transfers
-  veterancy, clears the rider entry's weapon set and object status, and
-  scuttles the riderless bike. `TunnelContain::onCapture` moves the tunnel
-  between `TunnelTracker` registrations, retargets or caves in the old system's
-  riders, and registers the tunnel with its new owner even when it was the old
-  owner's last one. The callbacks are wired through `capture::on_capture`, not
-  only exercised directly by tests.
-- Shared special-power timers: a starts-paused shared timer starts the
-  controlling player's ready frame during construction (`pauseCountdown(TRUE)`
-  → `getPercentReady` → `isReady` → `getOrStartSpecialPowerReadyFrame`), with
-  the player threaded through `BehaviorRefs`; a later query with no player at
-  hand falls back to the module's own fields.
-- Demo trap detonation: dead with `DetonateWhenKilled`, in the detonation
-  weapon slot, or triggered by proximity, it fires its detonation weapon at
-  itself (unless under construction or sold), kills itself and sets
-  `detonated`. The former `Unsupported` path is gone.
-- Jet slow death: a jet on the ground or at deck height runs only its
-  ground-death OCL and is destroyed; an airborne one rolls, loses lift, runs
-  its hit-ground, secondary and final OCLs and is destroyed after the final
-  delay. `death.rs` and `frame.rs` dispatch it.
-- Flight-deck cleanup promotion: an idle jet behind a vacated front space is
-  swapped into it, marked `REASSIGN_PARKING` and sent straight to the front
-  prep; `JetAIUpdate` consumes and clears the status instead of taxiing
-  through the hangar creation points.
-- Railroad collision: carriages and waiting or coasting locomotives shove and
-  return; only a running locomotive kills over `KillSpeedMin` or deals CRUSH
-  damage below it, and only that actual impact sets the fall, bounce,
-  airborne-friction and yaw values.
-- Stealth's `STEALTH_NOT_WHILE_TAKING_DAMAGE` (bit `0x80`, the
-  `TAKING_DAMAGE` condition) blocks stealth for non-healing damage a frame
-  old or newer, except the `0xffff_ffff` sentinel.
-- Parachute release and airborne death apply the zero-force wake after
-  setting `ALLOW_TO_FALL` (and `IS_IN_FREEFALL` on death), so a sleeping
-  rider's physics starts falling at once.
-- The launcher's atomic shared profile files, `--timeout` process-group
-  cleanup and `--task-file` are already in HEAD (`31fd7eb`); no launcher diff is
-  pending.
+The DeepSeek account ran out of balance (`ACCOUNT_QUOTA: Insufficient
+Balance`) during wave-029. Its worktree `.deepseek/worktrees/wave-029` (base
+`dad35b2`) holds unreviewed, unvalidated work: script team priority and nearest
+capture, AI build-list unit creation, aircraft path goals without a current
+locomotor, water locomotors, demo-trap weapon slot and reinforcement
+containers, plus partial jet docking, carrier taxi and railroad end-of-line
+work whose workers stopped mid-task. Treat it as a draft: rebase onto `main`,
+review every task, then validate. Planned but unstarted tasks are in the
+`plan*` submissions of `claude-053` and `claude-058`.
 
-Focused tests are `crates/logic/tests/rebuild_hole.rs` (6),
-`reconstruction_death.rs` (4), `lotus_capture.rs` (3), `capture.rs` (7; the
-production refund, parked units, garrison death, defector relationships, dead
-mine and firing-defector cases), `special_power.rs` (6), `container_capture.rs`
-(5), `defection_phase.rs` (3), `demo_trap_detonation.rs` (4),
-`flight_deck_promotion.rs` (4), `jet_slow_death.rs` (6), `parachute.rs` (2),
-`railroad_collision.rs` (5) and `stealth_damage.rs` (5). The final validator
-ran formatting, Clippy with warnings denied, and debug and release workspace
-tests: **445 passed, 0 failed in each**. It did not rerun the four fixture
-generators or the opt-in stock-map placement smoke, per the validator
-assignment; round-003 logs record no fixture diff and 170 maps running their
-default three frames (179.39 s). Logs for round-006 are under
-`.deepseek/batches/round-006/`.
-
-Remaining limitations: selling a tunnel or checking an enemy tunnel's occupants
-for stealth still stops by name, a garrison's rally point and healing, the
-generic instant ordering path cannot exit garrisons, a bike's scuttle
-model-condition and selection visuals and rider replacement after payload
-creation, and the client's capture/defector UI, laser, flashing, EVA and audio.
-`GarrisonContain`'s `onDamage` remains a no-op as in the original. The optional
-300-frame all-map blockers probe was not run: three frames already take about
-three minutes for all 170 maps.
-
-The launcher uses `target/agent-toolchain` when available and shares
-`target/codex` build output. These paths are ignored by Git. The harness isolates
-its temporary directory, so a supervisor toolchain installed only under `/tmp`
-may not be visible to worker subprocesses.
+Remaining explicit stops include `StructureToppleUpdate` and `UpgradeDie`
+death, parking-place production exits, and those listed in
+`COMPATIBILITY.md`.

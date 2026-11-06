@@ -9,7 +9,7 @@
 //! ported yet.
 
 use super::moving::FACTION_STRUCTURES;
-use super::{ai, ai_mut, unsupported, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
+use super::{ai, ai_mut, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
 use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_STEALTHED};
 use crate::contain::{
     contain_module_data, contained_items, is_contact_weapon, is_damage_weapon,
@@ -24,8 +24,8 @@ use crate::object::{
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{
-    boundary_distance_2d, closest_object, is_garrisonable, objects_in_range,
-    relationship_to_default_team, CellShroudStatus, DistanceCalc,
+    boundary_distance_2d, boundary_distance_2d_to_position, closest_object, is_garrisonable,
+    objects_in_range, relationship_to_default_team, CellShroudStatus, DistanceCalc,
 };
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -533,25 +533,68 @@ pub(crate) fn within_attack_range(
 }
 
 /// `Weapon::isWithinAttackRange` of an object, measured 2D between
-/// bounding spheres. A bridge's two attack points are not ported.
-pub(super) fn is_within_attack_range(
+/// bounding spheres. A bridge is measured to the first of its attack
+/// points that is in range, as the original tries the other only then.
+pub fn is_within_attack_range(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
     target: usize,
     weapon: &WeaponTemplate,
 ) -> io::Result<bool> {
-    if is_kind_of(
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let range = attack_range(weapon, &bonus);
+    let dist_sqr = if is_kind_of(
         &ctx.things.templates[list.objects[target].template],
         "BRIDGE",
     ) {
-        return Err(unsupported("a bridge's attack points are not ported"));
-    }
-    let bonus = compute_bonus(list, ctx, source, weapon)?;
-    let (_, dist_sqr) = boundary_distance_2d(list, source, target, f32::MAX);
+        let (id, position) = (list.objects[target].id, list.objects[target].position);
+        let points = crate::terrain::get_bridge_attack_points(&list.bridges, id, position);
+        let mut dist_sqr = boundary_distance_2d_to_position(list, source, points[0]);
+        if dist_sqr > range * range {
+            dist_sqr = boundary_distance_2d_to_position(list, source, points[1]);
+        }
+        dist_sqr
+    } else {
+        boundary_distance_2d(list, source, target, f32::MAX).1
+    };
     let minimum = (weapon.minimum_attack_range - RANGE_UNDERSIZE).max(0.0);
-    let range = attack_range(weapon, &bonus);
-    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+    if dist_sqr < minimum * minimum || dist_sqr > range * range {
+        return Ok(false);
+    }
+    // A contact weapon against a structure must actually touch it, not
+    // merely be in range: the original iterates the source's potential
+    // collisions (its geometry at its position, unrotated) and accepts only
+    // the target.
+    if is_contact_weapon(weapon)
+        && is_kind_of(
+            &ctx.things.templates[list.objects[target].template],
+            "STRUCTURE",
+        )
+        && !contact_collision(list, source, target)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// `PartitionManager::iteratePotentialCollisions` at a source, asked whether
+/// it may hit one target: the source's geometry at its position, unrotated,
+/// against the target's at its own.
+fn contact_collision(list: &ObjectList, source: usize, target: usize) -> bool {
+    let s = &list.objects[source];
+    let t = &list.objects[target];
+    let from = crate::collide::CollideInfo {
+        position: s.position,
+        geom: s.geometry,
+        angle: 0.0,
+    };
+    let to = crate::collide::CollideInfo {
+        position: t.position,
+        geom: t.geometry,
+        angle: t.orientation,
+    };
+    crate::collide::geom_collides_with_geom(&from, &to)
 }
 
 /// `Object::getAbleToAttackSpecificObject` for a new target from the AI,

@@ -269,6 +269,47 @@ impl Bridge {
     }
 }
 
+/// `TerrainLogic::getBridgeAttackPoints`: the two points a bridge is
+/// attacked at, a half width in from its ends along its axis. A bridge
+/// object the terrain does not know is attacked at its own position. The
+/// original walks its bridge list's front, which is this list's end.
+pub fn get_bridge_attack_points(
+    bridges: &[Bridge],
+    object_id: crate::object::ObjectId,
+    position: [f32; 3],
+) -> [[f32; 3]; 2] {
+    for bridge in bridges.iter().rev() {
+        if bridge.object != Some(object_id) {
+            continue;
+        }
+        let info = &bridge.info;
+        let delta = normalize([
+            info.to[0] - info.from[0],
+            info.to[1] - info.from[1],
+            info.to[2] - info.from[2],
+        ]);
+        let width = [
+            info.from_right[0] - info.from_left[0],
+            info.from_right[1] - info.from_left[1],
+            info.from_right[2] - info.from_left[2],
+        ];
+        let len = (width[0] * width[0] + width[1] * width[1] + width[2] * width[2]).sqrt() / 2.0;
+        return [
+            [
+                info.from[0] + delta[0] * len,
+                info.from[1] + delta[1] * len,
+                info.from[2] + delta[2] * len,
+            ],
+            [
+                info.to[0] - delta[0] * len,
+                info.to[1] - delta[1] * len,
+                info.to[2] - delta[2] * len,
+            ],
+        ];
+    }
+    [position, position]
+}
+
 /// `Coord3D::normalize`: each part over the length, unless it is 0.
 pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();

@@ -23,7 +23,7 @@ use crate::physics;
 use crate::spawn;
 use crate::stealth;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::{controlling_player, module_data, template_mask};
+use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{ModuleData, DISABLED_HELD};
 use std::io;
 
@@ -185,26 +185,7 @@ fn update_module(
         // GenerateMinefieldBehavior.cpp: an upgradable field watches, every
         // frame once generated, for the object's EMP mine upgrade.
         Some(ModuleData::GenerateMinefieldBehavior(d)) => {
-            let ModuleState::GenerateMinefield(state) =
-                &list.objects[at.object].modules[at.module].state
-            else {
-                unreachable!("a GenerateMinefieldBehavior module");
-            };
-            if state.upgraded || !d.upgradable {
-                return Ok(UPDATE_SLEEP_FOREVER);
-            }
-            if state.generated {
-                let upgrade = ctx.upgrades.find(b"Upgrade_ChinaEMPMines", ctx.name_keys);
-                if let Some(upgrade) = upgrade {
-                    if list.objects[at.object].upgrades_completed & template_mask(upgrade) != 0 {
-                        return Err(unsupported(
-                            "replacing a minefield's mines with upgraded ones is not ported"
-                                .to_owned(),
-                        ));
-                    }
-                }
-            }
-            Ok(UPDATE_SLEEP_NONE)
+            crate::minefield::update_generate_minefield(list, ctx, at.object, at.module, d)
         }
         // HealContain.cpp and TunnelContain.cpp, with OpenContain's update:
         // an empty container's door closes (contain::update_door) and no
@@ -229,6 +210,11 @@ fn update_module(
         }
         Some(ModuleData::ToppleUpdate(d)) => {
             crate::topple::update(list, ctx, at.object, at.module, d)
+        }
+        // StructureCollapseUpdate.cpp: the pause, the fall, its phases and
+        // the final one, then asleep forever.
+        Some(ModuleData::StructureCollapseUpdate(d)) => {
+            crate::death::update_structure_collapse(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)

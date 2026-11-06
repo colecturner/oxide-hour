@@ -17,11 +17,13 @@ use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UN
 use crate::partition::handle_partition_cell_maintenance;
 use crate::player::Relationship;
 use crate::slow_death::DamageOut;
+use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{activation_masks, controlling_player, module_data};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     DieModuleData, DieMuxData, FireWeaponWhenDeadBehaviorModuleData, ModuleData,
-    NeutronBlastBehaviorModuleData, RiderChangeContainModuleData, TransportContainModuleData,
+    NeutronBlastBehaviorModuleData, RiderChangeContainModuleData,
+    StructureCollapseUpdateModuleData, TransportContainModuleData,
 };
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
@@ -30,14 +32,12 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 7] = [
+const UNPORTED_DIE_MODULES: [&[u8]; 5] = [
     b"BunkerBusterBehavior",
-    b"InternetHackContain",
     b"MobNexusContain",
     b"NeutronMissileSlowDeathBehavior",
     b"OpenContain",
     b"SpecialPowerCompletionDie",
-    b"StructureCollapseUpdate",
 ];
 
 /// The other half of them.
@@ -48,6 +48,33 @@ const DISABLED_DEFAULT: usize = 0;
 
 /// `DISABLED_UNMANNED`'s index, which `setDisabled` takes.
 const DISABLED_UNMANNED_INDEX: usize = 5;
+
+/// `StructureCollapseUpdate.h`'s `StructureCollapseStateType`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StructureCollapseState {
+    #[default]
+    Standing,
+    WaitingForCollapseStart,
+    Collapsing,
+    Done,
+}
+
+/// `StructureCollapseUpdate`'s state.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StructureCollapse {
+    pub collapse_frame: u32,
+    pub burst_frame: u32,
+    pub state: StructureCollapseState,
+    pub collapse_velocity: f32,
+    pub current_height: f32,
+}
+
+/// `StructureCollapsePhaseType`, in the order of
+/// `TheStructureCollapsePhaseNames` and the module data's list arrays.
+const SCPHASE_INITIAL: usize = 0;
+const SCPHASE_DELAY: usize = 1;
+const SCPHASE_BURST: usize = 2;
+const SCPHASE_FINAL: usize = 3;
 
 fn unsupported(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -746,6 +773,11 @@ pub(crate) fn on_die(
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
             }
         }
+        // InternetHackContain.cpp has no onDie override: it inherits
+        // TransportContain's, and so OpenContain's.
+        if let Some(ModuleData::InternetHackContain(d)) = module_data(list, ctx, object, module) {
+            crate::contain::transport_on_die(list, ctx, object, module, &d.transport, info)?;
+        }
         if let Some(ModuleData::RiderChangeContain(d)) = module_data(list, ctx, object, module) {
             crate::contain::rider_change_on_die(list, ctx, object, module, d, info)?;
         }
@@ -841,6 +873,11 @@ pub(crate) fn on_die(
             {
                 crate::flight_deck::on_die(list, ctx, object, module, d)?;
             }
+        }
+        // StructureCollapseUpdate.cpp: the die side of the collapse.
+        if let Some(ModuleData::StructureCollapseUpdate(_)) = module_data(list, ctx, object, module)
+        {
+            structure_collapse_on_die(list, ctx, object, module, info)?;
         }
         if name == b"DestroyDie" {
             if let Some(ModuleData::Die(d)) = module_data(list, ctx, object, module) {
@@ -938,6 +975,233 @@ fn instant_death(
         }
     }
     Ok(())
+}
+
+/// `StructureCollapseUpdate`'s state.
+fn structure_collapse(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> &mut StructureCollapse {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::StructureCollapse(state) => state,
+        _ => unreachable!("a StructureCollapseUpdate module"),
+    }
+}
+
+fn structure_collapse_state(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+) -> StructureCollapseState {
+    match &list.objects[object].modules[module].state {
+        ModuleState::StructureCollapse(state) => state.state,
+        _ => unreachable!("a StructureCollapseUpdate module"),
+    }
+}
+
+/// `UpdateModule::setWakeFrame` for the collapse module, in its own phase.
+fn structure_collapse_set_wake(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    delay: u32,
+) {
+    let o = &list.objects[object];
+    let phase = o.modules[module].update_phase(&ctx.things.templates[o.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        crate::update::UpdateRef { object, module },
+        ctx.frame,
+        delay,
+        phase,
+    );
+}
+
+/// `GameLogicRandomValue` for a collapse delay, in frames.
+fn structure_collapse_delay(ctx: &mut NewObjectContext<'_>, min: u32, max: u32) -> u32 {
+    ctx.random.inclusive_i32(min as i32, max as i32) as u32
+}
+
+/// `buildNonDupRandomIndexList`: `count` distinct indices below `range`,
+/// each from the logic random stream. The original requires
+/// `count <= range`.
+fn build_non_dup_random_index_list(
+    ctx: &mut NewObjectContext<'_>,
+    range: usize,
+    count: usize,
+) -> Vec<usize> {
+    let mut indices = Vec::with_capacity(count);
+    for i in 0..count {
+        loop {
+            let index = ctx.random.inclusive_i32(0, range as i32 - 1) as usize;
+            if !indices[..i].contains(&index) {
+                indices.push(index);
+                break;
+            }
+        }
+    }
+    indices
+}
+
+/// `StructureCollapseUpdate::doPhaseStuff`: one or more of the phase's FX
+/// lists and OCLs, chosen without duplicates. An FX list is the client's,
+/// but its choice still draws from the logic random stream, as the
+/// original's does. The OCLs are made at the target with the object's
+/// orientation.
+fn structure_collapse_do_phase(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &StructureCollapseUpdateModuleData,
+    phase: usize,
+    target: [f32; 3],
+) -> io::Result<()> {
+    let size = d.fxs[phase].len();
+    if size > 0 {
+        let count = d.fx_count[phase] as usize;
+        build_non_dup_random_index_list(ctx, size, count);
+    }
+    let size = d.ocls[phase].len();
+    if size > 0 {
+        let count = d.ocl_count[phase] as usize;
+        let indices = build_non_dup_random_index_list(ctx, size, count);
+        let orientation = list.objects[object].orientation;
+        for index in indices {
+            crate::ocl::create_at(
+                list,
+                ctx,
+                d.ocls[phase][index],
+                object,
+                target,
+                None,
+                Some(orientation),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `StructureCollapseUpdate::beginStructureCollapse`: the collapse frame,
+/// the INITIAL phase, then awake next frame.
+fn structure_collapse_begin(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &StructureCollapseUpdateModuleData,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let delay = structure_collapse_delay(ctx, d.min_collapse_delay, d.max_collapse_delay);
+    let collapse_frame = now.wrapping_add(delay);
+    let target = list.objects[object].position;
+    structure_collapse_do_phase(list, ctx, object, d, SCPHASE_INITIAL, target)?;
+    {
+        let state = structure_collapse(list, object, module);
+        state.collapse_frame = collapse_frame;
+        state.state = StructureCollapseState::WaitingForCollapseStart;
+        state.current_height = 0.0;
+    }
+    structure_collapse_set_wake(list, ctx, object, module, UPDATE_SLEEP_NONE);
+    Ok(())
+}
+
+/// `StructureCollapseUpdate::onDie`: an applicable death marks the object's
+/// AI dead, deselects it (the client's) and begins the collapse. A second
+/// call after the module has started is a no-op; the original relies on
+/// `Object::onDie` running once, which is the same observable behavior.
+pub(crate) fn structure_collapse_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let Some(ModuleData::StructureCollapseUpdate(d)) = module_data(list, ctx, object, module)
+    else {
+        unreachable!("a StructureCollapseUpdate module");
+    };
+    if structure_collapse_state(list, object, module) != StructureCollapseState::Standing {
+        return Ok(());
+    }
+    if !is_die_applicable(list, object, &d.die_mux, info) {
+        return Ok(());
+    }
+    if let Some(ai) = crate::pathfind::ai_module(list, object) {
+        crate::ai::mark_as_dead(list, ctx, object, ai);
+    }
+    structure_collapse_begin(list, ctx, object, module, d)
+}
+
+/// `StructureCollapseUpdate::update`: the pause before the fall, then the
+/// falling frames, a burst or delay phase on each burst interval, and the
+/// final phase when the added height reaches the ground. The shudder and
+/// the model conditions are the client's.
+pub(crate) fn update_structure_collapse(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &StructureCollapseUpdateModuleData,
+) -> io::Result<u32> {
+    if structure_collapse_state(list, object, module) == StructureCollapseState::Standing {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    let now = ctx.frame;
+    if structure_collapse_state(list, object, module)
+        == StructureCollapseState::WaitingForCollapseStart
+    {
+        let began = {
+            let state = structure_collapse(list, object, module);
+            let began = now >= state.collapse_frame;
+            if began {
+                state.state = StructureCollapseState::Collapsing;
+            }
+            began
+        };
+        if began {
+            let target = list.objects[object].position;
+            structure_collapse_do_phase(list, ctx, object, d, SCPHASE_BURST, target)?;
+            let delay = structure_collapse_delay(ctx, d.min_burst_delay, d.max_burst_delay);
+            structure_collapse(list, object, module).burst_frame = now.wrapping_add(delay);
+        }
+    }
+    if structure_collapse_state(list, object, module) != StructureCollapseState::Collapsing {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let burst_frame = {
+        let state = structure_collapse(list, object, module);
+        state.current_height -= state.collapse_velocity;
+        state.collapse_velocity -= ctx.minefield.gravity * (1.0 - d.collapse_damping);
+        state.burst_frame
+    };
+    if now >= burst_frame {
+        if ctx.random.inclusive_i32(1, d.big_burst_frequency) == 1 {
+            let target = list.objects[object].position;
+            structure_collapse_do_phase(list, ctx, object, d, SCPHASE_BURST, target)?;
+        } else {
+            let target = list.objects[object].position;
+            structure_collapse_do_phase(list, ctx, object, d, SCPHASE_DELAY, target)?;
+        }
+        let delay = structure_collapse_delay(ctx, d.min_burst_delay, d.max_burst_delay);
+        structure_collapse(list, object, module).burst_frame = burst_frame.wrapping_add(delay);
+    }
+    let height = structure_collapse(list, object, module).current_height;
+    // The original's commented-out `getGeometryInfo()` line would read the
+    // object's own geometry, which death has already turned into rubble;
+    // it deliberately reads the template's.
+    let max_height = crate::collide::max_height_above_position(
+        &ctx.things.templates[list.objects[object].template].geometry,
+    );
+    if height + max_height <= 0.0 {
+        structure_collapse(list, object, module).state = StructureCollapseState::Done;
+        let target = list.objects[object].position;
+        structure_collapse_do_phase(list, ctx, object, d, SCPHASE_FINAL, target)?;
+        crate::bonefx::stop_all_bone_fx(list, ctx, object);
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `CreateObjectDie::onDie`: its list, from the object and the one that

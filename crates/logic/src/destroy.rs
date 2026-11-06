@@ -19,29 +19,13 @@ use crate::upgrade::module_data;
 use iron_dunes_data::module::ModuleData;
 use std::io;
 
-/// The modules with work to do in `onDelete` or `onDestroy` (the bodies'
-/// is only their particles), which is not ported.
-const ON_DELETE_MODULES: [&[u8]; 6] = [
-    b"PropagandaCenterBehavior",
-    b"PrisonBehavior",
-    b"BattlePlanUpdate",
-    b"NeutronMissileUpdate",
-    b"POWTruckAIUpdate",
-    b"PowerPlantUpgrade",
-];
-
-fn unsupported(message: String) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message)
-}
-
 /// `GameLogic::destroyObject`, once: the object is flagged and joins the
 /// end of the destroy list, and stops looking and being worth anything
 /// (`Object::onDestroy`), a rider saying goodbye to its container and a
-/// container (`OpenContain::onDelete`) destroying its riders. No module
-/// with a destroy interface exists. A wall piece leaves the pathfinder's
-/// wall list at once; a module with work to do on its deletion that is not
-/// ported stops by name. An AI stops where it is, its path gone; its state
-/// machine halts on its deletion without exiting.
+/// container (`OpenContain::onDelete`) destroying its riders. The ported
+/// behavior `onDelete` callbacks run in module order below. A wall piece
+/// leaves the pathfinder's wall list at once. An AI stops where it is, its
+/// path gone; its state machine halts on its deletion without exiting.
 pub fn destroy_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -50,29 +34,6 @@ pub fn destroy_object(
     let o = &list.objects[object];
     if o.status & OBJECT_STATUS_DESTROYED != 0 {
         return Ok(());
-    }
-    let thing = &ctx.things.templates[o.template];
-    for module in &o.modules {
-        if let ModuleKind::Behavior(i) = module.kind {
-            let name = thing.behavior_modules[i].name.as_slice();
-            // PowerPlantUpgrade::onDelete: nothing to clean up unless upgraded.
-            let upgraded = module.upgrade.as_ref().is_some_and(|u| u.executed);
-            if name == b"PowerPlantUpgrade" && !upgraded {
-                continue;
-            }
-            // BattlePlanUpdate::onDelete: no vision object or army bonus is
-            // modelled, so every status, active or packing included, has
-            // nothing to take back.
-            if name == b"BattlePlanUpdate" {
-                continue;
-            }
-            if ON_DELETE_MODULES.contains(&name) {
-                return Err(unsupported(format!(
-                    "destroying an object with {} is not ported",
-                    String::from_utf8_lossy(name)
-                )));
-            }
-        }
     }
     // TunnelContain::onDelete.
     if crate::contain::has_tunnel_contain(list, ctx, object) {
@@ -100,6 +61,34 @@ pub fn destroy_object(
             }
             Some(ModuleData::PropagandaTowerBehavior(d)) => {
                 crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
+            }
+            // `PowerPlantUpgrade::onDelete`: an executed module removes the
+            // template's `EnergyBonus` from its controlling player's power
+            // and is no longer upgraded. Without the upgrade it early
+            // returns.
+            Some(ModuleData::Upgrade(_)) => {
+                let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+                    continue;
+                };
+                let thing = &ctx.things.templates[list.objects[object].template];
+                if thing.behavior_modules[i].name.as_slice() != b"PowerPlantUpgrade" {
+                    continue;
+                }
+                let executed = list.objects[object].modules[module]
+                    .upgrade
+                    .as_ref()
+                    .is_some_and(|u| u.executed);
+                if !executed {
+                    continue;
+                }
+                let bonus = thing.energy_bonus;
+                let player = crate::upgrade::controlling_player(list, ctx, object);
+                crate::energy::adjust_power(list, ctx, player, bonus, false);
+                list.objects[object].modules[module]
+                    .upgrade
+                    .as_mut()
+                    .expect("an upgrade")
+                    .executed = false;
             }
             // `CostModifierUpgrade::onDelete`: an executed module gives its
             // production-cost change back to its controlling player and is

@@ -1085,26 +1085,47 @@ pub(crate) fn apply_object_time_and_weather(
 /// The drawable's model condition as far as the logic keeps it: its time
 /// and weather, its weapon set's conditions
 /// (`TheWeaponSetTypeToModelConditionTypeMap`: the veterancy, upgrade and
-/// rider sets), its body's damage (`reactToBodyDamageStateChange`) and
-/// a transport's `LOADED` (`TransportContain::onContaining` at its first
-/// rider; none leaves yet) and the conditions the modules set that are
-/// kept (an open container's door and an animation-steered turn). An object under construction or sold, whose construction conditions
-/// are not modelled, is an error; the conditions other modules set
-/// (firing, moving, garrisoned and the like) are not kept.
-pub(crate) fn model_condition(
+/// rider sets), its body's damage when it is not under construction
+/// (`reactToBodyDamageStateChange`), a transport's `LOADED`
+/// (`TransportContain::onContaining` at its first rider; none leaves yet)
+/// and the conditions the modules set that are kept (an open container's
+/// door and an animation-steered turn). The construction conditions are
+/// derived from the object's status and construction percent because the
+/// port keeps no drawable flags:
+/// `DozerAIUpdate` and `WorkerAIUpdate` set `AWAITING_CONSTRUCTION` when
+/// they make the site and switch it to `PARTIALLY_CONSTRUCTED` and
+/// `ACTIVELY_BEING_CONSTRUCTED` when they start building, and
+/// `BuildAssistant` shows the same scaffold while a sale's percent is
+/// positive and switches it to `SOLD` once the percent crosses zero.
+/// `CONSTRUCTION_COMPLETE` is not derived: only a producing factory's
+/// `ProductionUpdate` sets it. `ActiveBody::internalChangeHealth` does not
+/// apply a damage-state visual change while the object is under
+/// construction, so its damage conditions are omitted. The conditions
+/// other modules set (firing, moving, garrisoned and the like) are not kept.
+pub fn model_condition(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<u128> {
     let _ = ctx;
     let o = &list.objects[object];
-    if o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the model condition of an object under construction or sold is not ported",
-        ));
-    }
+    let under_construction = o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
     let mut c = o.time_and_weather | o.module_conditions;
+    if o.status & OBJECT_STATUS_SOLD != 0 {
+        if o.construction_percent > 0.0 {
+            c |= condition_bit("PARTIALLY_CONSTRUCTED")
+                | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
+        } else {
+            c |= condition_bit("SOLD");
+        }
+    } else if under_construction {
+        if o.construction_percent > 0.0 {
+            c |= condition_bit("PARTIALLY_CONSTRUCTED")
+                | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
+        } else if o.construction_percent == 0.0 {
+            c |= condition_bit("AWAITING_CONSTRUCTION");
+        }
+    }
     for (i, name) in WEAPON_SET_NAMES.iter().enumerate() {
         if o.weapon_set_flags & (1 << i) == 0 {
             continue;
@@ -1115,15 +1136,17 @@ pub(crate) fn model_condition(
             n => c |= condition_bit(&format!("WEAPONSET_{n}")),
         }
     }
-    let damage = o.body.and_then(|b| match &o.modules[b].state {
-        ModuleState::ActiveBody(body) => Some(body.damage_state),
-        _ => None,
-    });
-    match damage {
-        Some(1) => c |= condition_bit("DAMAGED"),
-        Some(2) => c |= condition_bit("REALLYDAMAGED"),
-        Some(3) => c |= condition_bit("RUBBLE"),
-        _ => {}
+    if !under_construction {
+        let damage = o.body.and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body.damage_state),
+            _ => None,
+        });
+        match damage {
+            Some(1) => c |= condition_bit("DAMAGED"),
+            Some(2) => c |= condition_bit("REALLYDAMAGED"),
+            Some(3) => c |= condition_bit("RUBBLE"),
+            _ => {}
+        }
     }
     let loaded = o.modules.iter().any(|m| match &m.state {
         ModuleState::Overlord(t) | ModuleState::Transport(t) => !t.contained.is_empty(),

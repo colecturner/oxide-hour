@@ -198,6 +198,8 @@ pub enum ModuleState {
     Railroad(Box<crate::railroad::Railroad>),
     /// `ToppleUpdate`'s fall.
     Topple(crate::topple::Topple),
+    /// `StructureCollapseUpdate`'s fall.
+    StructureCollapse(Box<crate::death::StructureCollapse>),
     /// A special power module's timer.
     SpecialPower(crate::special_power::SpecialPowerTimer),
     /// `ParticleUplinkCannonUpdate`.
@@ -415,7 +417,7 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 11] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 10] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
@@ -423,7 +425,6 @@ const SLEEP_FOREVER_MODULES: [&[u8]; 11] = [
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
     b"SpyVisionUpdate",
-    b"StructureCollapseUpdate",
     b"StructureToppleUpdate",
     b"SupplyCenterProductionExitUpdate",
     b"SupplyWarehouseCripplingBehavior",
@@ -2266,6 +2267,11 @@ impl Module {
             ModuleData::ToppleUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Topple(Default::default())
+            }
+            // StructureCollapseUpdate.cpp: standing, asleep until it dies.
+            ModuleData::StructureCollapseUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::StructureCollapse(Box::default())
             }
             // FlammableUpdate.cpp: not aflame, asleep until it is.
             ModuleData::FlammableUpdate(d) => {

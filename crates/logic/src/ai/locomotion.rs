@@ -18,7 +18,7 @@ use crate::locomotor::{
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
 use crate::object::{
-    set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
+    set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList, LAYER_GROUND,
 };
 use crate::partition::real_to_int_floor;
 use crate::pathfind::{valid_surfaces_for_cell_type, PATHFIND_CELL_SIZE_F};
@@ -242,9 +242,22 @@ pub(crate) fn current_locomotor_priority(
 /// map that is an obstacle or impassable, or whose type the locomotor's
 /// own surfaces cross.
 pub(crate) fn valid_movement_terrain(list: &ObjectList, surfaces: u32, pos: [f32; 3]) -> bool {
+    valid_movement_terrain_on_layer(list, LAYER_GROUND, surfaces, pos)
+}
+
+/// `Pathfinder::validMovementTerrain` on a layer: the cell the layer
+/// holds there (or the ground's where it holds none), off the map when
+/// there is none. An obstacle or impassable cell is always valid; else
+/// the locomotor's surfaces must cross the cell's type.
+pub(crate) fn valid_movement_terrain_on_layer(
+    list: &ObjectList,
+    layer: u8,
+    surfaces: u32,
+    pos: [f32; 3],
+) -> bool {
     let x = real_to_int_floor(pos[0] / PATHFIND_CELL_SIZE_F);
     let y = real_to_int_floor(pos[1] / PATHFIND_CELL_SIZE_F);
-    let Some(cell) = list.pathfinder.cell(x, y) else {
+    let Some(cell) = list.pathfinder.cell_on(layer, x, y) else {
         return false;
     };
     use crate::pathfind::CellType;

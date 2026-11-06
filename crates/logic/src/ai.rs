@@ -630,9 +630,9 @@ pub(crate) fn set_turret_target(
 /// `TurretAIAimTurretState::update`: its victim dead or gone from reach
 /// fails, and an idle mood's target is forgotten. The turret turns to it
 /// (swinging around it while sweeping), and pitches; lined up and in
-/// range, it fires. A bridge's attack points are not ported. The enemy
-/// that decides the ground unit's pitch has already been cleared by then
-/// in the original, so the adjustment is always made.
+/// range, it fires. A bridge is aimed at its nearer attack point in 3D.
+/// The enemy that decides the ground unit's pitch has already been cleared
+/// by then in the original, so the adjustment is always made.
 fn turret_aim_update(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -687,17 +687,31 @@ fn turret_aim_update(
         }
         return Ok(TurretStatus::Failure);
     }
-    if is_kind_of(
-        &ctx.things.templates[list.objects[enemy].template],
-        "BRIDGE",
-    ) {
-        return Err(unsupported("a bridge's attack points are not ported"));
-    }
     let current = list.objects[object].weapon_set.current;
     let Some(weapon) = weapons[current] else {
         return Ok(TurretStatus::Failure);
     };
-    let position = list.objects[enemy].position;
+    let position = if is_kind_of(
+        &ctx.things.templates[list.objects[enemy].template],
+        "BRIDGE",
+    ) {
+        let points = crate::terrain::get_bridge_attack_points(
+            &list.bridges,
+            list.objects[enemy].id,
+            list.objects[enemy].position,
+        );
+        let dist_sqr1 =
+            crate::partition::boundary_distance_3d_from(list, points[0], object, f32::MAX).1;
+        let dist_sqr2 =
+            crate::partition::boundary_distance_3d_from(list, points[1], object, f32::MAX).1;
+        if dist_sqr2 < dist_sqr1 {
+            points[1]
+        } else {
+            points[0]
+        }
+    } else {
+        list.objects[enemy].position
+    };
     let rel = relative_angle_2d(&list.objects[object], position);
     let sweep = data.fire_angle_sweep[current];
     let t = turret(list, object, module, slot);

@@ -11,7 +11,7 @@ use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use crate::upgrade::{controlling_player, module_data};
+use crate::upgrade::{controlling_player, module_data, template_mask};
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil, fast_float_floor};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::global_data::GlobalData;
@@ -640,6 +640,53 @@ pub(crate) fn place_mines(
             return Ok(());
         }
     }
+}
+
+/// `GenerateMinefieldBehavior::update`: while not upgraded and upgradable,
+/// every frame wakes next frame. Once generated, a completed
+/// `Upgrade_ChinaEMPMines` replaces the tracked mines with the upgraded
+/// ones: the module marks itself upgraded, destroys each live id in its
+/// list, clears it, marks itself ungenerated and places the upgraded
+/// mines. That frame returns next frame; the following one sleeps forever
+/// because the module is upgraded. A field that was never generated has
+/// nothing to replace.
+pub(crate) fn update_generate_minefield(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &GenerateMinefieldBehaviorModuleData,
+) -> io::Result<u32> {
+    let (upgraded, generated) = {
+        let state = generate(list, object, module);
+        (state.upgraded, state.generated)
+    };
+    if upgraded || !d.upgradable {
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if generated {
+        let completed = ctx
+            .upgrades
+            .find(b"Upgrade_ChinaEMPMines", ctx.name_keys)
+            .is_some_and(|upgrade| {
+                list.objects[object].upgrades_completed & template_mask(upgrade) != 0
+            });
+        if completed {
+            generate(list, object, module).upgraded = true;
+            let mines = generate(list, object, module).mine_list.clone();
+            for id in mines {
+                // `findObjectByID` may no longer find an already destroyed
+                // mine, which `destroyObject` then skips.
+                if let Some(mine) = list.find(id) {
+                    crate::destroy::destroy_object(list, ctx, mine)?;
+                }
+            }
+            generate(list, object, module).mine_list.clear();
+            generate(list, object, module).generated = false;
+            place_mines(list, object, module, d, ctx)?;
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `placeMinesAroundCircle`: as many mines as a mine's diameter goes into

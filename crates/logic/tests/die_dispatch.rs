@@ -921,18 +921,17 @@ fn a_neutron_missile_dies_quietly_while_the_unported_die_names_still_stop() {
         result.unwrap();
         assert!(list.objects[missile].effectively_dead);
 
-        for (name, module) in [
-            (b"TestCollapse".as_slice(), "StructureCollapseUpdate"),
-            (b"TestTopple".as_slice(), "StructureToppleUpdate"),
-        ] {
-            let object = spawn(list, ctx, name, human_team, [40.0, 40.0, 0.0]);
-            let result = attempt_damage(list, ctx, object, &lethal("NORMAL"));
-            let error = result.expect_err("an unported die module");
-            assert_eq!(error.kind(), ErrorKind::Unsupported);
-            assert!(
-                error.to_string().contains(module),
-                "{module}'s onDie keeps its explicit error, got {error}"
-            );
-        }
+        // StructureCollapseUpdate's die side is ported (tests/structure_collapse.rs).
+        let collapse = spawn(list, ctx, b"TestCollapse", human_team, [40.0, 40.0, 0.0]);
+        attempt_damage(list, ctx, collapse, &lethal("NORMAL")).unwrap();
+
+        let topple = spawn(list, ctx, b"TestTopple", human_team, [40.0, 40.0, 0.0]);
+        let error = attempt_damage(list, ctx, topple, &lethal("NORMAL"))
+            .expect_err("an unported die module");
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(
+            error.to_string().contains("StructureToppleUpdate"),
+            "StructureToppleUpdate's onDie keeps its explicit error, got {error}"
+        );
     });
 }
