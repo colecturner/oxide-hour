@@ -123,6 +123,23 @@ pub(crate) fn defect(
     defect_with_detection(list, ctx, object, team, 0)
 }
 
+/// `Object::goInvulnerable`: the object's temporary protection, which the
+/// object creation list's `InvulnerableTime` asks for. It hides the object
+/// from enemies exactly as an undetected defector is hidden, for the
+/// requested number of frames, without changing its team. The helper's
+/// Normal-phase update clears the status at the absolute end frame, as it
+/// does for `Object::defect`. The `WITHOUT_DEFECTOR_FX` argument only
+/// suppresses the client's flashing, which is not ported.
+pub(crate) fn go_invulnerable(list: &mut ObjectList, object: usize, now: u32, time: u32) {
+    let status = list.objects[object].status;
+    list.objects[object].status = if time > 0 {
+        status | UNDETECTED_DEFECTOR
+    } else {
+        status & !UNDETECTED_DEFECTOR
+    };
+    start_defection_timer(list, object, now, time);
+}
+
 /// `Object::defect`. The detection time is the `ObjectDefectionHelper`'s
 /// timer; while it runs the defector is `UNDETECTED_DEFECTOR`, and the
 /// helper's Normal-phase update clears it when it ends. It does nothing

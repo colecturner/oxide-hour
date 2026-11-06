@@ -22,8 +22,8 @@ use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::command::COMMAND_OPTION_NAMES;
 use iron_dunes_data::module::{
-    MissileLauncherBuildingUpdateModuleData, ModuleData, OclSpecialPowerModuleData,
-    ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData,
+    CashHackSpecialPowerModuleData, MissileLauncherBuildingUpdateModuleData, ModuleData,
+    OclSpecialPowerModuleData, ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData,
 };
 use iron_dunes_data::ocl::OclNugget;
 use iron_dunes_data::science::ScienceType;
@@ -649,8 +649,9 @@ fn ocl_do_special_power_at_location(
 }
 
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
-/// of what it finds. `CleanupAreaPower` and `OCLSpecialPower`, including its
-/// view object, are ported; the other subclasses remain stops.
+/// of what it finds. `CleanupAreaPower`, `CashHackSpecialPower` (which only
+/// allows objects) and `OCLSpecialPower`, including its view object, are
+/// ported; the other subclasses remain stops.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -678,6 +679,7 @@ pub fn do_special_power_at_location(
         Some((module, ModuleData::OclSpecialPower(d))) => {
             ocl_do_special_power_at_location(list, ctx, object, module, power, d, pos, None, false)
         }
+        Some((_, ModuleData::CashHackSpecialPower(_))) => Ok(()),
         Some(_) => Err(unsupported(
             "doing this special power at a location is not ported",
         )),
@@ -686,9 +688,9 @@ pub fn do_special_power_at_location(
 
 /// `Object::doSpecialPowerAtObject`, with `SpecialPowerModule`'s: nothing
 /// while paused or disabled; its ability is told, and a power that does not
-/// wait for its ability is triggered at the target. `SpecialAbility` and
-/// `OCLSpecialPower` are ported, and a battle plan reads the button's
-/// options.
+/// wait for its ability is triggered at the target. `SpecialAbility`,
+/// `CashHackSpecialPower` and `OCLSpecialPower` are ported, and a battle plan
+/// reads the button's options.
 pub fn do_special_power_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -759,6 +761,48 @@ fn battle_plan_for_options(options: u32) -> Option<crate::battle_plan::Plan> {
     }
 }
 
+/// `CashHackSpecialPower::findAmountToSteal`: the first `UpgradeMoneyAmount`
+/// whose science the source's controlling player has, otherwise the default
+/// amount.
+fn cash_hack_amount_to_steal(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    data: &CashHackSpecialPowerModuleData,
+) -> i32 {
+    let controller = &ctx.players.players[player];
+    for upgrade in &data.upgrades {
+        if controller.has_science(upgrade.science) {
+            return upgrade.amount_to_steal;
+        }
+    }
+    data.default_amount_to_steal
+}
+
+/// `CashHackSpecialPower::doSpecialPowerAtObject`'s extension of the base:
+/// `min(desired, target money)` is withdrawn from the target's player,
+/// deposited with the source's and counted as the source player's earned
+/// money. The client's floating text and the money sounds are not ported.
+fn cash_hack_steal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+    data: &CashHackSpecialPowerModuleData,
+) {
+    let source_player = controlling_player(list, ctx, object);
+    let target_player = controlling_player(list, ctx, target);
+    let desired = cash_hack_amount_to_steal(ctx, source_player, data);
+    // The original `min(desiredAmount, cash)` converts the signed amount to
+    // the unsigned money type before comparing.
+    let cash = ctx.players.players[target_player].money.min(desired as u32);
+    if cash > 0 {
+        ctx.players.players[target_player].money -= cash;
+        let player = &mut ctx.players.players[source_player];
+        player.money = player.money.wrapping_add(cash);
+        player.money_earned = player.money_earned.wrapping_add(cash as i32);
+    }
+}
+
 fn do_special_power_on(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -823,6 +867,7 @@ fn do_special_power_on(
     };
     let launch = match data {
         ModuleData::SpecialPower(_) => false,
+        ModuleData::CashHackSpecialPower(_) => false,
         ModuleData::OclSpecialPower(d) => {
             let pos = target.map_or(list.objects[object].position, |t| list.objects[t].position);
             return ocl_do_special_power_at_location(
@@ -868,6 +913,9 @@ fn do_special_power_on(
     }
     if launch {
         list.objects[object].module_conditions |= condition_bit("DOOR_1_OPENING");
+    }
+    if let (ModuleData::CashHackSpecialPower(d), Some(target)) = (data, target) {
+        cash_hack_steal(list, ctx, object, target, d);
     }
     Ok(())
 }

@@ -295,6 +295,17 @@ task with the mine-clearing box drop, and a guard's enter and hijacker
 inner-target searches. The view object's global name is not yet published
 outside tests. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 025 ports more of weapons, object creation lists and special powers without claiming a new milestone:
+a `CreateObject` nugget's `InvulnerableTime` through
+`Object::goInvulnerable` (the private `UNDETECTED_DEFECTOR` status and its
+`ObjectDefectionHelper` timer, so stock ejected pilots are hidden for 2000 ms),
+a weapon's `ScatterTarget`/`ScatterTargetScalar` pattern (`m_scatterTargetsUnused`:
+one random unused entry per shot, the point moved to the ground without a victim,
+and the table rebuilt as the clip reloads or auto-reloads), and a
+`CashHackSpecialPower` at an object (the base trigger and recharge, then the first
+matching `UpgradeMoneyAmount` or `MoneyAmount` stolen from the target's player).
+The remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

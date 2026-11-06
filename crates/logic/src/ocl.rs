@@ -694,9 +694,8 @@ fn really_create(
     Ok(first)
 }
 
-/// `doStuffToObj`, as the logic sees it. An invulnerable time
-/// (the defection helper's), flattening the terrain for
-/// a structure made where its source stands and containing it in the source
+/// `doStuffToObj`, as the logic sees it. Flattening the terrain for a
+/// structure made where its source stands and containing it in the source
 /// are not ported.
 #[allow(clippy::too_many_arguments)]
 fn do_stuff_to_obj(
@@ -747,9 +746,11 @@ fn do_stuff_to_obj(
         set_veterancy_level(list, object, level, ctx)?;
     }
     if nugget.invulnerable_time > 0 {
-        return Err(unsupported(
-            "an object creation list's invulnerable object is not ported",
-        ));
+        // `Object::goInvulnerable`: the same private defector status and
+        // absolute helper timer `Object::defect` uses, without a team
+        // change. It runs here, after the veterancy transfer and before the
+        // dispositions, as `doStuffToObj` does.
+        crate::capture::go_invulnerable(list, object, ctx.frame, nugget.invulnerable_time);
     }
     if disposition(INHERIT_VELOCITY) {
         if let (Some(q), Some(p)) = (physics_module(list, ctx, source), physics) {

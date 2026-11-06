@@ -83,6 +83,9 @@ pub struct Weapon {
     /// `m_maxShotCount`: consecutive shots left in an attack, or
     /// `NO_MAX_SHOTS_LIMIT`.
     pub max_shot_count: i32,
+    /// `m_scatterTargetsUnused`: the scatter pattern's entries not yet shot
+    /// at in this clip, as indices into the template's targets.
+    pub scatter_targets_unused: Vec<usize>,
 }
 
 /// `NO_MAX_SHOTS_LIMIT`.
@@ -128,14 +131,10 @@ impl Weapon {
     /// `loadAmmoNow`: a whole clip with no delay, unlimited if the clip
     /// has no size.
     pub(crate) fn loaded(template: &WeaponTemplate, now: u32) -> Self {
-        Self {
+        let mut weapon = Self {
             template: template.name_key,
-            status: WeaponStatus::ReloadingClip,
-            ammo_in_clip: if template.clip_size > 0 {
-                template.clip_size
-            } else {
-                i32::MAX
-            },
+            status: WeaponStatus::OutOfAmmo,
+            ammo_in_clip: 0,
             when_we_can_fire_again: now,
             when_last_reload_started: now,
             last_fire_frame: 0,
@@ -144,7 +143,37 @@ impl Weapon {
             num_shots_for_cur_barrel: template.shots_per_barrel,
             projectile_stream: INVALID_ID,
             max_shot_count: NO_MAX_SHOTS_LIMIT,
+            scatter_targets_unused: Vec::new(),
+        };
+        weapon.load_ammo_now(template, now, false);
+        weapon
+    }
+
+    /// `Weapon::loadAmmoNow`: a whole clip with no delay, unlimited if the
+    /// clip has no size, and its scatter pattern rebuilt for the new clip.
+    /// `reloadWithBonus` leaves a full clip's reload delay alone unless the
+    /// source shares its reload time.
+    pub fn load_ammo_now(&mut self, template: &WeaponTemplate, now: u32, reload_time_shared: bool) {
+        if template.clip_size > 0 && self.ammo_in_clip == template.clip_size && !reload_time_shared
+        {
+            return;
         }
+        self.ammo_in_clip = if template.clip_size > 0 {
+            template.clip_size
+        } else {
+            i32::MAX
+        };
+        self.status = WeaponStatus::ReloadingClip;
+        self.when_last_reload_started = now;
+        self.when_we_can_fire_again = now;
+        self.rebuild_scatter_targets(template);
+    }
+
+    /// `Weapon::rebuildScatterTargets`: every pattern index, in order.
+    fn rebuild_scatter_targets(&mut self, template: &WeaponTemplate) {
+        self.scatter_targets_unused.clear();
+        self.scatter_targets_unused
+            .extend(0..template.scatter_targets.len());
     }
 
     /// The constructor and `reloadAmmo` on a new object, with no bonus: a
@@ -206,6 +235,7 @@ impl Weapon {
             };
             self.when_last_reload_started = now;
             self.when_we_can_fire_again = now;
+            self.rebuild_scatter_targets(template);
         }
     }
 }
@@ -393,10 +423,53 @@ fn check_fire_from_set(template: &WeaponTemplate) -> io::Result<()> {
     if template.leech_range_weapon {
         return Err(unsupported("a leech range weapon is not ported"));
     }
-    if !template.scatter_targets.is_empty() {
-        return Err(unsupported("a weapon's scatter targets are not ported"));
-    }
     Ok(())
+}
+
+/// `Weapon::privateFireWeapon`'s scatter pattern entry: the target moved by
+/// the entry times the scalar, its z set to the ground beneath it.
+fn scatter_target_offset(
+    ctx: &mut NewObjectContext<'_>,
+    template: &WeaponTemplate,
+    target_index: usize,
+    pos: [f32; 3],
+) -> [f32; 3] {
+    let scalar = template.scatter_target_scalar;
+    let offset = template.scatter_targets[target_index];
+    let mut target = pos;
+    target[0] += offset.x * scalar;
+    target[1] += offset.y * scalar;
+    target[2] = crate::terrain::ground_height(ctx.terrain, target[0], target[1]);
+    target
+}
+
+/// One `privateFireWeapon` shot's scatter pick: a random unused pattern
+/// index, consumed by replacing it with the last and popping.
+fn scatter_target_position(
+    ctx: &mut NewObjectContext<'_>,
+    template: &WeaponTemplate,
+    unused: &mut Vec<usize>,
+    pos: [f32; 3],
+) -> [f32; 3] {
+    let pick = ctx.random.inclusive_i32(0, unused.len() as i32 - 1) as usize;
+    let target_index = unused[pick];
+    let target = scatter_target_offset(ctx, template, target_index, pos);
+    unused[pick] = *unused.last().expect("an unused scatter target");
+    unused.pop();
+    target
+}
+
+/// A one-shot temporary weapon has just been loaded, so every pattern index
+/// is unused: its random pick is the target index.
+fn temp_scatter_target_position(
+    ctx: &mut NewObjectContext<'_>,
+    template: &WeaponTemplate,
+    pos: [f32; 3],
+) -> [f32; 3] {
+    let pick = ctx
+        .random
+        .inclusive_i32(0, template.scatter_targets.len() as i32 - 1) as usize;
+    scatter_target_offset(ctx, template, pick, pos)
 }
 
 /// `WeaponTemplate::getDelayBetweenShots`: a random draw if there is a
@@ -441,7 +514,13 @@ fn force_fire_weapon(
         ));
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
-    let pos = list.objects[object].position;
+    let mut pos = list.objects[object].position;
+    {
+        let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
+        if !weapon.scatter_targets_unused.is_empty() {
+            pos = scatter_target_position(ctx, template, &mut weapon.scatter_targets_unused, pos);
+        }
+    }
     let shot = Shot {
         ignore_ranges: true,
         ..Shot::new(&bonus)
@@ -463,6 +542,7 @@ fn force_fire_weapon(
             weapon.status = WeaponStatus::ReloadingClip;
             weapon.when_last_reload_started = now;
             weapon.when_we_can_fire_again = now.wrapping_add(reload);
+            weapon.rebuild_scatter_targets(template);
         } else {
             weapon.status = WeaponStatus::OutOfAmmo;
             weapon.when_we_can_fire_again = 0x7fff_ffff;
@@ -523,8 +603,18 @@ pub(crate) fn fire_weapon_at_object(
         barrel: weapon.cur_barrel,
         ..Shot::new(&bonus)
     };
-    let pos = list.objects[victim].position;
-    fire_template(list, ctx, object, template, Some(victim), pos, &shot)?;
+    let mut pos = list.objects[victim].position;
+    let mut target = Some(victim);
+    {
+        let weapon = list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon to fire");
+        if !weapon.scatter_targets_unused.is_empty() {
+            pos = scatter_target_position(ctx, template, &mut weapon.scatter_targets_unused, pos);
+            target = None;
+        }
+    }
+    fire_template(list, ctx, object, template, target, pos, &shot)?;
     let weapon = list.objects[object].weapon_set.weapons[slot]
         .as_mut()
         .expect("a weapon to fire");
@@ -555,6 +645,7 @@ pub(crate) fn fire_weapon_at_object(
                 i32::MAX
             };
             weapon.when_last_reload_started = now;
+            weapon.rebuild_scatter_targets(template);
             (WeaponStatus::ReloadingClip, now.wrapping_add(reload))
         } else {
             (WeaponStatus::OutOfAmmo, 0x7fff_ffff)
@@ -636,6 +727,15 @@ pub(crate) fn fire_current_weapon_at_position(
         barrel: weapon.cur_barrel,
         ..Shot::new(&bonus)
     };
+    let mut pos = pos;
+    {
+        let weapon = list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon to fire");
+        if !weapon.scatter_targets_unused.is_empty() {
+            pos = scatter_target_position(ctx, template, &mut weapon.scatter_targets_unused, pos);
+        }
+    }
     fire_template(list, ctx, object, template, None, pos, &shot)?;
     let weapon = list.objects[object].weapon_set.weapons[slot]
         .as_mut()
@@ -666,6 +766,7 @@ pub(crate) fn fire_current_weapon_at_position(
                 i32::MAX
             };
             weapon.when_last_reload_started = now;
+            weapon.rebuild_scatter_targets(template);
             (WeaponStatus::ReloadingClip, now.wrapping_add(reload))
         } else {
             (WeaponStatus::OutOfAmmo, 0x7fff_ffff)
@@ -753,6 +854,7 @@ fn disarm(
         weapon.when_last_reload_started = now;
         weapon.status = WeaponStatus::ReloadingClip;
         weapon.when_we_can_fire_again = now.wrapping_add(reload);
+        weapon.rebuild_scatter_targets(template);
         if share {
             for weapon in set.weapons.iter_mut().flatten() {
                 weapon.status = WeaponStatus::ReloadingClip;
@@ -907,16 +1009,13 @@ pub(crate) fn fire_temp_weapon_at_object(
 ) -> io::Result<()> {
     check_fire(template)?;
     let bonus = compute_bonus(list, ctx, source, template)?;
-    let pos = list.objects[target].position;
-    fire_template(
-        list,
-        ctx,
-        source,
-        template,
-        Some(target),
-        pos,
-        &Shot::new(&bonus),
-    )?;
+    let mut pos = list.objects[target].position;
+    let mut victim = Some(target);
+    if !template.scatter_targets.is_empty() {
+        pos = temp_scatter_target_position(ctx, template, pos);
+        victim = None;
+    }
+    fire_template(list, ctx, source, template, victim, pos, &Shot::new(&bonus))?;
     after_temp_shot(ctx, template, &bonus);
     Ok(())
 }
@@ -946,6 +1045,10 @@ pub(crate) fn handle_projectile_detonation(
         is_projectile_detonation: true,
         ..Shot::new(&bonus)
     };
+    let mut pos = pos;
+    if !template.scatter_targets.is_empty() {
+        pos = temp_scatter_target_position(ctx, template, pos);
+    }
     fire_template(list, ctx, source, template, None, pos, &shot)?;
     after_temp_shot(ctx, template, &bonus);
     Ok(())
@@ -974,6 +1077,10 @@ pub(crate) fn fire_temp_weapon_at_position(
 ) -> io::Result<()> {
     check_fire(template)?;
     let bonus = compute_bonus(list, ctx, source, template)?;
+    let mut pos = pos;
+    if !template.scatter_targets.is_empty() {
+        pos = temp_scatter_target_position(ctx, template, pos);
+    }
     fire_template(list, ctx, source, template, None, pos, &Shot::new(&bonus))?;
     after_temp_shot(ctx, template, &bonus);
     Ok(())

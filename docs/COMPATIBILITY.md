@@ -2951,7 +2951,7 @@ Landmark bridges now make their four towers and take a pathfinding layer, wall p
 
 Gates narrow only with a drawable, which the stock ones have; a pilot entering a vehicle is not ported. An empty container's stealth check reads past its list in the original, taken as nothing.
 
-Weapons fired without a target deal their radius damage at once, through the bodies' damage; killing with it, subdual, projectiles, lasers, scatter, clips emptying and contained firers' bonuses are not ported.
+Weapons fired without a target deal their radius damage at once, through the bodies' damage; a module's weapon that names a projectile still stops, and directional radius damage is not ported. A weapon with a `ScatterTarget` table fires each shot at a random unused entry scaled by `ScatterTargetScalar`, with the point's z on the ground and no victim object; the entry is consumed by replacing it with the last and popping, and the whole table is rebuilt when the clip reloads or auto-reloads. `load_ammo_now` leaves a full clip's reload delay and pattern alone unless the source shares its reload time.
 
 A computer player's dozer places its structure where the build list says or wiggled out from there, paying for it and flattening the ground; the dozer then takes its build task to the dock and builds it. A line of walls (a `LINEBUILD`) is not ported.
 
@@ -3031,7 +3031,7 @@ Weapons with a projectile stream now make the stream object and keep it told of 
 
 Damage modules now hear of a new damage state: bone effects restart their timers for it, transition effects draw what they draw from the logic stream for their places, and an Overlord's rider takes on its state. A `GarrisonContain` that is not `KINDOF_GARRISONABLE_UNTIL_DESTROYED` orders its riders out through their AI without damaging them when really damaged (the riders' later door exit from a garrison still stops by name). The object creation lists of a transition and those of bridges and warehouses are not ported.
 
-Object creation lists make their objects as retail does (their dispositions, forces, spin, health and veterancy, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. Attacks are not: one at a secondary position, as stock ones use, stops with an unsupported error. A delivery's delayed start and its special-power tracking stop with an unsupported error too.
+Object creation lists make their objects as retail does (their dispositions, forces, spin, health, veterancy and invulnerability, in the logic stream's order), from instant and slow deaths, weapons, mines, bones, damage transitions and OCL updates; physics now spins objects and rights them after a bounce. A `CreateObject` nugget's `InvulnerableTime` (milliseconds, parsed to frames) gives the made object the private `UNDETECTED_DEFECTOR` status and starts its `ObjectDefectionHelper` timer, without changing its team: its own relationship is neutral and everyone else's is allied until the absolute end frame, or until it fires or is effectively dead. A zero or absent time leaves no status or timer. The stock pilot-ejection lists use 2000 ms, 60 frames. A `PutInContainer` parachute is made before its payloads and takes the ones `isValidContainerFor` accepts; another container and a spread formation stop with an unsupported error. Payload deliveries and the map-edge creation are ported. Attacks are not: one at a secondary position, as stock ones use, stops with an unsupported error. A delivery's delayed start and its special-power tracking stop with an unsupported error too.
 
 A human player's truck now shuns what is shrouded, worked out from the cells each object covers; whether a player ever saw a fogged building is the one part of that status not kept, and stops with an unsupported error.
 
@@ -3334,8 +3334,14 @@ stops by name). The logic crate publishes the parsed global name only
 through `set_special_power_view_object_name`, which only tests call, so a host game makes no view
 object yet. A trigger with no location at all that would make one still stops by name. Object-target
 buttons reach this, as does a script's fire-at-waypoint; a player's or AI's location button also
-reaches it after `SpecialPowerStore::canUseSpecialPower`, while `doSpecialPowerAtLocation` stops
-any other module by name.
+reaches it after `SpecialPowerStore::canUseSpecialPower`. A `CashHackSpecialPower` at an object
+first runs the base `SpecialPowerModule` action (a paused power skips intent, trigger and
+recharge), then steals `min(selected amount, the target's controlling player's money)` from that
+player into the source's and adds it to the source player's money earned; the selected amount is
+the first `UpgradeMoneyAmount` whose science the source player has, otherwise `MoneyAmount`. A
+disabled power does nothing, a forced use without a target never steals, and the location form
+does nothing; the client's floating text and money sounds are not ported.
+`doSpecialPowerAtLocation` stops any other unported module by name.
 
 A unit told to do a special ability at an object now does what
 `SpecialAbilityUpdate` asks: it walks into range and sight, unpacks, prepares,
