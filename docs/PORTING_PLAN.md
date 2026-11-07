@@ -574,6 +574,28 @@ damage; compressed and morph animations pose with the retail `WWMath`
 transform (a port choice where the original reads past the list). The
 remaining limitations are the ones listed in `COMPATIBILITY.md` and the
 handoff below.
+Round 047 ports more of nuclear missiles, delivery tracking, object creation,
+spawners, weapons and damage without claiming a new milestone:
+`NeutronMissileUpdate`'s launch, attach, flight, detonation and slow-death
+handoff, with its flight state created with the module and treated as an
+invariant; `DeliverPayload` gives each payload entry's first payload and put-in
+container in the first formation member the primary as
+`SpecialPowerCompletionDie` creator and later ones `INVALID_ID`; a
+`CreateObject` nugget's
+`ContainInsideSourceObject` contains what the source accepts and destroys the
+rest, `DiesOnBadLand` reads its own layer's cell, and the `Floating`
+disposition remains an explicit stop; a spawner with no exit retries later, a
+spawner's open-contain exit cycles `ExitStart01`/`ExitEnd01` onward, a missing
+or unknown spawn template is invalid data, and a slave going prone still
+stops; a weapon's unknown `ProjectileObject` fires as one without a
+projectile, and a historic bonus with no live source fires nothing and clears
+its list while the triggering blow lands; the 26 stock damage modules' state
+and healing callbacks are audited, with `HelixContain`'s still stopping and
+status damage still unported; and opt-in `campaign_headless_gate.rs` and
+`skirmish_headless_gate.rs` gates add campaign and General's Challenge maps,
+difficulty, frame and `IRON_DUNES_AI_FACTIONS` free-for-all coverage. The
+remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
 Round 048 ports more of pathfinding, collision, victory, module state and
 Helix containment without claiming a new milestone: the ground-path width
 check reads each cell's own layer and keeps a bridge entry node (a six-wide
