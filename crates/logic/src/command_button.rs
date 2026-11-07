@@ -224,13 +224,34 @@ pub fn do_command_button(
             )?;
         }
         "FIRE_WEAPON" if ai_module(list, object).is_some() => {
+            let ai = ai_module(list, object).expect("an AI module");
             if !option(b, "NEED_TARGET_ENEMY_OBJECT")
                 && !option(b, "NEED_TARGET_NEUTRAL_OBJECT")
                 && !option(b, "NEED_TARGET_ALLY_OBJECT")
                 && !option(b, "NEED_TARGET_POS")
             {
-                return Err(not_ported(b, ""));
+                // `TheSuperHackers @bugfix Caball009 09/08/2025`: the
+                // original's null position would crash; the position is
+                // irrelevant to the attack, so use the object's own.
+                crate::ai::attack::update_weapon_set(list, ctx, object);
+                set_weapon_lock(
+                    &mut list.objects[object].weapon_set,
+                    b.weapon_slot as usize,
+                    WeaponLock::Temporarily,
+                );
+                let position = list.objects[object].position;
+                crate::ai::chase::ai_attack_position(
+                    list,
+                    ctx,
+                    object,
+                    ai,
+                    position,
+                    b.max_shots_to_fire,
+                    source,
+                )?;
             }
+            // A button that needs an object or a position cannot fire
+            // without one: the original only debug-crashes and skips.
         }
         "UNIT_BUILD" | "DOZER_CONSTRUCT" if b.thing_template.is_some() => {
             if production_module(list, ctx, object).is_some() {
@@ -248,7 +269,7 @@ pub fn do_command_button(
             }
         }
         "HACK_INTERNET" if ai_module(list, object).is_some() => return Err(not_ported(b, "")),
-        "SELL" => return Err(not_ported(b, "")),
+        "SELL" => crate::sell::sell_object(list, ctx, object)?,
         _ => {}
     }
     Ok(())

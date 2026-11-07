@@ -357,6 +357,9 @@ fn update_module(
         Some(ModuleData::FireWeaponWhenDamagedBehavior(_)) => {
             crate::weapon::update_fire_when_damaged(list, ctx, at.object, at.module)
         }
+        Some(ModuleData::EMPUpdate(d)) => {
+            crate::frame_updates::update_emp(list, ctx, at.object, at.module, d)
+        }
         // FloatUpdate.cpp: enabled (scripts that change it are not
         // ported), the object snaps to the height of the water it is in;
         // away from water the original reads an unset height, which is

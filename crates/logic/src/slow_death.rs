@@ -944,6 +944,9 @@ fn begin_battle_bus_slow_death(
             unreachable!("a physics module");
         };
         if p.flags & crate::physics::STICK_TO_GROUND == 0 {
+            // `PhysicsBehavior::applyRandomRotation` calls
+            // `GameLogicRandomValue(-1.0f, 1.0f)`, whose macro resolves to
+            // the integer entry point: each modifier is -1, 0 or 1.
             let modifiers = [
                 ctx.random.inclusive_i32(-1, 1) as f32,
                 ctx.random.inclusive_i32(-1, 1) as f32,

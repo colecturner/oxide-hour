@@ -314,13 +314,19 @@ pub(crate) fn projectile_module(
     })
 }
 
-/// `ProjectileUpdateInterface::projectileGetLauncherID`.
+/// `ProjectileUpdateInterface::projectileGetLauncherID`: every projectile
+/// interface answers the launcher it was fired by, `INVALID_ID` before it
+/// has one. `DumbProjectileBehavior.h`, `MissileAIUpdate.h` and
+/// `NeutronMissileUpdate.h` all return their `m_launcherID`, which their
+/// constructors start at `INVALID_ID`; the weapon code then looks that id
+/// up and treats a miss as no source, as `findObjectByID` does. A module
+/// with no projectile interface has no launcher either, so it answers
+/// `INVALID_ID` rather than stopping.
 pub(crate) fn launcher_of(list: &ObjectList, object: usize, module: usize) -> io::Result<ObjectId> {
     match &list.objects[object].modules[module].state {
         ModuleState::DumbProjectile(state) => Ok(state.launcher),
         ModuleState::NeutronMissile(state) => Ok(state.launcher),
-        _ => crate::ai::missile::launcher_of(list, object, module)
-            .ok_or_else(|| unsupported("a projectile's launcher is not ported")),
+        _ => Ok(crate::ai::missile::launcher_of(list, object, module).unwrap_or(INVALID_ID)),
     }
 }
 
@@ -470,13 +476,25 @@ pub(crate) fn handle_collision(
         return crate::ai::missile::handle_collision(list, ctx, object, module, other);
     }
     let ModuleState::DumbProjectile(state) = &list.objects[object].modules[module].state else {
-        return Err(unsupported("a projectile's collisions are not ported"));
+        // `pui` returns only the three projectile interfaces. Neutron and
+        // missile states were dispatched above, so a projectile interface
+        // module is a dumb projectile here.
+        unreachable!("a projectile interface module");
     };
     if let Some(other) = other {
         let (launcher, victim, weapon) = (state.launcher, state.victim, state.detonation_weapon);
         let launcher = list.find(launcher);
         let weapon = weapon.and_then(|k| ctx.weapons.get(k));
-        let weapon = weapon.expect("a launched projectile's weapon");
+        // The original dereferences `m_detonationWeaponTmpl` to ask the
+        // weapon's collide mask. A visible payload fired through the
+        // fire-only entry point keeps the constructor's null weapon, so
+        // there is no mask to consult; the original would crash. Stop by
+        // name instead of panicking.
+        let Some(weapon) = weapon else {
+            return Err(unsupported(
+                "a projectile collision with no detonation weapon is not ported",
+            ));
+        };
         if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
             return Ok(());
         }

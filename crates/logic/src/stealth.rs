@@ -47,10 +47,6 @@ const STEALTH_NOT_WHILE_RIDERS_ATTACKING: u32 = 0x100;
 /// `INVALID_VEL_MAG`.
 const INVALID_VEL_MAG: f32 = -1.0;
 
-fn unsupported(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, what.to_owned())
-}
-
 /// `StealthUpdate::receiveGrant`, on the object's stealth if it can take
 /// it: on, it may stealth at once for the frames; off, it cannot. What can
 /// disguise does not take it. A bike then forwards the same grant to its
@@ -136,7 +132,9 @@ pub(crate) fn grant_temporary_stealth(
 /// restore and no victim (none attacks yet): a
 /// disabled one sleeps forever. Temporary stealth counts down, and ends at
 /// once when its player commands the unit. Its own rules apply
-/// (or, with `UseRiderStealth`, its first rider's, [`stealth_owner`]);
+/// (or, with `UseRiderStealth`, its first rider's, [`stealth_owner`]; a
+/// rider without a `StealthUpdate` leaves the original's delay unset, so
+/// the object's own delay is taken);
 /// allowed, it stealths once its
 /// allowed frame comes, otherwise it waits its delay from now and
 /// unstealths. It is detected until its detection expires (a spawner
@@ -172,14 +170,13 @@ pub(crate) fn update(
         }
     }
     let owner = stealth_owner(list, ctx, object, data)?;
+    // The original leaves its delay unset when the stealth owner is a rider
+    // without a `StealthUpdate`; the object's own delay is taken there.
     let mut stealth_delay = data.stealth_delay;
     if owner != object {
-        let Some((_, rider)) = stealth_of(list, ctx, owner) else {
-            return Err(unsupported(
-                "stealth by a rider without stealth, whose delay is not set, is not ported",
-            ));
-        };
-        stealth_delay = rider.stealth_delay;
+        if let Some((_, rider)) = stealth_of(list, ctx, owner) {
+            stealth_delay = rider.stealth_delay;
+        }
     }
     if let ModuleState::Stealth { frames_granted, .. } =
         &mut list.objects[object].modules[module].state
@@ -791,7 +788,9 @@ pub fn mark_as_detected_by_ability(
 
 /// `StealthUpdate::markAsDetected` for some frames: detected until at least
 /// then, and enemies who can see it may be told to attack it, by the rules of
-/// whoever owns the stealth. A disguise comes off for good.
+/// whoever owns the stealth (a rider without a `StealthUpdate` leaves the
+/// original's delay and reveal order unset, so the object's own are taken).
+/// A disguise comes off for good.
 fn mark_as_detected(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -801,21 +800,22 @@ fn mark_as_detected(
     frames: u32,
 ) -> io::Result<()> {
     let owner = stealth_owner(list, ctx, object, data)?;
+    // A rider without a `StealthUpdate` leaves the original's delay and
+    // reveal order unset; the object's own are taken there.
+    let own_rules = (
+        data.stealth_delay,
+        data.order_idle_enemies_to_attack_me_upon_reveal,
+    );
     let (stealth_delay, order_idles) = if owner == object {
-        (
-            data.stealth_delay,
-            data.order_idle_enemies_to_attack_me_upon_reveal,
-        )
+        own_rules
     } else {
-        let Some((_, rider)) = stealth_of(list, ctx, owner) else {
-            return Err(unsupported(
-                "stealth by a rider without stealth, whose delay is not set, is not ported",
-            ));
-        };
-        (
-            rider.stealth_delay,
-            rider.order_idle_enemies_to_attack_me_upon_reveal,
-        )
+        match stealth_of(list, ctx, owner) {
+            Some((_, rider)) => (
+                rider.stealth_delay,
+                rider.order_idle_enemies_to_attack_me_upon_reveal,
+            ),
+            None => own_rules,
+        }
     };
     let is_disguised = matches!(
         list.objects[object].modules[module].state,

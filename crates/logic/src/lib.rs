@@ -30,6 +30,7 @@ pub mod firespread;
 pub mod flammable;
 pub mod flight_deck;
 pub mod frame;
+mod frame_updates;
 pub mod game_logic;
 pub mod heal;
 pub mod horde;

@@ -7,14 +7,15 @@
 //! powers, a bomb truck's disguise, Black Lotus's cash theft, capture of a
 //! building and vehicle disable, the infantry's capture of a building, the
 //! mine-clearing charges (TNT, timed, booby trap and remote), the Helix's
-//! napalm bomb and the Missile Defender's laser-guided missiles are ported;
-//! the rest stop by name when ordered. Persistent preparation repeats its
-//! trigger, holding the countdown until the power recharges when the data asks
-//! it to. A targetless remote trigger blows the charges already placed without
-//! revealing a saboteur that loses stealth on triggering. Sounds, the laser
-//! drawables, the capture's flashing and the disable particle systems
-//! themselves are the client's; their offset still draws from the logic
-//! stream.
+//! napalm bomb and the Missile Defender's laser-guided missiles are ported.
+//! Those are every power type the original's switches name; a power type they
+//! do not name still stops by name when ordered. Persistent preparation
+//! repeats its trigger, holding the countdown until the power recharges when
+//! the data asks it to. A targetless remote trigger blows the charges already
+//! placed without revealing a saboteur that loses stealth on triggering.
+//! Sounds, the laser drawables, the capture's flashing and the disable
+//! particle systems themselves are the client's; their offset still draws
+//! from the logic stream.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -57,23 +58,48 @@ const HELIX_NAPALM_BOMB: &str = "SPECIAL_HELIX_NAPALM_BOMB";
 /// `SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES`.
 const MISSILE_DEFENDER: &str = "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES";
 
-/// The abilities that place a sticky-bomb special object on a target.
-const CHARGE_ABILITIES: [&str; 4] = [
-    "SPECIAL_TANKHUNTER_TNT_ATTACK",
-    "SPECIAL_TIMED_CHARGES",
-    "SPECIAL_BOOBY_TRAP",
-    "SPECIAL_REMOTE_CHARGES",
+/// `SPECIAL_DISGUISE_AS_VEHICLE`.
+const DISGUISE_AS_VEHICLE: &str = "SPECIAL_DISGUISE_AS_VEHICLE";
+
+/// `SPECIAL_TANKHUNTER_TNT_ATTACK`.
+const TANKHUNTER_TNT: &str = "SPECIAL_TANKHUNTER_TNT_ATTACK";
+
+/// `SPECIAL_TIMED_CHARGES`.
+const TIMED_CHARGES: &str = "SPECIAL_TIMED_CHARGES";
+
+/// `SPECIAL_BOOBY_TRAP`.
+const BOOBY_TRAP: &str = "SPECIAL_BOOBY_TRAP";
+
+/// `SPECIAL_REMOTE_CHARGES`.
+const REMOTE_CHARGES: &str = "SPECIAL_REMOTE_CHARGES";
+
+/// Every `SpecialPowerType` the original's `SpecialAbilityUpdate` switches
+/// name, and therefore every kind this module admits. A power type outside
+/// this list is not a stock ability of this module and still stops by name.
+const PORTED_ABILITIES: [&str; 12] = [
+    DISGUISE_AS_VEHICLE,
+    BLACKLOTUS_CAPTURE,
+    BLACKLOTUS_STEAL_CASH,
+    BLACKLOTUS_DISABLE_VEHICLE,
+    HACKER_DISABLE,
+    INFANTRY_CAPTURE,
+    HELIX_NAPALM_BOMB,
+    MISSILE_DEFENDER,
+    TANKHUNTER_TNT,
+    TIMED_CHARGES,
+    BOOBY_TRAP,
+    REMOTE_CHARGES,
 ];
 
 /// The powers `initiateIntentToDoSpecialPower` turns off on another module.
 const EXCLUSIVE_ABILITIES: [&str; 7] = [
-    "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK",
-    "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK",
+    BLACKLOTUS_DISABLE_VEHICLE,
+    BLACKLOTUS_STEAL_CASH,
     BLACKLOTUS_CAPTURE,
-    "SPECIAL_REMOTE_CHARGES",
-    "SPECIAL_TIMED_CHARGES",
+    REMOTE_CHARGES,
+    TIMED_CHARGES,
     INFANTRY_CAPTURE,
-    "SPECIAL_BOOBY_TRAP",
+    BOOBY_TRAP,
 ];
 
 fn unsupported(what: String) -> io::Error {
@@ -308,7 +334,8 @@ fn power_type(
 /// disguise alone. Disguise, Black Lotus's cash theft, building capture and
 /// vehicle disable, the hacker's building disable, the infantry's building
 /// capture, the charge abilities, the Helix's napalm bomb and the Missile
-/// Defender's laser-guided missiles are the powers this module admits.
+/// Defender's laser-guided missiles are the powers this module admits: all
+/// twelve, as `PORTED_ABILITIES` records.
 pub(crate) fn initiate_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -321,16 +348,7 @@ pub(crate) fn initiate_intent(
     let Some(kind) = power_type(ctx, data) else {
         return Ok(false);
     };
-    if kind != "SPECIAL_DISGUISE_AS_VEHICLE"
-        && kind != BLACKLOTUS_CAPTURE
-        && kind != BLACKLOTUS_STEAL_CASH
-        && kind != BLACKLOTUS_DISABLE_VEHICLE
-        && kind != HACKER_DISABLE
-        && kind != INFANTRY_CAPTURE
-        && kind != HELIX_NAPALM_BOMB
-        && kind != MISSILE_DEFENDER
-        && !CHARGE_ABILITIES.contains(&kind)
-    {
+    if !PORTED_ABILITIES.contains(&kind) {
         return Err(unsupported(format!(
             "the special ability {kind} is not ported"
         )));
@@ -615,7 +633,7 @@ fn start_facing(
 /// captured building is still an enemy's to take; a Missile Defender's or
 /// Black Lotus vehicle-disable target must still exist and not be an ally, and
 /// an infantry capture keeps restarting its power's recharge every preparation
-/// frame. (The other powers' own tests are of powers not ported.)
+/// frame. The original's switch does nothing else for the other powers.
 fn continue_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -967,7 +985,7 @@ fn trigger_ability_effect(
                 source.money_earned = source.money_earned.wrapping_add(cash as i32);
             }
         }
-        Some("SPECIAL_DISGUISE_AS_VEHICLE") => {
+        Some(DISGUISE_AS_VEHICLE) => {
             if let Some(target) = list.find(target) {
                 crate::stealth::disguise_as_object(list, ctx, object, Some(target))?;
             }
@@ -1003,7 +1021,7 @@ fn trigger_ability_effect(
             // position, and `endPreparation` leaves it in the world.
             let _ = create_special_object(list, ctx, object, module, data)?;
         }
-        Some("SPECIAL_TANKHUNTER_TNT_ATTACK" | "SPECIAL_TIMED_CHARGES" | "SPECIAL_BOOBY_TRAP") => {
+        Some(TANKHUNTER_TNT | TIMED_CHARGES | BOOBY_TRAP) => {
             let Some(target) = list.find(target) else {
                 return Ok(());
             };
@@ -1013,7 +1031,7 @@ fn trigger_ability_effect(
             if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
                 return Ok(());
             }
-            if kind == Some("SPECIAL_BOOBY_TRAP")
+            if kind == Some(BOOBY_TRAP)
                 && list.objects[target].status & crate::death::status_bit("BOOBY_TRAPPED") != 0
             {
                 return Ok(());
@@ -1024,7 +1042,7 @@ fn trigger_ability_effect(
                 }
             }
         }
-        Some("SPECIAL_REMOTE_CHARGES") => {
+        Some(REMOTE_CHARGES) => {
             if let Some(target) = list.find(target) {
                 crate::sticky_bomb::check_and_detonate(list, ctx, target, Some(object))?;
                 if list.objects[target].effectively_dead || list.objects[object].effectively_dead {
@@ -1217,8 +1235,10 @@ pub(crate) fn update(
             .is_some_and(|t| list.objects[t].team == list.objects[object].team);
     // The Missile Defender aborts on a structure outright and on a hidden
     // target even once preparation is complete; the capture powers, the
-    // hacker's disable and cash theft only lose a hidden target before the
-    // preparation completes, while Black Lotus's vehicle disable always does.
+    // hacker's disable, cash theft and a booby trap only lose a hidden target
+    // before the preparation completes, while Black Lotus's vehicle disable
+    // always does. Remote and timed charges make the same test only once they
+    // have nothing left to unpack (`!needToUnpack()`).
     let target_structure = missile_defender
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
@@ -1227,8 +1247,12 @@ pub(crate) fn update(
                 "STRUCTURE",
             )
         });
-    let hidden_before_complete =
-        capture || kind == Some(BLACKLOTUS_STEAL_CASH) || kind == Some(HACKER_DISABLE);
+    let hidden_before_complete = capture
+        || kind == Some(BLACKLOTUS_STEAL_CASH)
+        || kind == Some(HACKER_DISABLE)
+        || kind == Some(BOOBY_TRAP)
+        || ((kind == Some(REMOTE_CHARGES) || kind == Some(TIMED_CHARGES))
+            && !need_to_unpack(state(list, object, module), data));
     let target_hidden = ((hidden_before_complete && state(list, object, module).prep_frames != 0)
         || missile_defender
         || kind == Some(BLACKLOTUS_DISABLE_VEHICLE))
