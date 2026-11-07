@@ -521,6 +521,22 @@ through their contain without rider-exit side effects; campaign conditions
 (including `HAS_FINISHED_VIDEO`, deliberately true headless) and challenge
 relationships. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Round 044 ports more of container death, bridge repair, passenger fire and
+physics without claiming a new milestone: `OpenContain`/`MobNexusContain`
+`onDie` (damage share, rider removal, nexus exit traits and scatter) and
+maker-owned crate teams; an AI player's structure-repair queue, its
+once-a-second `updateBridgeRepair` with the queued-dozer production handoff
+(only a supply-truck-AI dozer on a non-gatherer order takes it), and
+`checkBridges` routing into it; a subdued garrison denying passenger fire,
+Internet Center riders exiting and being removed as a transport's, and
+`processDamageToContained` across every ported container list;
+assault-transport members from any container with the pointless attack
+idling it and its riders; railed transports without a path end; and
+slope-aligned physics with the integer-RNG shock spin. `can_repair_object`
+still refuses bridge and bridge-tower repair, and a plain
+`OpenContain`/`MobNexusContain` still keeps no contain list, so deleting one
+with riders while its die mux does not apply stops by name. The remaining
+limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

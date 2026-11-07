@@ -2048,9 +2048,11 @@ port observations, not a retail trace.
    ultra-accurate flags; it sets physics' extra friction (plus 0.5 if
    ultra-accurate), airborne friction and sticking to the ground, then
    holds the position: legs, climbers, wheels, motorcycles and treads
-   need no further calls, other locomotors (hover and wings among them)
-   do, and thrust is an error, as is stopping a moving object (a
-   hovering one moving across the ground, or a winged one in the air).
+   need no further calls; every other appearance needs calling every
+   frame, a motive one outside thrust, hover and wings having its
+   velocity scrubbed, thrust moving toward the held point at its least
+   speed, hover braking a motive object moving across the ground, and
+   wings circling a motive object above the terrain.
    A surface-relative or absolute height behavior then lifts the unit
    toward its preferred height (over the water or ground, or over 0;
    the held height if precise), damped: the lift (`calcLiftToUseAtPt`,
@@ -2072,13 +2074,14 @@ port observations, not a retail trace.
    the 2D. A highest-layer behavior lifts it over its highest layer at the
    position when on the ground (its own layer otherwise), as the
    surface-relative one does. The sea-level, fixed and highest-layer
-   behaviors need calling every frame (the no-motive-force one does not);
+   behaviors need calling every frame (the no-motive-force one does not),
+   as does any behavior outside the named ones, which only needs calling;
    the sea-level and fixed ones place the position directly, never with a
    motive force. The
    unit is an airborne target above its locomotor's targeting height.
    The module sleeps the least of its parts: forever once the locomotor
    needs nothing. `PhysicsBehavior` updates an object at rest or falling:
-   gravity, friction (an error while moving), integrating velocity (a
+   gravity, friction, integrating velocity (a
    magnitude below 0.001 is zero) and position, then the ground: below
    it, the object is put on it and its fall speed taken back, never
    upward. A jet on a carrier's deck (with its deck height status)
@@ -2086,11 +2089,14 @@ port observations, not a retail trace.
    offset higher (`getCarrierDeckHeight`, from its first parking place
    behavior), and taxiing there it has friction as on the ground. The
    locomotor takes the same offset off its height above the surface.
-   Landing from the air, sticking to the slope,
-   stun relief and a bounce's stunned destruction, and a weapon shock
-   wave's tapered force, random spin and stun are ported; pitch, roll
-   and yaw, other layers, pushing bounces, killing at rest and freefall
-   are errors. It sleeps forever with no velocity,
+   Landing from the air, an object tilted to the terrain's slope when it
+   was placed or turned (physics moves its already aligned transform and
+   writes it back with its tilt kept, never aligning it again under the
+   new position), stun relief and a bounce's stunned destruction, and a
+   weapon shock wave's tapered force, random spin and stun are ported.
+   The spin moves each rate by its shock maximum times a whole -1, 0 or
+   1 drawn from `GameLogicRandomValue(-1.0f, 1.0f)`, whose float
+   arguments truncate to that integer entry. It sleeps forever with no velocity,
    motive force, rotation or overlap on the ground. The transform is
    set again from the rotation (its angle the double precision `atan2`
    of the matrix, rounded to single), and moving or turning more than a
@@ -2262,10 +2268,14 @@ port observations, not a retail trace.
    once; a due OCL at a bone (the model's position) is an error. The
    particle systems' timers draw from the client stream and are not
    kept. `AssaultTransportAIUpdate`, dead, sleeps forever; otherwise its
-   passengers would become members (an error), and with a container
-   later occupants are new members from its first update on; attacking
-   with no members is an error; with no designated target or attack
-   orders it is then the AI update, every frame.
+   passengers become members, up to ten, from any container's list (a
+   transport's own, a garrison's, an activated overlord's redirected
+   contain, a tunnel's or cave's shared tracker, or an open container's
+   entry order), allowed to chase, wounded ones to be healed, and later
+   occupants are new members from its first update on; attacking with
+   only new members, or none, idles it and its contained riders from the
+   AI and returns before the base update; with no designated target or
+   attack orders it is then the AI update, every frame.
    `CountermeasuresBehavior` keeps its loaded volleys (their number
    times their size) and wakes next frame; dead or without its upgrade
    it sleeps forever, and otherwise, with no flares out, shot to react
@@ -2324,11 +2334,12 @@ port observations, not a retail trace.
    entry's model condition must be its weapon set's (as stock ones are);
    its command set is the control bar's. A rider replacing another, a
    stealthed bike and a veteran rider are errors. `InternetHackContain`
-   updates as a transport; only a rider entering, which sets it
-   hacking, differs (its initial payload is an error). `HelixContain`
-   would first move the portable structure it carries to its position
-   and orientation (it carries none, as nothing enters it yet), then
-   updates as a transport; it redeploys its riders, first in first, 8
+   updates as a transport, and its riders leave through its door and are
+   removed with it through the transport's paths; only a rider entering,
+   which sets it hacking, differs (its initial payload is an error).
+   `HelixContain` would first move the portable structure it carries to
+   its position and orientation (it carries none, as nothing enters it
+   yet), then updates as a transport; it redeploys its riders, first in first, 8
    above its position. `AnimationSteeringUpdate`, once its transition
    frame has come, follows physics' turning: going straight, a turn
    sets `CENTER_TO_RIGHT` (negative) or `CENTER_TO_LEFT` (positive)
@@ -2407,11 +2418,12 @@ port observations, not a retail trace.
    moves there). The spawn template answers the helipad question where
    retail passes a null unit type that a parking place dereferences.
    For an AI player
-   (`AIPlayer::onUnitProduced`), no work order is kept, so none is found,
-   and the team delay restarts; for a dozer, the original reads
-   `supplyTruck` uninitialized when no order is found, which is taken as
-   false here, so its building timers restart too (to be measured against
-   retail). The score is not kept. Its first slaved update is enslaved:
+   (`AIPlayer::onUnitProduced`), no work order names the spawner, so none
+   is found and the team delay restarts; a dozer keeps the retail build's
+   uninitialized `supplyTruck` as true when no order is found, so it
+   neither restarts its building timers nor takes a queued bridge repair
+   (to be measured against retail). The score is not kept. Its first
+   slaved update is enslaved:
    `SlavedUpdate` takes the slaver, a guard point offset by its guard
    range in a logic random whole number of radians 0 to 6, and makes it
    unselectable; a stealthed slaver then grants the slave's own
@@ -3323,7 +3335,11 @@ port observations, not a retail trace.
    With no path yet it follows the one whose end is closest to it
    (`pickAndMoveToInitialLocation`, over as many first slots as paths
    were found) and is in transit; within 5 of that end, or idle, it no
-   longer is. `RailedTransportAIUpdate::aiDoCommand` ignores a player's
+   longer is. With no path end found (the original only asserts), it
+   follows no waypoint: a mobile object's machine is cleared into idle
+   without idling its riders, an immobile or disabled one stays as it
+   was, its current path stays invalid and transit ends.
+   `RailedTransportAIUpdate::aiDoCommand` ignores a player's
    move, move to an object, attack move, enter, follow path, waypoint path
    and get-healed command before the base AI dispatch, leaving the machine,
    its goal and its last command source unchanged; the two commands it lets
@@ -3616,7 +3632,7 @@ into `ObjectList::sell_percentage`, which defaults to 1.0.
 
 Dozers and workers obey moves from the AI; a move part of the way along a clear line takes a quick path.
 
-An object's death runs its die modules. `DamDie` clears `DISABLED_DEFAULT` on every `KINDOF_WAVEGUIDE` object and leaves its other disabled types, and `TechBuildingBehavior` clears the captured model condition and puts the dead building on the neutral player's default team without a die-mux check. `DestroyDie` was the first ported; objects killed by weapons, by resting on the ground or by losing their mob die now reach the ported die modules. A neutron blast (`NeutronBlastBehavior::onDie`) takes the live objects of its map status within `BlastRadius` (center to center in 2D), except itself, aircraft and airborne targets when `AffectAirborne=No` and allies when `AffectAllies=No`: infantry die; every rider of every container is killed through `killAllContained` (an Overlord only through the contain on its first rider, and none when it is not redirecting; a transport's, heal pad's or `InternetHackContain`'s riders are erased and killed in place, without the exit path's re-registration or positioning, while a garrison's and tunnel's riders take those containers' own removal path and a cave's riders stay, because `CaveContain` keeps them on the cave tracker rather than the base list `killAllContained` walks); and each non-drone vehicle is left `DISABLED_UNMANNED`, idle and on the neutral player's default team, while a `CLIFF_JUMPER` bike is killed whole. `FlightDeckBehavior::onDie` kills each live jet in one of its spaces unless it is above the terrain and not taking off or landing. `HijackerUpdate` and `EMPUpdate` never implemented `DieModuleInterface`, and `NeutronMissileUpdate::onDie` clears only a client decal, so their deaths run their other die modules. After the die modules, the spawner notification and partition maintenance, a member's death runs its team prototype's `teamOnUnitDestroyedScript` as that team, with the prototype's controlling player current (`Team::notifyTeamOfObjectDeath` → `ScriptEngine::runScript`), before the rebuild-hole restart. An empty or `<none>` name, a missing or non-subroutine script, or no loaded script engine is a no-op. The remaining die modules (`MobNexusContain` and `OpenContain`) are not ported.
+An object's death runs its die modules. `DamDie` clears `DISABLED_DEFAULT` on every `KINDOF_WAVEGUIDE` object and leaves its other disabled types, and `TechBuildingBehavior` clears the captured model condition and puts the dead building on the neutral player's default team without a die-mux check. `DestroyDie` was the first ported; objects killed by weapons, by resting on the ground or by losing their mob die now reach the ported die modules. A neutron blast (`NeutronBlastBehavior::onDie`) takes the live objects of its map status within `BlastRadius` (center to center in 2D), except itself, aircraft and airborne targets when `AffectAirborne=No` and allies when `AffectAllies=No`: infantry die; every rider of every container is killed through `killAllContained` (an Overlord only through the contain on its first rider, and none when it is not redirecting; a transport's, heal pad's or `InternetHackContain`'s riders are erased and killed in place, without the exit path's re-registration or positioning, while a garrison's and tunnel's riders take those containers' own removal path and a cave's riders stay, because `CaveContain` keeps them on the cave tracker rather than the base list `killAllContained` walks); and each non-drone vehicle is left `DISABLED_UNMANNED`, idle and on the neutral player's default team, while a `CLIFF_JUMPER` bike is killed whole. `FlightDeckBehavior::onDie` kills each live jet in one of its spaces unless it is above the terrain and not taking off or landing. `HijackerUpdate` and `EMPUpdate` never implemented `DieModuleInterface`, and `NeutronMissileUpdate::onDie` clears only a client decal, so their deaths run their other die modules. After the die modules, the spawner notification and partition maintenance, a member's death runs its team prototype's `teamOnUnitDestroyedScript` as that team, with the prototype's controlling player current (`Team::notifyTeamOfObjectDeath` → `ScriptEngine::runScript`), before the rebuild-hole restart. An empty or `<none>` name, a missing or non-subroutine script, or no loaded script engine is a no-op. A plain `OpenContain` and a `MobNexusContain` run `OpenContain::onDie` when their die mux applies: `DamagePercentToUnits` deals each rider `maxHealth * percent` as unresistable damage with the `BurnedDeathToUnits` death type (a full share also kills a rider it leaves alive), the base `killRidersWhoAreNotFreeToExit` is empty, and `removeAllContained` puts each surviving rider back in the world at the container's position and layer with `Object::onRemovedFrom`; a nexus's `onRemoving` also clears `DISABLED_HELD`, applies its `ExitBone`, orientation and container-velocity options, scatters nearby as configured and lets a rider above the terrain fall. Their contain list, slot accounting and `LOADED` condition are not modelled, so riders are read from `contained_by` in entry-frame order; destroying or deleting such a container with riders still inside when the die mux does not apply stops by name until `contain::remove_from_contain` can remove them.
 
 `BunkerBusterBehavior::onDie` checks its `UpgradeRequired` against the buster's controlling player's completed upgrades and busts the AI's current victim (the original records `m_victimID` in `update`; the port reads the AI's current victim at death): a `GarrisonContain` or `TunnelContain` removes each rider and gives it `OccupantDamageWeaponTemplate`'s damage and death types at 100, or runs `killAllContained` when no occupant weapon is named; a cave's riders stay, because `CaveContain` keeps them on the cave tracker, not the base list those methods walk. `ShockwaveWeaponTemplate` fires at the victim's position, or the buster's with no victim, even when the victim has no bustable contain. `DetonationFX`, `CrashThroughBunkerFX` at its frequency and the seismic simulation are the client's; the update arm keeps the module awake every frame.
 
@@ -3626,7 +3642,7 @@ Point defense lasers fire at their targets with the temporary weapon's range che
 
 A unit off the map going off it takes a straight path, as it cannot search.
 
-SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs a random one of each phase's OCLs and weapons and destroys it; the level of detail's slow death scale is taken as 1, and the FX lists are the client's. The helicopter's, battle bus's, jet's and neutron missile's variants are ported. The neutron missile's is the base one, then counts from its first update frame: each enabled blast ring topples objects in its outer radius away from the missile and deals its maximum damage inside the inner radius or a linear falloff clamped to its minimum (the original's push force is commented out), and marks objects in the radius burned at its scorch delay; disabled rings are skipped. The ground FX, scorch mark, tree-shadow change and other client effects are omitted.
+SlowDeathBehavior picks among its applicable deaths by overkill, sinks or flings the object, runs a random one of each phase's OCLs and weapons and destroys it; the level of detail's slow death scale is taken as 1, and the FX lists are the client's. The helicopter's, battle bus's, jet's and neutron missile's variants are ported. `PercentDamageToPassengers` reaches every ported container's list: a transport's, Internet Center's, bike's, helix's or overlord's own (an activated overlord's first rider's list instead when that rider has a contain), a garrison's, a plain `OpenContain`'s or `MobNexusContain`'s `contained_by` riders in entry order, a heal pad's, a parachute's rider, or a tunnel's or cave's shared tracker. The neutron missile's is the base one, then counts from its first update frame: each enabled blast ring topples objects in its outer radius away from the missile and deals its maximum damage inside the inner radius or a linear falloff clamped to its minimum (the original's push force is commented out), and marks objects in the radius burned at its scorch delay; disabled rings are skipped. The ground FX, scorch mark, tree-shadow change and other client effects are omitted.
 
 Mines follow their health with detonations, drain once their creator dies, expire immunities and run their detonation creation lists; missile launchers open and close their doors by their power's timer, waiting `DoorWaitOpenTime` after a matching power before closing over `DoorCloseTime` or half the time to the next ready frame, whichever is sooner; FireWeaponWhenDeadBehavior fires its weapon. Units clearing mines do not set them off: they take or refresh immunity and, with a free slot, wake the mine.
 
@@ -3650,7 +3666,7 @@ A computer player's hurt, idle infantry enters the closest heal pad it may (`can
 
 The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination. `crates/logic/tests/bridge_layer_entry.rs` covers Winding River's four bridges both ways and from both starts, and releases and restores layer cell infos across destroy and repair.
 
-`Pathfinder::find_broken_bridge_for_repair` resolves both ends' layers and clipped cells, compares their effective zones as terrain and again through the locomotor set, and returns none when they match. It then walks the layers from the ground up; a destroyed layer whose ground-connected entry cells reach both zones returns that bridge's object, or `INVALID_ID` when the layer has no bridge object, as retail returns true with an invalid id. `find_broken_bridge` delegates to it and keeps its object-only result, so a connecting destroyed layer with no bridge object reads as none there. `AISkirmishPlayer::check_bridges` is now called by `SKIRMISH_FOLLOW_APPROACH_PATH` with the team's first member and every waypoint from the chosen waypoint to the end of the terrain waypoint list, matching `Waypoint::getNext` (`reference/ea-ScriptActions.cpp:1728`, `reference/ea-TerrainLogic.h:106`); it walks those indexes, uses the unit's locomotor surfaces for the quick path check, and returns true when a broken bridge joins the points, as retail does, for a skirmish AI player. Before returning, a valid, live, damaged bridge object is ordered repaired directly through `find_dozer`/`private_repair`. The original's `repairStructure` queue and `updateBridgeRepair` pass are not ported, and `can_repair_object` still refuses `KINDOF_BRIDGE`/`BRIDGE_TOWER`, so a stock bridge object does not start a repair yet; an invalid bridge id returns true without ordering anything.
+`Pathfinder::find_broken_bridge_for_repair` resolves both ends' layers and clipped cells, compares their effective zones as terrain and again through the locomotor set, and returns none when they match. It then walks the layers from the ground up; a destroyed layer whose ground-connected entry cells reach both zones returns that bridge's object, or `INVALID_ID` when the layer has no bridge object, as retail returns true with an invalid id. `find_broken_bridge` delegates to it and keeps its object-only result, so a connecting destroyed layer with no bridge object reads as none there. `AISkirmishPlayer::check_bridges` is now called by `SKIRMISH_FOLLOW_APPROACH_PATH` with the team's first member and every waypoint from the chosen waypoint to the end of the terrain waypoint list, matching `Waypoint::getNext` (`reference/ea-ScriptActions.cpp:1728`, `reference/ea-TerrainLogic.h:106`); it walks those indexes, uses the unit's locomotor surfaces for the quick path check, and returns true when a broken bridge joins the points, as retail does, for a skirmish AI player. Before returning, a broken bridge's id goes to `AIPlayer::repairStructure`, whose queue (up to two, ignoring missing, pristine and duplicate ids) `updateBridgeRepair` drains once a second: it drops missing entries, takes the closest dozer or queues one when none is free, records the dozer's origin, retries `aiRepair` until the head is pristine and the dozer has no task, then shifts the queue and, when none is left, sends the dozer home to the base center or its origin. A dozer busy building causes a replacement to be queued, and the reserved repair dozer is excluded from `find_dozer`. `can_repair_object` still refuses `KINDOF_BRIDGE`/`BRIDGE_TOWER` (repair cut 12/12/02), so a stock bridge is queued and retried without a repair task; an invalid bridge id queues nothing and returns true.
 
 Computer players buy the sciences of a skill set from frame 2 on (`doUpgradesAndSkills`): a skirmish player picks one of its side's sets at random, and others take the first. A science wakes the special powers of the player's objects that need it, ready at once (`Player::addScience`, `onSpecialPowerCreation`), and powers sharing a timer use the player's (`getOrStartSpecialPowerReadyFrame`). The module constructor has the new object's controlling player, so a shared power that starts paused calls `pauseCountdown(TRUE)`, whose `getPercentReady`/`isReady` starts the player's ready frame at the construction frame; its paused percent is 1.0 as in the original. A query with no controlling player at hand falls back to the module's own `paused_count`, `available_on_frame` and `paused_on_frame`. The player's science addition is noted for `PLAYER_ACQUIRED_SCIENCE` once scripts run.
 
@@ -3658,7 +3674,7 @@ A winged unit above the terrain with no goal circles the position it holds (`mai
 
 Supply trucks and workers forced to want supplies gather and deliver: `SupplyTruckStateMachine` and `WorkerStateMachine`, the players' `ResourceGatheringManager` lists (filled by `SupplyWarehouseCreate` and `SupplyCenterCreate`), `DockUpdate`'s approach queue and bones, the whole `AIDockMachine`, and the warehouse's and center's actions (boxes, the worker shoes boost, money). A unit asking for a path within three frames of its last waits a second (`setQueueForPathTime`), a moving unit finds a new path when blocked or its goal moves (`computePath`), and a stopping unit on legs, wheels or treads has its velocity scrubbed. Not ported: a Chinook's dock, a human player's supply search through the shroud, and a dying or commanded unit leaving its dock.
 
-An assault transport's passengers become its members, allowed to chase (wounded ones to be healed, later ones new). `LifetimeUpdate` kills its object when its time is up. A stealthy container stays hidden while no rider attacks.
+An assault transport's passengers become its members, from any container's list, allowed to chase (wounded ones to be healed, later ones new); an attack with only new members, or none, idles it and its riders. `LifetimeUpdate` kills its object when its time is up. A stealthy container stays hidden while no rider attacks.
 
 The mood target search (`getNextMoodTarget`) sets the next mood check at the unit's check rate, drawing the random offset on the first check after a reset, takes the mood's range, and looks for the closest enemy with `findClosestEnemy`: nothing if `Object::isAbleToAttack` says no, then the filters for live enemies on the same side of the map's edge and for the buildings a unit does not acquire. An enemy past those needs the attack filters (weapon ranges, line of sight, fog), which `findClosestEnemy` applies. A passive computer unit whose last damage was not healing returns that source directly (none if it is gone), with no range, fog or relationship filter. An acquire mask with `AAS_Idle_Not_While_Attacking` returns nothing while the AI's machine is in an attack state, nested ones included, before the stealth, timer and passive branches.
 
@@ -3712,15 +3728,15 @@ A move that finds no path now ends as retail's state machines end it. A unit rea
 
 A crushed vehicle's ends now crush as retail's do, to death; CreateObjectDie runs its list and may hand its damage and attackers on; a dying factory refunds its queue; a unit that may not stealth while firing its weapons stays seen.
 
-An object's `CreateCrateDie` leaves the crates it qualifies for near where it died, and a dead `TransportContain` hurts its riders, kills those who could not leave, and lets the rest scatter. Destroying a rider tells its container, and destroying a container destroys its riders.
+An object's `CreateCrateDie` leaves the crates it qualifies for near where it died; one with `OwnedByMaker = Yes` joins the dying object's controlling player's default team when it has one, and the killer's computer AI is not told of it because the port keeps no crate ID. A dead `TransportContain` hurts its riders, kills those who could not leave, and lets the rest scatter. Destroying a rider tells its container, and destroying a container destroys its riders.
 
 A weapon with a `RequestAssistRange` asks the shooter's kind nearby for help: `AssistedTargetingUpdate` locks the helper's weapon temporarily and limits its attack to its assisting clip, with its feedback lasers. A temporary weapon lock holds the weapon choice until the clip reloads, and an attack ends once its shot limit is spent.
 
 A train's caboose at the end of a line that does not loop is destroyed.
 
-A bored dozer looks for a damaged structure of its player's within its bored range and starts a repair task, then for a mine to attack with a single shot (`CMD_FROM_DOZER`). The repair heals `maxHealth * repairHealthPercentPerSecond / 30` a frame through the target's sole healing benefactor and stops at full health or when the heal is refused. Retail 1.04's `ActionManager::canRepairObject` rejects `KINDOF_BRIDGE` and `KINDOF_BRIDGE_TOWER` outright (bridge repair was cut on 12/12/02), so a dozer given either is a no-op and `AIPlayer::updateBridgeRepair`'s repair order cannot revive a destroyed bridge; a player's `AICMD_REPAIR` is not ported, and the original's `m_repairDozer` exclusion is not modelled.
+A bored dozer looks for a damaged structure of its player's within its bored range and starts a repair task, then for a mine to attack with a single shot (`CMD_FROM_DOZER`). The repair heals `maxHealth * repairHealthPercentPerSecond / 30` a frame through the target's sole healing benefactor and stops at full health or when the heal is refused. Retail 1.04's `ActionManager::canRepairObject` rejects `KINDOF_BRIDGE` and `KINDOF_BRIDGE_TOWER` outright (bridge repair was cut on 12/12/02), so a dozer given either is a no-op and `AIPlayer::updateBridgeRepair`'s repair order cannot revive a destroyed bridge, though the queue and retry pass are ported; a player's `AICMD_REPAIR` is not ported.
 
-A factory finishing a unit reserves a door and opens it, makes the unit on its player's default team, and puts it out by a default, queue or supply center exit along the exit production path, with the construction complete condition for its time. A computer player's `onUnitProduced` no longer restarts its base building for a dozer: the original's uninitialized `supplyTruck` is true in the retail build.
+A factory finishing a unit reserves a door and opens it, makes the unit on its player's default team, and puts it out by a default, queue or supply center exit along the exit production path, with the construction complete condition for its time. A computer player's `onUnitProduced` restarts its base building for a produced dozer with a supply-truck AI that got a non-gatherer order (a GLA Worker, for example), or reserves that dozer for a queued bridge repair when one is waiting; any other dozer keeps the retail build's uninitialized `supplyTruck` as true, so neither happens.
 
 A dying object's `EjectPilotDie` runs its air or ground list. A toppled object or its stump dies with `DEATH_TOPPLED`. A vehicle falling onto something immobile crashes, and whatever falls onto a building is destroyed. A stealthed supply center grants its dockers temporary stealth, and a combat bike forwards that grant to its first rider's stealth.
 
@@ -3779,7 +3795,7 @@ A script's group move sends each member to its own offset from the destination, 
 
 `SKIRMISH_FOLLOW_APPROACH_PATH` and `SKIRMISH_MOVE_TO_APPROACH_PATH` resolve the named team, average every member's position for its center, and find the waypoint on the path named `waypointPathLabel + (enemyPlayer.mp_start_index + 1)` by `getClosestWaypointOnPath`; a missing or empty team, a missing enemy, or no such waypoint is a no-op. Following orders each member that has an AI along it with `CMD_FROM_SCRIPT`, as individuals or as a team per the flag; moving orders the team group to the waypoint's own location (`groupMoveToPosition`). Following first runs `AISkirmishPlayer::check_bridges`, when the script's `<This Player>` resolves, with the team's first member and every terrain waypoint from the chosen one to the end; moving does not check bridges.
 
-`NAMED_FIRE_SPECIAL_POWER_AT_NAMED`, `TEAM_GUARD_SUPPLY_CENTER` and `NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH` now dispatch through the real script engine. `TEAM_GUARD_SUPPLY_CENTER` resets the supply-source attack scan, prefers the source the player was attacked at, otherwise finds the AI's supply center for the requested value, offsets the guard point 0.8 of the warehouse geometry radius away from the enemy structure center, and orders the team to guard it. `NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH` only uses buttons carrying `CAN_USE_WAYPOINTS`; a button without it does nothing, as retail's DEBUG_CRASH does. `NAMED_FIRE_SPECIAL_POWER_AT_NAMED` requires the named caster, target and power template before firing at the target. The remaining final-arm actions used by stock map scripts still stop by name: `WATER_CHANGE_HEIGHT`/`_OVER_TIME` need a mutable water table, `NAMED_SET_EVAC_LEFT_OR_RIGHT` needs a `GarrisonState` evac disposition, `PLAYER_REPAIR_NAMED_STRUCTURE` needs an `AIPlayer` structure repair queue, and `LOCALDEFEAT`, camera and client/UI actions are client-side.
+`NAMED_FIRE_SPECIAL_POWER_AT_NAMED`, `TEAM_GUARD_SUPPLY_CENTER` and `NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH` now dispatch through the real script engine. `TEAM_GUARD_SUPPLY_CENTER` resets the supply-source attack scan, prefers the source the player was attacked at, otherwise finds the AI's supply center for the requested value, offsets the guard point 0.8 of the warehouse geometry radius away from the enemy structure center, and orders the team to guard it. `NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH` only uses buttons carrying `CAN_USE_WAYPOINTS`; a button without it does nothing, as retail's DEBUG_CRASH does. `NAMED_FIRE_SPECIAL_POWER_AT_NAMED` requires the named caster, target and power template before firing at the target. The remaining final-arm actions used by stock map scripts still stop by name: `WATER_CHANGE_HEIGHT`/`_OVER_TIME` need a mutable water table, `NAMED_SET_EVAC_LEFT_OR_RIGHT` needs a `GarrisonState` evac disposition, `PLAYER_REPAIR_NAMED_STRUCTURE` still needs its `Player::repairStructure` wiring (the `AIPlayer` queue itself is ported), and `LOCALDEFEAT`, camera and client/UI actions are client-side.
 
 `ScriptActions::executeAction` dispatches the remaining stock skirmish actions. `SKIRMISH_BUILD_BUILDING` uses the current player and parameter 0. `AI_PLAYER_BUILD_SUPPLY_CENTER` resolves parameter 0, then passes building parameter 1 and cash parameter 2 to `buildBySupplies`. `AI_PLAYER_BUILD_TYPE_NEAREST_TEAM` resolves player 0 and team 2 before placing building 1. `SKIRMISH_BUILD_BASE_DEFENSE_FRONT`/`_FLANK` use the current player and the action type's flank flag; `SKIRMISH_BUILD_STRUCTURE_FRONT`/`_FLANK` use the current player, building parameter 0 and the action type's flank flag. `SKIRMISH_FIRE_SPECIAL_POWER_AT_MOST_COST` resolves player 0 and power 1; `PLAYER_SELL_EVERYTHING` resolves player 0. Missing names and short parameter lists are no-ops. `SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL`/`_PARTIAL` are sequential-script waits; reaching `executeAction` is a release no-op, as the original only debug-crashes there. `PLAYER_DISABLE_FACTORIES` remains unported.
 
@@ -4331,7 +4347,8 @@ aims and shoots from inside it: only an enclosing garrison has fire points,
 used for both an object victim and a fixed position (the free point nearest
 the target, released again if the weapon cannot reach it from there), so
 elsewhere a contact weapon is never in range from inside. Every kind of container now answers whether its passengers
-may fire, by `OpenContain`'s flag unless it has its own rule; the
+may fire, by `OpenContain`'s flag unless it has its own rule (a garrison
+says true unless it is `DISABLED_SUBDUED`); the
 `PassengersFireUpgrade` that sets the flag is not ported. A Helix's own
 portable structure may fire although it is not infantry, while nested
 containment still denies it. `m_portableStructureID` is not modelled and a
