@@ -33,6 +33,16 @@ def env_for(cwd):
     e['OPENCODE_CONFIG'] = str(ROOT/'tools/opencode_workers.json')  # scoped permissions, no --auto
     return e
 
+def interrupt(raw):
+    """Stop a timed-out session on the server: killing the client leaves it running there."""
+    for line in raw.read_text().splitlines():
+        try: sid = json.loads(line).get('sessionID')
+        except ValueError: continue
+        if sid:
+            subprocess.run([CLI, 'api', 'session.interrupt', '--param', f'sessionID={sid}'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            return
+
 def run(t, attempt=0):
     r = run_once(t)
     errs = [e['error'] for e in r['events'] if e['type'] == 'error']
@@ -62,6 +72,7 @@ def run_once(t):
             code = p.returncode
         except subprocess.TimeoutExpired:
             code = 124
+            interrupt(raw)
     sid, texts, errs, last_msg = None, {}, [], None
     for line in raw.read_text().splitlines():
         try: e = json.loads(line)
