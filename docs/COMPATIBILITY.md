@@ -4375,9 +4375,9 @@ reserved parking space may fly; it then takes the order through
 `AIUpdateInterface` when not taking off, landing or taxiing, replacing a
 command already waiting. A jet without a current locomotor still faces,
 unable to turn in place. A Chinook first forgets its airfield for healing;
-flying, it then takes the order, replacing any pending command, after
-clearing an evacuation or head-off-map leg, as `ChinookAIUpdate::aiDoCommand`
-does. A computer player's sleeping jet or Chinook ignores the order before
+flying, it then takes the order, replacing any pending command, repair
+order or landing marker, after clearing an evacuation or head-off-map leg,
+as `ChinookAIUpdate::aiDoCommand` does. A computer player's sleeping jet or Chinook ignores the order before
 its pending command or machine changes, though the jet has still found its
 producer location and the Chinook has still forgotten its airfield. A jet
 that may not fly (parked with a reserved space), one taking off, landing or
