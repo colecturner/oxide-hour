@@ -2,12 +2,11 @@
 // through a `FireSpreadUpdate` with no target: the stock GLA Scud Storm
 // list locks its primary weapon and an AI source attacks the secondary
 // position with the stock nine shots, while a nugget with no secondary is
-// a no-op. The stock source is `IMMOBILE`; its own AI attack is covered
-// only as far as the lock here, because the port's position attack does not
-// yet start an immobile source at aim (outside this file). An unsupported
-// attack (a continue-range weapon or a turret's aim at a position) must
-// leave the primary as it was. The original is
-// `reference/ea-ObjectCreationList.cpp:175-230`.
+// a no-op. The stock source is `IMMOBILE`; its own AI attack is covered by
+// `scud_storm_immobile_attack.rs`. A continue-range position attack remains
+// unsupported and leaves the primary as it was; a turret position attack
+// keeps its locked secondary slot, takes the point and fires it. The
+// original is `reference/ea-ObjectCreationList.cpp:175-230`.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::ocl::OclNugget;
@@ -17,7 +16,7 @@ use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::death::status_bit;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, AttackStage, ModuleState};
+use iron_dunes_logic::module::{AiStateId, AttackStage, ModuleState, Turret, TurretState};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
@@ -356,6 +355,14 @@ fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMac
     }
 }
 
+fn turret(list: &ObjectList, object: usize, slot: usize) -> Turret {
+    let module = ai_module(list, object);
+    match &list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai.turrets[slot].clone().expect("a turret"),
+        _ => unreachable!("an AI module"),
+    }
+}
+
 #[test]
 fn a_scud_storm_attack_nugget_locks_primary_and_attacks_the_target_position() {
     with_game(|list, ctx, own| {
@@ -470,7 +477,7 @@ fn a_continue_range_attack_nugget_failure_leaves_the_primary_unchanged() {
 }
 
 #[test]
-fn a_turret_position_attack_nugget_failure_leaves_the_primary_unchanged() {
+fn a_turret_position_attack_nugget_keeps_the_primary_and_fires_the_secondary() {
     with_game(|list, ctx, own| {
         let source = spawn(
             list,
@@ -480,18 +487,64 @@ fn a_turret_position_attack_nugget_failure_leaves_the_primary_unchanged() {
             [100.0, 100.0, 0.0],
         );
         let target = [300.0, 100.0, 0.0];
-        let error =
-            do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
-                .expect_err("a turret's aim at a position is not ported");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(
-            error.to_string(),
-            "a turret's aim at a position is not ported"
-        );
+        do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
+            .unwrap();
 
+        // The nugget locks its SECONDARY slot; the turret takes the
+        // position and the attack enters its aim.
         let set = &list.objects[source].weapon_set;
-        assert_eq!(set.current, 0, "the previous weapon slot");
-        assert_eq!(set.lock, WeaponLock::NotLocked);
+        assert_eq!(set.current, 1, "the nugget's SECONDARY slot");
+        assert_eq!(set.lock, WeaponLock::Temporarily);
+        let secondary = set.weapons[1].as_ref().expect("the secondary weapon");
+        assert_eq!(secondary.max_shot_count, 1);
+        let primary = set.weapons[0].as_ref().expect("the primary weapon");
+        assert_eq!(primary.last_fire_frame, 0);
+        assert_eq!(primary.ammo_in_clip, 9, "the primary kept its clip");
+        let attack_machine = machine(list, source);
+        assert_eq!(attack_machine.goal_position, target);
+        assert_eq!(attack_machine.goal_object, INVALID_ID);
+        let AiStateId::Attack(state) = &attack_machine.state else {
+            panic!("not an attack: {:?}", attack_machine.state);
+        };
+        // The source can path, so its body starts in the approach while
+        // the turret takes the position independently.
+        assert_eq!(state.stage, AttackStage::Approach);
+        assert_eq!(state.goal, INVALID_ID);
+        let t = turret(list, source, 0);
+        assert!(t.has_target);
+        assert_eq!(t.target, INVALID_ID);
+        assert_eq!(t.state, TurretState::Aim);
+
+        // The turret's own fire state shoots the locked secondary slot at
+        // the position; the primary never fires.
+        let mut fired = false;
+        for _ in 0..10 {
+            update_objects(list, ctx).unwrap();
+            let set = &list.objects[source].weapon_set;
+            if set.weapons[1]
+                .as_ref()
+                .is_some_and(|weapon| weapon.last_fire_frame != 0)
+            {
+                fired = true;
+                break;
+            }
+        }
+        assert!(
+            fired,
+            "the turret never fired the secondary at the position"
+        );
+        let set = &list.objects[source].weapon_set;
+        assert_eq!(set.weapons[1].as_ref().unwrap().ammo_in_clip, 8);
+        assert_eq!(set.weapons[0].as_ref().unwrap().last_fire_frame, 0);
+        assert_eq!(set.weapons[0].as_ref().unwrap().ammo_in_clip, 9);
+
+        // The nugget allowed one shot; the attack then ends idle.
+        for _ in 0..5 {
+            update_objects(list, ctx).unwrap();
+            if matches!(machine(list, source).state, AiStateId::Idle) {
+                break;
+            }
+        }
         assert!(matches!(machine(list, source).state, AiStateId::Idle));
     });
 }

@@ -64,6 +64,7 @@ pub mod slow_death;
 pub mod spawn;
 pub mod special_ability;
 pub mod special_power;
+pub mod status_damage;
 pub mod stealth;
 pub mod sticky_bomb;
 pub mod structure_topple;

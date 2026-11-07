@@ -731,13 +731,105 @@ fn power_is_paused(list: &ObjectList, object: usize, power: &[u8]) -> bool {
         .is_some_and(|timer| timer.paused_count > 0)
 }
 
+/// `SpecialPowerModule::initiateIntentToDoSpecialPower`'s walk of the
+/// behavior modules, as far as `MissileLauncherBuildingUpdate` takes part:
+/// the first update module whose `SpecialPowerTemplate` matches the power
+/// switches its door to wait for closing and stops the walk, as the
+/// original stops after the first successful intent. The update module's
+/// science test always passes (its `ExtraRequiredScience` is invalid), so
+/// the template match is the whole gate.
+fn initiate_intent_to_do_special_power(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) {
+    let now = ctx.frame;
+    for module in 0..list.objects[object].modules.len() {
+        let Some(ModuleData::MissileLauncherBuildingUpdate(d)) =
+            module_data(list, ctx, object, module)
+        else {
+            continue;
+        };
+        if d.special_power.as_deref() != Some(power) {
+            continue;
+        }
+        let ModuleState::MissileLauncher(state) = &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a MissileLauncherBuildingUpdate");
+        };
+        // `DOOR_WAITING_TO_CLOSE` times out from `DoorWaitOpenTime` alone;
+        // `switchToState` reads the ready frame only for the opening and
+        // closing states, so this placeholder is never read.
+        switch_door(state, DoorState::WaitingToClose, d, 0, now);
+        break;
+    }
+}
+
+/// `SpecialPowerModule::doSpecialPower`'s common action: while the timer is
+/// not paused, tell the object's special ability for the power, if any, and
+/// then trigger the power unless its update module starts the attack. The
+/// location is the caller's: none for the location-less form, the object's
+/// position for the at-object form, and the target for the location form.
+#[allow(clippy::too_many_arguments)]
+fn base_do_special_power(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    timer: usize,
+    power: &[u8],
+    module: &SpecialPowerModuleData,
+    target: Option<usize>,
+    location: Option<[f32; 3]>,
+) -> io::Result<()> {
+    let ModuleState::SpecialPower(state) = &list.objects[object].modules[timer].state else {
+        unreachable!("a special power module");
+    };
+    if state.paused_count != 0 {
+        return Ok(());
+    }
+    if let Some((at, ability)) = crate::special_ability::module_for_power(list, ctx, object, power)
+    {
+        crate::special_ability::initiate_intent(list, ctx, object, at, ability, target, location)?;
+    }
+    if !module.update_module_starts_attack {
+        mark_triggered_at(list, ctx, object, power, location)?;
+    }
+    Ok(())
+}
+
+/// `BaikonurLaunchPower::doSpecialPowerAtLocation`'s detonation: the
+/// template's object on the source object's team at the location. A name
+/// that does not resolve, or a source without a team, makes none.
+fn create_baikonur_detonation(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &iron_dunes_data::module::BaikonurLaunchPowerModuleData,
+    loc: [f32; 3],
+) -> io::Result<()> {
+    let Some(template) = ctx.things.find_index(&data.detonation_object) else {
+        return Ok(());
+    };
+    let Some(team) = list.objects.get(object).map(|source| source.team) else {
+        return Ok(());
+    };
+    if team >= ctx.teams.teams.len() {
+        return Ok(());
+    }
+    let detonation = new_object(list, ctx, template, Some(team), 0)?;
+    set_position(list, ctx, detonation, loc)?;
+    Ok(())
+}
+
 /// `Object::getSpecialPowerModule` of the power, `doSpecialPowerAtLocation`
 /// of what it finds. `CleanupAreaPower`, `CashHackSpecialPower` and
 /// `DefectorSpecialPower` (which only allow objects), `OCLSpecialPower`,
-/// including its view object, and `ParticleUplinkCannonUpdate` are ported;
-/// the other subclasses remain stops. Every caller passes
-/// `COMMAND_FIRED_BY_SCRIPT` in the original, so this form does too; the
-/// command button's own options only matter to modules that read them.
+/// including its view object, `BaikonurLaunchPower` and
+/// `ParticleUplinkCannonUpdate` are ported; the other subclasses remain
+/// stops. Every caller passes `COMMAND_FIRED_BY_SCRIPT` in the original, so
+/// this form does too; the command button's own options only matter to
+/// modules that read them.
 pub fn do_special_power_at_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -779,6 +871,20 @@ pub fn do_special_power_at_location_with_options(
     let module = data
         .special_power_module()
         .expect("the object's special power module");
+    // `SpecialPowerModule::doSpecialPowerAtLocation` tells its update
+    // modules of the intent before it triggers. Only a module whose
+    // override calls the base location form (OCL and Baikonur here) does
+    // so; the others return before the base, or have no base action in
+    // this form.
+    if list.objects[object].disabled_mask == 0
+        && !power_is_paused(list, object, power)
+        && matches!(
+            data,
+            ModuleData::OclSpecialPower(_) | ModuleData::BaikonurLaunchPower(_)
+        )
+    {
+        initiate_intent_to_do_special_power(list, ctx, object, power);
+    }
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
         if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
             return Ok(());
@@ -815,6 +921,16 @@ pub fn do_special_power_at_location_with_options(
         }
         ModuleData::CashHackSpecialPower(_) => Ok(()),
         ModuleData::DefectorSpecialPower(_) => Ok(()),
+        ModuleData::BaikonurLaunchPower(d) => {
+            if list.objects[object].disabled_mask != 0 {
+                return Ok(());
+            }
+            // `BaikonurLaunchPower::doSpecialPowerAtLocation` extends the
+            // base with the detonation; the base may decline while paused,
+            // but the detonation is still made.
+            base_do_special_power(list, ctx, object, timer, power, &d.power, None, Some(pos))?;
+            create_baikonur_detonation(list, ctx, object, d, pos)
+        }
         _ => Err(unsupported(
             "doing this special power at a location is not ported",
         )),
@@ -1410,8 +1526,8 @@ pub fn fire_special_power_at_most_cost(
 /// triggered, though an extending module's own action still runs. Its ability
 /// is told, and a power that does not wait for its ability is triggered at
 /// the target. `SpecialAbility`, `CashHackSpecialPower`,
-/// `DefectorSpecialPower` and `OCLSpecialPower` are ported, and a battle plan
-/// reads the button's options.
+/// `DefectorSpecialPower`, `OCLSpecialPower` and `BaikonurLaunchPower` are
+/// ported, and a battle plan reads the button's options.
 pub fn do_special_power_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1595,6 +1711,11 @@ fn do_special_power_on(
     let Some((timer, data, module)) = found else {
         return Ok(());
     };
+    // `SpecialPowerModule::doSpecialPower` and its at-object form tell
+    // their update modules of the intent before they trigger.
+    if !power_is_paused(list, object, power) {
+        initiate_intent_to_do_special_power(list, ctx, object, power);
+    }
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
         // `SpecialPowerModule::doSpecialPower` returns while its timer is
         // paused, before it tells the update modules.
@@ -1639,7 +1760,9 @@ fn do_special_power_on(
                 target.is_none(),
             );
         }
-        ModuleData::BaikonurLaunchPower(_) if target.is_none() => true,
+        // The at-object form inherits the base and makes no detonation;
+        // only the location-less form then opens the launch door.
+        ModuleData::BaikonurLaunchPower(_) => target.is_none(),
         _ => {
             let at = if target.is_some() {
                 " at an object"
@@ -1651,23 +1774,10 @@ fn do_special_power_on(
             )));
         }
     };
-    let ModuleState::SpecialPower(state) = &list.objects[object].modules[timer].state else {
-        unreachable!("a special power module");
-    };
-    if state.paused_count == 0 {
-        if let Some((at, ability)) =
-            crate::special_ability::module_for_power(list, ctx, object, power)
-        {
-            crate::special_ability::initiate_intent(list, ctx, object, at, ability, target, None)?;
-        }
-        if !module.update_module_starts_attack {
-            // `SpecialPowerModule::doSpecialPowerAtObject` triggers at the
-            // object's position; the location-less `doSpecialPower` passes
-            // none.
-            let location = target.map(|target| list.objects[target].position);
-            mark_triggered_at(list, ctx, object, power, location)?;
-        }
-    }
+    // `SpecialPowerModule::doSpecialPowerAtObject` triggers at the
+    // object's position; the location-less `doSpecialPower` passes none.
+    let location = target.map(|target| list.objects[target].position);
+    base_do_special_power(list, ctx, object, timer, power, module, target, location)?;
     if let (ModuleData::DefectorSpecialPower(_), Some(target)) = (data, target) {
         // `DefectorSpecialPower::doSpecialPowerAtObject` calls the base and
         // then defects even when the base returned early for a paused power;
@@ -2013,8 +2123,8 @@ pub struct MissileLauncherState {
 /// `switchToState`: the door's model conditions, effects and sounds are
 /// the client's. An opening door times out a frame before the power is
 /// ready, and a closing door within half the time to it. Waiting to close
-/// follows the power's use, and closing that wait, neither of which is
-/// reached without firing; they are kept for when firing is ported.
+/// follows `initiate_intent_to_do_special_power`, and closing follows that
+/// wait.
 fn switch_door(
     state: &mut MissileLauncherState,
     dst: DoorState,

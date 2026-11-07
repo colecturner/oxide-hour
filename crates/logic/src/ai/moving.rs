@@ -104,7 +104,9 @@ const AI_AGGRESSIVE: i32 = 2;
 /// The AI modules whose moves are ported: the base module, the dozer's
 /// and worker's (a move from anyone but the player leaves their tasks be),
 /// and the supply truck's (whose commands are the base's but docking) and
-/// the transport's, which only adds attack orders for its passengers.
+/// the transport's, which only adds attack orders for its passengers. An
+/// assault transport's machine is the plain `AIStateMachine` too, and its
+/// base commands are admitted separately where its reset belongs.
 /// A hacker's ordinary commands are the base's: `HackInternetAIUpdate::
 /// aiDoCommand` keeps a command pending only in its `HACK_INTERNET` or
 /// `PACKING` state, and the port has neither state, nor anything that gives
@@ -285,6 +287,23 @@ fn cancel_player_dozer_task(
     Ok(())
 }
 
+/// `AssaultTransportAIUpdate::aiDoCommand`'s default branch: a command
+/// from outside the AI forgets the transport's members before the base
+/// dispatch. Attack move and attack object are still unported: their own
+/// reset and flags would need the assault state this port does not have.
+fn reset_assault_transport_for_command(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) {
+    if source != CommandSource::Ai {
+        if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
+            *state = Default::default();
+        }
+    }
+}
+
 /// `AIUpdateInterface::aiMoveToPosition`, through `aiDoCommand`: the
 /// dead, and a computer player's units asleep, ignore it. Then
 /// `privateMoveToPosition`: an immobile or disabled object stays; an
@@ -302,6 +321,7 @@ pub fn ai_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    reset_assault_transport_for_command(list, object, module, source);
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
@@ -318,6 +338,9 @@ pub fn ai_move_to_position_even_if_sleeping(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    // The even-if-sleeping command is a separate entry point; the wrapper
+    // already reset the state when it came through there.
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     let dead = o.effectively_dead;
     let thing = &ctx.things.templates[o.template];
@@ -348,7 +371,8 @@ pub fn ai_move_to_position_even_if_sleeping(
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
         return Ok(());
     }
-    if !MOVING_AI_MODULES.contains(&name) {
+    // An assault transport's machine is the plain AIStateMachine.
+    if !MOVING_AI_MODULES.contains(&name) && name != b"AssaultTransportAIUpdate" {
         return Err(unsupported(&format!(
             "moving a unit with {}, to a position, is not ported",
             String::from_utf8_lossy(name)
@@ -397,7 +421,8 @@ pub fn ai_move_to_position_even_if_sleeping(
 }
 
 /// `AIUpdateInterface::aiMoveToObject`, through `aiDoCommand`, then
-/// `privateMoveToObject`: an immobile or disabled object stays; the machine
+/// `privateMoveToObject`: the assault transport's default command resets it
+/// first, then an immobile or disabled object stays; the machine
 /// is cleared, the object its goal (and the object's position its goal
 /// position), and it enters `AI_MOVE_TO`.
 pub(crate) fn ai_move_to_object(
@@ -408,6 +433,7 @@ pub(crate) fn ai_move_to_object(
     goal: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     if o.effectively_dead
         || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
@@ -484,6 +510,7 @@ pub fn ai_follow_path(
     source: CommandSource,
     exit_production: bool,
 ) -> io::Result<()> {
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(());
@@ -525,7 +552,8 @@ pub fn ai_follow_path(
         if source == CommandSource::Player {
             cancel_current_task(list, ctx, object)?;
         }
-    } else if !MOVING_AI_MODULES.contains(&name) {
+    } else if !MOVING_AI_MODULES.contains(&name) && name != b"AssaultTransportAIUpdate" {
+        // An assault transport's machine is the plain AIStateMachine.
         return Err(unsupported(&format!(
             "a unit with {} following a path is not ported",
             String::from_utf8_lossy(name)
@@ -1851,13 +1879,7 @@ pub(super) fn check_can_follow(
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
         return Ok(false);
     }
-    // AssaultTransportAIUpdate::aiDoCommand: any other command from
-    // outside the AI resets it, forgetting its members.
-    if source != CommandSource::Ai {
-        if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
-            *state = Default::default();
-        }
-    }
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(false);

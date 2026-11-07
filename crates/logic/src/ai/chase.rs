@@ -3,8 +3,7 @@
 //! `AIUpdateInterface::requestAttackPath`, `computeAttackPath` and
 //! `privateAttackPosition` (AIUpdate.cpp). A unit following its victim (a
 //! guard's) is not ported, as nothing asks for it yet. An aircraft's
-//! approach and a turret's aim at a position are not ported; those keep an
-//! explicit `Unsupported`.
+//! approach is not ported and keeps an explicit `Unsupported`.
 
 use super::attack::{
     attack, current_template, exit_attack, goal_pos_within_attack_range_to_position,
@@ -653,16 +652,14 @@ pub(super) fn enter_approach(
     a.prev_victim_pos = [0.0; 3];
     a.approach_timestamp = 0u32.wrapping_sub(MIN_RECOMPUTE_TIME);
     if goal == INVALID_ID {
-        // Attacking a position. EA starts aiming a turret at the position
-        // here (`setTurretTargetPosition`); the port's turrets only take an
-        // object target, so a unit whose current weapon is on a turret keeps
-        // an explicit stop rather than leaving the turret on its old aim.
-        if turret_for_current_weapon(list, ctx, object, module).is_some() {
-            return Err(unsupported("a turret's aim at a position is not ported"));
-        }
         // For a variety of reasons, an existing path must go or the state
         // spins.
         destroy_path(ai_mut(list, object, module));
+        // Attacking a position: a turret whose current weapon is on it aims
+        // at the position as the unit goes.
+        if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
+            super::attack::set_turret_target_position(list, ctx, object, module, slot);
+        }
         if !compute_approach_path(list, ctx, object, module)? {
             return Ok(Step::Failure);
         }
@@ -1245,8 +1242,8 @@ fn position_mood_allows_attack(
 /// ordinary update dispatch drives the position aim and fire states. An
 /// immobile source's failed approach falls into the position aim when the
 /// point is in range and in view, as EA's default aim state would have
-/// started. A turreted unit's position attack stops in `enter_position_aim`,
-/// where EA would call `setTurretTargetPosition`.
+/// started. A turreted unit's current-weapon turret takes the position as
+/// the approach starts, as EA calls `setTurretTargetPosition` there.
 pub fn ai_attack_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,

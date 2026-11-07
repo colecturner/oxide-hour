@@ -489,6 +489,12 @@ impl Pathfinder {
         let layer = &mut self.layers[index];
         let origin = layer.origin;
         let at = layer.at(i - origin[0], j - origin[1]);
+        // `PathfindCell::reset`, which `classifyLayerMapCell` calls first,
+        // releases the old cell's info unconditionally before the new
+        // classification replaces it (`reference/ea-AIPathfind.cpp:1214-1229`).
+        if layer.cells[at].info.take().is_some() {
+            self.infos_in_use -= 1;
+        }
         layer.cells[at] = cell;
         Ok(())
     }

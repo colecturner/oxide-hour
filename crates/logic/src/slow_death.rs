@@ -6,8 +6,8 @@
 //! their probabilities, sinks, runs each phase's effects, and is destroyed
 //! at the end. The level of detail's scale for slow deaths is taken as 1;
 //! the effects and model conditions are the client's. The helicopter's
-//! spiral down, the battle bus's and the jet's crash are ported; the
-//! neutron missile slow death is not.
+//! spiral down, the battle bus's and the jet's crash and the neutron
+//! missile's blasts are ported.
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
@@ -23,8 +23,9 @@ use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{
-    BattleBusSlowDeathBehaviorModuleData, HelicopterSlowDeathBehaviorModuleData,
-    JetSlowDeathBehaviorModuleData, ModuleData, SlowDeathBehaviorModuleData, DISABLED_HELD,
+    BattleBusSlowDeathBehaviorModuleData, BlastInfo, HelicopterSlowDeathBehaviorModuleData,
+    JetSlowDeathBehaviorModuleData, ModuleData, NeutronMissileSlowDeathBehaviorModuleData,
+    SlowDeathBehaviorModuleData, DISABLED_HELD,
 };
 use std::io;
 
@@ -41,6 +42,13 @@ const END_MIDPOINT_RATIO: f32 = 0.65;
 const PHASE_INITIAL: usize = 0;
 const PHASE_MIDPOINT: usize = 1;
 const PHASE_FINAL: usize = 2;
+
+/// `MAX_NEUTRON_BLASTS`.
+const MAX_NEUTRON_BLASTS: usize = 9;
+
+/// `TOPPLE_OPTIONS_NO_BOUNCE` and `TOPPLE_OPTIONS_NO_FX`.
+const TOPPLE_OPTIONS_NO_BOUNCE: u32 = 1;
+const TOPPLE_OPTIONS_NO_FX: u32 = 2;
 
 /// What `attemptDamage` reports of a `DamageInfo`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -64,6 +72,22 @@ pub struct SlowDeathState {
     pub battle_bus: BattleBusState,
     /// `JetSlowDeathBehavior`'s own.
     pub jet: JetState,
+    /// `NeutronMissileSlowDeathBehavior`'s own.
+    pub neutron_missile: NeutronMissileState,
+}
+
+/// `NeutronMissileSlowDeathBehavior`'s state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NeutronMissileState {
+    /// `m_activationFrame`, or 0 until the first update after activation.
+    pub activation_frame: u32,
+    /// `m_completedBlasts`, by `BlastInfo` index.
+    pub completed_blasts: [bool; MAX_NEUTRON_BLASTS],
+    /// `m_completedScorchBlasts`, by `BlastInfo` index.
+    pub completed_scorch_blasts: [bool; MAX_NEUTRON_BLASTS],
+    /// `m_scorchPlaced`: the first damaging blast has asked the client for
+    /// its scorch mark.
+    pub scorch_placed: bool,
 }
 
 /// `JetSlowDeathBehavior`'s state.
@@ -415,6 +439,9 @@ pub(crate) fn begin_by_roll(
                 Some(ModuleData::JetSlowDeath(picked)) => {
                     return begin_jet_slow_death(list, ctx, object, m, picked);
                 }
+                Some(ModuleData::NeutronMissileSlowDeath(picked)) => {
+                    return begin_neutron_missile_slow_death(list, ctx, object, m, picked);
+                }
                 _ => {}
             }
             let thing = &ctx.things.templates[list.objects[object].template];
@@ -428,6 +455,157 @@ pub(crate) fn begin_by_roll(
         }
     }
     Ok(())
+}
+
+/// `NeutronMissileSlowDeathBehavior::beginSlowDeath` is the base one: the
+/// blasts count from the first update after it, and the explosion's ground
+/// FX is the client's.
+fn begin_neutron_missile_slow_death(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &NeutronMissileSlowDeathBehaviorModuleData,
+) -> io::Result<()> {
+    begin_slow_death(list, ctx, object, module, &d.slow_death)
+}
+
+/// `NeutronMissileSlowDeathBehavior::doBlast`: every object within a ring's
+/// outer radius is toppled away from the missile, then takes its maximum
+/// damage inside the inner radius or a linear falloff down to the minimum.
+/// The scorch mark is the client's. The original's push force is commented
+/// out, so it is not applied here.
+fn do_neutron_blast(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    blast: &BlastInfo,
+    scorch_placed: &mut bool,
+) -> io::Result<()> {
+    if blast.outer_radius == 0.0 {
+        return Ok(());
+    }
+    let missile_pos = list.objects[object].position;
+    let others = crate::partition::objects_in_range_of_position(
+        list,
+        missile_pos,
+        blast.outer_radius,
+        |_| Ok(true),
+    )?;
+    let damage_type = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|n| *n == "EXPLOSION")
+        .expect("a damage type");
+    let death_type = iron_dunes_data::armor::DEATH_NAMES
+        .iter()
+        .position(|n| *n == "EXPLODED")
+        .expect("a death type");
+    for other in others {
+        let other_pos = list.objects[other].position;
+        let force = [
+            other_pos[0] - missile_pos[0],
+            other_pos[1] - missile_pos[1],
+            other_pos[2] - missile_pos[2],
+        ];
+        crate::topple::topple_object(
+            list,
+            ctx,
+            other,
+            force,
+            blast.topple_speed,
+            TOPPLE_OPTIONS_NO_BOUNCE | TOPPLE_OPTIONS_NO_FX,
+        )?;
+        let dist = (force[0] * force[0] + force[1] * force[1] + force[2] * force[2]).sqrt();
+        let mut amount = if dist <= blast.inner_radius {
+            blast.max_damage
+        } else {
+            let percent = 1.0
+                - ((dist - blast.inner_radius) / (blast.outer_radius - blast.inner_radius + 0.01));
+            blast.max_damage * percent
+        };
+        if dist > blast.inner_radius && amount < blast.min_damage {
+            amount = blast.min_damage;
+        }
+        if amount != 0.0 {
+            let info = DamageInfo {
+                damage_type,
+                death_type,
+                source: Some(object),
+                amount,
+                kill: false,
+            };
+            body::attempt_damage(list, ctx, other, &info)?;
+            // `TheGameClient->addScorch` is the client's; remember only
+            // that it has been asked for.
+            *scorch_placed = true;
+        }
+    }
+    Ok(())
+}
+
+/// `NeutronMissileSlowDeathBehavior::doScorchBlast`: every object within
+/// the ring's outer radius is marked burned; removing a tree's shadow is
+/// the client's.
+fn do_neutron_scorch_blast(
+    list: &mut ObjectList,
+    object: usize,
+    blast: &BlastInfo,
+) -> io::Result<()> {
+    if blast.outer_radius == 0.0 {
+        return Ok(());
+    }
+    let missile_pos = list.objects[object].position;
+    let others = crate::partition::objects_in_range_of_position(
+        list,
+        missile_pos,
+        blast.outer_radius,
+        |_| Ok(true),
+    )?;
+    let burned = crate::art::condition_bit("BURNED");
+    for other in others {
+        list.objects[other].module_conditions |= burned;
+    }
+    Ok(())
+}
+
+/// `NeutronMissileSlowDeathBehavior::update`: the base's, then the frame
+/// the blasts count from, and for each enabled ring its damage blast and
+/// scorch blast once their delays pass (strictly after them). The ground
+/// FX, scorch mark and shadow removal are the client's.
+pub(crate) fn update_neutron_missile(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &NeutronMissileSlowDeathBehaviorModuleData,
+) -> io::Result<u32> {
+    update(list, ctx, object, module, &d.slow_death)?;
+    let state = *state_mut(list, object, module);
+    if state.flags & SLOW_DEATH_ACTIVATED == 0 {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let now = ctx.frame;
+    let mut neutron = state.neutron_missile;
+    if neutron.activation_frame == 0 {
+        // The ground FX is the client's.
+        neutron.activation_frame = now;
+    }
+    let since_activation = now.wrapping_sub(neutron.activation_frame);
+    for (index, blast) in d.blast_info.iter().enumerate() {
+        if !blast.enabled {
+            continue;
+        }
+        if !neutron.completed_blasts[index] && since_activation as f32 > blast.delay {
+            do_neutron_blast(list, ctx, object, blast, &mut neutron.scorch_placed)?;
+            neutron.completed_blasts[index] = true;
+        }
+        if !neutron.completed_scorch_blasts[index] && since_activation as f32 > blast.scorch_delay {
+            do_neutron_scorch_blast(list, object, blast)?;
+            neutron.completed_scorch_blasts[index] = true;
+        }
+    }
+    state_mut(list, object, module).neutron_missile = neutron;
+    Ok(UPDATE_SLEEP_NONE)
 }
 
 /// `HelicopterSlowDeathBehavior::beginSlowDeath`: the base's, then a

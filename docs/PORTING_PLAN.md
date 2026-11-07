@@ -449,6 +449,26 @@ structure's terrain flatten and pathfinder footprint, inactive-body healing
 as a no-op, and a reusable headless skirmish scenario core that loads the
 game archives before the base game's. The remaining limitations are the ones
 listed in `COMPATIBILITY.md` and the handoff below.
+Round 039 ports more of skirmish, containers, AI, special powers and damage
+without claiming a new milestone: a skirmish gate parameterized by human and
+AI faction and by map, with setup coverage for five stock maps; assault
+transports taking move-to-position, move-to-object and follow-path orders with
+the retail non-AI reset (attack-move remains unported; attack-object and idle
+still take the generic paths without it); team garrisoning of an Internet
+Center through `getContainMax`/`getContainCount`; `DOZER_CONSTRUCT` at a
+position through `BuildAssistant::buildObjectNow` (a dozer takes its construct
+task, other constructors instantiate it at once with a structure staying under
+construction); the neutron
+missile's slow-death blast and scorch rings with their die and update
+dispatch; a turret's aim and fire at a fixed position, including linked
+all-slot fire that keeps an undetected defector hidden; an attack-wave
+regression test for the stock skirmish scripts; the retail rejection of dozer
+bridge repair; the `StatusDamageHelper` and object-status side effects (the
+`STATUS` damage arm itself still stops); bridge-layer reclassification
+returning its cell infos with Winding River entry-path coverage;
+missile-launcher doors and the Baikonur detonation; `ObjectCreationUpgrade` and
+`WeaponBonusUpgrade`; and garrison `InitialRoster` creation. The remaining
+limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

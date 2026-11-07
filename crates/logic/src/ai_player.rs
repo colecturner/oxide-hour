@@ -796,7 +796,7 @@ fn check_for_supply_center(
 /// (`onStructureProduced`, finding no entry yet for the object, nor a
 /// rebuild hole making it). Its create modules are told it is built, and
 /// it looks at once.
-fn build_object_now(
+pub(crate) fn build_object_now(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -804,9 +804,60 @@ fn build_object_now(
     location: [f32; 3],
     angle: f32,
 ) -> io::Result<usize> {
+    // A constructorless build cannot fail `isPossibleToMakeUnit`, so the
+    // instant branch always makes its object.
+    Ok(
+        build_object_now_with_constructor(list, ctx, None, player, plan, location, angle)?
+            .expect("a constructorless build makes its object"),
+    )
+}
+
+/// `BuildAssistant::buildObjectNow`: a non-null constructor must be able to
+/// make the thing; the site's removable objects are cleared and what can
+/// move moves (a computer player builds whether or not they do). A dozer
+/// constructing anything but a line build stops what it is doing and takes
+/// a construct task instead; every other constructor instantiates the
+/// object at once, as the no-constructor path does. A structure's
+/// completion callbacks are simulated without clearing its starting
+/// under-construction status: only a matching AI build-list entry or the
+/// dozer finishing it does that.
+pub(crate) fn build_object_now_with_constructor(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    constructor: Option<usize>,
+    player: usize,
+    plan: usize,
+    location: [f32; 3],
+    angle: f32,
+) -> io::Result<Option<usize>> {
+    if let Some(constructor) = constructor {
+        debug_assert_eq!(
+            controlling_player(list, ctx, constructor),
+            player,
+            "buildObjectNow: constructor object player is not the controlling player"
+        );
+        if !is_possible_to_make_unit(list, ctx, constructor, plan) {
+            return Ok(None);
+        }
+    }
     clear_removable_for_construction(list, ctx, plan, location, angle)?;
     move_objects_for_construction(list, ctx, player, plan, location, angle)?;
-    instantiate_object(list, ctx, player, None, plan, location, angle)
+    if let Some(constructor) = constructor {
+        let dozer = is_kind_of(
+            &ctx.things.templates[list.objects[constructor].template],
+            "DOZER",
+        );
+        let line_build = is_kind_of(&ctx.things.templates[plan], "LINEBUILD");
+        if dozer && !line_build {
+            if ai_module(list, constructor).is_none() {
+                return Ok(None);
+            }
+            ai_idle(list, ctx, constructor)?;
+            return construct(list, ctx, player, constructor, plan, location, angle, false)
+                .map(Some);
+        }
+    }
+    instantiate_object(list, ctx, player, constructor, plan, location, angle).map(Some)
 }
 
 /// The else branch of `BuildAssistant::buildObjectNow` (a line build with
@@ -1378,16 +1429,7 @@ fn build_object_now_with_dozer(
     pos: [f32; 3],
     angle: f32,
 ) -> io::Result<Option<usize>> {
-    if !is_possible_to_make_unit(list, ctx, dozer, plan) {
-        return Ok(None);
-    }
-    clear_removable_for_construction(list, ctx, plan, pos, angle)?;
-    move_objects_for_construction(list, ctx, player, plan, pos, angle)?;
-    if is_kind_of(&ctx.things.templates[plan], "LINEBUILD") {
-        return instantiate_object(list, ctx, player, Some(dozer), plan, pos, angle).map(Some);
-    }
-    ai_idle(list, ctx, dozer)?;
-    construct(list, ctx, player, dozer, plan, pos, angle, false).map(Some)
+    build_object_now_with_constructor(list, ctx, Some(dozer), player, plan, pos, angle)
 }
 
 /// `aiIdle` from the AI: the dead do not listen, and a computer player's

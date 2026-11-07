@@ -4,7 +4,9 @@
 //! going after its victim ([`chase`]). Attacking a fixed position has no
 //! victim to check or target: the primary weapon is chosen, the aim and fire
 //! states face and shoot the machine's goal position, and being out of range
-//! goes to the approach. A mobile portable structure that can attack is a
+//! goes to the approach. A turret whose current weapon is on it takes the
+//! position too, aiming and firing there with the same sweep and pitch rules
+//! as at a victim. A mobile portable structure that can attack is a
 //! rider that cannot steer its container, so its chase only waits for the
 //! victim to come back into range. A weapon fired from inside an enclosing
 //! container asks it for a fire point. `addTargeter` only matters to a jet,
@@ -18,14 +20,16 @@ use super::mood::{
     is_within_target_pitch, victim_anti_mask,
 };
 use super::moving::{enter_idle, exit_state_to_clear, new_move_to};
-use super::{ai, ai_mut, set_turret_target, template, unsupported, AI_SLEEP};
+use super::{
+    ai, ai_mut, set_turret_target, template, turret_enter_hold, turret_exit, TurretStatus, AI_SLEEP,
+};
 use crate::contain::relationship;
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, AttackMoveToState, AttackStage, AttackState, CommandSource,
-    LocomotorGoalType,
+    LocomotorGoalType, TurretState,
 };
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
@@ -218,7 +222,7 @@ pub(super) fn choose_best_weapon(
 const CMD_DEFAULT_SWITCH_WEAPON: u32 = 1 << 4;
 
 /// `StateMachine::getGoalPosition`.
-fn goal_position(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {
+pub(super) fn goal_position(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {
     ai(list, object, module)
         .machine
         .as_ref()
@@ -669,6 +673,20 @@ pub(super) fn is_owners_weapon_on_turret(
             .is_some_and(|t| t.weapon_slots & (1 << current) != 0)
 }
 
+/// `TurretAI::isWeaponSlotOkToFire`: linked turrets fire the owner's
+/// current weapon regardless of which slot they control; an unlinked one
+/// fires only when the slot is one of its own.
+fn is_weapon_slot_ok_to_fire(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> bool {
+    turrets_linked(list, ctx, object, module)
+        || is_owners_weapon_on_turret(list, ctx, object, module, slot)
+}
+
 /// `AIUpdateInterface::getWhichTurretForCurWeapon`.
 pub(super) fn turret_for_current_weapon(
     list: &ObjectList,
@@ -705,6 +723,69 @@ fn turrets_linked(
     module_data(list, ctx, object, module)
         .and_then(ModuleData::ai_update)
         .is_some_and(|d| d.turrets_linked)
+}
+
+/// `TurretAI::setTurretTargetPosition`, on the object's turret if it has
+/// it: a point takes the turret when the owner's current weapon is on it,
+/// or when the turrets are linked; otherwise it is no target, for a turret
+/// not linked to the others. The AI machine's goal position already holds
+/// the point. A new point sets aiming from any other state; no point holds
+/// an aiming turret. The state change wakes the turret.
+pub(super) fn set_turret_target_position(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) {
+    if ai(list, object, module).turrets[slot].is_none() {
+        return;
+    }
+    let linked = turrets_linked(list, ctx, object, module);
+    let on_turret = is_owners_weapon_on_turret(list, ctx, object, module, slot);
+    let accepted = linked || on_turret;
+    let state = ai(list, object, module).turrets[slot]
+        .as_ref()
+        .expect("a turret")
+        .state;
+    {
+        let t = ai_mut(list, object, module).turrets[slot]
+            .as_mut()
+            .expect("a turret");
+        t.has_target = accepted;
+        t.target = INVALID_ID;
+        t.target_was_set_by_idle_mood = false;
+        t.victim_team = None;
+    }
+    let aiming = matches!(state, TurretState::Aim | TurretState::Fire);
+    let next = match (accepted, aiming) {
+        (true, false) => TurretState::Aim,
+        (false, true) => TurretState::Hold,
+        _ => return,
+    };
+    let now = ctx.frame;
+    turret_exit(list, object, module, slot);
+    let status = if next == TurretState::Hold {
+        ai_mut(list, object, module).turrets[slot]
+            .as_mut()
+            .expect("a turret")
+            .state = next;
+        turret_enter_hold(list, ctx, object, module, slot)
+    } else {
+        ai_mut(list, object, module).turrets[slot]
+            .as_mut()
+            .expect("a turret")
+            .state = next;
+        TurretStatus::Continue
+    };
+    let t = ai_mut(list, object, module).turrets[slot]
+        .as_mut()
+        .expect("a turret");
+    t.machine_sleep_till = match status {
+        TurretStatus::Sleep(frames) => now.wrapping_add(frames),
+        _ => 0,
+    };
+    t.sleep_until = now;
 }
 
 /// `AIAttackAimAtTargetState::onEnter`: whether it can turn in place; its
@@ -847,9 +928,10 @@ fn update_aim(
 }
 
 /// `AIAttackAimAtTargetState::onEnter` with no victim object: a rider in an
-/// enclosing garrison first takes its best fire point for the position, a
-/// weapon on a turret has no aim at a position in the port, and otherwise a
-/// contact weapon already in range succeeds while the rest keep aiming.
+/// enclosing garrison first takes its best fire point for the position; a
+/// turret whose current weapon is on it, or every linked turret, takes the
+/// position and the body leaves the aiming to it; otherwise a contact weapon
+/// already in range succeeds while the rest keep aiming.
 pub(super) fn enter_position_aim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -889,12 +971,13 @@ pub(super) fn enter_position_aim(
     } else {
         is_within_attack_range_at(list, ctx, object, position, weapon)?
     };
-    if turrets_linked(list, ctx, object, module)
-        || turret_for_current_weapon(list, ctx, object, module).is_some()
-    {
-        return Err(unsupported("a turret's aim at a position is not ported"));
-    }
-    if is_contact_weapon(weapon) && in_firing_range {
+    if turrets_linked(list, ctx, object, module) {
+        for slot in 0..2 {
+            set_turret_target_position(list, ctx, object, module, slot);
+        }
+    } else if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
+        set_turret_target_position(list, ctx, object, module, slot);
+    } else if is_contact_weapon(weapon) && in_firing_range {
         return Ok(Step::Success);
     }
     list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
@@ -927,10 +1010,12 @@ fn update_position_aim(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(Step::Failure);
     };
-    if turrets_linked(list, ctx, object, module)
-        || turret_for_current_weapon(list, ctx, object, module).is_some()
-    {
-        return Err(unsupported("a turret's aim at a position is not ported"));
+    if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
+        set_turret_target_position(list, ctx, object, module, slot);
+        // If the turret cannot turn, the body does the aiming.
+        if turret_turn_rate(list, ctx, object, module, slot) != 0.0 {
+            return Ok(Step::Continue);
+        }
     }
     let position = goal_position(list, object, module);
     const REL_THRESH: f32 = 0.035;
@@ -1052,11 +1137,7 @@ pub(super) fn fire_weapon(
         _ => return Ok(Step::Failure),
     }
     if let Some(slot) = turret {
-        let on_turret = module_data(list, ctx, object, module)
-            .and_then(ModuleData::ai_update)
-            .and_then(|d| d.turrets[slot].as_ref())
-            .is_some_and(|t| t.weapon_slots & (1 << current) != 0);
-        if !on_turret {
+        if !is_weapon_slot_ok_to_fire(list, ctx, object, module, slot) {
             return Ok(Step::Failure);
         }
     }
@@ -1137,6 +1218,78 @@ pub(super) fn fire_weapon(
             .expect("a turret")
             .did_fire = true;
     }
+    Ok(Step::Success)
+}
+
+/// `Weapon::fireWeapon` at a position as the linked-turret branch calls it:
+/// the weapon set's shot accounting, but not through
+/// `Object::fireCurrentWeapon`, so an undetected defector is not given
+/// away. The shared position helper clears the private status and its
+/// timer; this one puts both back.
+fn fire_linked_weapon_at_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+) -> io::Result<()> {
+    let o = &list.objects[object];
+    let defector = o.status & crate::capture::UNDETECTED_DEFECTOR;
+    let detection_end = o.defection_detection_end;
+    let result = fire_current_weapon_at_position(list, ctx, object, pos);
+    let o = &mut list.objects[object];
+    o.status |= defector;
+    o.defection_detection_end = detection_end;
+    result
+}
+
+/// `AIAttackFireWeaponState::update` for a turret whose machine goal is a
+/// fixed position: the current weapon's pre-attack delay, then, when the
+/// current slot is the turret's to fire (or the turrets are linked), a shot
+/// at the goal position. Linked turrets fire every weapon slot at the
+/// position, in slot order, as the original's linked branch does, through
+/// `Weapon::fireWeapon` so an undetected defector stays hidden; an unlinked
+/// turret fires only the current weapon through `Object::fireCurrentWeapon`.
+/// The weapon set's own accounting is kept for each shot, and the turret is
+/// notified of the shot. The position form has no victim to retarget or
+/// keep firing through.
+pub(super) fn fire_weapon_at_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    turret: usize,
+) -> io::Result<Step> {
+    let now = ctx.frame;
+    let current = list.objects[object].weapon_set.current;
+    let Some(weapon) = list.objects[object].weapon_set.weapons[current].as_mut() else {
+        return Ok(Step::Failure);
+    };
+    match weapon.get_status(now) {
+        WeaponStatus::PreAttack => return Ok(Step::Continue),
+        WeaponStatus::ReadyToFire => {}
+        _ => return Ok(Step::Failure),
+    }
+    if !is_weapon_slot_ok_to_fire(list, ctx, object, module, turret) {
+        return Ok(Step::Failure);
+    }
+    let position = goal_position(list, object, module);
+    if turrets_linked(list, ctx, object, module) {
+        for slot in 0..3 {
+            if list.objects[object].weapon_set.weapons[slot].is_none() {
+                continue;
+            }
+            list.objects[object].weapon_set.current = slot;
+            fire_linked_weapon_at_position(list, ctx, object, position)?;
+        }
+        list.objects[object].weapon_set.current = current;
+    } else {
+        fire_current_weapon_at_position(list, ctx, object, position)?;
+    }
+    list.objects[object].status &= !status_bit("IGNORING_STEALTH");
+    ai_mut(list, object, module).turrets[turret]
+        .as_mut()
+        .expect("a turret")
+        .did_fire = true;
     Ok(Step::Success)
 }
 

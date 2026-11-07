@@ -9,7 +9,10 @@ use crate::body::{self, MaxHealthChange};
 use crate::dict::{ascii, boolean, int, real};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
-use crate::object::{set_veterancy_level, NewObjectContext, ObjectList, DISABLED_COUNT};
+use crate::object::{
+    set_veterancy_level, NewObjectContext, ObjectList, DISABLED_COUNT,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
 use crate::upgrade::{controlling_player, give_upgrade, module_data, template_mask};
 use iron_dunes_core::dict::Dict;
 use iron_dunes_core::random::Random;
@@ -17,6 +20,10 @@ use iron_dunes_data::module::{EmpUpdateModuleData, ModuleData};
 use iron_dunes_data::player_template::VETERANCY_NAMES;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX};
 use std::io;
+
+/// The `StatusDamageHelper` state, re-exported here beside the object
+/// status setter its `DAMAGE_STATUS` path uses.
+pub use crate::status_damage::StatusDamageHelper;
 
 /// `ObjectScriptStatusBit`.
 pub const OBJECT_STATUS_SCRIPT_DISABLED: u32 = 0x01;
@@ -209,6 +216,78 @@ pub(crate) fn set_script_status(
             }
         }
     }
+}
+
+/// `Object::setStatus`: the status bits change first; then a change of
+/// any of the three stealth bits maintains the partition cell of an object
+/// that reveals itself to all, and a change of the construction status
+/// destroys the mines where the object now stands and makes its partition
+/// data dirty. `clearStatus` is `setStatus(..., false)`. The original also
+/// sleeps the repulsor helper when `REPULSOR` goes on; that helper's state
+/// is not modelled.
+pub fn set_object_status(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    object_status: u128,
+    set: bool,
+) -> io::Result<()> {
+    let old = list.objects[object].status;
+    if set {
+        list.objects[object].status |= object_status;
+    } else {
+        list.objects[object].status &= !object_status;
+    }
+    if list.objects[object].status == old {
+        return Ok(());
+    }
+    let stealth = crate::death::status_bit("STEALTHED")
+        | crate::death::status_bit("DETECTED")
+        | crate::death::status_bit("DISGUISED");
+    if object_status & stealth != 0
+        && ctx.things.templates[list.objects[object].template].shroud_reveal_to_all_range > 0.0
+    {
+        crate::partition::handle_partition_cell_maintenance(list, ctx, object);
+    }
+    let under_construction = list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
+    if under_construction == (old & OBJECT_STATUS_UNDER_CONSTRUCTION != 0) {
+        return Ok(());
+    }
+    let (geometry, position, orientation) = {
+        let o = &list.objects[object];
+        (o.geometry, o.position, o.orientation)
+    };
+    for them in
+        crate::ai_player::potential_collisions(list, geometry, position, orientation, false)?
+    {
+        if !crate::game_logic::is_kind_of(
+            &ctx.things.templates[list.objects[them].template],
+            "MINE",
+        ) {
+            continue;
+        }
+        if crate::contain::relationship(list, ctx, object, them)
+            == crate::player::Relationship::Enemies
+        {
+            crate::death::kill(list, ctx, them)?;
+        } else {
+            crate::destroy::destroy_object(list, ctx, them)?;
+        }
+    }
+    if list.partition.data.get(object).is_some_and(Option::is_some) {
+        list.partition.make_dirty(object, true);
+    }
+    Ok(())
+}
+
+/// `Object::clearStatus`: [`set_object_status`] with `set` false.
+pub fn clear_object_status(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    object_status: u128,
+) -> io::Result<()> {
+    set_object_status(list, ctx, object, object_status, false)
 }
 
 /// `setDisabledUntil`, until `FOREVER`: a new disabledness pauses every

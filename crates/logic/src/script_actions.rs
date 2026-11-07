@@ -1660,16 +1660,8 @@ pub(crate) fn execute_action(
             })?;
             let mut next = members.into_iter();
             for building in buildings {
-                let open = crate::contain::contain_module_data(list, ctx, building);
-                let max = match open {
-                    Some(ModuleData::GarrisonContain(d)) => d.open.contain_max,
-                    None => continue,
-                    _ => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            "a team garrisoning a transport or tunnel is not ported",
-                        ))
-                    }
+                let Ok(max) = crate::contain::get_contain_max(list, ctx, building) else {
+                    continue;
                 };
                 let mut slots = max - crate::contain::contain_count(list, ctx, building) as i32;
                 while slots > 0 {

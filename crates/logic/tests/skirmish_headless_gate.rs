@@ -5,9 +5,17 @@
 // network building and units, the initial partition update and
 // `PlayerList::newMap`, then the first frames of `GameLogic::update`.
 //
+// `IRON_DUNES_HUMAN_FACTION` and `IRON_DUNES_AI_FACTION` choose the two
+// occupied slots' `playerFaction` dictionaries; both default to
+// `FactionAmerica`. `IRON_DUNES_MAP` and `IRON_DUNES_FRAMES` keep their
+// meanings.
+//
 // The default run must advance all its frames without an `Unsupported` stop.
 // If a later regression stops it, the first error and frame are reported
-// before the remaining assertions. A longer run exercises the ported
+// before the remaining assertions. A map with no starting waypoint is a
+// setup-only skip (`RunMode::SetupOnly`, for `skirmish_gate_maps.rs`); the
+// full gate fails rather than passing without advancing a frame. A longer
+// run exercises the ported
 // `ParticleUplinkCannonUpdate` (`crates/logic/src/particle_uplink.rs`), so
 // the 60,000-frame acceptance keeps the no-stop assertion and fails on a
 // stop rather than accepting it.
@@ -15,8 +23,8 @@
 // The exact-one-`AISkirmishPlayer` assertion is a retail requirement: both
 // occupied slots are skirmish-marked (`reference/ea-GameLogic.cpp:1418-1430`),
 // but only the computer slot gets an AI, `AIData`'s `ForceSkirmishAI` stays
-// false (`reference/ea-AI.cpp:927`), and the map's civilian computer stays
-// campaign (`reference/ea-Player.cpp:768-787`). It is deliberately not
+// false (`reference/ea-AI.cpp:927`), and the map's civilians keep their own
+// types (`reference/ea-Player.cpp:768-787`). It is deliberately not
 // weakened.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
@@ -50,6 +58,44 @@ use iron_dunes_map::script::ScriptTemplateKeys;
 use iron_dunes_map::terrain_logic::TerrainLogic;
 use std::io;
 use std::path::Path;
+
+/// Run the whole gate, or stop after the map, sides and starting network are
+/// set up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    Full,
+    SetupOnly,
+}
+
+/// One player as the setup left it, for the map-generic checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerSummary {
+    pub name: Vec<u8>,
+    pub side: Vec<u8>,
+    pub player_type: PlayerType,
+    pub ai: Option<AiKind>,
+    pub mp_start_index: i32,
+    pub observer: bool,
+}
+
+/// The setup results a test can inspect without running frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupReport {
+    pub map_name: String,
+    pub human_faction: String,
+    pub ai_faction: String,
+    pub players: Vec<PlayerSummary>,
+    pub observer: usize,
+    pub player0: usize,
+    pub computer: usize,
+    pub civilians: Vec<usize>,
+    pub skirmish_ais: Vec<usize>,
+    pub start_slots: Vec<NetworkStartSlot>,
+    pub start_buildings: Vec<Option<usize>>,
+    /// The index into `start_slots` whose occupied slot placed no starting
+    /// building, if any.
+    pub missing_start_slot: Option<usize>,
+}
 
 fn set_text(
     keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
@@ -116,18 +162,31 @@ fn entry_is_kind_of(
         .is_some_and(|template| template_is_kind_of(ctx, template, name))
 }
 
+/// The non-faction fields of one occupied slot's side dictionary.
+struct SlotSpec<'a> {
+    index: usize,
+    name: &'a [u8],
+    human: bool,
+    enemy: &'a [u8],
+    color: usize,
+}
+
 fn slot(
     keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
     data: &GameData,
-    index: usize,
-    name: &[u8],
-    human: bool,
-    enemy: &[u8],
-    color: usize,
+    faction: &[u8],
+    spec: SlotSpec<'_>,
 ) -> io::Result<Dict> {
+    let SlotSpec {
+        index,
+        name,
+        human,
+        enemy,
+        color,
+    } = spec;
     let mut dict = Dict::default();
     set_text(keys, &mut dict, b"playerName", name);
-    set_text(keys, &mut dict, b"playerFaction", b"FactionAmerica");
+    set_text(keys, &mut dict, b"playerFaction", faction);
     dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(human));
     // `startNewGame` marks every occupied slot of a skirmish game, not
     // only the computer's (`reference/ea-GameLogic.cpp:1418-1430`).
@@ -163,11 +222,15 @@ fn slot(
     Ok(dict)
 }
 
-/// The archive entry of the stock map named by `IRON_DUNES_MAP`, or the
-/// first `.map` whose archive name contains `Tournament Desert`.
-fn find_map(game: &Path, base: Option<&Path>) -> io::Result<(String, Vec<u8>)> {
-    let requested = std::env::var("IRON_DUNES_MAP").ok();
-    let wanted = requested.as_deref().unwrap_or("Tournament Desert");
+/// The archive entry of the stock map named by `requested` (the caller
+/// passes `IRON_DUNES_MAP`), or the first `.map` whose archive name contains
+/// `Tournament Desert`.
+fn find_map(
+    game: &Path,
+    base: Option<&Path>,
+    requested: Option<&str>,
+) -> io::Result<(String, Vec<u8>)> {
+    let wanted = requested.unwrap_or("Tournament Desert");
     let wanted = wanted.to_ascii_lowercase();
     let mut paths = find_archives(game)?;
     if let Some(base) = base {
@@ -199,15 +262,21 @@ fn find_map(game: &Path, base: Option<&Path>) -> io::Result<(String, Vec<u8>)> {
     Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
 
-#[test]
-fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
+/// Run the stock skirmish setup for `requested_map` (or `IRON_DUNES_MAP`).
+/// `None` means the installation is absent, so the caller should skip.
+pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Option<SetupReport>> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
         eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
-        return Ok(());
+        return Ok(None);
     };
     let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
+
+    let human_faction =
+        std::env::var("IRON_DUNES_HUMAN_FACTION").unwrap_or_else(|_| "FactionAmerica".to_string());
+    let ai_faction =
+        std::env::var("IRON_DUNES_AI_FACTION").unwrap_or_else(|_| "FactionAmerica".to_string());
 
     // The engine's startup INIs, exactly as `placement.rs` loads them.
     let mut data = GameData::default();
@@ -242,7 +311,11 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
         "the installation has no Data\\Scripts\\SkirmishScripts.scb"
     );
 
-    let (archive_name, bytes) = find_map(Path::new(&game), base)?;
+    let requested_map = match requested_map {
+        Some(map) => Some(map.to_string()),
+        None => std::env::var("IRON_DUNES_MAP").ok(),
+    };
+    let (archive_name, bytes) = find_map(Path::new(&game), base, requested_map.as_deref())?;
     let map_name = archive_name.replace("\\\\", "\\");
 
     let mut keys = std::mem::take(&mut data.name_keys);
@@ -253,25 +326,32 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
     let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
 
     // The occupied slots of a two-player skirmish: `player0` is the human,
-    // `player1` the computer, both America (`reference/ea-GameLogic.cpp:
-    // 1400-1480`). Their order is the slot order.
+    // `player1` the computer. Their factions are the two overrides, both
+    // America by default (`reference/ea-GameLogic.cpp:1400-1480`). Their
+    // order is the slot order.
     let player0 = slot(
         &mut map.name_keys,
         &data,
-        0,
-        b"player0",
-        true,
-        b"player1",
-        0,
+        human_faction.as_bytes(),
+        SlotSpec {
+            index: 0,
+            name: b"player0",
+            human: true,
+            enemy: b"player1",
+            color: 0,
+        },
     )?;
     let player1 = slot(
         &mut map.name_keys,
         &data,
-        1,
-        b"player1",
-        false,
-        b"player0",
-        1,
+        ai_faction.as_bytes(),
+        SlotSpec {
+            index: 1,
+            name: b"player1",
+            human: false,
+            enemy: b"player0",
+            color: 1,
+        },
     )?;
     let slots = [player0, player1];
 
@@ -409,38 +489,81 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
                 .is_some_and(|ai| ai.kind == AiKind::Skirmish)
         })
         .collect();
-    // The map's civilian side carries no skirmish mark, so retail leaves it
-    // a campaign computer (`reference/ea-Player.cpp:768-787`,
-    // `reference/ea-AI.cpp:927`). Naming it here keeps the exact-one check
-    // from accepting a civilian that lost its type or AI.
+    // The map's civilian sides carry no skirmish mark, so retail leaves
+    // them campaign computers, or human when the map makes a civilian side
+    // human (`reference/ea-Player.cpp:768-787`, `reference/ea-AI.cpp:927`).
+    // A map may have more than one civilian side.
     let civilians: Vec<_> = (0..players.player_count)
         .filter(|&p| players.players[p].side == b"Civilian")
         .collect();
-    assert_eq!(
-        civilians.len(),
-        1,
-        "the map must have exactly one civilian player, found {civilians:?}"
-    );
-    let civilian = civilians[0];
-    assert_eq!(
-        players.players[civilian].player_type,
-        PlayerType::Computer,
-        "the map's civilian must stay a computer"
-    );
-    assert_eq!(
-        players.players[civilian].ai.as_ref().map(|ai| ai.kind),
-        Some(AiKind::Campaign),
-        "the map's civilian computer must stay campaign"
-    );
+    for &civilian in &civilians {
+        let player = &players.players[civilian];
+        assert_ne!(
+            player.ai.as_ref().map(|ai| ai.kind),
+            Some(AiKind::Skirmish),
+            "the map's civilian {} must not use AISkirmishPlayer",
+            String::from_utf8_lossy(&player.name)
+        );
+        match player.player_type {
+            PlayerType::Human => assert!(
+                player.ai.is_none(),
+                "the map's human civilian {} must have no AI",
+                String::from_utf8_lossy(&player.name)
+            ),
+            PlayerType::Computer => assert_eq!(
+                player.ai.as_ref().map(|ai| ai.kind),
+                Some(AiKind::Campaign),
+                "the map's civilian computer {} must stay campaign",
+                String::from_utf8_lossy(&player.name)
+            ),
+        }
+    }
     assert_eq!(
         players.players[computer].ai.as_ref().map(|ai| ai.kind),
         Some(AiKind::Skirmish)
     );
-    assert_eq!(players.players[computer].side, b"America");
+    let computer_template = players.players[computer].template.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the computer slot has no player template",
+        )
+    })?;
+    let computer_side = data.player_templates.templates[computer_template]
+        .side
+        .clone();
+    assert_eq!(
+        players.players[computer].side, computer_side,
+        "the computer's side must come from its player template"
+    );
+    let mut report = SetupReport {
+        map_name: map_name.clone(),
+        human_faction: human_faction.clone(),
+        ai_faction: ai_faction.clone(),
+        players: (0..players.player_count)
+            .map(|p| PlayerSummary {
+                name: players.players[p].name.clone(),
+                side: players.players[p].side.clone(),
+                player_type: players.players[p].player_type,
+                ai: players.players[p].ai.as_ref().map(|ai| ai.kind),
+                mp_start_index: players.players[p].mp_start_index,
+                observer: players.players[p].observer,
+            })
+            .collect(),
+        observer,
+        player0,
+        computer,
+        civilians: civilians.clone(),
+        skirmish_ais: skirmish_ais.clone(),
+        start_slots: Vec::new(),
+        start_buildings: Vec::new(),
+        missing_start_slot: None,
+    };
     eprintln!(
-        "assembly: {} players, observer {observer}, human {player0}, skirmish AI {computer} ({}); skirmish AIs {skirmish_ais:?}",
+        "assembly: {} players, observer {observer}, human {player0}, skirmish AI {computer} ({}); factions human {}, AI {}; skirmish AIs {skirmish_ais:?}; civilians {civilians:?}",
         players.player_count,
-        String::from_utf8_lossy(&players.players[computer].name)
+        String::from_utf8_lossy(&players.players[computer].name),
+        String::from_utf8_lossy(human_faction.as_bytes()),
+        String::from_utf8_lossy(ai_faction.as_bytes()),
     );
 
     let mut list = ObjectList::default();
@@ -517,6 +640,35 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
             slot,
         )?);
     }
+    report.start_slots = start_slots.to_vec();
+    report.start_buildings = start_buildings.clone();
+    // A stock map may lack the waypoint an occupied slot's template names
+    // (Hovercraft has no `Player_1_Start`). Retail returns without placing
+    // that slot's building and continues, so the setup-only runs report the
+    // skip. The full gate cannot: it exists to advance frames, and returning
+    // early here would let a regression in the default map's own start pass
+    // without running one (`reference/ea-GameLogic.cpp:548-566`,
+    // `:1935-2002`).
+    if let Some(index) = start_buildings.iter().position(Option::is_none) {
+        report.missing_start_slot = Some(index);
+        eprintln!(
+            "map {}: slot {} (player {}) placed no starting building",
+            map_name, start_slots[index].slot, start_slots[index].player
+        );
+        if mode == RunMode::Full {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{map_name}: slot {} (player {}) placed no starting building; the full gate needs every occupied slot to start",
+                    start_slots[index].slot, start_slots[index].player
+                ),
+            ));
+        }
+        return Ok(Some(report));
+    }
+    if mode == RunMode::SetupOnly {
+        return Ok(Some(report));
+    }
     for (index, building) in start_buildings.iter().enumerate() {
         let building = building.unwrap_or_else(|| {
             panic!(
@@ -569,10 +721,10 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
                 "the skirmish AI has an empty build list"
             );
             // `AISkirmishPlayer::newMap` builds every initially-built entry
-            // (`reference/ea-AISkirmishPlayer.cpp:1075-1106`). The America
-            // side list holds one command-center entry; `adjustBuildList`
-            // marks it initially built after using the placed starting
-            // command center as the base anchor.
+            // (`reference/ea-AISkirmishPlayer.cpp:1075-1106`). The occupied
+            // computer's side list holds one command-center entry;
+            // `adjustBuildList` marks it initially built after using the
+            // placed starting command center as the base anchor.
             let initially_built_command_centers: Vec<_> = build_list
                 .iter()
                 .filter(|entry| {
@@ -917,11 +1069,31 @@ fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
     // The real skirmish assembles and places the map. The exact-one
     // assertion is the retail requirement documented at the top: both
     // occupied slots are marked, only the computer gets the skirmish AI,
-    // and the map's civilian stays a campaign computer.
+    // and the map's civilians keep their own types.
     assert_eq!(
         skirmish_ais.as_slice(),
         &[computer],
-        "only the occupied computer slot may use AISkirmishPlayer; the map's civilian computer must stay campaign"
+        "only the occupied computer slot may use AISkirmishPlayer; the map's civilians must stay campaign or human"
+    );
+    Ok(Some(report))
+}
+
+#[test]
+fn a_headless_skirmish_reports_its_first_stop() -> io::Result<()> {
+    // `skirmish_gate_maps.rs` includes this file as a module to share the
+    // setup; only the standalone target runs the full gate.
+    if env!("CARGO_CRATE_NAME") != "skirmish_headless_gate" {
+        return Ok(());
+    }
+    let Some(report) = run_skirmish(None, RunMode::Full)? else {
+        return Ok(());
+    };
+    // The full gate must have run its setup, not taken the setup-only
+    // missing-waypoint return.
+    assert!(
+        report.missing_start_slot.is_none(),
+        "the full gate placed no starting building for slot {:?}",
+        report.missing_start_slot
     );
     Ok(())
 }

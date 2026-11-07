@@ -33,11 +33,7 @@ use std::io;
 
 /// The modules with a `DieModuleInterface` whose `onDie` does something
 /// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 3] = [
-    b"MobNexusContain",
-    b"NeutronMissileSlowDeathBehavior",
-    b"OpenContain",
-];
+const UNPORTED_DIE_MODULES: [&[u8]; 2] = [b"MobNexusContain", b"OpenContain"];
 
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
 const DISABLED_DEFAULT: usize = 0;
@@ -1073,6 +1069,10 @@ pub(crate) fn on_die(
         }
         if let Some(ModuleData::JetSlowDeath(d)) = module_data(list, ctx, object, module) {
             crate::slow_death::on_die_jet(list, ctx, object, d, info, out)?;
+        }
+        if let Some(ModuleData::NeutronMissileSlowDeath(d)) = module_data(list, ctx, object, module)
+        {
+            crate::slow_death::on_die(list, ctx, object, &d.slow_death, info, out)?;
         }
         // MinefieldBehavior::onDie.
         if name == b"MinefieldBehavior" {

@@ -14,7 +14,8 @@ use super::mood::is_able_to_attack_specific_object;
 use super::moving::ai_move_to_position;
 use super::{ai, ai_mut, AI_SLEEP};
 use crate::ai_player::{
-    ai_idle, get_sole_healing_benefactor, new_build_task, on_structure_produced, private_repair,
+    ai_idle, get_sole_healing_benefactor, new_build_task, on_structure_produced,
+    private_repair as ai_private_repair,
 };
 use crate::art::condition_bit;
 use crate::body::{health, internal_change_health, max_health};
@@ -439,10 +440,27 @@ fn find_object_to_repair(
     Ok(closest.map(|(other, _)| other))
 }
 
+/// `DozerAIUpdate::privateRepair` (and the worker's): the shared
+/// `AIPlayer` repair entry point. The idle dozer uses it directly; it is
+/// public so a repair can be ordered without the AI queue. Retail's
+/// `canRepairObject` rejects bridges and bridge towers, so ordering
+/// either here is a no-op.
+pub fn private_repair(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<()> {
+    ai_private_repair(list, ctx, dozer, target)
+}
+
 /// `ActionManager::canRepairObject`, from the AI: no enemy's, dead,
 /// bridge, rebuild hole, or thing being built; a dozer on a structure
 /// short of full health that its human player can see, and not from
-/// inside a transport.
+/// inside a transport. The bridge and bridge-tower rejection is retail
+/// 1.04's: both the EA and community `ActionManager` keep the explicit
+/// `KINDOF_BRIDGE`/`KINDOF_BRIDGE_TOWER` check because bridge repair was
+/// cut on 12/12/02, so a destroyed bridge must stay unrepairable here.
 pub(crate) fn can_repair_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,

@@ -281,7 +281,27 @@ pub fn do_command_button_at_position(
             crate::ai::moving::ai_attack_move_to_position(list, ctx, object, ai, pos, source)?;
         }
         ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
-        ("DOZER_CONSTRUCT", _) => return Err(not_ported(b, " at a position")),
+        ("DOZER_CONSTRUCT", _) => {
+            // `getThingTemplate()` may be null; `buildObjectNow` does nothing.
+            let Some(plan) = b.thing_template else {
+                return Ok(());
+            };
+            let player = controlling_player(list, ctx, object);
+            // `BuildAssistant::buildObjectNow` validates the constructor's
+            // command set, then either gives a dozer its construct task or
+            // instantiates the thing. It never clears a new structure's
+            // under-construction status: only the dozer finishing it or a
+            // matching AI build-list entry does that.
+            let _ = crate::ai_player::build_object_now_with_constructor(
+                list,
+                ctx,
+                Some(object),
+                player,
+                plan,
+                pos,
+                0.0,
+            )?;
+        }
         ("FIRE_WEAPON", Some(ai)) if option(b, "NEED_TARGET_POS") => {
             // The original's constructor has loaded the weapon set by now;
             // this port loads it lazily, so make the slot the lock names

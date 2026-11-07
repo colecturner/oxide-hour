@@ -544,12 +544,11 @@ fn a_flight_deck_keeps_its_named_stop() {
     });
 }
 
-/// The modules the change does not cover keep their handling: an assault
-/// transport still stops by name with its own state intact, and a Chinook's
-/// own command intercept still lets an ordinary move fall through to the
-/// base while its flight status is kept.
+/// An assault transport's plain machine takes the base move after its
+/// `aiDoCommand` reset, and a Chinook's own command intercept still lets an
+/// ordinary move fall through to the base while its flight status is kept.
 #[test]
-fn assault_transport_and_chinook_handling_is_unchanged() {
+fn assault_transport_takes_the_base_move_and_a_chinook_keeps_its_handling() {
     with_game(|list, ctx, team| {
         let assault = spawn(
             list,
@@ -559,7 +558,7 @@ fn assault_transport_and_chinook_handling_is_unchanged() {
             [100.0, 100.0, 0.0],
         );
         let module = ai_module(list, assault);
-        let error = ai_move_to_position(
+        ai_move_to_position(
             list,
             ctx,
             assault,
@@ -567,15 +566,16 @@ fn assault_transport_and_chinook_handling_is_unchanged() {
             [200.0, 200.0, 0.0],
             CommandSource::Player,
         )
-        .expect_err("an assault transport's move is not ported");
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        .expect("an assault transport's move takes the base path");
         assert_eq!(
-            error.to_string(),
-            "moving a unit with AssaultTransportAIUpdate, to a position, is not ported"
+            ai_state(list, assault).last_command_source,
+            CommandSource::Player
         );
-        assert!(
-            ai_state(list, assault).assault_transport.is_some(),
-            "the assault transport state is not cleared by the stop"
+        assert!(matches!(machine(list, assault).state, AiStateId::MoveTo(_)));
+        assert_eq!(
+            ai_state(list, assault).assault_transport,
+            Some(Default::default()),
+            "the player's command resets the transport's own state"
         );
 
         let chinook = spawn(list, ctx, b"ChinaChinook", team, [100.0, 100.0, 0.0]);

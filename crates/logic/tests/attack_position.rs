@@ -12,7 +12,9 @@ use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::destroy::destroy_object;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, AttackStage, CommandSource, ModuleState};
+use iron_dunes_logic::module::{
+    AiStateId, AttackStage, CommandSource, ModuleState, Turret, TurretState,
+};
 use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::pathfind::PATHFIND_CELL_SIZE_F;
@@ -312,6 +314,12 @@ fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiSt
     }
 }
 
+fn turret(list: &ObjectList, object: usize, slot: usize) -> Turret {
+    ai_state(list, object).turrets[slot]
+        .clone()
+        .expect("a turret")
+}
+
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
     (dx * dx + dy * dy).sqrt()
@@ -448,28 +456,54 @@ fn an_immobile_unit_told_to_attack_a_position_stays_idle() {
 }
 
 #[test]
-fn a_turreted_units_position_attack_stops_explicitly() {
+fn a_turreted_units_position_attack_aims_its_turret_and_fires() {
     with_game(|list, ctx, own, _theirs| {
         let shooter = spawn(list, ctx, b"TurretShooter", own, [100.0, 100.0, 0.0]);
-        let module = ai_module(list, shooter);
-        // AIAttackApproachTargetState::onEnter aims a turret at the position
-        // with setTurretTargetPosition. The port's turrets only take object
-        // targets, so this sub-case must stop instead of leaving the turret
-        // on its previous aim.
-        let error = ai_attack_position(
+        // The point is inside the turret's range, so the turret can fire
+        // while the body is still in its approach.
+        let target = [160.0, 100.0, 0.0];
+        ai_attack_position(
             list,
             ctx,
             shooter,
-            module,
-            [300.0, 0.0, 0.0],
+            ai_module(list, shooter),
+            target,
             60,
             CommandSource::Script,
         )
-        .expect_err("a turret's aim at a position is not ported");
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert_eq!(
-            error.to_string(),
-            "a turret's aim at a position is not ported"
-        );
+        .unwrap();
+        // The unit can path, so its attack starts in the approach; its
+        // turret takes the position at once (`setTurretTargetPosition`).
+        let attack = attack_state(list, shooter);
+        assert_eq!(attack.stage, AttackStage::Approach);
+        assert_eq!(attack.goal, INVALID_ID);
+        assert_eq!(attack.approach_move.goal_position, target);
+        assert_eq!(machine(list, shooter).goal_position, target);
+        assert_eq!(machine(list, shooter).goal_object, INVALID_ID);
+        let t = turret(list, shooter, 0);
+        assert!(t.has_target);
+        assert_eq!(t.target, INVALID_ID);
+        assert_eq!(t.state, TurretState::Aim);
+
+        // The turret's own aim and fire states shoot at the position,
+        // before the body's approach has finished.
+        let mut saw_fire_state = false;
+        let mut fired = false;
+        for _ in 0..60 {
+            update_objects(list, ctx).unwrap();
+            saw_fire_state |= turret(list, shooter, 0).state == TurretState::Fire;
+            let weapon = list.objects[shooter].weapon_set.weapons[0]
+                .as_ref()
+                .expect("the current weapon");
+            if weapon.last_fire_frame != 0 {
+                fired = true;
+                break;
+            }
+        }
+        assert!(saw_fire_state, "the turret never entered its fire state");
+        assert!(fired, "the turret never fired at the position");
+        let t = turret(list, shooter, 0);
+        assert!(t.has_target);
+        assert_eq!(t.target, INVALID_ID);
     });
 }

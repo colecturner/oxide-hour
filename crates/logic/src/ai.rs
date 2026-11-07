@@ -354,7 +354,7 @@ fn update_turret(
 
 /// A turret state's `StateReturnType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TurretStatus {
+pub(super) enum TurretStatus {
     Continue,
     Sleep(u32),
     Success,
@@ -452,7 +452,12 @@ fn turret_state_update(
         // of the shot.
         TurretState::Fire => {
             let goal = t.target;
-            match attack::fire_weapon(list, ctx, object, module, goal, Some(slot))? {
+            let step = if goal == INVALID_ID {
+                attack::fire_weapon_at_position(list, ctx, object, module, slot)?
+            } else {
+                attack::fire_weapon(list, ctx, object, module, goal, Some(slot))?
+            };
+            match step {
                 attack::Step::Continue => TurretStatus::Continue,
                 attack::Step::Success => TurretStatus::Success,
                 attack::Step::Failure => TurretStatus::Failure,
@@ -556,7 +561,7 @@ fn turret_enter(
 }
 
 /// `TurretAIHoldTurretState::onEnter`.
-fn turret_enter_hold(
+pub(super) fn turret_enter_hold(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -573,7 +578,7 @@ fn turret_enter_hold(
 }
 
 /// The current turret state's `onExit`, which only firing has.
-fn turret_exit(list: &mut ObjectList, object: usize, module: usize, slot: usize) {
+pub(super) fn turret_exit(list: &mut ObjectList, object: usize, module: usize, slot: usize) {
     if turret(list, object, module, slot).state == TurretState::Fire {
         attack::exit_fire_weapon(list, object);
     }
@@ -651,6 +656,9 @@ fn turret_aim_update(
         return Ok(TurretStatus::Failure);
     }
     let goal = t.target;
+    if goal == INVALID_ID {
+        return turret_aim_position_update(list, ctx, object, module, slot);
+    }
     let enemy = list
         .find(goal)
         .filter(|&v| !list.objects[v].effectively_dead);
@@ -765,6 +773,79 @@ fn turret_aim_update(
         && pitch_aligned
         && mood::is_within_attack_range(list, ctx, object, enemy, weapon)?
         && in_range
+    {
+        return Ok(TurretStatus::Success);
+    }
+    Ok(TurretStatus::Continue)
+}
+
+/// `TurretAIAimTurretState::update`'s `TARGET_POSITION` branch: no victim
+/// checks, the machine's goal position, and the current weapon's sweep and
+/// pitch. Lined up, pitched and with the position in range, it fires.
+fn turret_aim_position_update(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+) -> io::Result<TurretStatus> {
+    let now = ctx.frame;
+    let data = turret_data(list, ctx, object, module, slot);
+    attack::update_weapon_set(list, ctx, object);
+    let position = attack::goal_position(list, object, module);
+    let current = list.objects[object].weapon_set.current;
+    let weapons = mood::current_weapons(list, ctx, object);
+    let Some(weapon) = weapons[current] else {
+        return Ok(TurretStatus::Failure);
+    };
+    let rel = relative_angle_2d(&list.objects[object], position);
+    let sweep = data.fire_angle_sweep[current];
+    let t = turret(list, object, module, slot);
+    let mut aim = rel;
+    let mut modifier = 1.0;
+    if sweep > 0.0 && t.enable_sweep_until != 0 && t.enable_sweep_until > now {
+        aim += if t.positive_sweep { sweep } else { -sweep };
+        modifier = data.sweep_speed_modifier[current];
+    }
+    const REL_THRESH: f32 = 0.035;
+    let mut aligned = turn_towards_angle(
+        list, ctx, object, module, slot, data, aim, modifier, REL_THRESH,
+    )?;
+    if sweep > 0.0 {
+        let t = turret(list, object, module, slot);
+        if aligned {
+            t.positive_sweep = !t.positive_sweep;
+        }
+        aligned = normalize_angle(rel - t.angle)?.abs() < sweep;
+    }
+    let mut pitch_aligned = true;
+    if data.allows_pitch {
+        let desired = if data.fire_pitch > 0.0 {
+            data.fire_pitch
+        } else {
+            let o = &list.objects[object];
+            let z = position[2] - o.position[2] - max_height_above_position(o) / 2.0;
+            let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
+            let length = (x * x + y * y + z * z).sqrt();
+            let actual = if length > 0.0 {
+                (z / length).asin()
+            } else {
+                0.0
+            };
+            let mut desired = actual.max(data.min_pitch);
+            if data.ground_unit_pitch > 0.0 {
+                let bonus = compute_bonus(list, ctx, object, weapon)?;
+                let range = mood::attack_range(weapon, &bonus).max(1.0);
+                let ground = data.ground_unit_pitch * (length / range);
+                desired = (actual + ground).max(data.min_pitch);
+            }
+            desired
+        };
+        pitch_aligned = turn_towards_pitch(list, object, module, slot, data, desired, 1.0)?;
+    }
+    if aligned
+        && pitch_aligned
+        && attack::is_within_attack_range_at(list, ctx, object, position, weapon)?
     {
         return Ok(TurretStatus::Success);
     }

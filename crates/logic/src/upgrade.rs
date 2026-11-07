@@ -141,6 +141,9 @@ pub(crate) fn removal_masks(
 /// The data of an object's behavior module.
 /// `WEAPONSET_PLAYER_UPGRADE`.
 const WEAPONSET_PLAYER_UPGRADE: u32 = 1 << 3;
+/// `WEAPONBONUSCONDITION_PLAYER_UPGRADE`, `PLAYER_UPGRADE`'s bit in
+/// `WEAPON_BONUS_NAMES`.
+const WEAPONBONUSCONDITION_PLAYER_UPGRADE: u32 = 1 << 5;
 
 pub(crate) fn module_data<'a>(
     list: &ObjectList,
@@ -278,9 +281,10 @@ fn set_object_status(
 
 /// `upgradeImplementation`, for the ported modules: those that wake next
 /// frame, experience, max-health, science, status-bit and shroud-range
-/// changes, cost modifiers, radars, command sets, weapon sets, locomotor
-/// sets, minefields and special-power unpauses. The others' effects are
-/// not ported, though they count as executed.
+/// changes, cost modifiers, radars, command sets, weapon sets, weapon
+/// bonus conditions, object creation lists, locomotor sets, minefields and
+/// special-power unpauses. The others' effects are not ported, though they
+/// count as executed.
 fn upgrade_implementation(
     list: &mut ObjectList,
     object: usize,
@@ -423,6 +427,12 @@ fn upgrade_implementation(
                 None => d.new_command_set.clone(),
             };
         }
+        // `ObjectCreationUpgrade`: the list runs with the upgraded object as
+        // its primary, so its objects start where it stands (or, for
+        // `SkipIfSignificantlyAirborne`, only when it is near the ground).
+        ModuleData::ObjectCreationUpgrade(d) => {
+            crate::ocl::create(list, ctx, d.ocl, object, None, 0)?;
+        }
         ModuleData::Upgrade(_) => {
             let made = &mut list.objects[object];
             let ModuleKind::Behavior(i) = made.modules[module].kind else {
@@ -434,6 +444,12 @@ fn upgrade_implementation(
             {
                 // The weapon set chooser picks the upgraded set later.
                 b"WeaponSetUpgrade" => made.weapon_set_flags |= WEAPONSET_PLAYER_UPGRADE,
+                // `setWeaponBonusCondition(WEAPONBONUSCONDITION_PLAYER_UPGRADE)`:
+                // the weapons themselves pick up the new damage through
+                // `computeBonus` when they next fire.
+                b"WeaponBonusUpgrade" => {
+                    made.weapon_bonus_condition |= WEAPONBONUSCONDITION_PLAYER_UPGRADE
+                }
                 // The object's AI module (the last one) chooses its normal
                 // set again, drawing for each upgraded locomotor.
                 b"LocomotorSetUpgrade" => {

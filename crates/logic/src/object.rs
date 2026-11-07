@@ -23,7 +23,7 @@ use crate::upgrade::{
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::locomotor::LocomotorStore;
-use iron_dunes_data::module::{ModuleData, MODULEINTERFACE_BODY};
+use iron_dunes_data::module::{GarrisonContainModuleData, ModuleData, MODULEINTERFACE_BODY};
 use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::special_power::SpecialPowerStore;
@@ -708,13 +708,13 @@ pub fn new_object(
             }
             continue;
         }
+        // GarrisonContain::onObjectCreated: each initial rider is made on
+        // the controlling player's default team, then put inside if the
+        // container takes it. A rider it does not take stays in the world,
+        // as the original only crashes on the failed check.
         if let ModuleData::GarrisonContain(d) = data {
-            if d.initial_roster.count > 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a garrison's initial roster is not ported",
-                ));
-            }
+            create_initial_roster(list, ctx, index, d)?;
+            continue;
         }
         let made = &mut list.objects[index].modules;
         if made[at].on_object_created(data, &refs, ctx.random) {
@@ -762,6 +762,42 @@ pub fn new_object(
     partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;
     Ok(index)
+}
+
+/// `GarrisonContain::onObjectCreated`: the initial roster is resolved once,
+/// and each rider is made on the controlling player's default team before
+/// the container is asked to take it. A rider the container refuses (full,
+/// or not valid for it) is left where it was made. A non-empty roster that
+/// names no template is bad data, which `ThingFactory::newObject` reports
+/// rather than ignores. Without a default team there is nobody to make the
+/// rider for; the original assumes one exists.
+fn create_initial_roster(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    let count = d.initial_roster.count;
+    if count <= 0 {
+        return Ok(());
+    }
+    let Some(roster) = ctx.things.find_index(&d.initial_roster.template_name) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a garrison's initial roster names no template",
+        ));
+    };
+    for _ in 0..count {
+        let player = controlling_player(list, ctx, container);
+        let Some(team) = ctx.players.players[player].default_team else {
+            break;
+        };
+        let payload = new_object(list, ctx, roster, Some(team), 0)?;
+        if crate::contain::is_valid_for_entering(list, ctx, container, payload, true)? {
+            crate::contain::add_entering(list, ctx, container, payload)?;
+        }
+    }
+    Ok(())
 }
 
 /// `WeaponSetFlags` bits: `WEAPONSET_VETERAN`, `ELITE` and `HERO`.
