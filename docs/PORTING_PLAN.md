@@ -479,6 +479,20 @@ target homing and its frame dispatch; the manual particle-cannon retargeting
 helper; and `AISkirmishPlayer::checkBridges` as a building block with its
 waypoint and dozer repair path. The remaining limitations are the ones listed
 in `COMPATIBILITY.md` and the handoff below.
+Round 041 ports more of campaigns, saves and serialization without claiming a
+new milestone: `CampaignManager` runtime selection (`set_campaign`,
+`set_campaign_and_mission`, `goto_next_mission`, mission numbering, victory
+and rank points); the campaign start assembly in `start_campaign_game`
+(observer, validation, team-factory reset, `PlayerList::new_game`, the
+side-to-player script engine and `VICTORY_NOBUILDINGS`); challenge
+locked-general filtering in `place_challenge_network_buildings`; the challenge
+`ThePlayer`/`teamThePlayer` script aliases and enemy fallback; the engine-core
+`XferSave`/`XferLoad` field, block, string and STL primitives; the save-game
+container with `GameState`, `GameStateMap` and `SkirmishGameInfo`/`Money`; and
+`TeamFactory`, `PartitionManager` and `TunnelTracker` xfer. The campaign start
+is still not called by production `startNewGame`, and no real `.sav` corpus is
+present, so whole-save compatibility is not proven. The remaining limitations
+are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

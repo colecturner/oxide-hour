@@ -916,7 +916,19 @@ parse completely. The installation test checks this.
     case and are lowercased when `getNextMission` looks them up, while
     `getMission` compares the name as given. `BriefingVoice = NoSound`
     leaves the voice as it was. The stock file gives 17 campaigns (9 of
-    them challenges) whose missions each chain from the first.
+    them challenges) whose missions each chain from the first. Runtime
+    selection is kept: `set_campaign` matches without case and starts at
+    the first mission; an unknown campaign clears the campaign, mission
+    and rank points and resets the difficulty, leaving victory alone.
+    `set_campaign_and_mission` with an empty mission goes through
+    `set_campaign`; otherwise the mission is compared as given and an
+    unknown campaign leaves the selection alone. Selection is by list
+    index, so it is only meaningful after the INI load; a replacement
+    moves the entry. `goto_next_mission` does nothing without both a
+    campaign and a mission.
+    `current_mission_number` is 0-based from -1, walking to the last index
+    when a campaign has no current mission, and `rank_points` always
+    returns 0.
 
 45. Challenge generals (`ChallengeMode.ini`, which
     `ChallengeGenerals::init` loads by itself): the `ChallengeGenerals`
@@ -1202,6 +1214,15 @@ interface are not.
    upgrades, sciences, `m_skillPointsModifier` and the other `Player::xfer`
    fields are deliberately not included, as in retail 1.04. No frame-level
    caller invokes it yet.
+2b. Campaign start (`game_logic::start_campaign_game`): adds the replay
+   observer side and its team, validates the sides, resets the team
+   factory and runs `PlayerList::new_game`, then creates the script engine
+   with `script_engine::new_map_for_players` and sets
+   `VICTORY_NOBUILDINGS`. It deliberately does not run skirmish side
+   preparation, inject slot sides, load terrain, run `PlayerList::new_map`
+   or add challenge relationships; the caller does those around it. The
+   campaign branch is a helper only: production `startNewGame` does not
+   call it yet.
 3. Player type: `Player::initFromDict` uses the saved skirmish sides
    staged by `game_logic::prepare_skirmish_game_sides`. An occupied slot's
    side with `playerIsSkirmish` true becomes a skirmish computer only when
@@ -1210,8 +1231,9 @@ interface are not.
    preparation. A side without the mark is human when `playerIsHuman` is
    true, else a campaign computer. `prepare_skirmish_game_sides` saves the
    sides, teams and slot dictionaries, and `PlayerList::new_game` runs the
-   branch after the caller's `SidesList::validate_sides`; `startNewGame`
-   itself is still not integrated. Human players are preorder when
+   branch after the caller's `SidesList::validate_sides`; the full
+   `startNewGame` is still not integrated, and `start_campaign_game` covers
+   only its campaign branch. Human players are preorder when
    `playerIsPreorder` is true. `NewGameContext::force_skirmish_ai` still
    gives every computer a skirmish AI (`AIData`'s `ForceSkirmishAI` is not
    read here); the skirmish helper does not set it.
@@ -1343,10 +1365,15 @@ interface are not.
    An off-map ring candidate is rejected as in `tryPosition`;
    only an off-map search center is returned unchanged. `NetworkStartSlot`
    and `place_network_buildings` expose the ordered loop over occupied
-   slots; the caller supplies placeable, non-observer slots (the original
-   also skips locked generals and old factions). The general
-   `GameLogic::startNewGame` call site is not wired yet; the headless gate
-   and scenario core call the per-player helper.
+   slots; the caller supplies placeable, non-observer slots.
+   `place_challenge_network_buildings` additionally skips a slot whose
+   player template names a challenge general whose `StartsEnabled` is
+   false, matching the case-insensitive lookup; a template no persona
+   names is placeable, and an out-of-range template index is `InvalidData`
+   instead of the original's null dereference. Old factions remain the
+   caller's filter. The general `GameLogic::startNewGame` call site is not
+   wired yet; the headless gate and scenario core call the per-player
+   helper, and production does not call the challenge helper.
 8b. Script sides and players: `ScriptEngine::new_map_for_players` resolves
    each side's `playerName` through `PlayerList::find_player_with_name_key`.
    This is a deliberate compatibility deviation from retail, which sets
@@ -1360,9 +1387,18 @@ interface are not.
    condition and random-draw order are unchanged. `script_engine::new_map`
    keeps retail's side-index mapping for callers whose sides are built in
    player order. The headless gate and scenario core use
-   `new_map_for_players`;
-   `GameLogic::startNewGame`'s own script-engine creation is still not
-   ported, so production does not use the side-to-player mapping yet.
+   `new_map_for_players`; `game_logic::start_campaign_game` creates the
+   campaign branch's engine with it, but production
+   `GameLogic::startNewGame` does not call that helper yet, so production
+   does not use the side-to-player mapping.
+8c. Challenge script names (`ThePlayer`, `teamThePlayer`): when the
+   current campaign is a challenge, `ThePlayer` resolves to the local
+   player and `teamThePlayer` to that player's default team; the enemy
+   fallback skips a human whose player name key is `ThePlayer`. Without
+   the flag both stay ordinary names. The fallback keeps the original
+   loop's quirk: a skipped `ThePlayer` that is the last player is still
+   returned. `new_map_for_campaign` carries the caller's
+   `Campaign::is_challenge_campaign`; production does not call it yet.
 9. The community tree matches these, except that `createInactiveTeam`
    returns null where EA's throws, and its `newGame` also assigns slot
    indices from the game info.
@@ -4611,6 +4647,117 @@ target (the drop's first path still jogs), Chinook passenger attacks,
 rappel layers over rubble bridges, heal-pad ejection on defection,
 rectangular box minefields, and stealth over open-container riders. The
 remaining limitations are the ones listed above.
+
+## Findings on save-game files
+
+Sources: `Xfer.h`, `Xfer.cpp`, `XferSave.cpp` and `XferLoad.cpp`;
+`GameState.cpp`, `GameStateMap.cpp`, `GameInfo.cpp` and `Money.cpp`;
+`GameState.h`, `GameLogic.h` and `NetworkDefs.h`; `Team.cpp`,
+`PartitionManager.cpp` and `TunnelTracker.cpp` from both pinned trees. The
+port reads and writes the Xfer primitives and the save container, and
+serializes `GameState`, `GameStateMap`, `SkirmishGameInfo`, `Money`, the
+team factory, the partition and a tunnel tracker; the live game-state
+layer, the remaining object, player-list and campaign blocks and the
+loading side effects are not ported.
+
+1. `XferSave`/`XferLoad` use the retail Win32 widths: `Real`,
+   `Int`, `UnsignedInt`, `ObjectID` and `DrawableID` four bytes,
+   `Short`/`UnsignedShort` two, `Byte`/`UnsignedByte`/`Bool` one and
+   `Int64` eight, all little-endian and field by field, so Rust struct
+   padding never reaches the file. A block is a four-byte size
+   backpatched when it ends; the size excludes its own four bytes.
+   `skip` moves the cursor; a negative size is rejected rather than
+   seeking backwards. ASCII and Unicode strings carry one length byte;
+   loading stops at a stored NUL, and a save-side string above 255 units
+   is rejected before the length byte, matching retail's check. A loaded
+   `Bool` is true for any nonzero byte. `xferSnapshot` asks the snapshot
+   to transfer its fields but does not queue `loadPostProcess`; that
+   registry belongs to the caller.
+2. A save file is a sequence of blocks followed by `SG_EOF`. Each block is
+   an ASCII name, a four-byte little-endian payload size that excludes the
+   size field itself, and the payload. Loading stops at `SG_EOF` and skips
+   an unknown block by its size; a known block name must match exactly. A
+   mission save keeps only `CHUNK_GameState` and `CHUNK_Campaign`.
+3. `GameState::xfer` version 2 writes the four-byte save-file type, the
+   mission map name, eight `UnsignedShort` `SYSTEMTIME` words, the Unicode
+   description, the ASCII map label and campaign side, and the mission
+   number. Retail fills the date and campaign/label fields from the host
+   clock and live globals; the port takes those values from the caller.
+4. Portable map names use Windows backslashes and are lowercased in full,
+   including the `Save\`, `Maps\` and `UserData\Maps\` prefixes. The save
+   directory carries its trailing backslash; the map directories do not.
+   An empty directory disables that mapping and leaves the input lowercased
+   unchanged.
+5. `GameStateMap::xfer` version 2 stores the portable save and pristine
+   names, the game mode, a nested block with the raw `.map` bytes, the
+   object and drawable ID counters, and `SkirmishGameInfo` only in
+   `GAME_SKIRMISH`. Extraction, ID-counter restoration, map-name
+   rewriting, `startNewGame` and the loading flag are not ported.
+6. `SkirmishGameInfo::xfer` version 4 stores eight fixed slots and always
+   reads eight even if the serialized count differs. Version 3 consumes
+   an obsolete bool after `superweaponRestriction`; versions below 3
+   default the restriction to zero and the starting cash to the supplied
+   default. `Money` is version 1 followed by an `UnsignedInt`. Slot
+   application remains unported.
+7. `TeamFactory::xfer` version 1 writes the unique team ID, then the
+   prototypes in the `m_prototypes` name-key map's order rather than
+   `TeamFactory::prototypes` creation order; a duplicate team name is not
+   entered in that map and is not written. Each prototype (version 2)
+   writes its owner's player index, its attack-priority name, the
+   production-condition flag, the template's production priority and its
+   teams newest first. Each team (version 1) writes its ID, member object
+   IDs newest first, then its state and flags, common-attack-target and
+   waypoint IDs, the 16 generic-script attempt flags and the team/player
+   relation overrides. Member IDs become object indexes in
+   `Team::load_post_process`, after all objects load, and set the member
+   list directly; a missing ID is an error. Waypoint 0 is none only when
+   the terrain has no waypoint 0;
+   other IDs map through the terrain's waypoints. `m_enteredOrExited` and
+   the generic-script flags live on `ObjectList`, not `Team`, and are
+   transferred through it. Relation maps are written in ascending key
+   order even though retail's `std::hash_map` order is unspecified; load
+   accepts any order, so byte-identical relation-map output is not
+   guaranteed. The production-condition script is not saved and is looked
+   up again lazily. The unique team and prototype ID counters are
+   restored past the highest loaded IDs, but prototype IDs themselves are
+   never renumbered: the sides must be reloaded with the factory reset
+   before the block is read. Missing instance teams are created on load
+   and the prototype's instance list is replaced with the file's
+   newest-first order.
+8. `PartitionCell::xfer` and `PartitionManager::xfer` write the retail
+   version-1 cell and version-2 manager blocks. The manager writes its
+   cell size, which must match exactly on load, its total cell count,
+   which must equal the cell array's length, every cell's 16
+   `ShroudLevel`s as one contiguous 64-byte block in x-major allocation
+   order, and, from version 2, the pending undo-shroud queue in
+   front-to-back order. Each queued `SightingInfo` is its version-1
+   record: location, how far, a two-byte `PlayerMaskType` and its data.
+   Saving does not rotate the queue; loading clears and repopulates it,
+   then marks the shroud stale for the client to refresh. Threats, cash,
+   object intersections, cached ground heights, dirty lists and object
+   partition data are not in the snapshot.
+9. A tunnel tracker saves in retail 1.04's version 1
+   `RETAIL_COMPATIBLE_XFER_SAVE` layout: the outer version byte,
+   `xferSTLObjectIDList` (its own version and `UnsignedShort` count) over
+   `tunnel_ids`, an `Int` contain count, that many contain object IDs,
+   and a trailing `UnsignedInt` tunnel count. Saving writes
+   `tunnel_ids.len()` as the count and translates the port's `contained`
+   object indexes to their IDs; `cur_nemesis` and `nemesis_timestamp` are
+   not serialized, so loading leaves the destination's values untouched.
+   Loading keeps the contain IDs in `TunnelTrackerPending` because
+   `CHUNK_Players` precedes `CHUNK_GameLogic`;
+   `tunnel_tracker_load_post_process` then resolves them through
+   `ObjectList` in file order and reports `InvalidData` for a missing
+   object without partially rebuilding `contained`. The community
+   version 2 layout, which drops the trailing tunnel count and adds
+   `needsFullHealTimeUpdate`, is not written or accepted.
+10. Not ported: `GameStateMap`'s map extraction and game restart side
+    effects, skirmish slot application, mission-load `InitRandom(0)` and
+    new-game message, the remaining save blocks (`CampaignManager`,
+    `PlayerList`, etc.), the community path-containment guard, and the
+    science, kind-of, upgrade-mask and map-name helper transfers. The
+    tests are synthetic; no real `.sav` corpus is present, so whole-save
+    compatibility is not proven.
 
 ## Findings on replay files
 
