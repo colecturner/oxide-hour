@@ -439,7 +439,7 @@ not a faction structure). The remaining limitations are the ones listed in
 Round 038 ports more of special abilities, containers, aircraft, creation
 lists and tooling without claiming a new milestone: the hacker's building
 disable and Black Lotus's vehicle disable with the finite `DISABLED_HACKED`
-frame (expiry clearing remains unported), the bunker buster's update arm and
+frame, the bunker buster's update arm and
 garrison/tunnel bust (caves keep their riders), garrison `HealObjects` and
 `MobileGarrison`, transport regeneration through an activated Overlord's
 redirected contain, parking-place spawn exits and reservations,
@@ -469,6 +469,16 @@ returning its cell infos with Winding River entry-path coverage;
 missile-launcher doors and the Baikonur detonation; `ObjectCreationUpgrade` and
 `WeaponBonusUpgrade`; and garrison `InitialRoster` creation. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 040 ports more of weapons, AI, crates and aircraft without claiming a
+new milestone: leech-range weapons and their object-CRC byte; the out-of-ammo
+weapon damage estimate; power-plant sabotage's timed outage through
+`Player::update` and the power-plant, internet-center, military-factory and
+supply-dropzone sabotage crates; `SUPPLY_SOURCE_ATTACKED` and the power script
+conditions reading an active sabotage; `FS_AIRFIELD` combat drops; smart-bomb
+target homing and its frame dispatch; the manual particle-cannon retargeting
+helper; and `AISkirmishPlayer::checkBridges` as a building block with its
+waypoint and dozer repair path. The remaining limitations are the ones listed
+in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
