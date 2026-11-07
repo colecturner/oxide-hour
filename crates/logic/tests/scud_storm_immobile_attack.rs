@@ -27,7 +27,6 @@ use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_logic::weapon::{Weapon, WeaponLock, WeaponStatus};
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io::ErrorKind;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -498,8 +497,11 @@ fn a_mobile_source_still_starts_its_position_attack_in_the_approach() {
 }
 
 #[test]
-fn continue_range_still_stops_while_a_turret_position_attack_aims_and_fires() {
+fn a_continue_range_and_a_turret_position_attack_both_take_the_secondary() {
     with_game(|list, ctx, own| {
+        // A continue-range weapon's position attack is ported: the
+        // nugget's SECONDARY slot is current and locked and the AI attacks
+        // the position.
         let source = spawn(
             list,
             ctx,
@@ -507,22 +509,14 @@ fn continue_range_still_stops_while_a_turret_position_attack_aims_and_fires() {
             own,
             [100.0, 100.0, 0.0],
         );
-        let error = do_special_power_at_location(
-            list,
-            ctx,
-            source,
-            b"SuperweaponSecondaryAttack",
-            [400.0, 100.0, 0.0],
-        )
-        .expect_err("the continue-range position attack is not ported");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(
-            error.to_string(),
-            "a continue-range weapon's attack on a position is not ported"
-        );
+        let target = [400.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
+            .unwrap();
         let set = &list.objects[source].weapon_set;
-        assert_eq!(set.current, 0, "the previous weapon slot");
-        assert_eq!(set.lock, WeaponLock::NotLocked);
+        assert_eq!(set.current, 1, "the nugget's SECONDARY slot");
+        assert_eq!(set.lock, WeaponLock::Temporarily);
+        assert_eq!(machine(list, source).goal_position, target);
+        assert!(matches!(machine(list, source).state, AiStateId::Attack(_)));
 
         // A turret position attack is ported: the nugget's SECONDARY slot
         // stays current and locked, the turret takes the position, and its

@@ -26,7 +26,7 @@ use crate::module::{
 };
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
-    LAYER_WALL, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    LAYER_WALL,
 };
 use crate::pathfind::destination::{
     adjust_destination, adjust_to_possible_destination, snap_closest_goal_position, snap_position,
@@ -71,9 +71,6 @@ const OBJECT_STATUS_IS_USING_ABILITY: u128 = 1 << 24;
 const ATTACK_RETRY_COUNT: i32 = 5;
 const ATTACK_CLOSE_ENOUGH_CELLS: i32 = 8;
 
-/// `OBJECT_STATUS_SOLD`.
-const OBJECT_STATUS_SOLD: u128 = 1 << 19;
-
 /// `KINDOFMASK_FS`, the faction structures.
 pub(super) const FACTION_STRUCTURES: [&str; 14] = [
     "FS_FACTORY",
@@ -92,9 +89,8 @@ pub(super) const FACTION_STRUCTURES: [&str; 14] = [
     "FS_AIRFIELD",
 ];
 
-/// `DISABLED_HELD` and `DISABLED_SUBDUED`.
+/// `DISABLED_HELD`.
 const DISABLED_HELD: u32 = 3;
-const DISABLED_SUBDUED: u32 = 10;
 
 /// `AI_ALERT` and `AI_AGGRESSIVE`, the attitudes that make a computer
 /// player's move an attack move.
@@ -1122,8 +1118,9 @@ pub(crate) fn update_move_to(
 /// unit's final position is only for a saved game), its goal set where
 /// it is told, the command's source kept, and it enters
 /// `AI_ATTACK_MOVE_TO`. The current weapon's shots are left unlimited,
-/// as they are until an attack limits them. The other AI modules' attack
-/// moves are not ported.
+/// as they are until an attack limits them. An assault transport's attack
+/// move is not ported: its own `m_isAttackMove` re-issue state is not
+/// modelled.
 pub fn ai_attack_move_to_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1208,9 +1205,9 @@ pub(crate) fn ai_get_healed(
     heal_pad: usize,
     source: CommandSource,
 ) -> io::Result<()> {
-    if ai(list, object, module).jet.is_some() {
-        return Err(unsupported("a jet getting healed is not ported"));
-    }
+    // `AssaultTransportAIUpdate::aiDoCommand` forgets its members for a
+    // command from outside the AI before the base dispatch.
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(());
@@ -1225,7 +1222,9 @@ pub(crate) fn ai_get_healed(
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+        && thing.behavior_modules[i].name.as_slice() != b"AssaultTransportAIUpdate"
+    {
         return Err(unsupported(&format!(
             "a unit with {} entering a heal pad is not ported",
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
@@ -1246,6 +1245,9 @@ pub fn ai_enter(
     goal: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AssaultTransportAIUpdate::aiDoCommand` forgets its members for a
+    // command from outside the AI before the base dispatch.
+    reset_assault_transport_for_command(list, object, module, source);
     if list.objects[object].effectively_dead {
         return Ok(());
     }
@@ -1283,7 +1285,9 @@ fn private_enter(
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+        && thing.behavior_modules[i].name.as_slice() != b"AssaultTransportAIUpdate"
+    {
         return Err(unsupported(&format!(
             "a unit with {} entering is not ported",
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
@@ -1294,6 +1298,11 @@ fn private_enter(
     }
     if !can_enter_object(list, ctx, object, goal, false)? {
         return Ok(());
+    }
+    // `JetAIUpdate::privateEnter` is its own: it lands at a parking place
+    // rather than entering a contain.
+    if ai(list, object, module).jet.is_some() {
+        return private_enter_jet(list, ctx, object, module, goal, source);
     }
     exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
@@ -1326,6 +1335,186 @@ fn private_enter(
     Ok(())
 }
 
+/// A parking place interface on an object: a flight deck or an airfield,
+/// and the module.
+#[derive(Clone, Copy)]
+struct ParkingPlaceInterface {
+    flight_deck: bool,
+    object: usize,
+    module: usize,
+}
+
+/// The first parking place interface in module order, as `getPP` finds it.
+fn first_parking_place(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<ParkingPlaceInterface> {
+    (0..list.objects[object].modules.len()).find_map(|module| {
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::FlightDeckBehavior(_)) => Some(ParkingPlaceInterface {
+                flight_deck: true,
+                object,
+                module,
+            }),
+            Some(ModuleData::ParkingPlaceBehavior(_)) => Some(ParkingPlaceInterface {
+                flight_deck: false,
+                object,
+                module,
+            }),
+            _ => None,
+        }
+    })
+}
+
+fn reserve_parking_place(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    pp: ParkingPlaceInterface,
+    id: ObjectId,
+    offset: f32,
+) -> io::Result<Option<crate::parking_place::PpInfo>> {
+    if pp.flight_deck {
+        crate::flight_deck::reserve_space(list, ctx, pp.object, pp.module, id, offset)
+    } else {
+        crate::parking_place::reserve_space(list, ctx, pp.object, pp.module, id, offset)
+    }
+}
+
+fn release_parking_place(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    pp: ParkingPlaceInterface,
+    id: ObjectId,
+) -> io::Result<()> {
+    if pp.flight_deck {
+        crate::flight_deck::release_space(list, pp.object, pp.module, id);
+        Ok(())
+    } else {
+        crate::parking_place::release_space(list, ctx, pp.object, pp.module, id)
+    }
+}
+
+/// `JetAIUpdate::doLandingCommand`, through `JetAIUpdate::privateEnter`:
+/// reserve a parking place on the target, make it the jet's producer
+/// (giving up an older one) and head back for landing. A target with no
+/// parking place, such as a heal pad, leaves the jet be. A landing
+/// already under way ignores the order.
+fn private_enter_jet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if ai(list, object, module)
+        .jet
+        .as_ref()
+        .is_some_and(|jet| jet.landing_in_progress)
+    {
+        return Ok(());
+    }
+    let id = list.objects[object].id;
+    let helipad = is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PRODUCED_AT_HELIPAD",
+    );
+    if helipad {
+        // The airfield's own position, unless a spot is found around it.
+        let center = list.objects[goal].position;
+        let radius = crate::minefield::bounding_circle_radius(&list.objects[goal].geometry) * 10.0;
+        let found = crate::build_assistant::find_position_around(
+            list,
+            ctx,
+            center,
+            radius,
+            crate::build_assistant::ANY_Z_DELTA,
+            None,
+        )?;
+        if let Some(jet) = ai_mut(list, object, module).jet.as_mut() {
+            jet.landing_pos_for_helipad = found.unwrap_or(center);
+        }
+    }
+    let offset = super::jet::parking_offset(list, ctx, object);
+    let mut chosen = None;
+    for pp_module in 0..list.objects[goal].modules.len() {
+        let pp = match module_data(list, ctx, goal, pp_module) {
+            Some(ModuleData::FlightDeckBehavior(_)) => ParkingPlaceInterface {
+                flight_deck: true,
+                object: goal,
+                module: pp_module,
+            },
+            Some(ModuleData::ParkingPlaceBehavior(_)) => ParkingPlaceInterface {
+                flight_deck: false,
+                object: goal,
+                module: pp_module,
+            },
+            _ => continue,
+        };
+        // A helipad unit needs no space reserved; another jet reserves one
+        // to find out whether the airfield will take it.
+        if helipad || reserve_parking_place(list, ctx, pp, id, offset)?.is_some() {
+            chosen = Some(pp);
+            break;
+        }
+    }
+    let Some(pp) = chosen else {
+        return Ok(());
+    };
+    // If the jet was parked at another airfield, give that space up. A
+    // dead, sold or non-airfield producer has no parking place to ask.
+    let old = list.objects[object].producer;
+    if old != INVALID_ID && old != list.objects[goal].id {
+        if let Some(old) = list.find(old) {
+            let old_o = &list.objects[old];
+            if !old_o.effectively_dead
+                && is_kind_of(&ctx.things.templates[old_o.template], "FS_AIRFIELD")
+                && old_o.status & crate::death::status_bit("SOLD") == 0
+            {
+                if let Some(old_pp) = first_parking_place(list, ctx, old) {
+                    release_parking_place(list, ctx, old_pp, id)?;
+                }
+            }
+        }
+    }
+    list.objects[object].producer = list.objects[goal].id;
+    ai_mut(list, object, module)
+        .jet
+        .as_mut()
+        .expect("a jet's state")
+        .use_special_return_loco = false;
+    ai_mut(list, object, module).last_command_source = source;
+    // `StateMachine::setState(RETURNING_FOR_LANDING)` and its onEnter.
+    exit_state_to_clear(list, ctx, object, module)?;
+    machine(list, object, module).sleep_till = 0;
+    let initial = new_move_to(list, object, module, [0.0; 3], false);
+    machine(list, object, module).state = AiStateId::ReturningForLanding(initial);
+    let goal_position = if helipad {
+        ai(list, object, module)
+            .jet
+            .as_ref()
+            .expect("a jet's state")
+            .landing_pos_for_helipad
+    } else {
+        let info =
+            reserve_parking_place(list, ctx, pp, id, offset)?.expect("the space just reserved");
+        let needs_runway = match module_data(list, ctx, object, module) {
+            Some(ModuleData::JetAiUpdate(data)) => data.needs_runway,
+            _ => unreachable!("a jet's data"),
+        };
+        if needs_runway {
+            info.runway_approach
+        } else {
+            info.parking_space
+        }
+    };
+    let mut state = new_move_to(list, object, module, goal_position, false);
+    internal_on_enter(list, ctx, object, module, &mut state)?;
+    machine(list, object, module).state = AiStateId::ReturningForLanding(state);
+    Ok(())
+}
+
 /// `AIEnterState::onEnter` within another state: the move, if it may enter.
 pub(super) fn begin_enter(
     list: &mut ObjectList,
@@ -1349,18 +1538,9 @@ pub(super) fn begin_enter(
     Ok(Some(move_to))
 }
 
-/// `DISABLED_UNMANNED`, as a mask.
-const DISABLED_UNMANNED: u32 = 1 << 5;
-
-/// `ActionManager::canEnterObject`, from the AI or a script: not the dead,
-/// nor what is under construction or sold; no mob, cargo plane, structure or
-/// immobile object, nor at what a microwave tank subdues. Infantry may take
-/// over an unmanned vehicle. A unit with a crate's collide module may want to
-/// collide with the goal instead, and an aircraft looks for a place at an
-/// airfield, neither of which is ported. It must have a contain: a heal pad
-/// wants the hurt, another player's container must be empty of all but
-/// stealthed riders (whose capacity is not checked) and not a faction
-/// structure; then the unit must be transportable, and the container valid.
+/// `ActionManager::canEnterObject`, from the AI or a script. The guard
+/// path has the same checks plus the aircraft/airfield special case, so
+/// an aircraft looks for a place at an airfield there.
 fn can_enter_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1368,80 +1548,7 @@ fn can_enter_object(
     target: usize,
     check_capacity: bool,
 ) -> io::Result<bool> {
-    let (o, pad) = (&list.objects[object], &list.objects[target]);
-    let (thing, pad_thing) = (
-        &ctx.things.templates[o.template],
-        &ctx.things.templates[pad.template],
-    );
-    if object == target
-        || pad.effectively_dead
-        || o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
-        || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
-        || is_kind_of(thing, "IGNORED_IN_GUI")
-        || is_kind_of(thing, "MOB_NEXUS")
-        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
-        || pad.disabled_mask & (1 << DISABLED_SUBDUED) != 0
-        || is_kind_of(thing, "STRUCTURE")
-        || is_kind_of(thing, "IMMOBILE")
-    {
-        return Ok(false);
-    }
-    if is_kind_of(thing, "INFANTRY")
-        && pad.disabled_mask & DISABLED_UNMANNED != 0
-        && !is_kind_of(thing, "REJECT_UNMANNED")
-    {
-        return Ok(true);
-    }
-    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
-        return Err(unsupported(
-            "an aircraft entering an airfield is not ported",
-        ));
-    }
-    if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
-        return Ok(true);
-    }
-    if !crate::contain::has_contain(list, ctx, target) {
-        return Ok(false);
-    }
-    let is_heal = (0..pad.modules.len()).any(|m| {
-        matches!(
-            module_data(list, ctx, target, m),
-            Some(ModuleData::HealContain(_))
-        )
-    });
-    if is_heal {
-        if let Some(body) = o.body.and_then(|b| match &o.modules[b].state {
-            ModuleState::ActiveBody(body) => Some(body),
-            _ => None,
-        }) {
-            if body.current_health == body.max_health {
-                return Ok(false);
-            }
-        }
-    }
-    let mut check_capacity = check_capacity;
-    if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
-        let is_stealthed = |x: &crate::object::Object| {
-            is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
-        };
-        let riders = || {
-            list.objects
-                .iter()
-                .filter(|x| x.contained_by == Some(target))
-        };
-        if riders().any(|x| !is_stealthed(x))
-            || FACTION_STRUCTURES.iter().any(|k| is_kind_of(pad_thing, k))
-        {
-            return Ok(false);
-        }
-        if riders().next().is_some() {
-            check_capacity = false;
-        }
-    }
-    if check_capacity && thing.transport_slot_count == 0 {
-        return Ok(false);
-    }
-    crate::contain::is_valid_for_entering(list, ctx, target, object, check_capacity)
+    super::guard::can_enter_object(list, ctx, object, target, check_capacity)
 }
 
 /// `AIEnterState::update`: without its goal, or when it may no longer
@@ -3353,7 +3460,9 @@ pub fn ai_move_away_from_unit(
     {
         return Ok(());
     }
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+        && thing.behavior_modules[i].name.as_slice() != b"AssaultTransportAIUpdate"
+    {
         return Err(unsupported(&format!(
             "a unit with {} moving out of the way is not ported",
             String::from_utf8_lossy(&thing.behavior_modules[i].name)

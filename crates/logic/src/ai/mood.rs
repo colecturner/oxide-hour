@@ -597,9 +597,11 @@ fn contact_collision(list: &ObjectList, source: usize, target: usize) -> bool {
     crate::collide::geom_collides_with_geom(&from, &to)
 }
 
-/// `Object::getAbleToAttackSpecificObject` for a new target from the AI,
-/// as `PartitionFilterPossibleToAttack` asks: whether it is possible, now
-/// or after moving. (A masked victim is the enclosed kind of passenger.)
+/// `Object::getAbleToAttackSpecificObject` for a new target, as
+/// `PartitionFilterPossibleToAttack` asks: whether it is possible, now or
+/// after moving. A player's source also rejects an ally, a neutral that is
+/// not script-targetable (a neutral mine is allowed), and an enclosed
+/// rider. (A masked victim is the enclosed kind of passenger.)
 pub fn is_able_to_attack_specific_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -632,6 +634,21 @@ pub fn is_able_to_attack_specific_object(
         if v.status & status_bit("DISGUISED") != 0
             && !disguised_player_is_enemy(list, ctx, source, victim)
         {
+            return Ok(false);
+        }
+    }
+    if command_source == CommandSource::Player {
+        let relation = relationship(list, ctx, source, victim);
+        if relation != Relationship::Enemies
+            && !(is_kind_of(thing, "MINE") && relation != Relationship::Allies)
+            && (v.script_status & crate::properties::OBJECT_STATUS_SCRIPT_TARGETABLE == 0
+                || relation == Relationship::Allies)
+        {
+            return Ok(false);
+        }
+    }
+    if let Some(container) = v.contained_by {
+        if crate::contain::encloses(list, ctx, container, victim) {
             return Ok(false);
         }
     }

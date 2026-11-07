@@ -160,7 +160,7 @@ fn set_healee(list: &mut ObjectList, place: HealingPlace, id: ObjectId, add: boo
 
 /// `setAirfieldForHealing`: de-register with the old airfield, if it is a
 /// different one still found, then remember the new one.
-fn set_airfield_for_healing(
+pub(super) fn set_airfield_for_healing(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

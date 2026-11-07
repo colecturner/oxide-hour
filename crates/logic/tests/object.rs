@@ -15198,10 +15198,11 @@ fn an_aircraft_too_close_for_its_weapon_goes_on_past_its_victim() {
     assert_eq!(path.nodes[first].next_optimized, Some(last));
     let goal = path.nodes[last].position;
     let enemy_at = list.objects[enemy].position;
-    // 68.75 between the ranges (the range a quarter cell short), 5 for
-    // its own circle, and the victim's.
+    // 67.5 between the ranges (both a quarter cell short, as
+    // `getAttackRange` and `getMinimumAttackRange` rationalize them), 5
+    // for its own circle, and the victim's.
     let out = goal[0] - enemy_at[0];
-    assert!((73.75..80.0).contains(&out), "{goal:?}");
+    assert!((72.5..78.75).contains(&out), "{goal:?}");
     assert_eq!(goal[1], enemy_at[1]);
 }
 

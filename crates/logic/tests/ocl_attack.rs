@@ -28,7 +28,6 @@ use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_logic::weapon::WeaponLock;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io::ErrorKind;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -450,7 +449,7 @@ fn an_immobile_scud_storm_attack_nugget_locks_its_primary_weapon() {
 }
 
 #[test]
-fn a_continue_range_attack_nugget_failure_leaves_the_primary_unchanged() {
+fn a_continue_range_attack_nugget_locks_its_secondary_and_attacks_the_position() {
     with_game(|list, ctx, own| {
         let source = spawn(
             list,
@@ -460,19 +459,22 @@ fn a_continue_range_attack_nugget_failure_leaves_the_primary_unchanged() {
             [100.0, 100.0, 0.0],
         );
         let target = [300.0, 100.0, 0.0];
-        let error =
-            do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
-                .expect_err("the continue-range position attack is not ported");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(
-            error.to_string(),
-            "a continue-range weapon's attack on a position is not ported"
-        );
+        // `AttackNugget` locks its slot, then `aiAttackPosition`: a
+        // continue-range weapon attacks the position like any other.
+        do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
+            .unwrap();
 
         let set = &list.objects[source].weapon_set;
-        assert_eq!(set.current, 0, "the previous weapon slot");
-        assert_eq!(set.lock, WeaponLock::NotLocked);
-        assert!(matches!(machine(list, source).state, AiStateId::Idle));
+        assert_eq!(set.current, 1, "the nugget's SECONDARY slot");
+        assert_eq!(set.lock, WeaponLock::Temporarily);
+        let attack_machine = machine(list, source);
+        assert_eq!(attack_machine.goal_position, target);
+        assert_eq!(attack_machine.goal_object, INVALID_ID);
+        assert!(
+            matches!(attack_machine.state, AiStateId::Attack(_)),
+            "not an attack: {:?}",
+            attack_machine.state
+        );
     });
 }
 

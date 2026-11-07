@@ -1,8 +1,9 @@
 // A jet or flying Chinook whose `aiDoCommand` passes a face command to
-// `AIUpdateInterface` enters `AI_FACE_OBJECT`/`AI_FACE_POSITION`. Their
-// flight legs still need the command kept pending (or a take-off started),
-// which is not ported, so those cases return an explicit error instead of
-// silently dropping the order.
+// `AIUpdateInterface` enters `AI_FACE_OBJECT`/`AI_FACE_POSITION`; a command
+// already waiting is replaced. A command given during a flight leg, or to a
+// grounded craft that must take off first, still needs the face command kept
+// pending, which is not ported, so those cases return an explicit error
+// instead of silently dropping the order.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -495,7 +496,7 @@ fn a_chinook_in_a_flight_leg_never_silently_ignores_a_face_order() {
 }
 
 #[test]
-fn a_chinook_with_a_pending_command_never_silently_ignores_a_face_order() {
+fn a_flying_chinook_with_a_pending_command_replaces_it_and_faces() {
     with_game(|list, ctx, team| {
         let chinook = make(list, ctx, b"Airlifter", [100.0, 100.0, 0.0], team);
         settle(list, ctx);
@@ -503,10 +504,19 @@ fn a_chinook_with_a_pending_command_never_silently_ignores_a_face_order() {
             AiCommand::MoveTo([300.0, 300.0, 0.0]),
             CommandSource::Script,
         ));
-        assert_unsupported(
-            face(list, ctx, chinook, None, [100.0, 200.0, 0.0]),
-            "a Chinook with a pending command",
-        );
+        let goal = [100.0, 200.0, 0.0];
+        face(list, ctx, chinook, None, goal).unwrap();
+        let state = ai_state(list, chinook);
+        assert_eq!(state.chinook_pending, None);
+        let machine = state.machine.as_ref().expect("a machine");
+        assert_eq!(machine.goal_position, goal);
+        assert!(matches!(
+            machine.state,
+            AiStateId::Face {
+                object: false,
+                can_turn_in_place: true,
+            }
+        ));
     });
 }
 
@@ -547,7 +557,7 @@ fn a_jet_in_a_flight_leg_never_silently_ignores_a_face_order() {
 }
 
 #[test]
-fn a_jet_with_a_pending_command_never_silently_ignores_a_face_order() {
+fn a_jet_with_a_pending_command_replaces_it_and_faces() {
     with_game(|list, ctx, team| {
         let jet = make(list, ctx, b"TurnJet", [100.0, 100.0, 0.0], team);
         settle(list, ctx);
@@ -557,22 +567,44 @@ fn a_jet_with_a_pending_command_never_silently_ignores_a_face_order() {
             AiCommand::MoveTo([300.0, 300.0, 0.0]),
             CommandSource::Script,
         ));
-        assert_unsupported(
-            face(list, ctx, jet, None, [100.0, 200.0, 0.0]),
-            "a jet with a pending command",
-        );
+        let goal = [100.0, 200.0, 0.0];
+        face(list, ctx, jet, None, goal).unwrap();
+        let state = ai_state(list, jet);
+        assert!(!state.jet.as_ref().expect("a jet").has_pending_command);
+        let machine = state.machine.as_ref().expect("a machine");
+        assert_eq!(machine.goal_position, goal);
+        assert!(matches!(
+            machine.state,
+            AiStateId::Face {
+                object: false,
+                can_turn_in_place: true,
+            }
+        ));
     });
 }
 
 #[test]
-fn a_jet_without_a_current_locomotor_never_silently_ignores_a_face_order() {
+fn a_jet_without_a_current_locomotor_faces_without_turning_in_place() {
     with_game(|list, ctx, team| {
         let jet = make(list, ctx, b"TurnJet", [100.0, 100.0, 0.0], team);
         settle(list, ctx);
         ai_state_mut(list, jet).current_locomotor = None;
-        assert_unsupported(
-            face(list, ctx, jet, None, [100.0, 200.0, 0.0]),
-            "a jet with no current locomotor",
+        let goal = [100.0, 200.0, 0.0];
+        face(list, ctx, jet, None, goal).unwrap();
+        let machine = ai_state(list, jet).machine.as_ref().expect("a machine");
+        assert_eq!(machine.goal_position, goal);
+        assert!(matches!(
+            machine.state,
+            AiStateId::Face {
+                object: false,
+                can_turn_in_place: false,
+            }
+        ));
+        frame(list, ctx);
+        frame(list, ctx);
+        assert_eq!(
+            ai_state(list, jet).locomotor_goal,
+            LocomotorGoalType::PositionExplicit(goal)
         );
     });
 }

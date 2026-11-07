@@ -2,8 +2,8 @@
 //! (AIStates.cpp), a unit going after its victim or a fixed position, with
 //! `AIUpdateInterface::requestAttackPath`, `computeAttackPath` and
 //! `privateAttackPosition` (AIUpdate.cpp). A unit following its victim (a
-//! guard's) is not ported, as nothing asks for it yet. An aircraft's
-//! approach is not ported and keeps an explicit `Unsupported`.
+//! guard's) is not ported, as nothing asks for it yet. A missile's approach
+//! is not ported and keeps an explicit `Unsupported`.
 
 use super::attack::{
     attack, current_template, exit_attack, goal_pos_within_attack_range_to_position,
@@ -82,6 +82,44 @@ fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bo
     !is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0
 }
 
+/// `AIUpdateInterface::setGoalPositionClipped`: a position from a player is
+/// kept half a partition cell inside the map's extent; an aircraft
+/// significantly above the terrain keeps at least its current locomotor's
+/// preferred height from the edge instead. Any other source gives the
+/// position as it is. (The move command has the same helper in
+/// `ai::moving`, where `privateAttackPosition`'s call originally sits too.)
+fn set_goal_position_clipped(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> [f32; 3] {
+    let mut pos = pos;
+    if source == CommandSource::Player {
+        let mut fudge = list.partition.cell_size * 0.5;
+        if is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "AIRCRAFT",
+        ) && is_significantly_above_terrain(list, ctx, object)
+        {
+            if let Some(current) = ai(list, object, module).current_locomotor {
+                let preferred =
+                    ai(list, object, module).locomotor_set.locomotors[current].preferred_height;
+                fudge = fudge.max(preferred);
+            }
+        }
+        let [hi_x, hi_y] =
+            crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        // The low corner is the origin; the original checks the low edge
+        // before the high one, so the high edge wins where they cross.
+        pos[0] = pos[0].max(fudge).min(hi_x - fudge);
+        pos[1] = pos[1].max(fudge).min(hi_y - fudge);
+    }
+    pos
+}
+
 /// The object's and the victim's view from where the object stands, for one
 /// moving on the ground at a victim not high above it.
 fn view_blocked(
@@ -139,7 +177,7 @@ fn can_pursue(
 
 /// `Weapon::isTooClose`, 2D between bounding spheres.
 fn is_too_close(list: &ObjectList, object: usize, victim: usize, weapon: &WeaponTemplate) -> bool {
-    let minimum = weapon.minimum_attack_range;
+    let minimum = (weapon.minimum_attack_range - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
     if minimum == 0.0 {
         return false;
     }
@@ -855,7 +893,7 @@ fn compute_approach_target(
         dir = [dir[0] * shrink, dir[1] * shrink];
     }
     let dist = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
-    let minimum = weapon.minimum_attack_range;
+    let minimum = (weapon.minimum_attack_range - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
     if minimum > PATHFIND_CELL_SIZE_F && dist < minimum {
         // Too close: out from the victim, halfway between the ranges (and
         // both bounding circles) away. Aloft, it goes on ahead rather
@@ -921,6 +959,97 @@ fn compute_approach_target(
     Ok(approach)
 }
 
+/// `Weapon::computeApproachTarget` with no victim object: the vector from
+/// the position to the unit (`FROM_BOUNDINGSPHERE_2D`, shrunk by the unit's
+/// own circle only), nine tenths of the weapon's range from the position, at
+/// its height; the unit's own place if it is right there. An aircraft that
+/// adjusts its destination then finds a free cell in range near it. Within
+/// the weapon's minimum range, it backs off instead.
+fn compute_approach_target_at(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<[f32; 3]> {
+    let s = &list.objects[object];
+    // `getVectorTo(source, pos)`: pos - source, shrunk by the source's
+    // bounding circle, then flipped to point from the position to the unit.
+    let mut dir = [s.position[0] - pos[0], s.position[1] - pos[1], 0.0];
+    let actual = dir[0] * dir[0] + dir[1] * dir[1];
+    let total = bounding_circle_radius(&s.geometry);
+    if total > 0.0 {
+        let actual = actual.sqrt();
+        let shrunken = actual - total;
+        let shrink = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken / actual
+        };
+        dir = [dir[0] * shrink, dir[1] * shrink, 0.0];
+    }
+    let dist = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+    let minimum = (weapon.minimum_attack_range - PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
+    if minimum > PATHFIND_CELL_SIZE_F && dist < minimum {
+        // Too close: out from the position, halfway between the ranges (and
+        // the unit's bounding circle) away. Aloft, it goes on ahead rather
+        // than turning back, then stays on the map.
+        let mut dir = [s.position[0] - pos[0], s.position[1] - pos[1]];
+        let length = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        if length != 0.0 {
+            dir = [dir[0] / length, dir[1] / length];
+        }
+        let [x, y, z] = s.position;
+        if z - ground_height(ctx.terrain, x, y) > 0.0 {
+            let angle = f64::from(-dir[1]).atan2(f64::from(-dir[0])) as f32;
+            let mut rel = s.orientation - angle;
+            let two_pi = 2.0 * std::f32::consts::PI;
+            if rel > two_pi {
+                rel -= two_pi;
+            }
+            if rel < -two_pi {
+                rel += two_pi;
+            }
+            if rel.abs() < std::f32::consts::PI / 2.0 {
+                dir = [-dir[0], -dir[1]];
+            }
+        }
+        let bonus = crate::weapon::compute_bonus(list, ctx, object, weapon)?;
+        let range =
+            (attack_range(weapon, &bonus) + minimum) / 2.0 + bounding_circle_radius(&s.geometry);
+        let mut approach = [range * dir[0] + pos[0], range * dir[1] + pos[1], pos[2]];
+        // clipToTerrainExtent.
+        let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        for axis in 0..2 {
+            approach[axis] = approach[axis]
+                .max(PATHFIND_CELL_SIZE_F)
+                .min(hi[axis] - PATHFIND_CELL_SIZE_F);
+        }
+        return Ok(approach);
+    }
+    if dist < 0.001 {
+        return Ok(s.position);
+    }
+    if is_contact_weapon(weapon) {
+        return Ok(pos);
+    }
+    let dir = [dir[0] / dist, dir[1] / dist];
+    let bonus = crate::weapon::compute_bonus(list, ctx, object, weapon)?;
+    let range = attack_range(weapon, &bonus) * 0.9;
+    let mut approach = [range * dir[0] + pos[0], range * dir[1] + pos[1], pos[2]];
+    if crate::pathfind::destination::is_aircraft_that_adjusts_destination(
+        ctx,
+        ai(list, object, module),
+    ) {
+        // The original passes `pos` and the output as the same object, so
+        // the range check inside the search uses the unadjusted approach
+        // target as the position to attack.
+        adjust_target_destination_to_position(list, ctx, object, weapon, &mut approach)?;
+    }
+    Ok(approach)
+}
+
 /// `Pathfinder::adjustTargetDestination`: from the cell of the place (its
 /// corner for a unit that sits on corners), spiralling out over at most
 /// 400 more, the first ground cell the unit could take as its goal whose
@@ -950,6 +1079,63 @@ fn adjust_target_destination(
         if check_destination(list, ctx, object, cell, ground, radius, center)? {
             let pos = adjust_coord_to_cell(list, ctx, cell, center, ground)?;
             if is_goal_pos_within_attack_range(list, ctx, object, pos, victim, weapon)? {
+                *dest = pos;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let [mut i, mut j] = cell;
+    if check([i, j], dest)? {
+        return Ok(true);
+    }
+    let mut limit = 400;
+    let mut delta = 1;
+    while limit > 0 {
+        for (di, dj, grow) in [(1, 0, false), (0, 1, true), (-1, 0, false), (0, -1, true)] {
+            for _ in 0..delta {
+                i += di;
+                j += dj;
+                limit -= 1;
+                if check([i, j], dest)? {
+                    return Ok(true);
+                }
+            }
+            if grow {
+                delta += 1;
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// [`adjust_target_destination`] with a target position instead of a victim.
+/// The original passes the same object as `pos` and the output, so the range
+/// check uses the unadjusted approach target as the point being attacked.
+fn adjust_target_destination_to_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    weapon: &WeaponTemplate,
+    dest: &mut [f32; 3],
+) -> io::Result<bool> {
+    use crate::pathfind::destination::{adjust_coord_to_cell, check_destination, world_to_cell};
+    let (radius, center) = crate::pathfind::radius_and_center(&list.objects[object].geometry);
+    let mut at = *dest;
+    if !center {
+        at[0] += PATHFIND_CELL_SIZE_F / 2.0;
+        at[1] += PATHFIND_CELL_SIZE_F / 2.0;
+    }
+    let (cell, outside) = world_to_cell(list, at);
+    if outside {
+        return Ok(false);
+    }
+    let target = *dest;
+    let ground = crate::object::LAYER_GROUND;
+    let check = |cell: [i32; 2], dest: &mut [f32; 3]| -> io::Result<bool> {
+        if check_destination(list, ctx, object, cell, ground, radius, center)? {
+            let pos = adjust_coord_to_cell(list, ctx, cell, center, ground)?;
+            if goal_pos_within_attack_range_to_position(list, ctx, object, pos, target, weapon)? {
                 *dest = pos;
                 return Ok(true);
             }
@@ -1068,11 +1254,40 @@ pub(super) fn compute_attack_path(
         let local = [x, y, height];
         let [ox, oy, oz] = list.objects[object].position;
         if oz - ground_height(ctx.terrain, ox, oy) > 0.0 && !land_bound {
-            // EA builds a straight path from `Weapon::computeApproachTarget`
-            // with no victim object; that form is not ported.
-            return Err(unsupported(
-                "an airborne weapon's path to attack a position is not ported",
-            ));
+            // An airborne object does not pathfind: it builds a straight
+            // path to a place in range of the position.
+            let approach = compute_approach_target_at(list, ctx, object, module, local, weapon)?;
+            // A straight path already there, to here, stays.
+            if let Some(path) = &ai(list, object, module).path {
+                let close = path
+                    .first()
+                    .and_then(|start| path.nodes[start].next_optimized);
+                if let Some(close) = close {
+                    let at = path.nodes[close].position;
+                    let (dx, dy) = (approach[0] - at[0], approach[1] - at[1]);
+                    if path.nodes[close].next_optimized.is_none() && dx * dx + dy * dy < 0.25 {
+                        return Ok(true);
+                    }
+                }
+            }
+            destroy_path(ai_mut(list, object, module));
+            let mut path = crate::pathfind::path::Path {
+                cpop_countdown: crate::pathfind::path::MAX_CPOP,
+                ..crate::pathfind::path::Path::default()
+            };
+            path.prepend_node(approach, crate::object::LAYER_GROUND);
+            let mut from = list.objects[object].position;
+            from[2] = approach[2];
+            path.prepend_node(from, crate::object::LAYER_GROUND);
+            let first = path.first().expect("a node");
+            let next = path.nodes[first].next;
+            path.set_next_optimized(first, next);
+            let state = ai_mut(list, object, module);
+            state.path = Some(path);
+            state.path_timestamp = now;
+            state.blocked_frames = 0;
+            state.is_blocked_and_stuck = false;
+            return Ok(true);
         }
         destroy_path(ai_mut(list, object, module));
         list.pathfinder.ignore_obstacle = ai(list, object, module).ignore_obstacle;
@@ -1233,17 +1448,29 @@ fn position_mood_allows_attack(
         || ai(list, object, module).attitude != super::AI_SLEEP
 }
 
+/// `privateAttackPosition`'s last step: the shot limit goes on the weapon
+/// that is current after the attack's entry, whether or not it ended there.
+fn set_max_shot_count(list: &mut ObjectList, object: usize, max_shots: i32) {
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons.get_mut(current).and_then(Option::as_mut) {
+        weapon.max_shot_count = max_shots;
+    }
+}
+
 /// `AIUpdateInterface::privateAttackPosition`, for tests and later script or
-/// button wiring: a contact weapon whose point cannot be pathed to moves to a
+/// button wiring: a continue-range weapon looks for an attackable object
+/// near the point first, retargeting it (and limiting a fall-through attack
+/// to one shot); a contact weapon whose point cannot be pathed to moves to a
 /// pathable point at most 100 from it (`findPositionAround`'s default
-/// maximum), the machine's goal object is cleared, its goal position is the
-/// point, and the attack sub-machine starts in its position form. A
-/// continue-range weapon's retarget of a nearby object is not ported. The
-/// ordinary update dispatch drives the position aim and fire states. An
-/// immobile source's failed approach falls into the position aim when the
-/// point is in range and in view, as EA's default aim state would have
-/// started. A turreted unit's current-weapon turret takes the position as
-/// the approach starts, as EA calls `setTurretTargetPosition` there.
+/// maximum); a player's point is clipped into the map; the machine's goal
+/// object is cleared, its goal position is the point, and the attack
+/// sub-machine starts in its position form. The ordinary update dispatch
+/// drives the position aim and fire states. An immobile source's failed
+/// approach falls into the position aim when the point is in range and in
+/// view, as EA's default aim state would have started. A turreted unit's
+/// current-weapon turret takes the position as the approach starts, as EA
+/// calls `setTurretTargetPosition` there.
 pub fn ai_attack_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1256,17 +1483,31 @@ pub fn ai_attack_position(
     if list.objects[object].effectively_dead {
         return Ok(());
     }
-    if source == CommandSource::Player {
-        // setGoalPositionClipped's player-only clip to the map is not
-        // ported, as it is not for a player's move either.
-        return Err(unsupported("a player's attack on a position is not ported"));
-    }
+    let mut max_shots = max_shots;
     let mut local = pos;
     if let Some(weapon) = current_template(list, ctx, object) {
         if weapon.continue_attack_range > 0.0 {
-            return Err(unsupported(
-                "a continue-range weapon's attack on a position is not ported",
-            ));
+            // The original sets IGNORING_STEALTH around the search so a
+            // nearby mine or other stealthed object can be found.
+            list.objects[object].status |= status_bit("IGNORING_STEALTH");
+            let found = crate::partition::closest_object_to_position(
+                list,
+                local,
+                weapon.continue_attack_range,
+                |other| {
+                    Ok(super::mood::is_able_to_attack_specific_object(
+                        list, ctx, object, other, source,
+                    )? && list.objects[other].off_map == list.objects[object].off_map)
+                },
+            );
+            list.objects[object].status &= !status_bit("IGNORING_STEALTH");
+            if let Some(victim) = found? {
+                return super::attack::ai_attack_object_with_max_shots(
+                    list, ctx, object, module, victim, max_shots, source,
+                );
+            }
+            // No target: a position attack is allowed only one shot.
+            max_shots = 1;
         }
         if is_contact_weapon(weapon) {
             let surfaces = ai(list, object, module).locomotor_set.valid_surfaces;
@@ -1282,6 +1523,7 @@ pub fn ai_attack_position(
     }
     exit_state_to_clear(list, ctx, object, module)?;
     destroy_path(ai_mut(list, object, module));
+    local = set_goal_position_clipped(list, ctx, object, module, local, source);
     wake_up_now(list, ctx, object, module);
     let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
     let approach_move = pursue_move.clone();
@@ -1322,6 +1564,7 @@ pub fn ai_attack_position(
     {
         exit_attack(list, ctx, object, module)?;
         super::moving::enter_idle(list, ctx, object, module);
+        set_max_shot_count(list, object, max_shots);
         return Ok(());
     }
     super::attack::update_weapon_set(list, ctx, object);
@@ -1339,6 +1582,9 @@ pub fn ai_attack_position(
     if let Some(weapon) = list.objects[object].weapon_set.weapons[current].as_mut() {
         weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
     }
+    if current_template(list, ctx, object).is_some_and(|w| w.continue_attack_range > 0.0) {
+        list.objects[object].status |= status_bit("IGNORING_STEALTH");
+    }
     let mut step = enter_approach(list, ctx, object, module)?;
     // EA's `AttackStateMachine` starts in `AIM_AT_TARGET`, not the approach.
     // The port's position orders start in the approach so that a mobile unit
@@ -1355,12 +1601,10 @@ pub fn ai_attack_position(
             }
         }
     }
+    // `privateAttackPosition` sets the limit after `setState`, on whatever
+    // weapon is then current, even when the attack's entry has already ended.
+    set_max_shot_count(list, object, max_shots);
     if step == Step::Continue {
-        let set = &mut list.objects[object].weapon_set;
-        let current = set.current;
-        if let Some(weapon) = set.weapons[current].as_mut() {
-            weapon.max_shot_count = max_shots;
-        }
         list.objects[object].status |= status_bit("IS_ATTACKING");
     } else {
         exit_attack(list, ctx, object, module)?;

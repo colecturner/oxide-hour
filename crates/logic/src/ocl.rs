@@ -6,15 +6,20 @@
 //! the object is built and (if faction triggered) a playable side
 //! controls it.
 use crate::ai::{highest_layer_for_destination, layer_height};
+use crate::ai_player::potential_collisions;
 use crate::art::Matrix3D;
 use crate::body::DamageInfo;
+use crate::build_assistant::ANY_Z_DELTA;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
     NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::pathfind::{add_object_to_pathfind_map, ai_module, CellType, PATHFIND_CELL_SIZE_F};
+use crate::partition::{real_to_int_ceil, real_to_int_floor};
+use crate::pathfind::{
+    add_object_to_pathfind_map, ai_module, maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F,
+};
 use crate::physics::{
     apply_force, physics_module, set_pitch_yaw_roll_rates, Physics, ALLOW_BOUNCE, ALLOW_TO_FALL,
 };
@@ -27,6 +32,7 @@ use iron_dunes_data::module::{ModuleData, OclUpdateModuleData};
 use iron_dunes_data::ocl::{
     ApplyRandomForceNugget, DeliverPayloadNugget, GenericNugget, OclNugget,
 };
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::f32::consts::{PI, TAU};
 use std::io;
 
@@ -40,6 +46,9 @@ const RANDOM_FORCE: u32 = 0x20;
 const FLOATING: u32 = 0x40;
 const INHERIT_VELOCITY: u32 = 0x80;
 const WHIRLING: u32 = 0x100;
+
+/// `DISABLED_DEFAULT`.
+const DISABLED_DEFAULT: usize = 0;
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
@@ -329,6 +338,140 @@ fn create_internal(
     Ok(first)
 }
 
+/// `container->getContain()->isValidContainerFor(rider, true)` and
+/// `container->getContain()->addToContain(rider)` for an object creation
+/// list. A parachute keeps its own contain path; any other contain module
+/// goes through the shared dispatch. `false` when the container has no
+/// contain module, is already full, or forbids the rider, as the original's
+/// debug crash then leaves it where it was made.
+fn add_to_ocl_container(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<bool> {
+    if let Some((module, data)) = crate::parachute::parachute_module(list, ctx, container) {
+        if crate::parachute::is_valid_container_for(list, ctx, container, module, rider, data) {
+            crate::parachute::add_to_contain(list, ctx, container, module, rider)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if !crate::contain::has_contain(list, ctx, container) {
+        return Ok(false);
+    }
+    if !crate::contain::is_valid_for_entering(list, ctx, container, rider, true)? {
+        return Ok(false);
+    }
+    crate::contain::add_entering(list, ctx, container, rider)?;
+    Ok(true)
+}
+
+/// `PartitionManager::tryPosition` as a spread formation's search asks it:
+/// with `FPF_USE_HIGHEST_LAYER`, any height difference, no ignored or
+/// relationship object and no source to path to. The highest layer's height
+/// is used (a bridge's a little above), a cliff or water only refuses a
+/// ground-layer point, and the small collision sphere is tested on that
+/// layer.
+fn try_formation_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    center: [f32; 3],
+    dist: f32,
+    angle: f32,
+) -> io::Result<Option<[f32; 3]>> {
+    let (x, y) = (
+        dist * angle.cos() + center[0],
+        dist * angle.sin() + center[1],
+    );
+    let mut pos = [x, y, 99999.0];
+    let layer = highest_layer_for_destination(list, ctx, pos)?;
+    pos[2] = layer_height(list, ctx, x, y, layer)?;
+    // Slightly above the bridge, to account for fudge and sloppy art.
+    if layer != LAYER_GROUND {
+        pos[2] += 1.0;
+    }
+    if (pos[2] - center[2]).abs() > ANY_Z_DELTA {
+        return Ok(None);
+    }
+    if layer == LAYER_GROUND && ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
+        return Ok(None);
+    }
+    let cell_x = real_to_int_floor(x / PATHFIND_CELL_SIZE_F);
+    let cell_y = real_to_int_floor(y / PATHFIND_CELL_SIZE_F);
+    match list.pathfinder.cell_on(layer, cell_x, cell_y) {
+        Some(cell) if cell.kind != CellType::Impassable => {}
+        _ => return Ok(None),
+    }
+    if layer == LAYER_GROUND {
+        if let Some(terrain) = ctx.terrain {
+            if terrain.is_underwater(x, y)? {
+                return Ok(None);
+            }
+        }
+    }
+    let geometry = GeometryInfo {
+        geometry_type: GEOMETRY_NAMES
+            .iter()
+            .position(|&name| name == "SPHERE")
+            .expect("a geometry type"),
+        is_small: true,
+        height: 5.0,
+        major_radius: 5.0,
+        minor_radius: 5.0,
+    };
+    if !potential_collisions(list, geometry, pos, angle, true)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(pos))
+}
+
+/// `PartitionManager::findPositionAround` for a `SpreadFormation` nugget:
+/// `FPF_USE_HIGHEST_LAYER`, from the drawn minimum radius to the maximum,
+/// one point on the first ring, then each ring outward from the random
+/// start angle to one side and the other until a spot is found. Off the
+/// map, the center, as the original's scripted-setup shortcut.
+fn find_formation_position(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    min_radius: f32,
+    max_radius: f32,
+) -> io::Result<Option<[f32; 3]>> {
+    /// `ringSpacing`.
+    const RING_SPACING: f32 = 5.0;
+    let hi = maximum_pathfind_extent(ctx);
+    if !(0.0 < center[0] && center[0] < hi[0] && 0.0 < center[1] && center[1] < hi[1]) {
+        return Ok(Some(center));
+    }
+    let start_angle = ctx.random.real_f32(0.0, TAU);
+    let mut dist = min_radius;
+    while dist <= max_radius {
+        let angle_spacing = if dist == min_radius {
+            TAU
+        } else {
+            (RING_SPACING / (dist + 1.0)) * (TAU / 6.0)
+        };
+        let samples = real_to_int_ceil((TAU / angle_spacing) / 2.0);
+        for i in 0..samples {
+            let turn = angle_spacing * i as f32;
+            if let Some(pos) = try_formation_position(list, ctx, center, dist, start_angle + turn)?
+            {
+                return Ok(Some(pos));
+            }
+            if i != 0 {
+                if let Some(pos) =
+                    try_formation_position(list, ctx, center, dist, start_angle - turn)?
+                {
+                    return Ok(Some(pos));
+                }
+            }
+        }
+        dist += RING_SPACING;
+    }
+    Ok(None)
+}
+
 /// `DeliverPayloadNugget::create`: with no secondary position, it makes
 /// nothing. Each aircraft of the formation, in its place (the first dead
 /// on, the others off by the error radius), starts back along its line by
@@ -396,6 +539,22 @@ fn create_deliver_payload(
         set_position(list, ctx, transport, start)?;
         set_orientation(list, ctx, transport, orient)?;
         list.objects[transport].producer = list.objects[primary].id;
+        // Adding this flag allows enemy players to target it manually.
+        crate::properties::set_script_status(
+            list,
+            transport,
+            crate::properties::OBJECT_STATUS_SCRIPT_TARGETABLE,
+            true,
+            ctx,
+        );
+        if nugget.delay_delivery_frames_max > 0 {
+            let delay = ctx
+                .random
+                .inclusive_i32(0, nugget.delay_delivery_frames_max as i32)
+                as u32;
+            let frame = ctx.frame.wrapping_add(delay);
+            crate::properties::set_disabled_until(list, ctx, transport, DISABLED_DEFAULT, frame)?;
+        }
         // Notify special power tracking: only the first formation member
         // gets the primary as its die creator; the rest get INVALID_ID.
         if let Some(die) = special_power_completion_die(list, ctx, transport) {
@@ -405,16 +564,6 @@ fn create_deliver_payload(
                 INVALID_ID
             };
             crate::death::set_special_power_completion_creator(list, transport, die, creator);
-        }
-        crate::properties::set_script_status(
-            list,
-            transport,
-            crate::properties::OBJECT_STATUS_SCRIPT_TARGETABLE,
-            true,
-            ctx,
-        );
-        if nugget.delay_delivery_frames_max > 0 {
-            return Err(unsupported("a delivery's delayed start is not ported"));
         }
         let Some(ai) = ai_module(list, transport) else {
             continue;
@@ -484,27 +633,16 @@ fn create_deliver_payload(
                     ));
                 }
                 if let Some(container) = container {
-                    let chute = new_object(list, ctx, container, team, 0)?;
-                    set_position(list, ctx, chute, start)?;
-                    if has_special_power_completion_die(list, ctx, chute) {
+                    let wrapped = new_object(list, ctx, container, team, 0)?;
+                    set_position(list, ctx, wrapped, start)?;
+                    if has_special_power_completion_die(list, ctx, wrapped) {
                         return Err(unsupported(
                             "a delivery container's special power tracking is not ported",
                         ));
                     }
-                    list.objects[chute].producer = list.objects[transport].id;
-                    if let Some((module, data)) =
-                        crate::parachute::parachute_module(list, ctx, chute)
-                    {
-                        if crate::parachute::is_valid_container_for(
-                            list, ctx, chute, module, made, data,
-                        ) {
-                            crate::parachute::add_to_contain(list, ctx, chute, module, made)?;
-                            made = chute;
-                        }
-                    } else {
-                        return Err(unsupported(
-                            "a delivery's container other than a parachute is not ported",
-                        ));
+                    list.objects[wrapped].producer = list.objects[transport].id;
+                    if add_to_ocl_container(list, ctx, wrapped, made)? {
+                        made = wrapped;
                     }
                 }
                 crate::contain::add_to_transport(list, ctx, transport, made)?;
@@ -644,9 +782,11 @@ fn create_generic(
 /// layer kept, one of the names picked for each to make. Skipping debris is
 /// the game's dynamic detail, off at any frame rate its masks do not change
 /// for; `GenericDebris` stands for a model, which is the drawable's. A
-/// `PutInContainer` parachute is made first and receives what it can hold;
-/// other containers and spread formations are not ported. The fades are the
-/// drawable's.
+/// `PutInContainer` container is made first and receives what it can hold
+/// (a parachute through its own path, any other through the shared contain
+/// dispatch). A `SpreadFormation` places each made object on a random spot
+/// around the creation point, from the nugget's minimum to its maximum
+/// distance, on the highest layer there. The fades are the drawable's.
 #[allow(clippy::too_many_arguments)]
 fn really_create(
     list: &mut ObjectList,
@@ -671,21 +811,15 @@ fn really_create(
     let source_layer = list.objects[source].layer;
     // `reallyCreate`'s container is made before what it holds, gets the
     // nugget's own properties after it, and is the list's first object.
-    // Only a parachute's contain is ported.
     let mut container = None;
     if !nugget.put_in_container.is_empty() {
         if let Some(template) = ctx.things.find_index(&nugget.put_in_container) {
             let made = new_object(list, ctx, template, team, 0)?;
             list.objects[made].producer = source_id;
-            let Some((module, _)) = crate::parachute::parachute_module(list, ctx, made) else {
-                return Err(unsupported(
-                    "an object creation list's container other than a parachute is not ported",
-                ));
-            };
-            container = Some((made, module));
+            container = Some(made);
         }
     }
-    let mut first = container.map(|(made, _)| made);
+    let mut first = container;
     for _ in 0..nugget.debris_to_generate {
         let pick = ctx.random.inclusive_i32(0, nugget.names.len() as i32 - 1) as usize;
         let template = if nugget.names_are_objects {
@@ -702,33 +836,32 @@ fn really_create(
         if nugget.preserve_layer && container.is_none() && source_layer != LAYER_GROUND {
             list.objects[made].layer = source_layer;
         }
-        if let Some((container, module)) = container {
-            if let Some((_, data)) = crate::parachute::parachute_module(list, ctx, container) {
-                if crate::parachute::is_valid_container_for(
-                    list, ctx, container, module, made, data,
-                ) {
-                    crate::parachute::add_to_contain(list, ctx, container, module, made)?;
-                }
-            }
+        if let Some(container) = container {
+            add_to_ocl_container(list, ctx, container, made)?;
         }
-        if nugget.spread_formation {
-            return Err(unsupported(
-                "an object creation list's spread formation is not ported",
-            ));
-        }
+        let created_at = if nugget.spread_formation {
+            let min_radius = ctx.random.real_f32(
+                nugget.min_distance_a_formation,
+                nugget.min_distance_b_formation,
+            );
+            find_formation_position(list, ctx, pos, min_radius, nugget.max_distance_formation)?
+                .unwrap_or(pos)
+        } else {
+            pos
+        };
         do_stuff_to_obj(
             list,
             ctx,
             nugget,
             made,
-            pos,
+            created_at,
             mtx,
             orientation,
             source,
             lifetime_frames,
         )?;
     }
-    if let Some((container, _)) = container {
+    if let Some(container) = container {
         do_stuff_to_obj(
             list,
             ctx,

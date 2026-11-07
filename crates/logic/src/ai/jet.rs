@@ -598,7 +598,7 @@ pub(crate) fn is_reloading(list: &ObjectList, object: usize, module: usize) -> b
 /// (its own without one), and with no parking place reserved (a jet placed
 /// on the map, or spawned by a script) it may fly, on its normal
 /// locomotors, or else it taxis.
-fn get_producer_location(
+pub(super) fn get_producer_location(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

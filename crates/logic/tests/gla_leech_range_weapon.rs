@@ -523,6 +523,11 @@ fn pre_fire_weapon_sets_the_leech_range_flag_during_its_pre_attack_delay() {
             [100.0, 100.0, 0.0],
         );
         let target = spawn(list, ctx, b"EnemyTank", target_team, [150.0, 100.0, 0.0]);
+        // A player's attack needs an enemy: a neutral victim without
+        // script targetability is refused (`reference/ea-WeaponSet.cpp:554-565`).
+        ctx.players.players[1]
+            .relations
+            .insert(0, iron_dunes_logic::player::Relationship::Enemies);
         partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
