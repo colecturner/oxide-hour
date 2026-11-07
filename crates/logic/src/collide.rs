@@ -20,6 +20,7 @@ use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{CrateCollideModuleData, ModuleData};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
+use iron_dunes_data::weapon::WeaponTemplate;
 /// `LEVEL_LAST`, heroic.
 const LEVEL_LAST: usize = 3;
 /// `DISABLED_HACKED`, the second entry of `DISABLED_NAMES`.
@@ -1218,6 +1219,40 @@ fn execute_sabotage_supply_dropzone_crate(
     Ok(true)
 }
 
+/// `SabotageFakeBuildingCrateCollide::executeCrateBehavior`, from EA's
+/// `SabotageFakeBuilding.cpp`: only the AI's goal object, then the fake
+/// building takes its own maximum health in unresistable, detonated damage
+/// from the saboteur. Whether the crate is used up. The original's player
+/// guard is implied by `isValidToExecute`, which refuses an object without
+/// a controlling player.
+fn execute_sabotage_fake_building_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let name = |names: &[&str], wanted: &str| {
+        names
+            .iter()
+            .position(|&n| n == wanted)
+            .expect("a known name")
+    };
+    let info = crate::body::DamageInfo {
+        damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "UNRESISTABLE"),
+        death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "DETONATED"),
+        source: Some(object),
+        amount: crate::body::max_health(&list.objects[other]),
+        kill: false,
+    };
+    crate::body::attempt_damage(list, ctx, other, &info)?;
+    Ok(true)
+}
+
 /// Whether a behavior module of this name has a collide interface: the
 /// crate collides, every contain, physics (and railroads), toppling,
 /// minefields, prisons and POW trucks, and the weapon and squish
@@ -1242,7 +1277,7 @@ fn is_collide_module(name: &[u8]) -> bool {
 /// `Weapon::loadAmmoNow` does not restart a full clip's reload delay, so
 /// retail's one-round self-reloading weapon stays on that delay between
 /// collisions. A weapon made for each shot would fire every time instead,
-/// so that case is still unsupported.
+/// so the dispatch keeps this module's weapon across collisions for it.
 fn self_reloading_single_shot(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1267,6 +1302,219 @@ fn self_reloading_single_shot(
     let reload = (template.clip_reload_time as f32 / bonus[crate::weapon::BONUS_RATE_OF_FIRE])
         .floor() as u32;
     Ok(reload > 0)
+}
+
+/// `Weapon::processRequestAssistance` and `makeAssistanceRequest`: the
+/// objects of the shooter's player, its kind and within the weapon's range
+/// across the ground, with an `AssistedTargetingUpdate` free to assist.
+/// This mirrors the weapon module's helper, which a thrown-away collision
+/// weapon cannot reach.
+fn request_assistance(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    requesting: usize,
+    victim: usize,
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    let player = controlling_player(list, ctx, requesting);
+    let range_sqr = template.request_assist_range * template.request_assist_range;
+    let mut members = Vec::new();
+    for &prototype in &ctx.players.players[player].team_prototypes {
+        for team in ctx.teams.teams.iter().filter(|t| t.prototype == prototype) {
+            members.extend(team.members.iter().copied());
+        }
+    }
+    for request_of in members {
+        if request_of == requesting
+            || !crate::contain::is_equivalent_to(
+                ctx,
+                list.objects[request_of].template,
+                list.objects[requesting].template,
+            )
+        {
+            continue;
+        }
+        let (a, b) = (
+            list.objects[request_of].position,
+            list.objects[requesting].position,
+        );
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        if dx * dx + dy * dy > range_sqr {
+            continue;
+        }
+        let assist = (0..list.objects[request_of].modules.len()).find_map(|m| {
+            match crate::upgrade::module_data(list, ctx, request_of, m) {
+                Some(ModuleData::AssistedTargetingUpdate(d)) => Some(d),
+                _ => None,
+            }
+        });
+        let Some(assist) = assist else {
+            continue;
+        };
+        if is_free_to_assist(list, ctx, request_of)? {
+            assist_attack(list, ctx, request_of, requesting, victim, assist)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AssistedTargetingUpdate::isFreeToAssist`: able to attack, its current
+/// weapon ready.
+fn is_free_to_assist(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<bool> {
+    if !crate::ai::mood::is_able_to_attack(list, ctx, object)? {
+        return Ok(false);
+    }
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+    let now = ctx.frame;
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    Ok(set.weapons[current]
+        .as_mut()
+        .is_some_and(|w| w.get_status(now) == crate::weapon::WeaponStatus::ReadyToFire))
+}
+
+/// `AssistedTargetingUpdate::assistAttack`: the weapon is locked till it
+/// empties or the attack is over, then the clip's worth of shots go at
+/// the victim, with the two feedback lasers.
+fn assist_attack(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    requesting: usize,
+    victim: usize,
+    d: &iron_dunes_data::module::AssistedTargetingUpdateModuleData,
+) -> io::Result<()> {
+    let Some(ai) = crate::pathfind::ai_module(list, object) else {
+        return Ok(());
+    };
+    crate::weapon::set_weapon_lock(
+        &mut list.objects[object].weapon_set,
+        d.weapon_slot,
+        crate::weapon::WeaponLock::Temporarily,
+    );
+    crate::ai::attack::ai_attack_object_with_max_shots(
+        list,
+        ctx,
+        object,
+        ai,
+        victim,
+        d.clip_size,
+        CommandSource::Ai,
+    )?;
+    make_feedback_laser(list, ctx, object, &d.laser_from_assisted_name, requesting)?;
+    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object)
+}
+
+/// `AssistedTargetingUpdate::makeFeedbackLaser`: a laser of the player's
+/// default team, destroyed if its drawable has no `LaserUpdate`, else put
+/// at the laser's start. `initLaser` is the client's.
+fn make_feedback_laser(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    name: &[u8],
+    from: usize,
+) -> io::Result<()> {
+    let Some(template) = ctx.things.find_index(name) else {
+        return Ok(());
+    };
+    let player = controlling_player(list, ctx, object);
+    let team = ctx.players.players[player].default_team;
+    let laser = crate::object::new_object(list, ctx, template, team, 0)?;
+    let has_laser_update = ctx.things.templates[template]
+        .client_update_modules
+        .iter()
+        .any(|m| m.name == b"LaserUpdate");
+    if !has_laser_update {
+        return crate::destroy::destroy_object(list, ctx, laser);
+    }
+    let position = list.objects[from].position;
+    crate::object::set_position(list, ctx, laser, position)
+}
+
+/// A self-reloading one-round collision weapon is loaded before each shot
+/// (`Weapon::loadAmmoNow`) but does not restart a full clip's reload delay,
+/// so retail's weapon fires only once its reload time has passed. The
+/// module's persistent weapon lives in [`ModuleState::FireWeapon`] (the
+/// same weapon state `FireWeaponUpdate` uses) and fires through the
+/// existing thrown-away-weapon path, with the post-shot clip accounting
+/// `Weapon::privateFireWeapon` would apply.
+fn fire_persistent_collide_weapon(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    template: &WeaponTemplate,
+    other: usize,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let stored = matches!(
+        &list.objects[object].modules[module].state,
+        ModuleState::FireWeapon {
+            weapon: Some(weapon),
+            ..
+        } if weapon.template == template.name_key
+    );
+    if !stored {
+        list.objects[object].modules[module].state = ModuleState::FireWeapon {
+            weapon: Some(crate::weapon::Weapon::loaded(template, now)),
+            initial_delay_frame: 0,
+        };
+    }
+    let ready = match &mut list.objects[object].modules[module].state {
+        ModuleState::FireWeapon {
+            weapon: Some(weapon),
+            ..
+        } => {
+            weapon.load_ammo_now(template, now, false);
+            weapon.get_status(now) == crate::weapon::WeaponStatus::ReadyToFire
+        }
+        _ => unreachable!("the collision weapon just stored"),
+    };
+    if !ready {
+        // `privateFireWeapon` asks for assistance before it checks whether
+        // the weapon is ready; a ready shot gets the same request from
+        // `fire_weapon_at_object` below.
+        if template.request_assist_range != 0.0 {
+            request_assistance(list, ctx, object, other, template)?;
+        }
+        return Ok(());
+    }
+    // Fire the stored weapon through the set path so it uses that weapon's
+    // current barrel and applies the original's barrel and clip accounting
+    // (`reference/ea-Weapon.cpp:2601-2649`). The real set is put back after
+    // the shot; a collision weapon is not one of its slots.
+    let set = find_weapon_template_set(
+        &ctx.things.templates[list.objects[object].template],
+        list.objects[object].weapon_set_flags,
+    );
+    let collision_weapon = match &mut list.objects[object].modules[module].state {
+        ModuleState::FireWeapon { weapon, .. } => weapon
+            .take()
+            .expect("the collision weapon just became ready"),
+        _ => unreachable!("the collision weapon just became ready"),
+    };
+    let installed = crate::weapon::WeaponSet {
+        made: true,
+        set,
+        weapons: [Some(collision_weapon), None, None],
+        current: 0,
+        lock: crate::weapon::WeaponLock::NotLocked,
+    };
+    let saved = std::mem::replace(&mut list.objects[object].weapon_set, installed);
+    let result = crate::weapon::fire_weapon_at_object(list, ctx, object, 0, other);
+    let fired = std::mem::replace(&mut list.objects[object].weapon_set, saved);
+    let [collision_weapon, _, _] = fired.weapons;
+    let ModuleState::FireWeapon { weapon, .. } = &mut list.objects[object].modules[module].state
+    else {
+        unreachable!("the collision weapon just fired");
+    };
+    *weapon = collision_weapon;
+    result
 }
 
 /// `Object::onCollide`: each collide module, in module order, while the
@@ -1460,6 +1708,20 @@ pub(crate) fn on_collide(
             }
             continue;
         }
+        if name == b"SabotageFakeBuildingCrateCollide" {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_fake_building_crate(list, ctx, object, other)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
         if let ModuleData::SalvageCrateCollide(d) = &ctx.things.module_data[nuggets[i].data].data {
             if module_would_like_to_collide_with(
                 list,
@@ -1553,25 +1815,22 @@ pub(crate) fn on_collide(
                 continue;
             }
             let weapons = ctx.weapons;
+            // `FireWeaponCollide`'s constructor allocates a weapon even
+            // without a template; `Weapon::Weapon` then dereferences the
+            // null template (`reference/ea-Weapon.cpp:1761`, from
+            // `reference/ea-FireWeaponCollide.cpp:57-63`) and crashes. The
+            // port fires nothing instead.
             let Some(template) = d.collide_weapon.and_then(|key| weapons.get(key)) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a FireWeaponCollide without a CollideWeapon is not ported",
-                ));
+                continue;
             };
-            if template.request_assist_range != 0.0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a FireWeaponCollide weapon that requests assistance is not ported",
-                ));
-            }
             if self_reloading_single_shot(list, ctx, object, template)? {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a FireWeaponCollide's self-reloading one-shot weapon is not ported",
-                ));
+                fire_persistent_collide_weapon(list, ctx, object, module, template, other)?;
+            } else {
+                if template.request_assist_range != 0.0 {
+                    request_assistance(list, ctx, object, other, template)?;
+                }
+                crate::weapon::fire_temp_weapon_at_object(list, ctx, object, template, other)?;
             }
-            crate::weapon::fire_temp_weapon_at_object(list, ctx, object, template, other)?;
             continue;
         }
         return Err(io::Error::new(

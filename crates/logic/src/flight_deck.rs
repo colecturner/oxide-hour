@@ -24,10 +24,6 @@ const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 /// `HEAL_RATE_FRAMES`, a fifth of a second.
 const HEAL_RATE_FRAMES: u32 = 6;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
-}
-
 fn deck(list: &mut ObjectList, object: usize, module: usize) -> &mut FlightDeck {
     ai_mut(list, object, module)
         .flight_deck
@@ -45,9 +41,11 @@ fn deck_ref(list: &ObjectList, object: usize, module: usize) -> &FlightDeck {
 /// `FlightDeckBehavior::buildInfo`, making its jets: none while the
 /// carrier is under construction or sold. Its spaces go by row, then
 /// runway (runway 1 space 1, runway 2 space 1, runway 1 space 2...),
-/// each at its runway's space bone of that row (the original's loop
-/// stops at the row whatever the bones listed, so a runway with fewer
-/// spaces is not ported), with the bone's angle. For each space, if the
+/// each at its runway's space bone of that row, with the bone's angle.
+/// The original's loop steps its bone iterator `row` times whatever the
+/// bones listed, so a runway with fewer spaces reads past the list, an
+/// undefined name. The port chooses the failed-lookup fallback for those
+/// rows: the carrier's own position and transform. For each space, if the
 /// payload's template exists, a jet joins the controlling player's
 /// default team, produced by the carrier, with its deck height status,
 /// placed and turned to the space, and the space is its. Then each runway's
@@ -72,11 +70,12 @@ fn build_info(
     let mut spaces = Vec::new();
     for row in 0..data.num_rows.max(0) as usize {
         for col in 0..data.num_cols.max(0) as usize {
-            let Some(bone) = data.runway_info[col].spaces_bone_names.get(row) else {
-                return Err(unsupported(
-                    "a flight deck runway with fewer spaces than its rows is not ported",
-                ));
-            };
+            // A missing row has no bone name; the original's undefined read
+            // falls back to the carrier's position and transform.
+            let bone = data.runway_info[col]
+                .spaces_bone_names
+                .get(row)
+                .map_or(&[][..], Vec::as_slice);
             let (prep, orientation) = bone_position_and_angle(list, ctx, object, bone)?;
             let mut space = FlightDeckSpace {
                 prep,

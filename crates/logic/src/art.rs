@@ -25,8 +25,9 @@ use iron_dunes_data::module::{
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot, W3D_VERSION_3_0};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::OnceLock;
 
 /// `Matrix3D`: three rows of a 3x4 transform, the last column the
 /// translation.
@@ -238,7 +239,7 @@ fn pose(
             let motion = &anim.motion[i];
             let factor = scale.unwrap_or(1.0);
             m.translate(motion.translation(frame).map(|t| t * factor));
-            m.post_mul(&Matrix3D::from_quaternion(motion.orientation(frame)?));
+            m.post_mul(&Matrix3D::from_quaternion(motion.orientation(frame)));
         }
         out.push(m);
     }
@@ -253,7 +254,7 @@ const ANIM_CHANNEL_X: u16 = 0;
 const ANIM_CHANNEL_Y: u16 = 1;
 const ANIM_CHANNEL_Z: u16 = 2;
 
-/// An `HRawAnimClass` registered: its frames and its hierarchy's pivot
+/// An `HAnimClass` registered: its frames and its hierarchy's pivot
 /// count (`Get_Num_Pivots`), and each pivot's motion channels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
@@ -262,14 +263,45 @@ pub struct Animation {
     pub motion: Vec<NodeMotion>,
 }
 
+/// A motion channel: a raw one (`MotionChannelClass`) or one of a
+/// compressed animation (`TimeCodedMotionChannelClass` or
+/// `AdaptiveDeltaMotionChannelClass`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Channel {
+    Raw(MotionChannel),
+    TimeCoded(TimeCodedChannel),
+    AdaptiveDelta(AdaptiveDeltaChannel),
+}
+
 /// `NodeMotionStruct`'s translation and orientation channels, the last
 /// of each type for the pivot (`add_channel`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NodeMotion {
-    pub x: Option<MotionChannel>,
-    pub y: Option<MotionChannel>,
-    pub z: Option<MotionChannel>,
-    pub q: Option<MotionChannel>,
+    pub x: Option<Channel>,
+    pub y: Option<Channel>,
+    pub z: Option<Channel>,
+    pub q: Option<Channel>,
+}
+
+/// `TimeCodedMotionChannelClass::Load_W3D`'s data: `NumTimeCodes`
+/// packets of a time code and `VectorLen` values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimeCodedChannel {
+    pub vector_len: u8,
+    pub num_time_codes: u32,
+    /// Each packet's time code, then its values, as the file's u32s.
+    pub data: Vec<u32>,
+}
+
+/// `AdaptiveDeltaMotionChannelClass::Load_W3D`'s data: the base values
+/// and the OpCode stream, after the header.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdaptiveDeltaChannel {
+    pub num_frames: u32,
+    pub vector_len: u8,
+    pub scale: f32,
+    /// The chunk's u32s after `Data[0]`, as bytes.
+    pub data: Vec<u8>,
 }
 
 /// `MotionChannelClass::Get_Vector`'s first value: outside its frames, 0.
@@ -284,33 +316,637 @@ fn channel_value(channel: &MotionChannel, frame: i32) -> f32 {
     channel.data[(frame - first) as usize * usize::from(channel.vector_len)]
 }
 
-impl NodeMotion {
-    /// `HRawAnimClass::Get_Translation` at a whole frame (no blend): none
-    /// without channels, else each channel's value.
-    fn translation(&self, frame: i32) -> [f32; 3] {
-        [&self.x, &self.y, &self.z].map(|c| c.as_ref().map_or(0.0, |c| channel_value(c, frame)))
+/// `Get_Vector_As_Quat` reads four consecutive floats from the channel's
+/// data at the frame's offset, even if the channel's vectors are shorter;
+/// a read past the channel's last value is zero here, where the original
+/// reads unallocated memory.
+fn raw_orientation(channel: &MotionChannel, frame: i32) -> [f32; 4] {
+    let (first, last) = (
+        i32::from(channel.first_frame),
+        i32::from(channel.last_frame),
+    );
+    if frame < first || frame > last {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let at = (frame - first) as usize * usize::from(channel.vector_len);
+    [0, 1, 2, 3].map(|i| channel.data.get(at + i).copied().unwrap_or(0.0))
+}
+
+/// `ANIM_FLAVOR_TIMECODED` and `ANIM_FLAVOR_ADAPTIVE_DELTA`.
+const ANIM_FLAVOR_TIMECODED: u16 = 0;
+const ANIM_FLAVOR_ADAPTIVE_DELTA: u16 = 1;
+
+/// `W3D_TIMECODED_BINARY_MOVEMENT_FLAG`.
+const W3D_TIMECODED_BINARY_MOVEMENT_FLAG: u32 = 0x8000_0000;
+
+/// The compressed and morph animation chunks, which `crates/formats` only
+/// keeps the names of.
+const W3D_CHUNK_COMPRESSED_ANIMATION_HEADER: u32 = 0x281;
+const W3D_CHUNK_COMPRESSED_ANIMATION_CHANNEL: u32 = 0x282;
+const W3D_CHUNK_COMPRESSED_BIT_CHANNEL: u32 = 0x283;
+const W3D_CHUNK_MORPHANIM_HEADER: u32 = 0x2c1;
+const W3D_CHUNK_MORPHANIM_CHANNEL: u32 = 0x2c2;
+const W3D_CHUNK_MORPHANIM_POSENAME: u32 = 0x2c3;
+const W3D_CHUNK_MORPHANIM_KEYDATA: u32 = 0x2c4;
+const W3D_CHUNK_MORPHANIM_PIVOTCHANNELDATA: u32 = 0x2c5;
+
+/// `PACKET_SIZE`: a filter index byte and eight nybble pairs.
+const ADAPTIVE_PACKET_SIZE: usize = 9;
+
+/// `filtertable`, generated as `AdaptiveDeltaMotionChannelClass`'s
+/// constructor does for the entries beyond the sixteen constants.
+fn filter_table(index: usize) -> f32 {
+    const TABLE: [f32; 16] = [
+        0.0000_0001,
+        0.0000_001,
+        0.000_001,
+        0.000_01,
+        0.000_1,
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0,
+        100.0,
+        1000.0,
+        10000.0,
+        100000.0,
+        1000000.0,
+        10000000.0,
+    ];
+    if index < TABLE.len() {
+        TABLE[index]
+    } else {
+        let ratio = (index - TABLE.len()) as f32 / 240.0;
+        // `DEG_TO_RAD(90.0f * ratio)` computes in double.
+        let radians = f64::from(90.0f32 * ratio) * f64::from(std::f32::consts::PI) / 180.0;
+        1.0 - (radians as f32).sin()
+    }
+}
+
+impl TimeCodedChannel {
+    /// `TimeCodedMotionChannelClass::get_index` without the cache: the
+    /// packet at or before `timecode`, the last one after it.
+    fn index(&self, timecode: u32) -> usize {
+        let n = self.num_time_codes as usize;
+        if n <= 1 {
+            return 0;
+        }
+        let packet = usize::from(self.vector_len) + 1;
+        let last = (n - 1) * packet;
+        if timecode >= (self.data[last] & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG) {
+            return last;
+        }
+        let mut left = 0i32;
+        let mut right = n as i32 - 2;
+        loop {
+            let mut dx = right - left;
+            dx >>= 1;
+            dx += left;
+            let idx = dx as usize * packet;
+            let time = self.data[idx] & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG;
+            if timecode < time {
+                right = dx;
+                continue;
+            }
+            let time = self.data[idx + packet] & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG;
+            if timecode < time {
+                return idx;
+            }
+            if left ^ dx != 0 {
+                left = dx;
+                continue;
+            }
+            left += 1;
+        }
     }
 
-    /// `HRawAnimClass::Get_Orientation` at a whole frame (no blend), with
-    /// `Get_Vector_As_Quat`: the identity without a channel or outside its
-    /// frames. A channel of fewer than four values is not ported.
-    fn orientation(&self, frame: i32) -> io::Result<[f32; 4]> {
-        let Some(q) = &self.q else {
-            return Ok([0.0, 0.0, 0.0, 1.0]);
-        };
-        if q.vector_len < 4 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "an orientation channel of fewer than four values is not ported",
-            ));
+    /// The frame's values, interpolated between its packet's and the
+    /// next's unless the next is a binary movement.
+    fn values(&self, frame: f32) -> [f32; 4] {
+        let packet = usize::from(self.vector_len) + 1;
+        if self.num_time_codes == 0 || self.vector_len == 0 {
+            return [0.0; 4];
         }
-        let (first, last) = (i32::from(q.first_frame), i32::from(q.last_frame));
-        if frame < first || frame > last {
-            return Ok([0.0, 0.0, 0.0, 1.0]);
+        let pidx = self.index(frame as u32);
+        let last = (self.num_time_codes as usize - 1) * packet;
+        let at = |p: usize, i: usize| self.data.get(p + 1 + i).map_or(0.0, |&v| f32::from_bits(v));
+        if pidx == last {
+            return [0, 1, 2, 3].map(|i| at(pidx, i));
         }
-        let at = (frame - first) as usize * usize::from(q.vector_len);
-        Ok([q.data[at], q.data[at + 1], q.data[at + 2], q.data[at + 3]])
+        let p2idx = pidx + packet;
+        let time = self.data[p2idx];
+        if time & W3D_TIMECODED_BINARY_MOVEMENT_FLAG != 0 {
+            return [0, 1, 2, 3].map(|i| at(pidx, i));
+        }
+        let time1 = (self.data[pidx] & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG) as f32;
+        let time2 = (time & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG) as f32;
+        let ratio = (frame - time1) / (time2 - time1);
+        [0, 1, 2, 3].map(|i| {
+            let a = at(pidx, i);
+            let b = at(p2idx, i);
+            a + (b - a) * ratio
+        })
     }
+
+    /// `TimeCodedMotionChannelClass::Get_QuatVector`: the next packet's
+    /// values hold if it is a binary movement, else the two packets'
+    /// quaternions are slerped.
+    fn quaternion(&self, frame: f32) -> [f32; 4] {
+        let packet = usize::from(self.vector_len) + 1;
+        if self.num_time_codes == 0 || self.vector_len == 0 {
+            return [0.0, 0.0, 0.0, 1.0];
+        }
+        let pidx = self.index(frame as u32);
+        let last = (self.num_time_codes as usize - 1) * packet;
+        let at = |p: usize, i: usize| self.data.get(p + 1 + i).map_or(0.0, |&v| f32::from_bits(v));
+        let q1 = [0, 1, 2, 3].map(|i| at(pidx, i));
+        if pidx == last {
+            return q1;
+        }
+        let p2idx = pidx + packet;
+        let time = self.data[p2idx];
+        if time & W3D_TIMECODED_BINARY_MOVEMENT_FLAG != 0 {
+            return q1;
+        }
+        let time1 = (self.data[pidx] & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG) as f32;
+        let time2 = (time & !W3D_TIMECODED_BINARY_MOVEMENT_FLAG) as f32;
+        let ratio = (frame - time1) / (time2 - time1);
+        let q2 = [0, 1, 2, 3].map(|i| at(p2idx, i));
+        fast_slerp(q1, q2, ratio)
+    }
+}
+
+impl AdaptiveDeltaChannel {
+    /// `AdaptiveDeltaMotionChannelClass::decompress` from the beginning,
+    /// for `vector_idx`.
+    fn value(&self, frame: u32, vector_idx: usize) -> f32 {
+        let vector_len = usize::from(self.vector_len);
+        if self.num_frames == 0 || vector_idx >= vector_len {
+            return 0.0;
+        }
+        let frame_idx = frame.min(self.num_frames - 1);
+        let base = &self.data[..vector_len * 4];
+        let mut last =
+            f32::from_le_bytes(base[vector_idx * 4..vector_idx * 4 + 4].try_into().unwrap());
+        let mut packet = vector_len * 4 + ADAPTIVE_PACKET_SIZE * vector_idx;
+        let mut frame = 1;
+        while frame <= frame_idx {
+            let Some(&filter_index) = self.data.get(packet) else {
+                break;
+            };
+            packet += 1;
+            let filter = filter_table(usize::from(filter_index)) * self.scale;
+            for fi in 0..16 {
+                let pi = fi >> 1;
+                let Some(&byte) = self.data.get(packet + pi) else {
+                    return last;
+                };
+                let factor = if fi & 1 != 0 { byte >> 4 } else { byte } & 0xF;
+                let factor = if factor & 0x8 != 0 {
+                    i32::from(factor) - 0x10
+                } else {
+                    i32::from(factor)
+                };
+                last += factor as f32 * filter;
+                if frame == frame_idx {
+                    return last;
+                }
+                frame += 1;
+            }
+            packet += ADAPTIVE_PACKET_SIZE * vector_len - 1;
+        }
+        last
+    }
+
+    fn values(&self, frame: f32) -> [f32; 4] {
+        let frame = frame as u32;
+        [0, 1, 2, 3].map(|i| self.value(frame, i))
+    }
+}
+
+impl Channel {
+    fn translation(&self, frame: i32) -> f32 {
+        match self {
+            Channel::Raw(c) => channel_value(c, frame),
+            Channel::TimeCoded(c) => c.values(frame as f32)[0],
+            Channel::AdaptiveDelta(c) => c.values(frame as f32)[0],
+        }
+    }
+
+    fn orientation(&self, frame: i32) -> [f32; 4] {
+        match self {
+            Channel::Raw(c) => raw_orientation(c, frame),
+            Channel::TimeCoded(c) => c.quaternion(frame as f32),
+            Channel::AdaptiveDelta(c) => c.values(frame as f32),
+        }
+    }
+}
+
+impl NodeMotion {
+    /// `HAnimClass::Get_Translation` at a whole frame (no blend): none
+    /// without channels, else each channel's value.
+    fn translation(&self, frame: i32) -> [f32; 3] {
+        [&self.x, &self.y, &self.z].map(|c| c.as_ref().map_or(0.0, |c| c.translation(frame)))
+    }
+
+    /// `HAnimClass::Get_Orientation` at a whole frame (no blend): the
+    /// identity without a channel or outside a raw channel's frames.
+    fn orientation(&self, frame: i32) -> [f32; 4] {
+        self.q
+            .as_ref()
+            .map_or([0.0, 0.0, 0.0, 1.0], |q| q.orientation(frame))
+    }
+}
+
+impl Animation {
+    /// `HAnimClass::Get_Translation` for a pivot at a whole frame.
+    fn translation_at(&self, pivot: usize, frame: u32) -> [f32; 3] {
+        self.motion
+            .get(pivot)
+            .map_or([0.0; 3], |m| m.translation(frame as i32))
+    }
+
+    /// `HAnimClass::Get_Orientation` for a pivot at a whole frame.
+    fn orientation_at(&self, pivot: usize, frame: u32) -> [f32; 4] {
+        self.motion
+            .get(pivot)
+            .map_or([0.0, 0.0, 0.0, 1.0], |m| m.orientation(frame as i32))
+    }
+}
+
+/// `TimeCodedMorphKeysClass::Get_Morph_Info`: the two pose frames and
+/// the fraction between them, the first key before all, the last after.
+fn morph_info(keys: &[(u32, u32)], frame: f32) -> (u32, u32, f32) {
+    let last = keys.len() - 1;
+    if last == 0 || frame < 0.0 {
+        return (keys[0].1, keys[0].1, 0.0);
+    }
+    if frame >= keys[last].0 as f32 {
+        return (keys[last].1, keys[last].1, 0.0);
+    }
+    let index = keys
+        .partition_point(|key| (key.0 as f32) <= frame)
+        .saturating_sub(1)
+        .min(last - 1);
+    let (morph0, pose0) = keys[index];
+    let (morph1, pose1) = keys[index + 1];
+    let fraction = (frame - morph0 as f32) / (morph1 as f32 - morph0 as f32);
+    (pose0, pose1, fraction)
+}
+
+/// `WWMath::Float_To_Int_Floor`: the bit-twiddling floor, negative whole
+/// numbers one lower.
+fn float_to_int_floor(f: f32) -> i32 {
+    let mut a = f.to_bits() as i32;
+    let sign = a >> 31;
+    a &= 0x7fff_ffff;
+    let exponent = (a >> 23) - 127;
+    let expsign = !(exponent >> 31);
+    let imask = 1i32.wrapping_shl((31 - exponent) as u32) - 1;
+    let mantissa = a & ((1 << 23) - 1);
+    let r = ((mantissa | (1 << 23)) as u32)
+        .wrapping_shl(8)
+        .wrapping_shr((31 - exponent) as u32) as i32;
+    let zero = i32::from((mantissa.wrapping_shl(8) & imask) == 0);
+    let extra = zero & (expsign ^ (a.wrapping_sub(1) >> 31)) & sign;
+    ((r & expsign) ^ sign).wrapping_add(extra)
+}
+
+/// `_FastAcosTable` from `WWMath::Init`: `acos` of each half-table step.
+fn fast_acos_table() -> &'static [f32; 1024] {
+    static TABLE: OnceLock<[f32; 1024]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = [0.0; 1024];
+        for (a, cell) in table.iter_mut().enumerate() {
+            let cv = (a as i32 - 512) as f32 * (1.0f32 / 512.0);
+            *cell = f64::from(cv).acos() as f32;
+        }
+        table
+    })
+}
+
+/// `_FastSinTable` from `WWMath::Init`: `sin` of each whole table step.
+fn fast_sin_table() -> &'static [f32; 1024] {
+    static TABLE: OnceLock<[f32; 1024]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = [0.0; 1024];
+        for (a, cell) in table.iter_mut().enumerate() {
+            let cv = a as f32 * 2.0f32 * std::f32::consts::PI / 1024.0;
+            *cell = f64::from(cv).sin() as f32;
+        }
+        table
+    })
+}
+
+/// `WWMath::Fast_Sin`: table lookup with linear interpolation.
+pub fn fast_sin(val: f32) -> f32 {
+    let val = val * (1024.0f32 / (2.0f32 * std::f32::consts::PI));
+    let idx0 = float_to_int_floor(val);
+    let idx1 = idx0 + 1;
+    let frac = val - idx0 as f32;
+    let table = fast_sin_table();
+    let idx0 = (idx0 as u32 & 1023) as usize;
+    let idx1 = (idx1 as u32 & 1023) as usize;
+    (1.0 - frac) * table[idx0] + frac * table[idx1]
+}
+
+/// `WWMath::Fast_Acos`: `Acos` near the ends, else the table lookup.
+pub fn fast_acos(val: f32) -> f32 {
+    if val.abs() > 0.975 {
+        return f64::from(val).acos() as f32;
+    }
+    let val = val * 512.0f32;
+    let idx0 = float_to_int_floor(val);
+    let idx1 = idx0 + 1;
+    let frac = val - idx0 as f32;
+    let table = fast_acos_table();
+    let idx0 = (idx0 + 512) as usize;
+    let idx1 = (idx1 + 512) as usize;
+    (1.0 - frac) * table[idx0] + frac * table[idx1]
+}
+
+/// `Fast_Slerp`: the table-based `Fast_Acos`/`Fast_Sin` formula.
+pub fn fast_slerp(p: [f32; 4], q: [f32; 4], mut alpha: f32) -> [f32; 4] {
+    let mut cos = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3];
+    let flip = cos < 0.0;
+    if flip {
+        cos = -cos;
+    }
+    let beta;
+    if 1.0 - cos < 0.0001 * 0.0001 {
+        beta = 1.0 - alpha;
+    } else {
+        let theta = fast_acos(cos);
+        let oo_sin = 1.0 / fast_sin(theta);
+        beta = fast_sin(theta - alpha * theta) * oo_sin;
+        alpha = fast_sin(alpha * theta) * oo_sin;
+    }
+    if flip {
+        alpha = -alpha;
+    }
+    [0, 1, 2, 3].map(|i| beta * p[i] + alpha * q[i])
+}
+
+/// A little-endian reader for compressed and morph headers.
+struct Bytes<'a> {
+    data: &'a [u8],
+}
+
+impl<'a> Bytes<'a> {
+    fn bytes(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.data.len() < n {
+            return None;
+        }
+        let (head, tail) = self.data.split_at(n);
+        self.data = tail;
+        Some(head)
+    }
+    fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.bytes(2)?.try_into().ok()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.bytes(4)?.try_into().ok()?))
+    }
+    fn f32(&mut self) -> Option<f32> {
+        Some(f32::from_le_bytes(self.bytes(4)?.try_into().ok()?))
+    }
+    fn name(&mut self, len: usize) -> Option<Vec<u8>> {
+        let raw = self.bytes(len)?;
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(len);
+        Some(raw[..end].to_vec())
+    }
+}
+
+/// A compressed or morph animation whose channels are decoded here; the
+/// formats reader keeps only their names.
+enum OtherAnimation {
+    Compressed(CompressedAnimation),
+    Morph(MorphAnimation),
+}
+
+impl OtherAnimation {
+    fn full_name(&self) -> Vec<u8> {
+        let (hierarchy, name) = match self {
+            OtherAnimation::Compressed(a) => (&a.hierarchy, &a.name),
+            OtherAnimation::Morph(a) => (&a.hierarchy, &a.name),
+        };
+        let mut full = hierarchy.clone();
+        full.push(b'.');
+        full.extend(name);
+        full
+    }
+}
+
+struct CompressedAnimation {
+    name: Vec<u8>,
+    hierarchy: Vec<u8>,
+    num_frames: u32,
+    channels: Vec<(u16, u16, Channel)>,
+}
+
+struct MorphAnimation {
+    name: Vec<u8>,
+    hierarchy: Vec<u8>,
+    num_frames: u32,
+    channels: Vec<MorphChannel>,
+    pivot_channels: Vec<u32>,
+}
+
+struct MorphChannel {
+    pose: Vec<u8>,
+    keys: Vec<(u32, u32)>,
+}
+
+/// `TimeCodedMotionChannelClass::Load_W3D`, returning its pivot, type and
+/// channel.
+fn read_time_coded_channel(data: &[u8]) -> Option<(u16, u16, Channel)> {
+    let mut r = Bytes { data };
+    let num_time_codes = r.u32()?;
+    let pivot = r.u16()?;
+    let vector_len = r.bytes(1)?[0];
+    let kind = r.bytes(1)?[0] as u16;
+    let words = num_time_codes as usize * (usize::from(vector_len) + 1);
+    let mut values = Vec::with_capacity(words);
+    for _ in 0..words {
+        values.push(r.u32()?);
+    }
+    Some((
+        pivot,
+        kind,
+        Channel::TimeCoded(TimeCodedChannel {
+            vector_len,
+            num_time_codes,
+            data: values,
+        }),
+    ))
+}
+
+/// `AdaptiveDeltaMotionChannelClass::Load_W3D`, returning its pivot, type
+/// and channel.
+fn read_adaptive_delta_channel(data: &[u8]) -> Option<(u16, u16, Channel)> {
+    let mut r = Bytes { data };
+    let num_frames = r.u32()?;
+    let pivot = r.u16()?;
+    let vector_len = r.bytes(1)?[0];
+    let kind = r.bytes(1)?[0] as u16;
+    let scale = r.f32()?;
+    if r.data.len() < usize::from(vector_len) * 4 {
+        return None;
+    }
+    Some((
+        pivot,
+        kind,
+        Channel::AdaptiveDelta(AdaptiveDeltaChannel {
+            num_frames,
+            vector_len,
+            scale,
+            data: r.data.to_vec(),
+        }),
+    ))
+}
+
+/// `TimeCodedBitChannelClass::Load_W3D`'s length check; visibility is not
+/// read for bones.
+fn check_compressed_bit_channel(data: &[u8]) -> Option<()> {
+    let num_time_codes = u32::from_le_bytes(data.get(0..4)?.try_into().ok()?);
+    if num_time_codes == 0 || data.len() < 12 {
+        return None;
+    }
+    let needed = 12 + (num_time_codes as usize - 1) * 4;
+    (data.len() >= needed).then_some(())
+}
+
+/// `HCompressedAnimClass::Load_W3D`'s first sub-chunk and channels.
+fn read_compressed_animation(data: &[u8]) -> Option<OtherAnimation> {
+    let mut chunks = w3d::chunks(data);
+    let header = chunks.next()?.ok()?;
+    if header.id != W3D_CHUNK_COMPRESSED_ANIMATION_HEADER {
+        return None;
+    }
+    let mut r = Bytes { data: header.data };
+    r.u32()?;
+    let name = r.name(w3d::W3D_NAME_LEN)?;
+    let hierarchy = r.name(w3d::W3D_NAME_LEN)?;
+    let num_frames = r.u32()?;
+    r.u16()?;
+    let flavor = r.u16()?;
+    let mut channels = Vec::new();
+    for chunk in chunks {
+        let chunk = chunk.ok()?;
+        match chunk.id {
+            W3D_CHUNK_COMPRESSED_ANIMATION_CHANNEL => channels.push(match flavor {
+                ANIM_FLAVOR_TIMECODED => read_time_coded_channel(chunk.data)?,
+                ANIM_FLAVOR_ADAPTIVE_DELTA => read_adaptive_delta_channel(chunk.data)?,
+                _ => return None,
+            }),
+            W3D_CHUNK_COMPRESSED_BIT_CHANNEL => check_compressed_bit_channel(chunk.data)?,
+            _ => {}
+        }
+    }
+    Some(OtherAnimation::Compressed(CompressedAnimation {
+        name,
+        hierarchy,
+        num_frames,
+        channels,
+    }))
+}
+
+/// `HMorphAnimClass::read_channel`: the pose's name and its morph keys.
+fn read_morph_channel(data: &[u8]) -> Option<MorphChannel> {
+    let mut pose = None;
+    let mut keys = Vec::new();
+    for chunk in w3d::chunks(data) {
+        let chunk = chunk.ok()?;
+        match chunk.id {
+            W3D_CHUNK_MORPHANIM_POSENAME => {
+                let end = chunk
+                    .data
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(chunk.data.len());
+                pose = Some(chunk.data[..end].to_vec());
+            }
+            W3D_CHUNK_MORPHANIM_KEYDATA => {
+                for key in chunk.data.chunks(8) {
+                    let key: &[u8; 8] = key.try_into().ok()?;
+                    keys.push((
+                        u32::from_le_bytes(key[0..4].try_into().ok()?),
+                        u32::from_le_bytes(key[4..8].try_into().ok()?),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(MorphChannel { pose: pose?, keys })
+}
+
+/// `HMorphAnimClass::Load_W3D`'s header, channels and pivot channels.
+fn read_morph_animation(data: &[u8]) -> Option<OtherAnimation> {
+    let mut chunks = w3d::chunks(data);
+    let header = chunks.next()?.ok()?;
+    if header.id != W3D_CHUNK_MORPHANIM_HEADER {
+        return None;
+    }
+    let mut r = Bytes { data: header.data };
+    r.u32()?;
+    let name = r.name(w3d::W3D_NAME_LEN)?;
+    let hierarchy = r.name(w3d::W3D_NAME_LEN)?;
+    let num_frames = r.u32()?;
+    r.f32()?;
+    let channel_count = r.u32()?;
+    let mut channels = Vec::new();
+    let mut pivot_channels = Vec::new();
+    for chunk in chunks {
+        let chunk = chunk.ok()?;
+        match chunk.id {
+            W3D_CHUNK_MORPHANIM_CHANNEL => {
+                if channels.len() < channel_count as usize {
+                    channels.push(read_morph_channel(chunk.data)?);
+                }
+            }
+            W3D_CHUNK_MORPHANIM_PIVOTCHANNELDATA => {
+                pivot_channels = chunk
+                    .data
+                    .chunks(4)
+                    .filter_map(|b| <[u8; 4]>::try_from(b).ok())
+                    .map(u32::from_le_bytes)
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+    Some(OtherAnimation::Morph(MorphAnimation {
+        name,
+        hierarchy,
+        num_frames,
+        channels,
+        pivot_channels,
+    }))
+}
+
+/// Every compressed and morph animation in a W3D file, by its upper-case
+/// `hierarchy.animation` name and in file order.
+fn other_animations(data: &[u8]) -> HashMap<Vec<u8>, VecDeque<OtherAnimation>> {
+    let mut animations = HashMap::new();
+    for chunk in w3d::chunks(data) {
+        let Ok(chunk) = chunk else {
+            break;
+        };
+        let animation = match chunk.id {
+            w3d::W3D_CHUNK_COMPRESSED_ANIMATION => read_compressed_animation(chunk.data),
+            w3d::W3D_CHUNK_MORPH_ANIMATION => read_morph_animation(chunk.data),
+            _ => None,
+        };
+        if let Some(animation) = animation {
+            animations
+                .entry(animation.full_name().to_ascii_uppercase())
+                .or_insert_with(VecDeque::new)
+                .push_back(animation);
+        }
+    }
+    animations
 }
 
 /// Reads a file by name from the game's file system, if it is there.
@@ -321,9 +957,9 @@ pub type Loader = dyn FnMut(&[u8]) -> io::Result<Option<Vec<u8>>>;
 /// tried. `load` reads `Art\W3D\<name>` from the file system, if there.
 pub struct ArtLibrary {
     load: Box<Loader>,
-    /// Raw animations by their upper-case `hierarchy.animation` names;
-    /// compressed and morph ones' names map to `None` (not ported).
-    anims: HashMap<Vec<u8>, Option<Animation>>,
+    /// Animations by their upper-case `hierarchy.animation` names: raw,
+    /// compressed (time coded or adaptive delta) and morph ones.
+    anims: HashMap<Vec<u8>, Animation>,
     /// `GlobalData`'s `StandardPublicBone`s.
     pub standard_public_bones: Vec<Vec<u8>>,
     /// The `NIGHT` and `SNOW` model conditions a new drawable takes:
@@ -386,6 +1022,9 @@ impl ArtLibrary {
     /// animation (`HRawAnimClass::Load_W3D`) needs its hierarchy, loaded
     /// on demand, for its pivot count; channels for pivots past it are
     /// dropped, and before version 3.0 each channel's pivot is one more.
+    /// Compressed (`HCompressedAnimClass`) and morph (`HMorphAnimClass`)
+    /// animations are decoded likewise, the latter sampling its pose
+    /// animations' frames at whole numbers.
     fn load_stem(&mut self, stem: &[u8]) -> io::Result<()> {
         let mut file = b"Art\\W3D\\".to_vec();
         file.extend(stem);
@@ -398,6 +1037,7 @@ impl ArtLibrary {
             return Ok(());
         };
         let parsed = w3d::read(&data)?;
+        let mut others = other_animations(&data);
         for item in parsed.items {
             match item {
                 Item::Hierarchy(tree) => {
@@ -424,10 +1064,10 @@ impl ArtLibrary {
                             continue;
                         };
                         match channel.kind {
-                            ANIM_CHANNEL_X => node.x = Some(channel),
-                            ANIM_CHANNEL_Y => node.y = Some(channel),
-                            ANIM_CHANNEL_Z => node.z = Some(channel),
-                            w3d::ANIM_CHANNEL_Q => node.q = Some(channel),
+                            ANIM_CHANNEL_X => node.x = Some(Channel::Raw(channel)),
+                            ANIM_CHANNEL_Y => node.y = Some(Channel::Raw(channel)),
+                            ANIM_CHANNEL_Z => node.z = Some(Channel::Raw(channel)),
+                            w3d::ANIM_CHANNEL_Q => node.q = Some(Channel::Raw(channel)),
                             _ => {}
                         }
                     }
@@ -438,10 +1078,16 @@ impl ArtLibrary {
                     };
                     self.anims
                         .entry(raw.full_name().to_ascii_uppercase())
-                        .or_insert(Some(anim));
+                        .or_insert(anim);
                 }
                 Item::OtherAnimation(name) => {
-                    self.anims.entry(name.to_ascii_uppercase()).or_insert(None);
+                    let key = name.to_ascii_uppercase();
+                    let Some(animation) = others.get_mut(&key).and_then(VecDeque::pop_front) else {
+                        continue;
+                    };
+                    if let Some(anim) = self.decode_other_animation(animation)? {
+                        self.anims.entry(key).or_insert(anim);
+                    }
                 }
                 Item::Mesh(mesh) => {
                     self.meshes
@@ -453,9 +1099,116 @@ impl ArtLibrary {
         Ok(())
     }
 
+    /// A compressed or morph animation with its hierarchy's pivot count,
+    /// channels for pivots past it dropped as `add_channel` checks.
+    fn decode_other_animation(
+        &mut self,
+        animation: OtherAnimation,
+    ) -> io::Result<Option<Animation>> {
+        match animation {
+            OtherAnimation::Compressed(compressed) => {
+                let Some(tree) = self.tree(&compressed.hierarchy)?.cloned() else {
+                    return Ok(None);
+                };
+                let num_pivots = tree.pivots.len();
+                let mut motion = vec![NodeMotion::default(); num_pivots];
+                for (pivot, kind, channel) in compressed.channels {
+                    let Some(node) = motion.get_mut(usize::from(pivot)) else {
+                        continue;
+                    };
+                    match kind {
+                        ANIM_CHANNEL_X => node.x = Some(channel),
+                        ANIM_CHANNEL_Y => node.y = Some(channel),
+                        ANIM_CHANNEL_Z => node.z = Some(channel),
+                        w3d::ANIM_CHANNEL_Q => node.q = Some(channel),
+                        _ => {}
+                    }
+                }
+                Ok(Some(Animation {
+                    num_frames: compressed.num_frames,
+                    num_pivots,
+                    motion,
+                }))
+            }
+            OtherAnimation::Morph(morph) => self.decode_morph_animation(morph),
+        }
+    }
+
+    /// `HMorphAnimClass`: each pivot's pose animation channel sampled at
+    /// every whole frame. `Get_Morph_Info` picks the key interval and
+    /// fraction, then the pose animations' translations are lerped and
+    /// their orientations slerped.
+    fn decode_morph_animation(&mut self, morph: MorphAnimation) -> io::Result<Option<Animation>> {
+        let Some(tree) = self.tree(&morph.hierarchy)?.cloned() else {
+            return Ok(None);
+        };
+        let num_pivots = tree.pivots.len();
+        let mut poses = Vec::with_capacity(morph.channels.len());
+        for channel in &morph.channels {
+            let pose = self.anim(&channel.pose)?.cloned();
+            poses.push(pose);
+        }
+        let frames = morph.num_frames;
+        let mut motion = vec![NodeMotion::default(); num_pivots];
+        if frames == 0 {
+            return Ok(Some(Animation {
+                num_frames: frames,
+                num_pivots,
+                motion,
+            }));
+        }
+        let last_frame = (frames - 1).min(u32::from(u16::MAX)) as u16;
+        for (pivot, node) in motion.iter_mut().enumerate() {
+            let channel_index = morph.pivot_channels.get(pivot).copied().unwrap_or(0) as usize;
+            let Some(channel) = morph.channels.get(channel_index) else {
+                continue;
+            };
+            if channel.keys.is_empty() {
+                continue;
+            }
+            let Some(pose) = poses.get(channel_index).and_then(Option::as_ref) else {
+                continue;
+            };
+            let (mut xs, mut ys, mut zs) = (Vec::new(), Vec::new(), Vec::new());
+            let mut qs = Vec::new();
+            for frame in 0..frames {
+                let (pose0, pose1, fraction) = morph_info(&channel.keys, frame as f32);
+                let t0 = pose.translation_at(pivot, pose0);
+                let t1 = pose.translation_at(pivot, pose1);
+                let q0 = pose.orientation_at(pivot, pose0);
+                let q1 = pose.orientation_at(pivot, pose1);
+                for (out, (a, b)) in [&mut xs, &mut ys, &mut zs]
+                    .into_iter()
+                    .zip(t0.into_iter().zip(t1))
+                {
+                    out.push(a + (b - a) * fraction);
+                }
+                qs.extend(fast_slerp(q0, q1, fraction));
+            }
+            let raw = |kind: u16, vector_len: u16, data: Vec<f32>| {
+                Channel::Raw(MotionChannel {
+                    first_frame: 0,
+                    last_frame,
+                    vector_len,
+                    kind,
+                    pivot: pivot as u16,
+                    data,
+                })
+            };
+            node.x = Some(raw(ANIM_CHANNEL_X, 1, xs));
+            node.y = Some(raw(ANIM_CHANNEL_Y, 1, ys));
+            node.z = Some(raw(ANIM_CHANNEL_Z, 1, zs));
+            node.q = Some(raw(w3d::ANIM_CHANNEL_Q, 4, qs));
+        }
+        Ok(Some(Animation {
+            num_frames: frames,
+            num_pivots,
+            motion,
+        }))
+    }
+
     /// `WW3DAssetManager::Get_HAnim`, loading `<after the period>.w3d` on
-    /// demand; a name without a period has none. A compressed or morph
-    /// animation is not ported.
+    /// demand; a name without a period has none.
     fn anim(&mut self, name: &[u8]) -> io::Result<Option<&Animation>> {
         let key = name.to_ascii_uppercase();
         if !self.anims.contains_key(&key) {
@@ -464,14 +1217,7 @@ impl ArtLibrary {
             };
             self.load_stem(&name[dot + 1..])?;
         }
-        match self.anims.get(&key) {
-            Some(Some(anim)) => Ok(Some(anim)),
-            Some(None) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a compressed or morph animation's pristine bones are not ported",
-            )),
-            None => Ok(None),
-        }
+        Ok(self.anims.get(&key))
     }
 
     /// `WW3DAssetManager::Get_HTree`, loading on demand.
@@ -499,9 +1245,13 @@ impl ArtLibrary {
     /// `<model>.BRIDGE_LEFT`, ignoring case, are matched in turn, each
     /// match then the name to begin with, and the last gives the left
     /// mesh's name and its bone's transform in the base pose; without
-    /// one the name is used as is, untransformed. The left mesh's
-    /// vertices, transformed, give the extent. `None` if the model or
-    /// its left mesh is missing, as the original then has no bridge.
+    /// one the name is used as is, untransformed. A model without a
+    /// hierarchy, or whose hierarchy is missing, has the default
+    /// single-root identity tree `Animatable3DObjClass` makes. The left
+    /// mesh's vertices, transformed, give the extent. `None` if the
+    /// model or its left mesh is missing, as the original then has no
+    /// bridge; a left piece that is not a mesh has no vertices to
+    /// measure.
     pub fn bridge_width(&mut self, model: &[u8]) -> io::Result<Option<[f32; 2]>> {
         if !self.has_render_obj(model)? {
             return Ok(None);
@@ -514,13 +1264,10 @@ impl ArtLibrary {
                 true => None,
                 false => self.tree(&hlod.hierarchy_name)?.cloned(),
             };
-            let Some(tree) = tree else {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a bridge model without a hierarchy is not ported",
-                ));
+            let pose = match &tree {
+                Some(tree) => base_pose(tree, &Matrix3D::IDENTITY, None)?,
+                None => vec![Matrix3D::IDENTITY],
             };
-            let pose = base_pose(&tree, &Matrix3D::IDENTITY, None)?;
             for sub in hlod.lods.iter().flatten().chain(&hlod.aggregates) {
                 if !self.has_render_obj(&sub.name)? {
                     continue;
@@ -538,10 +1285,7 @@ impl ArtLibrary {
             return Ok(None);
         }
         let Some(vertices) = self.meshes.get(&left.to_ascii_uppercase()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a bridge's left piece that is not a mesh is not ported",
-            ));
+            return Ok(None);
         };
         let (mut min_y, mut max_y) = (f32::MAX, -f32::MAX);
         for &v in vertices {

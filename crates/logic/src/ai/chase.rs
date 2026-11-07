@@ -2,8 +2,9 @@
 //! (AIStates.cpp), a unit going after its victim or a fixed position, with
 //! `AIUpdateInterface::requestAttackPath`, `computeAttackPath` and
 //! `privateAttackPosition` (AIUpdate.cpp). A unit following its victim (a
-//! guard's) is not ported, as nothing asks for it yet. A missile's approach
-//! is not ported and keeps an explicit `Unsupported`.
+//! guard's) is not ported, as nothing asks for it yet. A projectile's
+//! approach makes its height precise while it lasts, and a computer's
+//! hunting unit chases aircraft.
 
 use super::attack::{
     attack, current_template, exit_attack, goal_pos_within_attack_range_to_position,
@@ -16,11 +17,11 @@ use super::moving::{
     internal_on_enter_after_path, internal_on_enter_before_path, is_same_position, new_move_to,
     wake_up_now, MoveStatus, LOGICFRAMES_PER_SECOND, OBJECT_STATUS_IMMOBILE,
 };
-use super::{ai, ai_mut, set_turret_target, unsupported, OBJECT_STATUS_STEALTHED};
+use super::{ai, ai_mut, set_turret_target, OBJECT_STATUS_STEALTHED};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
-use crate::locomotor::{surface, NO_SLOW_DOWN_AS_APPROACHING_DEST};
+use crate::locomotor::{surface, NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, MoveToState,
@@ -668,13 +669,37 @@ fn request_attack_path(
     queue_for_path(list, id);
 }
 
+/// `AIUpdateInterface::getCurLocomotor` and `Locomotor::setUsePreciseZPos`:
+/// a projectile entering the approach keeps its own height, and leaving it
+/// gives the height back to the locomotor.
+fn set_precise_z(list: &mut ObjectList, object: usize, module: usize, precise: bool) {
+    let state = ai_mut(list, object, module);
+    if let Some(current) = state.current_locomotor {
+        if precise {
+            state.locomotor_set.locomotors[current].flags |= PRECISE_Z_POS;
+        } else {
+            state.locomotor_set.locomotors[current].flags &= !PRECISE_Z_POS;
+        }
+    }
+}
+
+/// `AIUpdateInterface::getCurrentStateID() == AI_HUNT`: `AI_ATTACK_AREA` and
+/// `AI_ATTACK_SQUAD` share the state but are not hunts here.
+fn is_hunting(list: &ObjectList, object: usize, module: usize) -> bool {
+    matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::Hunt(state)) if !state.is_area && state.squad.is_none()
+    )
+}
+
 /// `AIAttackApproachTargetState::onEnter`: a victim in range and in view is
 /// reached already. A player's unit does not go after what it picked out
-/// itself, unless to run into it; a computer's unit does not chase aircraft.
-/// One that can be pursued goes to the aim that sends it pursuing. Its turret
-/// aims as it goes. The state's destination is adjusted once the path is
-/// found, not as it starts. With no goal object, the fixed position's path
-/// goes first, and no victim checks apply.
+/// itself, unless to run into it; a computer's unit does not chase aircraft
+/// unless it is hunting. One that can be pursued goes to the aim that sends
+/// it pursuing. Its turret aims as it goes. The state's destination is
+/// adjusted once the path is found, not as it starts. With no goal object,
+/// the fixed position's path goes first, and no victim checks apply. A
+/// projectile's approach makes its height precise.
 pub(super) fn enter_approach(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -683,7 +708,7 @@ pub(super) fn enter_approach(
 ) -> io::Result<Step> {
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_kind_of(thing, "PROJECTILE") {
-        return Err(unsupported("a missile's approach is not ported"));
+        set_precise_z(list, object, module, true);
     }
     let goal = attack(list, object, module).goal;
     let a = attack(list, object, module);
@@ -729,7 +754,7 @@ pub(super) fn enter_approach(
         {
             return Ok(Step::Failure);
         }
-    } else if chases_no_aircraft(list, ctx, victim) {
+    } else if chases_no_aircraft(list, ctx, object, module, victim) {
         return Ok(Step::Failure);
     }
     if can_pursue(list, ctx, object, module, weapon, victim) {
@@ -751,12 +776,19 @@ pub(super) fn enter_approach(
     Ok(step)
 }
 
-/// A computer's unit, not hunting (which is not ported), leaves an airborne
-/// aircraft alone.
-fn chases_no_aircraft(list: &ObjectList, ctx: &NewObjectContext<'_>, victim: usize) -> bool {
+/// A computer's unit leaves an airborne aircraft alone unless it is hunting
+/// (`AI_HUNT`; `AI_ATTACK_AREA` and `AI_ATTACK_SQUAD` are not hunts here).
+fn chases_no_aircraft(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+) -> bool {
     let v = &list.objects[victim];
     is_kind_of(&ctx.things.templates[v.template], "AIRCRAFT")
         && v.status & super::OBJECT_STATUS_AIRBORNE_TARGET != 0
+        && !is_hunting(list, object, module)
 }
 
 /// `AIAttackApproachTargetState::update`: a unit on no attack path stops as
@@ -814,7 +846,7 @@ fn approach_update_internal(
     };
     let stop_if_in_range = !ai(list, object, module).is_attack_path;
     attack(list, object, module).stop_if_in_range = stop_if_in_range;
-    if is_computer(list, ctx, object) && chases_no_aircraft(list, ctx, victim) {
+    if is_computer(list, ctx, object) && chases_no_aircraft(list, ctx, object, module, victim) {
         return Ok(Step::Failure);
     }
     if is_hidden(list, victim) {
@@ -840,17 +872,25 @@ fn approach_update_internal(
     }
 }
 
-/// `AIAttackApproachTargetState::onExit`: the move ends, and a unit on the
-/// ground very near its goal goes exactly there.
+/// `AIAttackApproachTargetState::onExit`: the move ends, a projectile gives
+/// its height back to the locomotor, and a unit on the ground very near its
+/// goal goes exactly there.
 pub(super) fn exit_approach(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    let projectile = is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PROJECTILE",
+    );
     let state = ai_mut(list, object, module);
     ending_move(state);
     state.ignore_obstacle = INVALID_ID;
+    if projectile {
+        set_precise_z(list, object, module, false);
+    }
     if is_doing_ground_movement(list, ctx, object, ai(list, object, module))? {
         let goal = attack(list, object, module).approach_move.goal_position;
         let at = list.objects[object].position;

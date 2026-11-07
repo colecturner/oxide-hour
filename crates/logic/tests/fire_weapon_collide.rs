@@ -274,7 +274,10 @@ fn a_forbidden_status_stops_the_tree_firing() {
 }
 
 #[test]
-fn another_collide_module_keeps_the_not_ported_error() {
+// `SabotageFakeBuildingCrateCollide::executeCrateBehavior`: the fake
+// structure takes its own maximum health in unresistable, detonated damage
+// from the saboteur.
+fn a_saboteur_destroys_the_fake_building_it_touches() {
     with_game(|list, ctx| {
         let saboteur_template = ctx.things.find_index(b"Saboteur").expect("a saboteur");
         let building_template = ctx
@@ -290,11 +293,8 @@ fn another_collide_module_keeps_the_not_ported_error() {
         let building = new_object(list, ctx, building_template, building_team, 0).unwrap();
         list.objects[saboteur].position = [100.0, 100.0, 0.0];
         list.objects[building].position = [103.0, 100.0, 0.0];
-        let err = frame::update_objects(list, ctx).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-        assert_eq!(
-            err.to_string(),
-            "SabotageFakeBuildingCrateCollide's onCollide is not ported"
-        );
+        frame::update_objects(list, ctx).unwrap();
+        assert!(list.objects[building].effectively_dead);
+        assert_eq!(body::health(&list.objects[building]), 0.0);
     });
 }

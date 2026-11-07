@@ -971,10 +971,9 @@ fn inherit_visible_velocity(
 }
 
 /// `ProjectileUpdateInterface::projectileFireAtObjectOrPosition` of a
-/// visible payload. The port launches an existing projectile through the
-/// normal launch helpers, which also push it out of a launcher; those
-/// launcher-only side effects are undone so the payload behaves as the
-/// original's in-place fire does.
+/// visible payload. The port reuses the normal launch helpers; whatever
+/// launcher-only side effects they add are undone so the payload behaves
+/// as the original's in-place fire does.
 fn fire_visible_projectile(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -994,8 +993,10 @@ fn fire_visible_projectile(
         None => (None, INVALID_ID),
     };
     let experience_sink = list.objects[payload].experience_sink;
+    let mut restore_physics = false;
     match module_data(list, ctx, payload, module) {
         Some(ModuleData::MissileAiUpdate(data)) => {
+            restore_physics = true;
             let saved = {
                 let missile = crate::ai::ai(list, payload, module)
                     .missile
@@ -1015,6 +1016,7 @@ fn fire_visible_projectile(
             missile.victim = saved.2;
         }
         Some(ModuleData::DumbProjectileBehavior(data)) => {
+            restore_physics = true;
             // The original's fire-only entry point uses the weapon for the
             // flight path but leaves the launcher, bonus flags, victim,
             // detonation weapon and lifespan at the constructor's values;
@@ -1047,19 +1049,38 @@ fn fire_visible_projectile(
             // object-collision branch to stop explicitly instead of
             // expecting a weapon; that file is outside this task.
         }
-        _ => {
-            return Err(unsupported(
-                "a delivered visible payload projectile is not ported",
-            ));
+        Some(ModuleData::NeutronMissileUpdate(data)) => {
+            // `NeutronMissileUpdate::projectileFireAtObjectOrPosition` does
+            // not take a launcher, unlike its launch entry point: the payload
+            // fires in place with the constructor's invalid launcher and
+            // zero velocity, so its first update finds no launcher and
+            // destroys it. Only the state, timestamp and target change; the
+            // weapon chooses its exhaust, which is the client's.
+            let mut state = match &list.objects[payload].modules[module].state {
+                ModuleState::NeutronMissile(state) => state.as_ref().clone(),
+                _ => unreachable!("a neutron missile"),
+            };
+            crate::ai::missile::launch_neutron_missile(
+                list, ctx, payload, module, data, None, target, None, &mut state,
+            )?;
+            list.objects[payload].modules[module].state =
+                ModuleState::NeutronMissile(Box::new(state));
         }
+        _ => unreachable!("a projectile update module"),
     }
-    if let Some(p) = physics_module(list, ctx, payload) {
-        if let ModuleState::Physics(physics) = &mut list.objects[payload].modules[p].state {
-            if let Some(velocity) = velocity {
-                physics.vel = velocity;
+    // The missile and dumb launch helpers position the projectile for a
+    // launcher and copy the launcher's velocity; the original's in-place
+    // fire does neither. A neutron missile's fire entry point changes no
+    // physics at all, so its state is left alone.
+    if restore_physics {
+        if let Some(p) = physics_module(list, ctx, payload) {
+            if let ModuleState::Physics(physics) = &mut list.objects[payload].modules[p].state {
+                if let Some(velocity) = velocity {
+                    physics.vel = velocity;
+                }
+                physics.vel_mag = INVALID_VEL_MAG;
+                physics.ignore_collisions_with = ignore;
             }
-            physics.vel_mag = INVALID_VEL_MAG;
-            physics.ignore_collisions_with = ignore;
         }
     }
     list.objects[payload].experience_sink = experience_sink;

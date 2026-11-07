@@ -300,6 +300,23 @@ fn reset_assault_transport_for_command(
     }
 }
 
+/// `StateMachine::m_locked` while `AIMoveAndEvacuateState` or
+/// `AIMoveAndDeleteState` is current: an external command's `clear` and
+/// `setState` are refused, so the machine keeps its state and goals. The
+/// base commands still do their own bookkeeping (the blocked flags, and
+/// the command source where the original sets it).
+fn locked_into_reinforcement_run(list: &ObjectList, object: usize, module: usize) -> bool {
+    // A Chinook's own `MOVE_TO_AND_EVAC` and `HEAD_OFF_MAP` legs use these
+    // states in the port but are the original's ordinary, unlocked ones.
+    if ai(list, object, module).chinook.is_some() {
+        return false;
+    }
+    matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_))
+    )
+}
+
 /// `AIUpdateInterface::aiMoveToPosition`, through `aiDoCommand`: the
 /// dead, and a computer player's units asleep, ignore it. Then
 /// `privateMoveToPosition`: an immobile or disabled object stays; an
@@ -377,6 +394,19 @@ pub fn ai_move_to_position_even_if_sleeping(
     if dozer && source == CommandSource::Player {
         cancel_player_dozer_task(list, ctx, object, module)?;
     }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `clear`, `setGoalPosition` and `setState` are refused while the
+        // machine is locked; `privateMoveToPosition` still clears the
+        // blocked flags, and keeps a non-AI command's source.
+        let state = ai_mut(list, object, module);
+        state.blocked_frames = 0;
+        state.is_blocked = false;
+        state.is_blocked_and_stuck = false;
+        if source != CommandSource::Ai {
+            state.last_command_source = source;
+        }
+        return Ok(());
+    }
     if immobile || list.objects[object].disabled_mask != 0 {
         return Ok(());
     }
@@ -441,6 +471,17 @@ pub(crate) fn ai_move_to_object(
         return Ok(());
     }
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateMoveToObject`'s clear, goal object and state are
+        // refused while the machine is locked; the blocked flags and the
+        // command source are still set.
+        let state = ai_mut(list, object, module);
+        state.blocked_frames = 0;
+        state.is_blocked = false;
+        state.is_blocked_and_stuck = false;
+        state.last_command_source = source;
         return Ok(());
     }
     let id = list.objects[goal].id;
@@ -560,6 +601,21 @@ pub fn ai_follow_path(
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateFollowPath`'s clear, goal position and state are refused
+        // while the machine is locked. `AIStateMachine::setGoalPath` does
+        // not check the lock, and the source and ignored obstacle are the
+        // AI's own, so they still change.
+        let m = machine(list, object, module);
+        if let Some(&goal) = path.last() {
+            m.goal_position = goal;
+        }
+        m.goal_path = path;
+        let state = ai_mut(list, object, module);
+        state.last_command_source = source;
+        state.ignore_obstacle = ignore;
+        return Ok(());
+    }
     if !ai(list, object, module).is_idle() {
         exit_state_to_clear(list, ctx, object, module)?;
     }
@@ -594,7 +650,7 @@ pub fn ai_follow_path(
 
 /// `StateMachine::internalSetState` with `AIFollowPathState::onEnter`:
 /// the state heads for the goal path's first point (a path with none
-/// fails, which is not ported). The exit production path lets the unit
+/// fails to the idle state). The exit production path lets the unit
 /// path through units and keeps its destination as it is. Then
 /// [`internal_on_enter`], with the destination adjusted as the state was
 /// made to (it is entered once: leaving it is not ported). With a next
@@ -605,12 +661,24 @@ pub fn ai_follow_path(
 /// a formation as a game starts.
 fn enter_follow_path(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     exit_production: bool,
 ) -> io::Result<()> {
     machine(list, object, module).sleep_till = 0;
+    if list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0 {
+        // `AIInternalMoveToState::onEnter` fails; `AI_FOLLOW_PATH`'s
+        // failure state is `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
+    if machine(list, object, module).goal_path.is_empty() {
+        // `AIFollowPathState::onEnter` fails on an empty path and the
+        // machine goes to its failure state, `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
     let state = follow_path_on_enter(list, ctx, object, module, exit_production, true)?;
     machine(list, object, module).state = AiStateId::FollowPath(state);
     Ok(())
@@ -620,7 +688,7 @@ fn enter_follow_path(
 /// adjusted as the state is set to.
 pub(super) fn follow_path_on_enter(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     exit_production: bool,
@@ -628,7 +696,18 @@ pub(super) fn follow_path_on_enter(
 ) -> io::Result<FollowPathState> {
     let path = machine(list, object, module).goal_path.clone();
     let Some(&pos) = path.first() else {
-        return Err(unsupported("following an empty path is not ported"));
+        // `AIFollowPathState::onEnter` fails on an empty path and the
+        // machine goes to its failure state, `AI_IDLE`. The callers that
+        // can command an empty path check it before this; a jet's runway
+        // path always has a point.
+        enter_idle(list, ctx, object, module);
+        return Ok(FollowPathState {
+            move_to: new_move_to(list, object, module, [0.0; 3], false),
+            exit_production,
+            index: -1,
+            adjust_final: true,
+            retry_count: 10,
+        });
     };
     if exit_production {
         let state = ai_mut(list, object, module);
@@ -786,12 +865,14 @@ pub(super) fn exit_follow_path(state: &mut crate::module::AiState) {
 /// `AIMoveToState::onEnter`; see [`move_to_on_enter`].
 fn enter_move_to(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
     machine(list, object, module).sleep_till = 0;
-    let state = move_to_on_enter(list, ctx, object, module)?;
+    let Some(state) = move_to_on_enter(list, ctx, object, module)? else {
+        return Ok(());
+    };
     machine(list, object, module).state = AiStateId::MoveTo(state);
     Ok(())
 }
@@ -803,10 +884,15 @@ fn enter_move_to(
 /// [`internal_on_enter`].
 fn move_to_on_enter(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<MoveToState> {
+) -> io::Result<Option<MoveToState>> {
+    if move_on_enter_fails(list, object) {
+        // `AIMoveToState`'s failure state is `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(None);
+    }
     let m = machine(list, object, module);
     let (goal_object, mut goal) = (m.goal_object, m.goal_position);
     let mut adjusts = true;
@@ -825,7 +911,7 @@ fn move_to_on_enter(
     }
     let mut state = new_move_to(list, object, module, goal, adjusts);
     internal_on_enter(list, ctx, object, module, &mut state)?;
-    Ok(state)
+    Ok(Some(state))
 }
 
 /// `AIMoveToState::update`, before the internal move's: a goal object may
@@ -906,11 +992,11 @@ pub(super) fn new_move_to(
     }
 }
 
-/// `AIInternalMoveToState::onEnter`: an immobile object fails, which is
-/// not ported; the current locomotor starts its move (the donut timer)
-/// and, if ultra-accurate, keeps the destination as it is; the AI starts
-/// moving. A destination it may adjust (not while parachuting or for
-/// `RIDER8`) moves to the nearest place the unit can claim and reach,
+/// `AIInternalMoveToState::onEnter`: an immobile object fails to the idle
+/// state; otherwise the current locomotor starts its move (the donut
+/// timer) and, if ultra-accurate, keeps the destination as it is; the AI
+/// starts moving. A destination it may adjust (not while parachuting or
+/// for `RIDER8`) moves to the nearest place the unit can claim and reach,
 /// or snaps to the nearest goal, and is claimed. The path is requested;
 /// the state stops at the path's end and goes as fast as possible. The
 /// moving and climbing model conditions are the drawable's, not kept.
@@ -921,6 +1007,14 @@ pub(super) fn internal_on_enter(
     module: usize,
     state: &mut MoveToState,
 ) -> io::Result<()> {
+    if list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0 {
+        // `AIInternalMoveToState::onEnter` returns `STATE_FAILURE`. The
+        // move, follow-path and attack-move states check this first
+        // ([`move_on_enter_fails`]) and enter their failure state,
+        // `AI_IDLE`; the other states built on this one do not handle the
+        // failure yet, so they still stop by name.
+        return Err(unsupported("an immobile unit's failed move is not ported"));
+    }
     let adjusts = internal_on_enter_before_path(list, ctx, object, module, state)?;
     // computePath.
     state.waiting_for_path = true;
@@ -928,6 +1022,12 @@ pub(super) fn internal_on_enter(
     starting_move(ai_mut(list, object, module));
     internal_on_enter_after_path(list, object, module);
     Ok(())
+}
+
+/// Whether `AIInternalMoveToState::onEnter` would fail: the object is
+/// `OBJECT_STATUS_IMMOBILE`.
+fn move_on_enter_fails(list: &ObjectList, object: usize) -> bool {
+    list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0
 }
 
 /// [`internal_on_enter`] up to `computePath`: whether the destination may
@@ -941,9 +1041,6 @@ pub(super) fn internal_on_enter_before_path(
 ) -> io::Result<bool> {
     let now = ctx.frame;
     let o = &list.objects[object];
-    if o.status & OBJECT_STATUS_IMMOBILE != 0 {
-        return Err(unsupported("an immobile unit's failed move is not ported"));
-    }
     let (status, ai_state) = (o.status, ai_mut(list, object, module));
     if let Some(current) = ai_state.current_locomotor {
         let locomotor = &mut ai_state.locomotor_set.locomotors[current];
@@ -1129,6 +1226,10 @@ pub fn ai_attack_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AssaultTransportAIUpdate::aiDoCommand` resets its own state for a
+    // command from outside the AI before the base dispatch; its attack
+    // move then runs the base state.
+    reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(());
@@ -1154,13 +1255,21 @@ pub fn ai_attack_move_to_position(
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice()) {
+    if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+        && thing.behavior_modules[i].name.as_slice() != b"AssaultTransportAIUpdate"
+    {
         return Err(unsupported(&format!(
             "a unit with {} attack moving is not ported",
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
         )));
     }
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateAttackMoveToPosition`'s clear, goal and state are refused
+        // while the machine is locked; the command's source is still kept.
+        ai_mut(list, object, module).last_command_source = source;
         return Ok(());
     }
     let state = ai_mut(list, object, module);
@@ -1175,6 +1284,11 @@ pub fn ai_attack_move_to_position(
     machine(list, object, module).goal_position = pos;
     ai_mut(list, object, module).last_command_source = source;
     machine(list, object, module).sleep_till = 0;
+    if move_on_enter_fails(list, object) {
+        // `AIAttackMoveToState`'s failure state is `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
     let mut move_to = new_move_to(list, object, module, pos, true);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     machine(list, object, module).state = AiStateId::AttackMoveTo(AttackMoveToState {
@@ -1296,6 +1410,12 @@ fn private_enter(
     if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateEnter`'s clear, goal and state are refused while the
+        // machine is locked; the command's source is still kept.
+        ai_mut(list, object, module).last_command_source = source;
+        return Ok(());
+    }
     if !can_enter_object(list, ctx, object, goal, false)? {
         return Ok(());
     }
@@ -1324,6 +1444,11 @@ fn private_enter(
     state.ignore_obstacle = goal_id;
     if let Some(current) = state.current_locomotor {
         state.locomotor_set.locomotors[current].flags |= ALLOW_INVALID_POSITION;
+    }
+    if move_on_enter_fails(list, object) {
+        // `AIEnterState`'s failure state is `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(());
     }
     let mut move_to = new_move_to(list, object, module, position, false);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
@@ -1712,7 +1837,9 @@ pub(crate) fn update_attack_move_to(
     }
     if should_repath {
         // AIMoveToState::onEnter, and forceRepath.
-        let mut move_to = move_to_on_enter(list, ctx, object, module)?;
+        let Some(mut move_to) = move_to_on_enter(list, ctx, object, module)? else {
+            return Ok(UPDATE_SLEEP_NONE);
+        };
         move_to.path_goal_position = [-100.0; 3];
         move_to.path_timestamp = 0u32.wrapping_sub(MIN_REPATH_TIME);
         let AiStateId::AttackMoveTo(state) = &mut machine(list, object, module).state else {
@@ -1861,9 +1988,11 @@ pub(crate) fn exit_state_to_clear(
             enter_idle(list, ctx, object, module);
             Ok(())
         }
-        AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Err(unsupported(
-            "an order to a transport locked into its reinforcement run is not ported",
-        )),
+        // `AIMoveAndEvacuateState` and `AIMoveAndDeleteState` lock the
+        // machine for their run, so `StateMachine::clear` refuses and
+        // neither state's `onExit` runs. A command checks the lock before
+        // it clears the machine (see [`locked_into_reinforcement_run`]).
+        AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Ok(()),
         AiStateId::WanderInPlace(_) | AiStateId::MoveAwayFromRepulsors(_) => {
             exit_move_to_idle(list, ctx, object, module);
             Ok(())
@@ -1881,7 +2010,9 @@ pub(crate) fn exit_state_to_clear(
             super::docking::exit_dock_state(list, ctx, object, module);
             Ok(())
         }
-        AiStateId::Dead => Err(unsupported("stopping a dead unit's state is not ported")),
+        // `AIDeadState::onExit` only clears `MODELCONDITION_DYING`, which
+        // belongs to the drawable and is not kept here.
+        AiStateId::Dead => Ok(()),
     }
 }
 
@@ -2009,6 +2140,12 @@ pub(super) fn check_can_follow(
             "a unit with {} following a waypoint path is not ported",
             String::from_utf8_lossy(name)
         )));
+    }
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateFollowWaypointPath`'s clear and state are refused while
+        // the machine is locked; the command source is still kept.
+        ai_mut(list, object, module).last_command_source = source;
+        return Ok(false);
     }
     Ok(!(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0))
 }
@@ -2165,6 +2302,11 @@ fn enter_follow_waypoint_path(
     }
     let (goal, adjusts, append_goal_position) =
         compute_waypoint_goal(list, ctx, object, module, waypoint, None, group_offset)?;
+    if move_on_enter_fails(list, object) {
+        // `AIFollowWaypointPathState`'s failure state is `AI_IDLE`.
+        enter_idle(list, ctx, object, module);
+        return Ok(());
+    }
     let mut move_to = new_move_to(list, object, module, goal, adjusts);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     let state = ai_mut(list, object, module);
@@ -3576,7 +3718,7 @@ pub(super) fn exit_out_of_the_way(list: &mut ObjectList, object: usize, module: 
 /// exits, and the state enters ([`move_to_on_enter`]), for 20 seconds.
 fn set_temporary_move_to(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -3587,7 +3729,9 @@ fn set_temporary_move_to(
     if machine(list, object, module).temporary.is_some() {
         exit_temporary_state(list, object, module);
     }
-    let move_to = move_to_on_enter(list, ctx, object, module)?;
+    let Some(move_to) = move_to_on_enter(list, ctx, object, module)? else {
+        return Ok(());
+    };
     machine(list, object, module).temporary = Some(crate::module::TemporaryState {
         move_to,
         frame_end: ctx.frame + 20 * LOGICFRAMES_PER_SECOND,
@@ -3628,6 +3772,12 @@ pub(crate) fn ai_busy(
     module: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    if locked_into_reinforcement_run(list, object, module) {
+        // `privateBusy`'s clear and state are refused while the machine is
+        // locked; the command source is still kept.
+        ai_mut(list, object, module).last_command_source = source;
+        return Ok(());
+    }
     exit_state_to_clear(list, ctx, object, module)?;
     let state = ai_mut(list, object, module);
     state.last_command_source = source;
