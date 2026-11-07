@@ -742,30 +742,6 @@ impl NeutronMissile {
     pub fn on_die(&mut self) {}
 }
 
-impl Default for NeutronMissile {
-    /// The members as the original's constructor leaves them before its
-    /// module data is applied; [`NeutronMissile::new`] applies the data.
-    fn default() -> Self {
-        Self {
-            state: NeutronMissileState::Prelaunch,
-            state_timestamp: 0,
-            target_pos: [0.0; 3],
-            intermed_pos: [0.0; 3],
-            launcher: INVALID_ID,
-            accel: [0.0; 3],
-            vel: [0.0; 3],
-            is_launched: false,
-            is_armed: false,
-            no_turn_dist_left: 0.0,
-            reached_intermediate_pos: true,
-            frame_at_launch: 0,
-            height_at_launch: 0.0,
-            launch_transform: None,
-            launch_attach: None,
-        }
-    }
-}
-
 /// `STRAIGHT_DOWN_SLOW_FACTOR`.
 const STRAIGHT_DOWN_SLOW_FACTOR: f32 = 0.5;
 
@@ -930,14 +906,10 @@ pub(crate) fn launch_neutron(
     barrel: usize,
 ) -> io::Result<()> {
     let target = victim.map_or(victim_pos, |v| list.objects[v].position);
+    // The module's constructor always makes this state.
     let mut state = match &list.objects[object].modules[module].state {
         ModuleState::NeutronMissile(state) => state.as_ref().clone(),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a launched neutron missile without its module state",
-            ))
-        }
+        _ => unreachable!("a NeutronMissileUpdate module's state"),
     };
     let result = launch_neutron_missile(
         list,
@@ -1141,14 +1113,10 @@ pub(crate) fn neutron_collision(
     module: usize,
     other: Option<usize>,
 ) -> io::Result<bool> {
+    // The module's constructor always makes this state.
     let mut state = match &list.objects[object].modules[module].state {
         ModuleState::NeutronMissile(state) => state.as_ref().clone(),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a neutron missile without its module state",
-            ))
-        }
+        _ => unreachable!("a NeutronMissileUpdate module's state"),
     };
     let result = neutron_missile_collision(list, ctx, object, module, &mut state, other);
     list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));
@@ -1238,14 +1206,10 @@ pub(crate) fn update_neutron(
     module: usize,
     data: &NeutronMissileUpdateModuleData,
 ) -> io::Result<u32> {
+    // The module's constructor always makes this state.
     let mut state = match &list.objects[object].modules[module].state {
         ModuleState::NeutronMissile(state) => state.as_ref().clone(),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a NeutronMissileUpdate module",
-            ))
-        }
+        _ => unreachable!("a NeutronMissileUpdate module's state"),
     };
     let result = update_neutron_missile(list, ctx, object, module, data, &mut state);
     list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));

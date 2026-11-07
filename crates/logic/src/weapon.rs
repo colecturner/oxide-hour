@@ -1292,11 +1292,12 @@ pub(crate) fn update_delayed_damage(
 /// nearer attack point, while the bridge object remains the victim. A
 /// scatter (or inaccuracy against infantry) picks a random point on the
 /// ground around the target for a projectile or a laser. With no
-/// projectile, or for a projectile's detonation, a laser (on the firer's
-/// default team, at the firer; the beam is the client's) hits at once, as
-/// does a shot that takes under a frame to arrive, a later one being
-/// remembered; otherwise a projectile is launched. A jet's sneaky offset
-/// is never set, as nothing sets it.
+/// projectile (a name the thing factory does not know counts as none, as
+/// the original's lookup only asserts), or for a projectile's detonation, a
+/// laser (on the firer's default team, at the firer; the beam is the
+/// client's) hits at once, as does a shot that takes under a frame to
+/// arrive, a later one being remembered; otherwise a projectile is
+/// launched. A jet's sneaky offset is never set, as nothing sets it.
 fn fire_template(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1384,13 +1385,22 @@ fn fire_template(
         destination[2] =
             crate::ai::layer_height(list, ctx, destination[0], destination[1], target_layer)?;
     }
-    if !template.projectile_name.is_empty() && !shot.is_projectile_detonation {
+    let projectile = if template.projectile_name.is_empty() || shot.is_projectile_detonation {
+        None
+    } else {
+        // `WeaponTemplate::postProcessLoad` leaves a named projectile that
+        // is not in the thing factory with no template (it only asserts),
+        // so such a shot takes the no-projectile path, like an unset one.
+        ctx.things.find_index(&template.projectile_name)
+    };
+    if let Some(projectile) = projectile {
         let target = if scatter > 0.0 { None } else { victim };
         return launch_projectile(
             list,
             ctx,
             source,
             template,
+            projectile,
             target,
             destination,
             victim,
@@ -1503,15 +1513,13 @@ fn launch_projectile(
     ctx: &mut NewObjectContext<'_>,
     source: usize,
     template: &WeaponTemplate,
+    plan: usize,
     target: Option<usize>,
     destination: [f32; 3],
     original: Option<usize>,
     victim_pos: [f32; 3],
     shot: &Shot<'_>,
 ) -> io::Result<()> {
-    let Some(plan) = ctx.things.find_index(&template.projectile_name) else {
-        return Err(unsupported("a weapon's missing projectile is not ported"));
-    };
     let player = controlling_player(list, ctx, source);
     let team = ctx.players.players[player].default_team;
     let projectile = new_object(list, ctx, plan, team, 0)?;
@@ -1896,12 +1904,12 @@ fn historic_bonus(
     let bonus = template
         .historic_bonus_weapon
         .and_then(|k| ctx.weapons.get(k));
-    if let Some(bonus) = bonus {
-        let Some(source) = source else {
-            return Err(unsupported(
-                "a historic bonus weapon fired from nothing is not ported",
-            ));
-        };
+    // `dealDamageInternal` requires a source id (`sourceID == 0` returns),
+    // but the source it then finds may be dead, and the original passes that
+    // null into `createAndFireTempWeapon`, whose `loadAmmoNow` computes the
+    // bonus from it. Rather than reproduce that crash the port fires nothing
+    // from a dead source and still clears the list.
+    if let (Some(bonus), Some(source)) = (bonus, source) {
         fire_temp_weapon_at_position(list, ctx, source, bonus, pos)?;
     }
     if let Some(entry) = list.historic_damage.iter_mut().find(|(k, _)| *k == key) {

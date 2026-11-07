@@ -16,7 +16,7 @@ use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
     NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::{real_to_int_ceil, real_to_int_floor};
+use crate::partition::{real_to_int, real_to_int_ceil, real_to_int_floor};
 use crate::pathfind::{
     add_object_to_pathfind_map, ai_module, maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F,
 };
@@ -623,24 +623,35 @@ fn create_deliver_payload(
             let Some(template) = ctx.things.find_index(&payload.name) else {
                 return Ok(None);
             };
-            for _ in 0..payload.count {
+            for payload_index in 0..payload.count {
                 let mut made = new_object(list, ctx, template, team, 0)?;
                 set_position(list, ctx, made, start)?;
                 list.objects[made].producer = list.objects[transport].id;
-                if has_special_power_completion_die(list, ctx, made) {
-                    return Err(unsupported(
-                        "a delivery's special power tracking is not ported",
-                    ));
+                // Notify special power tracking: only the first payload of
+                // the first formation member gets the primary as its die
+                // creator; the others get INVALID_ID.
+                if let Some(die) = special_power_completion_die(list, ctx, made) {
+                    let creator = if index == 0 && payload_index == 0 {
+                        list.objects[primary].id
+                    } else {
+                        INVALID_ID
+                    };
+                    crate::death::set_special_power_completion_creator(list, made, die, creator);
                 }
                 if let Some(container) = container {
                     let wrapped = new_object(list, ctx, container, team, 0)?;
                     set_position(list, ctx, wrapped, start)?;
-                    if has_special_power_completion_die(list, ctx, wrapped) {
-                        return Err(unsupported(
-                            "a delivery container's special power tracking is not ported",
-                        ));
-                    }
                     list.objects[wrapped].producer = list.objects[transport].id;
+                    if let Some(die) = special_power_completion_die(list, ctx, wrapped) {
+                        let creator = if index == 0 && payload_index == 0 {
+                            list.objects[primary].id
+                        } else {
+                            INVALID_ID
+                        };
+                        crate::death::set_special_power_completion_creator(
+                            list, wrapped, die, creator,
+                        );
+                    }
                     if add_to_ocl_container(list, ctx, wrapped, made)? {
                         made = wrapped;
                     }
@@ -664,15 +675,6 @@ fn special_power_completion_die(
             Some(ModuleData::SpecialPowerCompletionDie(_))
         )
     })
-}
-
-/// Whether `findSpecialPowerCompletionDie` finds one.
-fn has_special_power_completion_die(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) -> bool {
-    special_power_completion_die(list, ctx, object).is_some()
 }
 
 /// `calcRandomForce`.
@@ -877,8 +879,8 @@ fn really_create(
     Ok(first)
 }
 
-/// `doStuffToObj`, as the logic sees it. Containing it in the source is
-/// not ported.
+/// `doStuffToObj`, as the logic sees it. The created object's drawable
+/// being hidden along with a hidden source's is the client's.
 #[allow(clippy::too_many_arguments)]
 fn do_stuff_to_obj(
     list: &mut ObjectList,
@@ -1100,9 +1102,13 @@ fn do_stuff_to_obj(
         }
     }
     if nugget.contain_inside_source_object {
-        return Err(unsupported(
-            "an object creation list containing in its source is not ported",
-        ));
+        // The object has been totally made, so stuff it inside the source
+        // if it has a contain module that accepts it. A failure stillborns
+        // it, as the original's debug assert then destroy does; the
+        // source's hidden drawable hiding the created one is the client's.
+        if !add_to_ocl_container(list, ctx, source, object)? {
+            crate::destroy::destroy_object(list, ctx, object)?;
+        }
     }
     if nugget.dies_on_bad_land {
         die_on_bad_land(list, ctx, object)?;
@@ -1151,7 +1157,8 @@ fn set_lifetime(
 }
 
 /// The end of `doStuffToObj`: landing in water floods it; off the map or
-/// on a cell of cliff, water or the impassable, it is killed.
+/// on a cell of cliff, water or the impassable, it is killed. The cell is
+/// the object's layer's, which is the ground's where the layer has none.
 fn die_on_bad_land(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1178,15 +1185,11 @@ fn die_on_bad_land(
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
     }
-    if list.objects[object].layer != LAYER_GROUND {
-        return Err(unsupported(
-            "materializing on a bridge's bad land is not ported",
-        ));
-    }
-    let [x, y, _] = list.objects[object].position;
-    let cell = list.pathfinder.cell(
-        (x / PATHFIND_CELL_SIZE_F) as i32,
-        (y / PATHFIND_CELL_SIZE_F) as i32,
+    let layer = list.objects[object].layer;
+    let cell = list.pathfinder.cell_on(
+        layer,
+        real_to_int(x / PATHFIND_CELL_SIZE_F),
+        real_to_int(y / PATHFIND_CELL_SIZE_F),
     );
     let bad = cell.is_none_or(|cell| {
         matches!(

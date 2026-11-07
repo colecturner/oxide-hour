@@ -22,7 +22,6 @@ use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
 use iron_dunes_map::script_templates::{action, condition, parameter};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io::ErrorKind;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -550,49 +549,31 @@ fn only_the_first_formation_transport_notes_the_power() {
 }
 
 #[test]
-fn a_payload_with_the_die_keeps_the_explicit_unsupported_stop() {
+// `DeliverPayloadNugget`: a payload with a `SpecialPowerCompletionDie` gets
+// its creator (the primary for the first formation member's first one,
+// `INVALID_ID` otherwise; see ocl_remaining_stops.rs) and is delivered.
+fn a_payload_with_the_die_is_delivered() {
     with_game(Some(ScriptList::default()), |list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
         spawn(list, ctx, b"PayloadDieSite", [0.0, 0.0, 0.0], team);
-        let mut error = None;
         while ctx.frame < 20 {
-            if let Err(e) = update_objects(list, ctx) {
-                error = Some(e);
-                break;
-            }
+            update_objects(list, ctx).unwrap();
         }
-        let error = error.expect("the payload die was not stopped");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert!(
-            error
-                .to_string()
-                .contains("a delivery's special power tracking is not ported"),
-            "{error}"
-        );
         assert!(notes(list).is_empty());
     });
 }
 
 #[test]
-fn a_container_with_the_die_keeps_the_explicit_unsupported_stop() {
+// `DeliverPayloadNugget`: a container with a `SpecialPowerCompletionDie` gets
+// its creator (the primary for the first formation member's first one,
+// `INVALID_ID` otherwise; see ocl_remaining_stops.rs) and is delivered.
+fn a_container_with_the_die_is_delivered() {
     with_game(Some(ScriptList::default()), |list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
         spawn(list, ctx, b"ChuteDieSite", [0.0, 0.0, 0.0], team);
-        let mut error = None;
         while ctx.frame < 20 {
-            if let Err(e) = update_objects(list, ctx) {
-                error = Some(e);
-                break;
-            }
+            update_objects(list, ctx).unwrap();
         }
-        let error = error.expect("the container die was not stopped");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert!(
-            error
-                .to_string()
-                .contains("a delivery container's special power tracking is not ported"),
-            "{error}"
-        );
         assert!(notes(list).is_empty());
     });
 }

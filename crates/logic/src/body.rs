@@ -1816,3 +1816,56 @@ pub(crate) fn set_crushed(object: &mut Object, front: bool, back: bool) {
         body.back_crushed = back;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{EMPTY_ON_DAMAGE_STATE_MODULES, EMPTY_ON_HEALING_MODULES, MODULEINTERFACE_DAMAGE};
+    use iron_dunes_data::module::MODULES;
+
+    /// The stock damage modules whose `onBodyDamageStateChange` does
+    /// something. All are handled in [`super::on_body_damage_state_change`];
+    /// `HelixContain` stops by name until the portable structure's identity
+    /// is modelled.
+    const ON_DAMAGE_STATE_MODULES: [&[u8]; 7] = [
+        b"BoneFXDamage",
+        b"BridgeBehavior",
+        b"GarrisonContain",
+        b"HelixContain",
+        b"OverlordContain",
+        b"SupplyWarehouseCripplingBehavior",
+        b"TransitionDamageFX",
+    ];
+
+    /// The stock damage modules whose `onHealing` does something, handled
+    /// in [`super::attempt_healing`].
+    const ON_HEALING_MODULES: [&[u8]; 4] = [
+        b"BridgeBehavior",
+        b"BridgeTowerBehavior",
+        b"MinefieldBehavior",
+        b"PoisonedBehavior",
+    ];
+
+    /// Every module `ModuleFactory` registers with `DamageModuleInterface`
+    /// must be either handled or known empty, so the callbacks' catch-all
+    /// guards only a module outside the stock registry.
+    #[test]
+    fn every_stock_damage_module_is_classified() {
+        for module in MODULES
+            .iter()
+            .filter(|m| m.interfaces & MODULEINTERFACE_DAMAGE != 0)
+        {
+            let name = module.name.as_bytes();
+            assert!(
+                EMPTY_ON_DAMAGE_STATE_MODULES.contains(&name)
+                    || ON_DAMAGE_STATE_MODULES.contains(&name),
+                "{} has no damage-state callback classification",
+                module.name
+            );
+            assert!(
+                EMPTY_ON_HEALING_MODULES.contains(&name) || ON_HEALING_MODULES.contains(&name),
+                "{} has no healing callback classification",
+                module.name
+            );
+        }
+    }
+}

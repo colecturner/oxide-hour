@@ -45,6 +45,10 @@ fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
 }
 
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
+}
+
 /// `OBJECT_STATUS_UNSELECTABLE` and `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_UNSELECTABLE: u128 = 1 << 4;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
@@ -87,6 +91,10 @@ pub struct Spawn {
     pub spawn_ids: Vec<ObjectId>,
     /// `m_selfTaskingSpawnCount`, counted by the aggregate states.
     pub self_tasking_spawn_count: u32,
+    /// The contain's `m_whichExitPath` for a contain module whose own state
+    /// is not modeled (a mob nexus's, for one); a transport's or overlord's
+    /// keeps it in its own state.
+    pub contain_which_exit_path: i32,
 }
 
 impl Spawn {
@@ -107,6 +115,7 @@ impl Spawn {
             template_index: 0,
             spawn_ids: Vec::new(),
             self_tasking_spawn_count: 0,
+            contain_which_exit_path: 1,
         }
     }
 }
@@ -255,21 +264,24 @@ fn create_spawn(
     module: usize,
     data: &SpawnBehaviorModuleData,
 ) -> io::Result<bool> {
-    let exit = object_exit(list, ctx, object)?;
+    let Some(exit) = object_exit(list, ctx, object)? else {
+        // `DEBUG_ASSERTCRASH(exitInterface != NULL, ...)`; a release build
+        // returns FALSE and tries again on a later update.
+        return Ok(false);
+    };
     let names = &data.spawn_template_names;
     let s = spawn(list, object, module);
-    // Retail dereferences the first name in the constructor
-    // (SpawnBehavior.cpp:69-70), and `ThingFactory::newObject` throws
-    // `ERROR_BAD_ARG` for a name `findTemplate` could not find
-    // (ThingFactory.cpp:305-308): neither has an observable behaviour to
-    // port beyond the crash.
+    // Retail's constructor dereferences the first name (an empty list is
+    // undefined); `createSpawn` looks the name up again and
+    // `ThingFactory::newObject` throws `ERROR_BAD_ARG` on the null
+    // template. An empty list or an unknown name is invalid data here.
     let name = names
         .get(s.template_index)
-        .ok_or_else(|| unsupported("a spawner without a template is not ported"))?;
+        .ok_or_else(|| invalid_data("a spawner without a template"))?;
     let template = ctx
         .things
         .find_index(name)
-        .ok_or_else(|| unsupported("a spawner's missing template is not ported"))?;
+        .ok_or_else(|| invalid_data("a spawner's missing template"))?;
     let reserved = reserve_via(list, ctx, object, exit, template)?;
     if reserved == ExitReservation::NoneAvailable {
         return Ok(false);
@@ -364,7 +376,9 @@ pub(crate) fn reserve_door_for_exit(
     object: usize,
     unit: usize,
 ) -> io::Result<bool> {
-    let exit = object_exit(list, ctx, object)?;
+    let Some(exit) = object_exit(list, ctx, object)? else {
+        return Ok(false);
+    };
     Ok(reserve_via(list, ctx, object, exit, unit)? != ExitReservation::NoneAvailable)
 }
 
@@ -375,7 +389,9 @@ pub(crate) fn exit_object_via_door(
     object: usize,
     made: usize,
 ) -> io::Result<()> {
-    let exit = object_exit(list, ctx, object)?;
+    let Some(exit) = object_exit(list, ctx, object)? else {
+        return Ok(());
+    };
     let reserved = reserve_via(list, ctx, object, exit, list.objects[made].template)?;
     if reserved == ExitReservation::NoneAvailable {
         return Ok(());
@@ -614,12 +630,15 @@ fn contain_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) ->
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
 /// exit, else the contain's.
-fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
+fn object_exit(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<Option<Exit>> {
     if let Some(exit) = behavior_exit(list, ctx, object)? {
-        return Ok(exit);
+        return Ok(Some(exit));
     }
-    contain_exit(list, ctx, object)
-        .ok_or_else(|| unsupported("a spawner without an exit is not ported"))
+    Ok(contain_exit(list, ctx, object))
 }
 
 /// The exit a spawner's producer would put its slave out, if it has one.
@@ -633,12 +652,14 @@ fn producer_exit(
 
 /// `OpenContain::exitObjectViaDoor` for a module whose state cannot keep
 /// its door countdown: the door opens, and the slave leaves by the art's
-/// first exit path. A door that must close again is an explicit stop, as
-/// its `DoorOpenTime` countdown has nowhere to live.
+/// next exit path, cycled from one to the path count. A door that must
+/// close again is an explicit stop, as its `DoorOpenTime` countdown has
+/// nowhere to live.
 fn exit_open_contain(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
+    module: usize,
     made: usize,
     open: &OpenContainModuleData,
 ) -> io::Result<()> {
@@ -653,18 +674,49 @@ fn exit_open_contain(
         return Ok(());
     }
     if exits > 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a container's several exit paths are not ported",
-        ));
+        let which = next_exit_path(list, object, module, exits);
+        let start = format!("ExitStart{which:02}").into_bytes();
+        let end = format!("ExitEnd{which:02}").into_bytes();
+        return leave_open_contain_by_path(list, ctx, object, made, &start, &end);
     }
-    leave_open_contain_by_path(list, ctx, object, made)
+    leave_open_contain_by_path(list, ctx, object, made, b"ExitStart", b"ExitEnd")
 }
 
-/// The end of `OpenContain::exitObjectViaDoor` with one exit path: the
-/// slave goes to the art's `ExitStart` bone facing the container's way on
+/// `OpenContain::m_whichExitPath`, cycling from one to `exits`. A
+/// transport's or overlord's own state keeps it; the other contain kinds
+/// (a mob nexus's, a heal's, a parachute's) keep it in the spawner's
+/// `SpawnBehavior` state. With neither, the first path is used.
+fn next_exit_path(list: &mut ObjectList, object: usize, module: usize, exits: i32) -> i32 {
+    if matches!(
+        list.objects[object].modules[module].state,
+        ModuleState::Transport(_) | ModuleState::Overlord(_)
+    ) {
+        let (ModuleState::Transport(contain) | ModuleState::Overlord(contain)) =
+            &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a transport's state");
+        };
+        let which = contain.which_exit_path;
+        contain.which_exit_path = which % exits + 1;
+        return which;
+    }
+    let spawner = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Spawn(_)));
+    let Some(spawner) = spawner else {
+        return 1;
+    };
+    let spawn = spawn(list, object, spawner);
+    let which = spawn.contain_which_exit_path;
+    spawn.contain_which_exit_path = which % exits + 1;
+    which
+}
+
+/// The end of `OpenContain::exitObjectViaDoor` with exit paths: the
+/// slave goes to the art's start bone facing the container's way on
 /// its layer, is added to the pathfinder's map, ignores no obstacle and
-/// collisions for a second, and follows the `ExitEnd` path twice over,
+/// collisions for a second, and follows the end bone's path twice over,
 /// ignoring the container. A vehicle container whose AI is idle leaves
 /// and rejoins the pathfinder's map first. A container with no art puts
 /// the slave at its own position.
@@ -673,9 +725,11 @@ fn leave_open_contain_by_path(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     made: usize,
+    start_bone: &[u8],
+    end_bone: &[u8],
 ) -> io::Result<()> {
-    let start = crate::contain::single_logical_bone_position(list, ctx, object, b"ExitStart")?;
-    let mut end = crate::contain::single_logical_bone_position(list, ctx, object, b"ExitEnd")?;
+    let start = crate::contain::single_logical_bone_position(list, ctx, object, start_bone)?;
+    let mut end = crate::contain::single_logical_bone_position(list, ctx, object, end_bone)?;
     let angle = list.objects[object].orientation;
     let physics = physics_module(list, ctx, made);
     let can_fall = physics.is_some_and(|p| {
@@ -807,26 +861,30 @@ fn exit_contain(
     }
     match data {
         Some(ModuleData::GarrisonContain(d)) => exit_garrison_contain(list, ctx, object, made, d),
-        Some(ModuleData::OpenContain(d)) => exit_open_contain(list, ctx, object, made, d),
-        Some(ModuleData::MobNexusContain(d)) => exit_open_contain(list, ctx, object, made, &d.open),
-        Some(ModuleData::TransportContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.open)
+        Some(ModuleData::OpenContain(d)) => exit_open_contain(list, ctx, object, module, made, d),
+        Some(ModuleData::MobNexusContain(d)) => {
+            exit_open_contain(list, ctx, object, module, made, &d.open)
         }
-        Some(ModuleData::HealContain(d)) => exit_open_contain(list, ctx, object, made, &d.open),
+        Some(ModuleData::TransportContain(d)) => {
+            exit_open_contain(list, ctx, object, module, made, &d.open)
+        }
+        Some(ModuleData::HealContain(d)) => {
+            exit_open_contain(list, ctx, object, module, made, &d.open)
+        }
         Some(ModuleData::HelixContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.transport.open)
+            exit_open_contain(list, ctx, object, module, made, &d.transport.open)
         }
         Some(ModuleData::InternetHackContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.transport.open)
+            exit_open_contain(list, ctx, object, module, made, &d.transport.open)
         }
         Some(ModuleData::RiderChangeContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.transport.open)
+            exit_open_contain(list, ctx, object, module, made, &d.transport.open)
         }
         Some(ModuleData::OverlordContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.transport.open)
+            exit_open_contain(list, ctx, object, module, made, &d.transport.open)
         }
         Some(ModuleData::ParachuteContain(d)) => {
-            exit_open_contain(list, ctx, object, made, &d.open)
+            exit_open_contain(list, ctx, object, module, made, &d.open)
         }
         _ => unreachable!("a contain module"),
     }

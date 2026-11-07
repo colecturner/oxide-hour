@@ -5,9 +5,16 @@
 // network building and units, the initial partition update and
 // `PlayerList::newMap`, then the first frames of `GameLogic::update`.
 //
-// `IRON_DUNES_HUMAN_FACTION` and `IRON_DUNES_AI_FACTION` choose the two
-// occupied slots' `playerFaction` dictionaries; both default to
-// `FactionAmerica`. `IRON_DUNES_MAP` and `IRON_DUNES_FRAMES` keep their
+// `IRON_DUNES_HUMAN_FACTION` chooses the human slot's `playerFaction`;
+// `IRON_DUNES_AI_FACTION` chooses the one computer slot's faction when
+// `IRON_DUNES_AI_FACTIONS` is unset. Both default to `FactionAmerica`.
+// `IRON_DUNES_AI_FACTIONS` is a comma-separated list: one computer slot per
+// entry, after the human slot, each in its own free-for-all team. The first
+// two slots keep their fixed start positions 0 and 1 (the existing gate);
+// the extra slots have no fixed position and take the farthest free one,
+// as `populateRandomStartPosition` does for a slot whose team has not been
+// placed (`reference/ea-GameLogic.cpp:944-1039`,
+// `:1319-1455`). `IRON_DUNES_MAP` and `IRON_DUNES_FRAMES` keep their
 // meanings.
 //
 // The default run must advance all its frames without an `Unsupported` stop.
@@ -20,14 +27,14 @@
 // the 60,000-frame acceptance keeps the no-stop assertion and fails on a
 // stop rather than accepting it.
 //
-// The exact-one-`AISkirmishPlayer` assertion is a retail requirement: both
-// occupied slots are skirmish-marked (`reference/ea-GameLogic.cpp:1418-1430`),
-// but only the computer slot gets an AI, `AIData`'s `ForceSkirmishAI` stays
-// false (`reference/ea-AI.cpp:927`), and the map's civilians keep their own
-// types (`reference/ea-Player.cpp:768-787`). It is deliberately not
-// weakened.
+// Every occupied computer slot is skirmish-marked and gets an
+// `AISkirmishPlayer`; the human slot gets none, `AIData`'s
+// `ForceSkirmishAI` stays false (`reference/ea-AI.cpp:927`), and the map's
+// civilians keep their own types (`reference/ea-Player.cpp:768-787`). The
+// exact list of skirmish AIs is asserted; it is deliberately not weakened.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
+use iron_dunes_data::map_cache::MapMetaData;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
@@ -47,7 +54,7 @@ use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTR
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{
-    has_any_buildings, has_any_units, AiKind, NewGameContext, PlayerList, PlayerType,
+    has_any_buildings, has_any_units, AiKind, NewGameContext, PlayerList, PlayerType, Relationship,
     VICTORY_NOBUILDINGS,
 };
 use iron_dunes_logic::team::TeamFactory;
@@ -83,11 +90,17 @@ pub struct PlayerSummary {
 pub struct SetupReport {
     pub map_name: String,
     pub human_faction: String,
+    /// The first computer slot's faction, the only one for the default run.
     pub ai_faction: String,
+    /// Every computer slot's faction, in slot order.
+    pub ai_factions: Vec<String>,
     pub players: Vec<PlayerSummary>,
     pub observer: usize,
     pub player0: usize,
+    /// The first computer slot (the occupied slot after the human).
     pub computer: usize,
+    /// Every occupied computer slot, in slot order.
+    pub computers: Vec<usize>,
     pub civilians: Vec<usize>,
     pub skirmish_ais: Vec<usize>,
     pub start_slots: Vec<NetworkStartSlot>,
@@ -165,6 +178,7 @@ fn entry_is_kind_of(
 /// The non-faction fields of one occupied slot's side dictionary.
 struct SlotSpec<'a> {
     index: usize,
+    start_pos: i32,
     name: &'a [u8],
     human: bool,
     enemy: &'a [u8],
@@ -179,6 +193,7 @@ fn slot(
 ) -> io::Result<Dict> {
     let SlotSpec {
         index,
+        start_pos,
         name,
         human,
         enemy,
@@ -213,13 +228,134 @@ fn slot(
     );
     dict.set(
         keys.name_to_key(b"multiplayerStartIndex"),
-        DictValue::Int(index as i32),
+        DictValue::Int(start_pos),
     );
     dict.set(
         keys.name_to_key(b"multiplayerIsLocal"),
         DictValue::Bool(human),
     );
     Ok(dict)
+}
+
+/// `populateRandomStartPosition`'s free-for-all placement
+/// (`reference/ea-GameLogic.cpp:944-1039`): each slot without a fixed
+/// position belongs to its own team, so its team has not been placed and it
+/// takes the free start spot whose summed distance to the already taken
+/// spots is greatest. The first candidate wins a tie, as the original's
+/// strict `>` does. The first two occupied slots keep the harness's fixed
+/// positions 0 and 1; only the extra slots reach the farthest-spot rule.
+/// `meta` is the map cache entry the original reads for `numPlayers` and
+/// `Player_<n>_Start` (`reference/ea-GameLogic.cpp:809-851`); a map with
+/// fewer start positions than occupied slots is an error, not a panic.
+fn assign_start_positions(
+    map_name: &str,
+    meta: &MapMetaData,
+    fixed: &[Option<i32>],
+) -> io::Result<Vec<i32>> {
+    const MAX_SLOTS: usize = 8;
+    const MISSING_WAYPOINT_DISTANCE: f32 = 1_000_000.0;
+    let num_players = usize::try_from(meta.num_players).unwrap_or(0);
+    if num_players == 0 || num_players > MAX_SLOTS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{map_name}: the map cache says {} start positions; the skirmish setup needs 1..={MAX_SLOTS}",
+                meta.num_players
+            ),
+        ));
+    }
+
+    // `startSpotDistance`: missing waypoints count as far away.
+    let mut distance = [[0.0f32; MAX_SLOTS]; MAX_SLOTS];
+    for (i, row) in distance.iter_mut().enumerate() {
+        for (j, distance) in row.iter_mut().enumerate() {
+            if i == j || i >= num_players || j >= num_players {
+                continue;
+            }
+            let first = format!("Player_{}_Start", i + 1);
+            let second = format!("Player_{}_Start", j + 1);
+            let first = meta.waypoints.get(first.as_bytes());
+            let second = meta.waypoints.get(second.as_bytes());
+            *distance = match (first, second) {
+                (Some(first), Some(second)) => {
+                    let dx = first.x - second.x;
+                    let dy = first.y - second.y;
+                    (dx * dx + dy * dy).sqrt()
+                }
+                _ => MISSING_WAYPOINT_DISTANCE,
+            };
+        }
+    }
+
+    let mut taken = [false; MAX_SLOTS];
+    for (position, taken) in taken.iter_mut().enumerate() {
+        *taken = position >= num_players;
+    }
+    let mut picked = false;
+    for &fixed_position in fixed {
+        let Some(position) = fixed_position.filter(|&position| {
+            position >= 0 && usize::try_from(position).is_ok_and(|position| position < MAX_SLOTS)
+        }) else {
+            continue;
+        };
+        picked = true;
+        taken[position as usize] = true;
+    }
+
+    let mut positions = Vec::with_capacity(fixed.len());
+    for (slot, fixed_position) in fixed.iter().enumerate() {
+        if let Some(position) = fixed_position {
+            positions.push(*position);
+            continue;
+        }
+        if !picked {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{map_name}: slot {slot} has no fixed start position and no earlier slot fixed one; the harness does not model the original's first random choice"
+                ),
+            ));
+        }
+        // Each extra slot is its own team, so this is the
+        // "team None or team not yet placed" branch: pick the free
+        // position farthest from every taken one.
+        let mut farthest_distance = 0.0f32;
+        let mut farthest_index = None;
+        for position in 0..num_players {
+            if taken[position] {
+                continue;
+            }
+            let mut total = 0.0f32;
+            for (other, taken) in taken.iter().enumerate().take(num_players) {
+                if *taken && other != position {
+                    total += distance[position][other];
+                }
+            }
+            match farthest_index {
+                None => {
+                    farthest_distance = total;
+                    farthest_index = Some(position);
+                }
+                Some(_) if total > farthest_distance => {
+                    farthest_distance = total;
+                    farthest_index = Some(position);
+                }
+                Some(_) => {}
+            }
+        }
+        let Some(position) = farthest_index else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{map_name}: {} occupied slots but the map has only {num_players} start positions; slot {slot} has no free start position",
+                    fixed.len()
+                ),
+            ));
+        };
+        taken[position] = true;
+        positions.push(position as i32);
+    }
+    Ok(positions)
 }
 
 /// The archive entry of the stock map named by `requested` (the caller
@@ -275,8 +411,39 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
 
     let human_faction =
         std::env::var("IRON_DUNES_HUMAN_FACTION").unwrap_or_else(|_| "FactionAmerica".to_string());
-    let ai_faction =
-        std::env::var("IRON_DUNES_AI_FACTION").unwrap_or_else(|_| "FactionAmerica".to_string());
+    // `IRON_DUNES_AI_FACTIONS` is the multi-slot override. Without it the
+    // gate keeps its one `IRON_DUNES_AI_FACTION` computer slot, so the
+    // default run's slots, teams and output stay exactly as before.
+    let ai_factions: Vec<String> = match std::env::var("IRON_DUNES_AI_FACTIONS") {
+        Ok(list) => {
+            let mut factions = Vec::new();
+            for faction in list.split(',') {
+                let faction = faction.trim();
+                if faction.is_empty() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "IRON_DUNES_AI_FACTIONS has an empty faction; expected a comma list such as FactionChina,FactionGLA",
+                    ));
+                }
+                factions.push(faction.to_string());
+            }
+            if factions.len() + 1 > 8 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "IRON_DUNES_AI_FACTIONS names {} computer slots; a skirmish has at most 8 slots, so at most 7 after the human",
+                        factions.len()
+                    ),
+                ));
+            }
+            factions
+        }
+        Err(_) => {
+            vec![std::env::var("IRON_DUNES_AI_FACTION")
+                .unwrap_or_else(|_| "FactionAmerica".to_string())]
+        }
+    };
+    let ai_faction = ai_factions[0].clone();
 
     // The engine's startup INIs, exactly as `placement.rs` loads them.
     let mut data = GameData::default();
@@ -298,6 +465,18 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         if fs.copy(name, &mut bytes)?.is_some() {
             data.load_ini(&bytes, LoadType::Overwrite, None)
                 .unwrap_or_else(|e| panic!("{}: {e:?}", String::from_utf8_lossy(name)));
+        }
+    }
+    // The original's `TheMapCache` is what `populateRandomStartPosition`
+    // reads for `numPlayers` and `Player_<n>_Start`
+    // (`reference/ea-GameLogic.cpp:809-851`). Only the multi-slot path needs
+    // it; the default two slots keep their fixed positions and never parse
+    // this file.
+    if ai_factions.len() > 1 {
+        let mut map_cache = Vec::new();
+        if fs.copy(b"Maps\\MapCache.ini", &mut map_cache)?.is_some() {
+            data.load_ini(&map_cache, LoadType::Overwrite, None)
+                .unwrap_or_else(|e| panic!("Maps\\MapCache.ini: {e:?}"));
         }
     }
 
@@ -325,35 +504,73 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         .unwrap_or_else(|e| panic!("{map_name}: {e}"));
     let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
 
-    // The occupied slots of a two-player skirmish: `player0` is the human,
-    // `player1` the computer. Their factions are the two overrides, both
-    // America by default (`reference/ea-GameLogic.cpp:1400-1480`). Their
-    // order is the slot order.
-    let player0 = slot(
-        &mut map.name_keys,
-        &data,
-        human_faction.as_bytes(),
-        SlotSpec {
-            index: 0,
-            name: b"player0",
-            human: true,
-            enemy: b"player1",
-            color: 0,
-        },
-    )?;
-    let player1 = slot(
-        &mut map.name_keys,
-        &data,
-        ai_faction.as_bytes(),
-        SlotSpec {
-            index: 1,
-            name: b"player1",
-            human: false,
-            enemy: b"player0",
-            color: 1,
-        },
-    )?;
-    let slots = [player0, player1];
+    // `startNewGame` builds one side for each occupied slot before the map
+    // load: `player0` is the human and each `IRON_DUNES_AI_FACTIONS` entry
+    // is another computer. Every slot is its own team and enemy of every
+    // other occupied slot, so the enemies string names all the others in
+    // slot order (`reference/ea-GameLogic.cpp:1319-1455`). The first two
+    // slots keep the gate's fixed start positions 0 and 1; the extra slots
+    // have no fixed position and `populateRandomStartPosition` gives them
+    // the farthest free spot. A map with too few start positions is an
+    // error, not a panic.
+    let occupied_slots = 1 + ai_factions.len();
+    let fixed_start_positions: Vec<Option<i32>> = (0..occupied_slots)
+        .map(|index| (index < 2).then_some(index as i32))
+        .collect();
+    let start_positions = if occupied_slots == 2 {
+        vec![0, 1]
+    } else {
+        let key = map_name.to_ascii_lowercase();
+        let meta = data.map_cache.get(key.as_bytes()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{map_name}: the map cache has no entry, so the extra skirmish slots have no start positions"
+                ),
+            )
+        })?;
+        assign_start_positions(&map_name, meta, &fixed_start_positions)?
+    };
+    let slot_names: Vec<Vec<u8>> = (0..occupied_slots)
+        .map(|index| format!("player{index}").into_bytes())
+        .collect();
+    let slot_enemies: Vec<Vec<u8>> = (0..occupied_slots)
+        .map(|index| {
+            let mut enemies = Vec::new();
+            for (other, name) in slot_names.iter().enumerate() {
+                if other == index {
+                    continue;
+                }
+                if !enemies.is_empty() {
+                    enemies.push(b' ');
+                }
+                enemies.extend_from_slice(name);
+            }
+            enemies
+        })
+        .collect();
+    let slots: Vec<Dict> = (0..occupied_slots)
+        .map(|index| {
+            let faction = if index == 0 {
+                human_faction.as_bytes()
+            } else {
+                ai_factions[index - 1].as_bytes()
+            };
+            slot(
+                &mut map.name_keys,
+                &data,
+                faction,
+                SlotSpec {
+                    index,
+                    start_pos: start_positions[index],
+                    name: &slot_names[index],
+                    human: index == 0,
+                    enemy: &slot_enemies[index],
+                    color: index,
+                },
+            )
+        })
+        .collect::<io::Result<_>>()?;
 
     let mut force_skirmish_ai = data.ai_data.force_skirmish_ai;
     {
@@ -475,8 +692,58 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         .find(|&p| players.players[p].mp_start_index == 1)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no computer slot"))?;
     assert_eq!(players.players[computer].player_type, PlayerType::Computer);
-    // Retail gives an `AISkirmishPlayer` only to the occupied computer slot:
-    // both occupied slots are skirmish-marked, but the human gets no AI, the
+    // Resolve every occupied slot by the `player<n>` name key
+    // `startNewGame` gave it, not by the map's saved civilian sides. A
+    // skirmish computer keeps its unqualified key even when its
+    // `m_playerName` becomes qualified (`reference/ea-Player.cpp:892-998`).
+    let mut occupied_players = Vec::with_capacity(occupied_slots);
+    occupied_players.push(player0);
+    for (index, &start_pos) in start_positions.iter().enumerate().skip(1) {
+        let key = map
+            .name_keys
+            .name_to_key(format!("player{index}").as_bytes());
+        let player = players.find_player_with_name_key(key).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("no player{index}"))
+        })?;
+        assert_eq!(
+            players.players[player].mp_start_index, start_pos,
+            "player{index} must keep the start position the skirmish setup assigned"
+        );
+        assert_eq!(
+            players.players[player].player_type,
+            PlayerType::Computer,
+            "player{index} must be a computer slot"
+        );
+        assert_eq!(
+            players.players[player].ai.as_ref().map(|ai| ai.kind),
+            Some(AiKind::Skirmish),
+            "player{index} must use AISkirmishPlayer"
+        );
+        occupied_players.push(player);
+    }
+    assert_eq!(
+        occupied_players[1], computer,
+        "the first computer slot must be the start-index-1 player"
+    );
+    let computers = occupied_players[1..].to_vec();
+    // Every occupied slot is its own team, so each one lists every other
+    // occupied slot as an enemy: the free-for-all relationships
+    // `startNewGame` builds from the slots' team numbers
+    // (`reference/ea-GameLogic.cpp:1356-1392`).
+    for &left in &occupied_players {
+        for &right in &occupied_players {
+            if left == right {
+                continue;
+            }
+            assert_eq!(
+                players.players[left].relations.get(&right),
+                Some(&Relationship::Enemies),
+                "occupied players {left} and {right} must be mutual enemies in a free-for-all"
+            );
+        }
+    }
+    // Retail gives an `AISkirmishPlayer` only to occupied computer slots:
+    // every occupied slot is skirmish-marked, but the human gets no AI, the
     // map's own civilian side is a computer without the mark, and `AIData`'s
     // `ForceSkirmishAI` stays false (`reference/ea-AI.cpp:927`,
     // `reference/ea-Player.cpp:889-895`, slot marking at
@@ -539,6 +806,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         map_name: map_name.clone(),
         human_faction: human_faction.clone(),
         ai_faction: ai_faction.clone(),
+        ai_factions: ai_factions.clone(),
         players: (0..players.player_count)
             .map(|p| PlayerSummary {
                 name: players.players[p].name.clone(),
@@ -552,6 +820,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         observer,
         player0,
         computer,
+        computers: computers.clone(),
         civilians: civilians.clone(),
         skirmish_ais: skirmish_ais.clone(),
         start_slots: Vec::new(),
@@ -565,6 +834,12 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         String::from_utf8_lossy(human_faction.as_bytes()),
         String::from_utf8_lossy(ai_faction.as_bytes()),
     );
+    if ai_factions.len() > 1 {
+        eprintln!(
+            "free-for-all computer slots: {computers:?} factions {ai_factions:?} start positions {:?}",
+            &start_positions[1..]
+        );
+    }
 
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
@@ -621,16 +896,18 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
     // (`reference/ea-GameLogic.cpp:1935-2002`, `:2084`, `:2095`). The slot
     // values are the ones `Player::initFromDict` staged: the multiplayer
     // start index and the player template.
-    let start_slots = [
-        NetworkStartSlot::from_player(&ctx, 0, player0)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "player0 has no template"))?,
-        NetworkStartSlot::from_player(&ctx, 1, computer).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the computer slot has no template",
-            )
-        })?,
-    ];
+    let start_slots: Vec<NetworkStartSlot> = occupied_players
+        .iter()
+        .enumerate()
+        .map(|(slot, &player)| {
+            NetworkStartSlot::from_player(&ctx, slot, player).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("slot {slot} (player {player}) has no player template"),
+                )
+            })
+        })
+        .collect::<io::Result<_>>()?;
     let mut start_buildings = Vec::new();
     for &slot in &start_slots {
         start_buildings.push(place_network_buildings_for_player(
@@ -640,7 +917,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
             slot,
         )?);
     }
-    report.start_slots = start_slots.to_vec();
+    report.start_slots = start_slots.clone();
     report.start_buildings = start_buildings.clone();
     // A stock map may lack the waypoint an occupied slot's template names
     // (Hovercraft has no `Player_1_Start`). Retail returns without placing
@@ -1066,14 +1343,14 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
             ctx.players.end_frame, ctx.players.single_alliance_remaining
         );
     }
-    // The real skirmish assembles and places the map. The exact-one
-    // assertion is the retail requirement documented at the top: both
-    // occupied slots are marked, only the computer gets the skirmish AI,
-    // and the map's civilians keep their own types.
+    // The real skirmish assembles and places the map. Every occupied
+    // computer slot is marked and gets the skirmish AI; the human slot gets
+    // none and the map's civilians keep their own types, as documented at
+    // the top.
     assert_eq!(
         skirmish_ais.as_slice(),
-        &[computer],
-        "only the occupied computer slot may use AISkirmishPlayer; the map's civilians must stay campaign or human"
+        computers.as_slice(),
+        "every occupied computer slot must use AISkirmishPlayer, in slot order; the human and the map's civilians must not"
     );
     Ok(Some(report))
 }
