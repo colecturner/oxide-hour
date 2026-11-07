@@ -44,6 +44,7 @@ use crate::update::UPDATE_SLEEP_NONE;
 /// `ATTITUDE_AGGRESSIVE`.
 const ATTITUDE_AGGRESSIVE: i32 = 2;
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_core::xfer::{Xfer, XferMode, XferVersion};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     GarrisonContainModuleData, HealContainModuleData, HelixContainModuleData, ModuleData,
@@ -1801,6 +1802,148 @@ fn tunnel_system_mut<'a>(
     }
     let player = controlling_player(list, ctx, tunnel);
     ctx.players.players[player].tunnel_system.as_mut()
+}
+
+/// What `TunnelTracker::xfer` leaves for `TunnelTracker::loadPostProcess`:
+/// the contain IDs as the file lists them, and `m_tunnelCount`, which the
+/// port derives from `tunnel_ids.len()` instead of caching.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TunnelTrackerPending {
+    pub contain_ids: Vec<crate::object::ObjectId>,
+    pub tunnel_count: u32,
+}
+
+impl TunnelTracker {
+    /// `TunnelTracker::xfer` (`reference/ea-TunnelTracker.cpp:310-355`).
+    ///
+    /// The retail 1.04 layout is version 1, the tunnel ID list, the contain
+    /// count and IDs, then the tunnel count. `m_curNemesisID` and
+    /// `m_nemesisTimestamp` are not in the file, so the destination's values
+    /// stay as they were on load. The contain IDs cannot be resolved until
+    /// `CHUNK_GameLogic` has made the objects, so loading returns them in
+    /// [`TunnelTrackerPending`] for [`tunnel_tracker_load_post_process`].
+    pub fn xfer(
+        &mut self,
+        list: &ObjectList,
+        xfer: &mut dyn Xfer,
+    ) -> io::Result<TunnelTrackerPending> {
+        xfer_tunnel_tracker(self, list, xfer)
+    }
+}
+
+/// `TunnelTracker::xfer`'s save and load halves.
+///
+/// The community version 2 that drops the trailing tunnel count is not the
+/// target; `RETAIL_COMPATIBLE_XFER_SAVE` keeps version 1 and the count
+/// (`reference/community-TunnelTracker.cpp:440-510`).
+pub fn xfer_tunnel_tracker(
+    tracker: &mut TunnelTracker,
+    list: &ObjectList,
+    xfer: &mut dyn Xfer,
+) -> io::Result<TunnelTrackerPending> {
+    let saving = xfer.mode() == XferMode::Save;
+
+    // Resolve the port's object indexes to IDs before writing anything, so
+    // an index that no longer names a live object fails without a partial
+    // record. Retail's `m_containList` already holds objects.
+    let file_contain_ids = if saving {
+        tracker
+            .contained
+            .iter()
+            .map(|&object| {
+                list.objects.get(object).map(|o| o.id).ok_or_else(|| {
+                    invalid_data(format!(
+                        "a tunnel tracker contains a missing object index {object}"
+                    ))
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let file_tunnel_count = if saving {
+        u32::try_from(tracker.tunnel_ids.len())
+            .map_err(|_| invalid_data("a tunnel tracker has more tunnel IDs than fit in a u32"))?
+    } else {
+        0
+    };
+
+    let mut version: XferVersion = 1;
+    xfer.xfer_version(&mut version, 1)?;
+
+    // `XferLoad::xferSTLObjectIDList` starts with an empty list. The port's
+    // helper rejects a nonempty destination, so clear it as the load does.
+    if !saving {
+        tracker.tunnel_ids.clear();
+    }
+    xfer.xfer_stl_object_id_list(&mut tracker.tunnel_ids)?;
+
+    let mut contain_count = i32::try_from(file_contain_ids.len())
+        .map_err(|_| invalid_data("a tunnel tracker contains more objects than fit in an Int"))?;
+    xfer.xfer_int(&mut contain_count)?;
+
+    if saving {
+        for mut id in file_contain_ids {
+            xfer.xfer_object_id(&mut id)?;
+        }
+        let mut tunnel_count = file_tunnel_count;
+        xfer.xfer_unsigned_int(&mut tunnel_count)?;
+        return Ok(TunnelTrackerPending {
+            contain_ids: Vec::new(),
+            tunnel_count,
+        });
+    }
+
+    if contain_count < 0 {
+        return Err(invalid_data(format!(
+            "a tunnel tracker's contain count {contain_count} is negative"
+        )));
+    }
+    let mut contain_ids = Vec::new();
+    for _ in 0..contain_count {
+        let mut id = crate::object::INVALID_ID;
+        xfer.xfer_object_id(&mut id)?;
+        contain_ids.push(id);
+    }
+    let mut tunnel_count = 0;
+    xfer.xfer_unsigned_int(&mut tunnel_count)?;
+    Ok(TunnelTrackerPending {
+        contain_ids,
+        tunnel_count,
+    })
+}
+
+/// `TunnelTracker::loadPostProcess` (`reference/ea-TunnelTracker.cpp:360-390`):
+/// resolve the file's contain IDs through `ObjectList` and rebuild
+/// `contained` as object indexes in file order. A missing object throws
+/// `SC_INVALID_DATA`, which is an [`io::ErrorKind::InvalidData`] here. The
+/// resolved indexes go into a local vector first, so a failure leaves the
+/// tracker's list as it was.
+pub fn tunnel_tracker_load_post_process(
+    tracker: &mut TunnelTracker,
+    pending: TunnelTrackerPending,
+    list: &ObjectList,
+) -> io::Result<()> {
+    if !tracker.contained.is_empty() {
+        return Err(invalid_data(
+            "a tunnel tracker's contain list should be empty before load post processing",
+        ));
+    }
+    let mut contained = Vec::new();
+    for id in pending.contain_ids {
+        let Some(object) = list.find(id) else {
+            return Err(invalid_data(format!(
+                "a tunnel tracker's saved contain ID {id} names no object"
+            )));
+        };
+        contained.push(object);
+    }
+    tracker.contained = contained;
+    Ok(())
+}
+
+fn invalid_data(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
 /// A `TunnelContain` or `CaveContain`, whose riders are on a shared tracker.

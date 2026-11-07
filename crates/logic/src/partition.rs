@@ -26,6 +26,7 @@ use crate::upgrade::controlling_player;
 use iron_dunes_core::fast_math::{
     fast_float2long_round, fast_float_ceil, fast_float_floor, fast_float_trunc,
 };
+use iron_dunes_core::xfer::{Coord3D, Snapshot, Xfer, XferMode};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_formats::ini::XferCrc;
@@ -80,6 +81,41 @@ impl SightingInfo {
     /// `isInvalid`.
     pub fn is_invalid(&self) -> bool {
         self.how_far == 0.0
+    }
+
+    /// `SightingInfo::xfer`: version 1, then the location, how far, for whom
+    /// and data. `PlayerMaskType` is an `UnsignedShort`, so the mask is two
+    /// bytes (`ea-GameCommon.h:117-126`).
+    pub fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        let mut version = 1;
+        xfer.xfer_version(&mut version, 1)?;
+
+        let mut location = Coord3D {
+            x: self.location[0],
+            y: self.location[1],
+            z: self.location[2],
+        };
+        xfer.xfer_coord3d(&mut location)?;
+        let mut how_far = self.how_far;
+        xfer.xfer_real(&mut how_far)?;
+        let mut for_whom = self.for_whom;
+        xfer.xfer_unsigned_short(&mut for_whom)?;
+        let mut data = self.data;
+        xfer.xfer_unsigned_int(&mut data)?;
+
+        if xfer.mode() == XferMode::Load {
+            self.location = [location.x, location.y, location.z];
+            self.how_far = how_far;
+            self.for_whom = for_whom;
+            self.data = data;
+        }
+        Ok(())
+    }
+}
+
+impl Snapshot for SightingInfo {
+    fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        SightingInfo::xfer(self, xfer)
     }
 }
 
@@ -181,20 +217,55 @@ impl PartitionCell {
         self.shroud[player].active -= 1;
     }
 
+    /// The shroud levels as the one contiguous
+    /// `ShroudLevel[MAX_PLAYER_COUNT]` block the original hands to a single
+    /// `xferUser` call, in player order.
+    fn shroud_bytes(&self) -> [u8; 4 * MAX_PLAYER_COUNT] {
+        let mut bytes = [0u8; 4 * MAX_PLAYER_COUNT];
+        for (bytes, level) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&self.shroud) {
+            bytes[..2].copy_from_slice(&level.current.to_le_bytes());
+            bytes[2..].copy_from_slice(&level.active.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The inverse of [`PartitionCell::shroud_bytes`].
+    fn set_shroud_bytes(&mut self, shroud: &[u8; 4 * MAX_PLAYER_COUNT]) {
+        for (bytes, level) in shroud.as_chunks::<4>().0.iter().zip(&mut self.shroud) {
+            level.current = i16::from_le_bytes([bytes[0], bytes[1]]);
+            level.active = i16::from_le_bytes([bytes[2], bytes[3]]);
+        }
+    }
+
     /// `PartitionCell::crc`: the shroud for every player, as one block of
     /// `ShroudLevel`s, then the cell's x and y, each through its own
     /// `xferUser` call as in the original. The port does not store the
     /// cell's coordinates; the manager derives them from its x-major cell
     /// array, where the original's `m_cellX` and `m_cellY` are set.
     pub fn crc(&self, x: i16, y: i16, crc: &mut XferCrc) {
-        let mut shroud = [0u8; 4 * MAX_PLAYER_COUNT];
-        for (bytes, level) in shroud.as_chunks_mut::<4>().0.iter_mut().zip(&self.shroud) {
-            bytes[..2].copy_from_slice(&level.current.to_le_bytes());
-            bytes[2..].copy_from_slice(&level.active.to_le_bytes());
-        }
-        crc.xfer(&shroud);
+        crc.xfer(&self.shroud_bytes());
         crc.xfer(&x.to_le_bytes());
         crc.xfer(&y.to_le_bytes());
+    }
+
+    /// `PartitionCell::xfer`: version 1, then `m_shroudLevel` as one
+    /// 64-byte `xferUser` block in player order
+    /// (`ea-PartitionManager.cpp:1517-1528`).
+    pub fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        let mut version = 1;
+        xfer.xfer_version(&mut version, 1)?;
+        let mut shroud = self.shroud_bytes();
+        xfer.xfer_user(&mut shroud)?;
+        if xfer.mode() == XferMode::Load {
+            self.set_shroud_bytes(&shroud);
+        }
+        Ok(())
+    }
+}
+
+impl Snapshot for PartitionCell {
+    fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        PartitionCell::xfer(self, xfer)
     }
 }
 
@@ -703,6 +774,78 @@ impl PartitionManager {
         }
     }
 
+    /// `PartitionManager::xfer`: version 2 (`ea-PartitionManager.cpp:4590-4695`).
+    /// The cell size and total cell count must match the manager, or the
+    /// save is invalid. The cells follow in the port's x-major allocation
+    /// order, then the pending undo-shroud queue. Loading marks the shroud
+    /// stale; refreshing it for the local player belongs to the client,
+    /// which is not ported.
+    pub fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        let mut version = 2;
+        xfer.xfer_version(&mut version, 2)?;
+
+        // The original compares the loaded cell size exactly, not within a
+        // tolerance, and refuses the save.
+        let mut cell_size = self.cell_size;
+        xfer.xfer_real(&mut cell_size)?;
+        if cell_size != self.cell_size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "partition cell size {cell_size} does not match the manager's {}",
+                    self.cell_size
+                ),
+            ));
+        }
+
+        let mut total_cell_count = self.cells.len() as i32;
+        xfer.xfer_int(&mut total_cell_count)?;
+        if total_cell_count != self.cells.len() as i32 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "partition total cell count {total_cell_count} does not match the {} cells",
+                    self.cells.len()
+                ),
+            ));
+        }
+
+        for cell in &mut self.cells {
+            xfer.xfer_snapshot(cell)?;
+        }
+
+        if xfer.mode() == XferMode::Load {
+            self.updated_since_last_reset = false;
+            // `refreshShroudForLocalPlayer` updates the display and radar;
+            // the caller must do it once the client is ported.
+        }
+
+        if version >= 2 {
+            let mut queue_size = self.pending_undo_shroud_reveals.len() as i32;
+            xfer.xfer_int(&mut queue_size)?;
+            if xfer.mode() == XferMode::Load {
+                self.pending_undo_shroud_reveals.clear();
+                for _ in 0..queue_size {
+                    let mut info = SightingInfo::default();
+                    xfer.xfer_snapshot(&mut info)?;
+                    self.pending_undo_shroud_reveals.push_back(info);
+                }
+            } else {
+                // The original rotates each entry from the front to the back
+                // while saving, ending where it started; iterating the deque
+                // writes the same order without changing it.
+                for info in &mut self.pending_undo_shroud_reveals {
+                    xfer.xfer_snapshot(info)?;
+                }
+            }
+        } else if xfer.mode() == XferMode::Load {
+            // Version 1 files have no queue count and no entries.
+            self.pending_undo_shroud_reveals.clear();
+        }
+
+        Ok(())
+    }
+
     /// `PartitionManager::crc`: every cell in the original's allocation
     /// order, which is the port's x-major array. The cell coordinates come
     /// from the array index; the original stores them at initialization.
@@ -720,6 +863,12 @@ impl PartitionManager {
                 crc,
             );
         }
+    }
+}
+
+impl Snapshot for PartitionManager {
+    fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        PartitionManager::xfer(self, xfer)
     }
 }
 

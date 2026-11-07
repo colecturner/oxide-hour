@@ -30,6 +30,7 @@ use crate::pathfind::{
 use crate::physics::bounding_sphere_radius;
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, on_build_complete};
+use iron_dunes_data::challenge::ChallengeGenerals;
 use iron_dunes_data::player_template::MAX_MP_STARTING_UNITS;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_map::terrain_logic::Waypoint;
@@ -323,4 +324,56 @@ pub fn place_network_buildings(
         place_network_buildings_for_player(list, ctx, waypoints, slot)?;
     }
     Ok(())
+}
+
+/// `GameLogic::startNewGame`'s initial network buildings loop with its
+/// locked-general check: each supplied non-observer slot in order is skipped
+/// when its player template names a challenge general whose
+/// `StartsEnabled` is false (`reference/ea-GameLogic.cpp:1976-1980`,
+/// `reference/ea-ChallengeGenerals.cpp:156-169`), and otherwise placed as by
+/// [`place_network_buildings`]. Observer slots remain the caller's
+/// responsibility, as in [`place_network_buildings`].
+pub fn place_challenge_network_buildings(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    waypoints: &[Waypoint],
+    slots: &[NetworkStartSlot],
+    challenge_generals: &ChallengeGenerals,
+) -> io::Result<()> {
+    for &slot in slots {
+        if should_skip_locked_general(ctx, challenge_generals, slot.template)? {
+            continue;
+        }
+        place_network_buildings_for_player(list, ctx, waypoints, slot)?;
+    }
+    Ok(())
+}
+
+/// `disallowLockedGenerals`: `getGeneralByTemplateName` finds a persona for
+/// the slot's player template and `isStartingEnabled` is false. A template
+/// no persona names is placeable. The original indexes the store without a
+/// bounds check (`reference/ea-GameLogic.cpp:1969-1978`); an out-of-range
+/// slot template is returned as [`io::ErrorKind::InvalidData`] instead of
+/// dereferencing a null template.
+fn should_skip_locked_general(
+    ctx: &NewObjectContext<'_>,
+    challenge_generals: &ChallengeGenerals,
+    template: usize,
+) -> io::Result<bool> {
+    let template = ctx
+        .player_templates
+        .templates
+        .get(template)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a network start slot's player template index is out of range",
+            )
+        })?;
+    let Some(name) = ctx.name_keys.key_to_name(template.name_key) else {
+        return Ok(false);
+    };
+    Ok(challenge_generals
+        .by_template_name(name)
+        .is_some_and(|general| !general.starts_enabled))
 }

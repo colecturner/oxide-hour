@@ -4,5 +4,6 @@ pub mod chunk;
 pub mod compression;
 pub mod ini;
 pub mod replay;
+pub mod save_game;
 pub mod vfs;
 pub mod w3d;

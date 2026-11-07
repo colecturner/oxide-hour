@@ -46,6 +46,10 @@ const THIS_OBJECT: &[u8] = b"<This Object>";
 const THIS_PLAYER: &[u8] = b"<This Player>";
 /// `LOCAL_PLAYER`.
 const LOCAL_PLAYER: &[u8] = b"<Local Player>";
+/// `THE_PLAYER`.
+const THE_PLAYER: &[u8] = b"ThePlayer";
+/// `TEAM_THE_PLAYER`.
+const TEAM_THE_PLAYER: &[u8] = b"teamThePlayer";
 /// `THIS_PLAYER_ENEMY`.
 pub(crate) const THIS_PLAYER_ENEMY: &[u8] = b"<This Player's Enemy>";
 
@@ -175,6 +179,12 @@ pub struct ScriptEngine {
     /// deviation for staged games whose live sides are not index-aligned
     /// with the player list.
     pub side_players: Vec<Option<usize>>,
+    /// `TheCampaignManager->getCurrentCampaign()->m_isChallengeCampaign`,
+    /// which the caller sets from `Campaign::isChallengeCampaign`. In a
+    /// challenge game `ThePlayer` and `teamThePlayer` mean the local player
+    /// (`reference/ea-ScriptEngine.cpp:5834-5838`, `:5959-5963`); otherwise
+    /// they are ordinary names.
+    pub challenge: bool,
     /// `m_conditionTeam` and `m_callingTeam`, indexes into the teams.
     pub condition_team: Option<usize>,
     pub calling_team: Option<usize>,
@@ -387,6 +397,25 @@ pub fn new_map_for_players(
     engine
 }
 
+/// [`new_map_for_players`] with the campaign context whose script names
+/// alias the local player. The original reads this from
+/// `TheCampaignManager`'s current campaign
+/// (`reference/ea-ScriptEngine.cpp:5805`, `:5834`, `:5959`); the caller
+/// passes `Campaign::isChallengeCampaign` instead. Without a challenge,
+/// `ThePlayer` and `teamThePlayer` stay ordinary names.
+pub fn new_map_for_campaign(
+    teams: &TeamFactory,
+    name_keys: &mut NameKeyGenerator,
+    random: &mut Random,
+    sides: &SidesList,
+    players: &PlayerList,
+    challenge: bool,
+) -> Box<ScriptEngine> {
+    let mut engine = new_map_for_players(teams, name_keys, random, sides, players);
+    engine.challenge = challenge;
+    engine
+}
+
 /// `checkConditionsForTeamNames`: a delay on evaluation is offset by a
 /// random number of frames. If its conditions speak of a team, it is the
 /// one defined many times if any (the first such, or the last singleton).
@@ -521,14 +550,19 @@ pub(crate) fn did_unit_exist(list: &ObjectList, name: &[u8]) -> bool {
 }
 
 /// `getTeamNamed`: this team, or by name the one running the script,
-/// then a prototype's newest instance, a singleton's only when active.
-/// There is no campaign, so `teamThePlayer` is an ordinary name.
+/// then a prototype's newest instance, a singleton's only when active. In a
+/// challenge game `teamThePlayer` is the local player's default team
+/// (`reference/ea-ScriptEngine.cpp:5957-5963`); otherwise it is an ordinary
+/// name.
 pub(crate) fn team_named(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     name: &[u8],
 ) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
+    if name == TEAM_THE_PLAYER && e.challenge {
+        return ctx.players.players[ctx.players.local].default_team;
+    }
     if name == THIS_TEAM {
         return e.calling_team.or(e.condition_team);
     }
@@ -547,7 +581,8 @@ pub(crate) fn team_named(
     Some(first)
 }
 
-/// `getPlayerFromAsciiString`. There is no campaign, so `ThePlayer` is an
+/// `getPlayerFromAsciiString`. In a challenge game `ThePlayer` is the local
+/// player (`reference/ea-ScriptEngine.cpp:5832-5838`); otherwise it is an
 /// ordinary name.
 pub(crate) fn player_named(
     list: &ObjectList,
@@ -555,7 +590,7 @@ pub(crate) fn player_named(
     name: &[u8],
 ) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
-    if name == LOCAL_PLAYER {
+    if name == LOCAL_PLAYER || (name == THE_PLAYER && e.challenge) {
         return Some(ctx.players.local);
     }
     if name == THIS_PLAYER {
@@ -569,19 +604,37 @@ pub(crate) fn player_named(
 }
 
 /// `getSkirmishEnemyPlayer`: the current player's enemy, else the first
-/// human.
+/// human. In a challenge game a human whose player name key is `ThePlayer`
+/// is skipped (`reference/ea-ScriptEngine.cpp:5803-5827`).
 pub(crate) fn skirmish_enemy_player(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
 ) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
     let player = e.current_player?;
-    ctx.players.players[player].current_enemy.or_else(|| {
-        ctx.players
-            .players
-            .iter()
-            .position(|p| p.player_type == crate::player::PlayerType::Human)
-    })
+    if let Some(enemy) = ctx.players.players[player].current_enemy {
+        return Some(enemy);
+    }
+    let challenge = e.challenge;
+    let mut enemy = None;
+    for i in 0..ctx.players.player_count {
+        enemy = Some(i);
+        if ctx.players.players[i].player_type == crate::player::PlayerType::Human {
+            if challenge
+                && ctx
+                    .name_keys
+                    .key_to_name(ctx.players.players[i].name_key)
+                    .is_some_and(|name| name == THE_PLAYER)
+            {
+                // The original's `continue` skips `enemy = NULL`, so a
+                // skipped dummy that is the last player is still returned.
+                continue;
+            }
+            return enemy;
+        }
+        enemy = None;
+    }
+    enemy
 }
 
 /// `ScriptEngine::update`. A game ending only counts down. Timers count

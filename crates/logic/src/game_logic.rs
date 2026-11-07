@@ -11,13 +11,15 @@ use crate::object::{
     set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
 };
 use crate::pathfind;
-use crate::player::NewGameContext;
+use crate::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
 use crate::properties::update_obj_values_from_map_properties;
-use crate::team::MAX_GENERIC_SCRIPTS;
+use crate::script_engine::ScriptEngine;
+use crate::team::{TeamFactory, MAX_GENERIC_SCRIPTS};
 use crate::terrain::{ground_height, to_angle, Bridge, BridgeInfo, TerrainBridge};
 use crate::upgrade::on_build_complete;
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
+use iron_dunes_core::random::Random;
 use iron_dunes_data::multiplayer::MultiplayerSettings;
 use iron_dunes_data::player_template::PlayerTemplateStore;
 use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES};
@@ -116,6 +118,45 @@ fn set(name_keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: Di
 
 fn text(value: &[u8]) -> DictValue {
     DictValue::AsciiString(value.to_vec())
+}
+
+/// `GameLogic::startNewGame`'s campaign setup after the map and its sides
+/// are loaded: the observer side and its team
+/// (`reference/ea-GameLogic.cpp:1460-1483`), `validateSides` (`:1485`),
+/// `TeamFactory::reset` and `PlayerList::newGame` (`:1491-1492`), then
+/// `ScriptEngine::newMap` (`:1498`), and finally `VICTORY_NOBUILDINGS`
+/// (`:1629-1630`). The returned engine is ready for the caller to install
+/// before the first frame.
+///
+/// This is only the campaign path. The caller keeps the multiplayer or
+/// skirmish side preparation before the observer, and the terrain,
+/// network starts, `PlayerList::newMap` and challenge relationships after
+/// the returned engine. `ctx.waypoints` must already hold the map's team
+/// homes. [`crate::script_engine::new_map_for_players`] documents its
+/// deliberate name-based side-to-player mapping.
+pub fn start_campaign_game(
+    players: &mut PlayerList,
+    teams: &mut TeamFactory,
+    sides: &mut SidesList,
+    ctx: &mut NewGameContext<'_>,
+    multiplayer: &MultiplayerSettings,
+    random: &mut Random,
+) -> io::Result<Box<ScriptEngine>> {
+    add_replay_observer(
+        sides,
+        &mut *ctx.name_keys,
+        &mut *ctx.player_templates,
+        multiplayer,
+    )?;
+    sides.validate_sides(ctx.name_keys)?;
+    // `TheTeamFactory->reset()` starts the ids over before `newGame`;
+    // `PlayerList::newGame`'s `initFromSides` clears again but keeps them.
+    teams.reset();
+    players.new_game(teams, sides, ctx)?;
+    let scripts =
+        crate::script_engine::new_map_for_players(teams, ctx.name_keys, random, sides, players);
+    players.set_victory_conditions(VICTORY_NOBUILDINGS);
+    Ok(scripts)
 }
 
 /// The team scripts `Player::initFromDict` qualifies with the start index.
