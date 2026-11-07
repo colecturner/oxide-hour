@@ -42,7 +42,9 @@ def run(t):
     raw = OUT/f"{t['name']}.jsonl"
     with raw.open('w') as so, (OUT/f"{t['name']}.stderr").open('w') as se:
         try:
-            p = subprocess.run(cmd + [COMMON + t['prompt']], cwd=cwd, env=env_for(cwd), stdout=so,
+            where = (f'YOUR CHECKOUT is {cwd}. Every file you read or edit must be under that directory; '
+                     f'use paths relative to it, never {ROOT} paths outside it.\n\n') if cwd != ROOT else ''
+            p = subprocess.run(cmd + [COMMON + where + t['prompt']], cwd=cwd, env=env_for(cwd), stdout=so,
                                stderr=se, stdin=subprocess.DEVNULL, timeout=t.get('timeout', 2400))
             code = p.returncode
         except subprocess.TimeoutExpired:
