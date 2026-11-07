@@ -331,13 +331,16 @@ Sources: `WorldHeightMap.cpp` and `.h`, `MapReaderWriterInfo.h` and
     becoming the name later ones must begin with, so the last match
     gives the left piece and its bone's base-pose transform (without a
     match, the name as is, untransformed); the left mesh's vertices,
-    transformed, give the lowest and highest y. The corners lie off
-    each end along the left normal of the bridge's direction, by those
-    times the template's scale; the normal is normalized with the
-    retail `WWMath::Inv_Sqrt`, an x87 guess refined by three Newton
-    steps, which at the game's 24-bit precision is single-precision
-    arithmetic (the community's other builds use `1 / sqrt`). The
-    pieces' other meshes only draw the bridge. All 219 pairs of bridge
+    transformed, give the lowest and highest y. A model without a
+    hierarchy, or whose hierarchy is missing, has the default single-root
+    identity tree `Animatable3DObjClass` makes; a left piece that is not a
+    mesh has no vertices to measure, so the bridge is not made. The
+    corners lie off each end along the left normal of the bridge's
+    direction, by those times the template's scale; the normal is
+    normalized with the retail `WWMath::Inv_Sqrt`, an x87 guess refined by
+    three Newton steps, which at the game's 24-bit precision is
+    single-precision arithmetic (the community's other builds use `1 / sqrt`).
+    The pieces' other meshes only draw the bridge. All 219 pairs of bridge
     points on the stock maps make a bridge.
 
 ## Findings on INI block parsing
@@ -2490,7 +2493,12 @@ port observations, not a retail trace.
    runway, at each runway's space bones with their angles, and in each
    a jet of its payload template (if found) joins the controlling
    player's default team, produced by the carrier, with the deck height
-   status, placed and turned to its space (`buildInfo`). A jet may reserve
+   status, placed and turned to its space (`buildInfo`). A runway whose
+   `Spaces` list is shorter than `NumSpacesPerRunway` still gets a space
+   (and a payload jet when its template exists) for every row: the original
+   steps its bone iterator `row` times whatever the list holds, so a missing
+   row reads past it, and the failed bone lookup leaves the carrier's own
+   position and transform, which the port uses. A jet may reserve
    a space before the deck's first update: `reserveSpace` builds this info
    on demand (`buildInfo` before `purgeDead`), so the spaces, runways and
    payload jets exist for the taxi and landing paths. Its dead jets
@@ -2907,17 +2915,23 @@ port observations, not a retail trace.
    - `FireWeaponCollide`: it fires only with all its required statuses
      and none of its forbidden ones (`m_everFired` is never set, so
      `FireOnce` never stops it), then fires its `CollideWeapon` at what
-     touched it, loaded for the shot. A missing `CollideWeapon`, a
-     one-round self-reloading weapon with a reload delay, a weapon that
-     requests assistance and the weapon cases the firing path does not
-     port are errors.
+     touched it, loaded for the shot. A weapon with `RequestAssistRange`
+     asks kindred members of its player to assist before the shot. A
+     one-round self-reloading weapon without a shared reload time keeps its
+     weapon, barrel rotation and reload delay between collisions, so it fires
+     only when ready; a shared reload time still fires on every collision.
+     A module without a `CollideWeapon` fires nothing (the original crashes in
+     `Weapon::Weapon` while the module is constructed); the weapon cases
+     the firing path does not port are errors.
       - The crates: `CrateCollide::isValidToExecute`, then each crate
      module's own checks in module order, a module that rejects the target
      being skipped; the car bomb, hijacked vehicle, veterancy, money,
      salvage, unit, command center, superweapon, supply center, power
      plant, internet center, military factory and supply dropzone sabotage
-     crates' checks are applied and their effects ported, while the fake
-     building sabotage crate's effect still stops by name. A car bomb refuses aircraft,
+     crates' checks are applied and their effects ported. Fake-building
+     sabotage (a saboteur with an AI acts only on its goal object) deals the
+     target its own maximum health in unresistable, detonated damage from the
+     saboteur. A car bomb refuses aircraft,
      boats, an existing car bomb and a target
      with no free car-bomb weapon set; a hijack refuses aircraft, boats,
      drones, immune-to-capture objects, already-hijacked vehicles,
@@ -3247,19 +3261,13 @@ port observations, not a retail trace.
    by their braking past the stopping distance, by half of it past
    three quarters of it, else keep their speed. Then the height behavior
    runs, and the unit is an airborne target above the locomotor's
-   targeting height. Only the base and
-   transport AI modules move; a busy unit's temporary move, a player's
-   command, a flying unit's quick path (or one off the map, or part of
-   the way in a clear line), a repath within three frames, an immobile unit's failure,
-   clipping a path to the map,
-   a move that found no path, finding
-   a moving unit's path again (with none, blocked and stuck or for two
-   seconds, or ten frames after a path when the goal has moved more than
-   a tenth of the way), following a path or waypoint path to a leg's end, a unit far from its goal cell as its move completes (snapped to the grid), measuring in 3D, through the air or
-   for a hovercraft, a locomotor other than legs or treads moving toward its
-   point, a least speed toward an angle, turning around a pivot offset
-   and a braking missile's slide are errors. A stuck unit's path is
-   patched (`patchPath`): its old path is scanned backwards from the end
+   targeting height. An AI module whose move is not ported stops by name.
+   A move-to, attack-move-to, enter, follow-path or follow-waypoint-path
+   on an `OBJECT_STATUS_IMMOBILE` object, and an empty follow path, fail to
+   `AI_IDLE`; the other states built on the internal move still stop by
+   name. `AI_DEAD`'s exit only clears the drawable's dying condition, so it
+   is a no-op. A stuck unit's path is patched (`patchPath`): its old path is
+   scanned backwards from the end
    while its cells can be passed, with the two-cell window for transient
    units; an A* search to any old-path cell past the first it cannot pass
    prepends the old tail and optimizes the result. A unit with no old
@@ -3290,7 +3298,7 @@ port observations, not a retail trace.
    precise on the last segment. `AIFollowPathState::onExit` ends the
    move, stops pathing through units and clears precise height. Not
    ported: following by other AI modules (a worker's and a supply
-   truck's are) or a busy unit, and an empty path. While `computePath` searches, the
+   truck's are). While `computePath` searches, the
    pathfinder ignores the unit's ignored obstacle
    (`setIgnoreObstacleID`): `validMovementPosition` passes its cells,
    and `internalFindPath` compares terrain zones when the goal is on it;
@@ -3435,8 +3443,17 @@ port observations, not a retail trace.
    so five stock saboteur animations, whose first channel is followed
    by four stray bytes, read a junk header whose size seeks past the
    file's end, and load with the channels before it; a raw animation that
-   fails to load is an error, as are a compressed or morph animation's
-   bones (none is posed on the stock maps). All 9,000 stock W3D files
+   fails to load is an error. Compressed animations
+   (`HCompressedAnimClass`) decode time-coded and adaptive-delta channels
+   against their hierarchy's pivot count, dropping channels past it and
+   keeping the last of a type; morph animations (`HMorphAnimClass`) load
+   their pose animations on demand and sample the two pose frames around
+   each whole morph frame, lerping translations and slerping orientations
+   through the file's pivot-channel map. `Fast_Slerp` uses the retail
+   `WWMath` tables (`Fast_Acos`/`Fast_Sin`, `Float_To_Int_Floor`), whose
+   entries come from the platform's double `acos`/`sin`. Short quaternion
+   channels read the four values `Get_Vector_As_Quat` reads, with zeros
+   past the channel data. All 9,000 stock W3D files
    read (one stock animation's last chunk runs past its end, where the
    asset manager stops), with 4,117 raw and 21 other animations, and
    every HLod's tree is among them. Meshes keep their names
@@ -3661,7 +3678,7 @@ Physics now applies friction, bounces with a bounce force, and deals falling dam
 
 An idle SpectreGunshipUpdate runs every frame and does nothing else until its power, not yet ported, starts it.
 
-A computer player's alert or aggressive unit (not a mob member) turns a move into an attack move (`AIAttackMoveToState`), whether that move is the current state or the 20-second temporary `AI_MOVE_TO` a busy unit follows: it looks for a mood target every frame, retries a move ending more than eight cells short after three seconds' sleep, and goes idle within eight cells of its path's goal, and after the sleep finds a new path. A temporary move gives way to the attack move with its adjusted goal; the temporary is cleared without ending the attack state's new move, so that move keeps its path, and the attack state updates the next frame while the old temporary's move would have continued (this frame once it has ended). This follows the community tree's `AIStateMachine::clear` rather than retail's retaining and re-issuing the temporary. An attack move the unit ignores (dead, asleep, intercepted or not mobile) leaves the temporary move in place, and a move out of the way is never converted. A jet's attack move is not ported, and an assault transport's attack move still stops by name because its `m_isAttackMove` re-issue state is not modelled.
+A computer player's alert or aggressive unit (not a mob member) turns a move into an attack move (`AIAttackMoveToState`), whether that move is the current state or the 20-second temporary `AI_MOVE_TO` a busy unit follows: it looks for a mood target every frame, retries a move ending more than eight cells short after three seconds' sleep, and goes idle within eight cells of its path's goal, and after the sleep finds a new path. A temporary move gives way to the attack move with its adjusted goal; the temporary is cleared without ending the attack state's new move, so that move keeps its path, and the attack state updates the next frame while the old temporary's move would have continued (this frame once it has ended). This follows the community tree's `AIStateMachine::clear` rather than retail's retaining and re-issuing the temporary. An attack move the unit ignores (dead, asleep, intercepted or not mobile) leaves the temporary move in place, and a move out of the way is never converted. A jet's attack move is not ported. An assault transport's attack move runs the base `AIAttackMoveToState`, resetting its own state for a command from outside the AI; its attack-object and designated-target assault state are still unported.
 
 A slave spawned on a bridge leaves onto the spawner's layer, at that layer's height.
 
@@ -3701,7 +3718,7 @@ A weapon with a positive `ContinueAttackRange` whose shot destroyed or effective
 
 A weapon on a turret is the turret's to aim, as `TurretAI`'s aim and fire states: it turns and pitches to its victim, sweeping once it has fired, and fires when lined up and in range. An idle turret's mood target is its own attack of opportunity, which ends after one shot as the original's goal gives way to the AI's current victim. A computer's crusher with a turret chases what it can squish, which is not ported any further than chasing is. An unlinked turret whose current weapon is on it takes the attack machine's goal position through `setTurretTargetPosition`; linked turrets all take it. Its own aim turns, sweeps and pitches with the same arithmetic as at a victim, and its fire state shoots there: linked turrets fire every weapon slot through `Weapon::fireWeapon` without giving an undetected defector away, while an unlinked turret fires only its current weapon through `Object::fireCurrentWeapon`.
 
-A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone. Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's point is clipped half a partition cell inside the map (an aircraft significantly above the terrain at least its current locomotor's preferred height), a continue-range weapon first tries a nearby object (below), and a missile's approach still stops by name. A turreted unit's current-weapon turret takes the position as the approach starts, as EA calls `setTurretTargetPosition` there. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. `compute_attack_path` now uses that search for a non-contact weapon with no victim: it range-checks the returned goal with the position form of `isGoalPosWithinAttackRange`, and a goal less than three pathfinding cells from the unit and out of range unstacks through `adjustDestination` and `findClosestPath`, then sets the goal layer, updates the goal and moves blocking allies. An airborne attacker not bound to the ground builds the position form of `Weapon::computeApproachTarget`: the straight two-node path runs nine tenths of the weapon's range from the position toward the attacker, backs off halfway between the ranges plus its bounding circle when inside `getMinimumAttackRange` (only above one pathfind cell), goes the way it is facing rather than turning back aloft, clips to the terrain extent, and unstacks an aircraft's destination through `adjustTargetDestination` against the unadjusted approach point; a straight path already ending within 0.25 of it is kept. Both approach forms use the rationalized minimum range, a quarter of a pathfind cell inside `MinimumAttackRange`, as `isTooClose` does, and `getAbleToAttackSpecificObject`'s player-source rule accepts only an enemy, a non-allied mine or a non-allied script-targetable object. The approach's and `compute_attack_path`'s position view check now ports the victimless `Pathfinder::isAttackViewBlockedByObstacle`: the same `AttackUsesLineOfSight` and `KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT` gates, mobile eye-height terrain line (immobile attackers skip it) and obstacle walk as the victim form, from the unit's position to the machine's goal position, and only while `isDoingGroundMovement`; an in-range position whose view is blocked is not accepted as a firing position and the unit paths toward it rather than stopping the frame. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim; an approach success and a shot return to the position aim, and an in-range approach failure is recovered into that aim. In an enclosing garrison the position aim first takes the free fire point nearest the goal position when one is free, checks the weapon's range from there (a point below the minimum range releases the rider the same way) and keeps the rider there only when in range; a non-enclosing garrison and other containers use the weapon's own range. `chase::ai_attack_position` still starts a mobile position attack in the approach. When an approach failure leaves the goal position in range and in view, it enters the position aim and follows the sub-machine's transitions, so an in-range immobile position attack aims and fires instead of ending idle. An out-of-range or view-blocked one still ends idle. A mobile one can reach the aim, and the `FIRE_WEAPON` position button now installs such an attack. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list.
+A unit out of range goes after its victim, as `AIAttackPursueTargetState` and `AIAttackApproachTargetState`: it pursues with a weapon on a turret a victim moving away, and otherwise takes `Pathfinder::findAttackPath`'s path to a place it can shoot from (a vehicle stopping short of what blocks the last cells). A player's unit stays put for what it picked out itself; a computer's leaves airborne aircraft alone unless it is in `AI_HUNT` (`AI_ATTACK_AREA` and `AI_ATTACK_SQUAD` are not hunts). Attacking a fixed position sets up the attack state's goal position and, for a contact weapon, paths to it (moving to a nearby pathable point within 100 if the point cannot be pathed); a player's point is clipped half a partition cell inside the map (an aircraft significantly above the terrain at least its current locomotor's preferred height), a continue-range weapon first tries a nearby object (below). A projectile's approach sets its current locomotor's precise height on entry and clears it on exit, in both the object and fixed-position forms. A turreted unit's current-weapon turret takes the position as the approach starts, as EA calls `setTurretTargetPosition` there. `find_attack_path_to_position` ports the victimless `Pathfinder::findAttackPath`: the position stands in for the victim in the goal, range and view checks, `getAttackDistance` adds neither bounding radius and the view is always checked. `compute_attack_path` now uses that search for a non-contact weapon with no victim: it range-checks the returned goal with the position form of `isGoalPosWithinAttackRange`, and a goal less than three pathfinding cells from the unit and out of range unstacks through `adjustDestination` and `findClosestPath`, then sets the goal layer, updates the goal and moves blocking allies. An airborne attacker not bound to the ground builds the position form of `Weapon::computeApproachTarget`: the straight two-node path runs nine tenths of the weapon's range from the position toward the attacker, backs off halfway between the ranges plus its bounding circle when inside `getMinimumAttackRange` (only above one pathfind cell), goes the way it is facing rather than turning back aloft, clips to the terrain extent, and unstacks an aircraft's destination through `adjustTargetDestination` against the unadjusted approach point; a straight path already ending within 0.25 of it is kept. Both approach forms use the rationalized minimum range, a quarter of a pathfind cell inside `MinimumAttackRange`, as `isTooClose` does, and `getAbleToAttackSpecificObject`'s player-source rule accepts only an enemy, a non-allied mine or a non-allied script-targetable object. The approach's and `compute_attack_path`'s position view check now ports the victimless `Pathfinder::isAttackViewBlockedByObstacle`: the same `AttackUsesLineOfSight` and `KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT` gates, mobile eye-height terrain line (immobile attackers skip it) and obstacle walk as the victim form, from the unit's position to the machine's goal position, and only while `isDoingGroundMovement`; an in-range position whose view is blocked is not accepted as a firing position and the unit paths toward it rather than stopping the frame. The update dispatch drives the position aim and fire states: a mobile unit already in range that needs no line of sight aims and fires at the position with no victim; an approach success and a shot return to the position aim, and an in-range approach failure is recovered into that aim. In an enclosing garrison the position aim first takes the free fire point nearest the goal position when one is free, checks the weapon's range from there (a point below the minimum range releases the rider the same way) and keeps the rider there only when in range; a non-enclosing garrison and other containers use the weapon's own range. `chase::ai_attack_position` still starts a mobile position attack in the approach. When an approach failure leaves the goal position in range and in view, it enters the position aim and follows the sub-machine's transitions, so an in-range immobile position attack aims and fires instead of ending idle. An out-of-range or view-blocked one still ends idle. A mobile one can reach the aim, and the `FIRE_WEAPON` position button now installs such an attack. A victim lost after its attack path is queued no longer stops the frame: the pathfinder drops the attack path for an ordinary one, and the attack ends idle once the destroyed victim leaves the list.
 
 An out-of-range mobile portable structure that can attack does not pursue or stop: `CHASE_TARGET` is a `ContinueState` that waits, returning to `AIM_AT_TARGET` only when the weapon is back in range, and a victim that leaves while `FIRE_WEAPON` is preparing cancels the pre-attack delay without a shot. A Helix's own portable structure is not an enclosing container, so its aim uses the weapon's normal range rather than a container fire point.
 
@@ -3709,7 +3726,7 @@ A unit whose weapon is not on a turret turns to its victim before firing: in pla
 
 A stealth detector now marks stealthed units in its range, and those in a garrison, as detected for as long as its scan lasts, so they can be targeted again. A weapon with a limited target pitch now tests the victim's whole height against its pitch range, and a path that starts off the map is clipped to its edge.
 
-Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points. A projectile collision asks its detonation weapon's `shouldProjectileCollideWith`: its intended victim always collides, its launcher and the launcher's container never do, burned targets are skipped by flame and particle-beam weapons, a collision with an `FS_AIRFIELD` is waived when its intended victim holds a space there through a `ParkingPlaceBehavior` or `FlightDeckBehavior` (`hasReservedSpace`: false before the spaces are built and for `INVALID_ID`, and independent of `reservedForExit`), and otherwise the relationship, `STRUCTURE`, `SHRUBBERY`, `PROJECTILE`, wall and missile collide-mask bits decide; a position shot has no intended victim, so the waiver never applies. A projectile answers `projectileGetLauncherID` with the launcher it was fired by, `INVALID_ID` before it has one; the weapon code treats an id no longer in the list as no source, so a lost launcher leaves the damage without a source. A projectile with no detonation weapon (a visible payload fired through the fire-only entry point) stops by name on an object collision; the original dereferences the null weapon template there. A `LeechRangeWeapon` template skips `fireWeaponTemplate`'s maximum-range check, and `privateFireWeapon` records `m_leechWeaponRangeActive` on the firing weapon; `preFireWeapon` records it when a pre-attack delay starts. A newly constructed or copied `Weapon` starts false. The AI attack state's use of the flag (`outOfWeaponRange`'s `hasLeechRange`) and its reset on abort (`WeaponSet::clearLeechRangeModeForAllWeapons`) are not ported yet, so the flag is currently bookkeeping and the template's range bypass alone lets the shot fire.
+Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points. A projectile collision asks its detonation weapon's `shouldProjectileCollideWith`: its intended victim always collides, its launcher and the launcher's container never do, burned targets are skipped by flame and particle-beam weapons, a collision with an `FS_AIRFIELD` is waived when its intended victim holds a space there through a `ParkingPlaceBehavior` or `FlightDeckBehavior` (`hasReservedSpace`: false before the spaces are built and for `INVALID_ID`, and independent of `reservedForExit`), and otherwise the relationship, `STRUCTURE`, `SHRUBBERY`, `PROJECTILE`, wall and missile collide-mask bits decide; a position shot has no intended victim, so the waiver never applies. A projectile answers `projectileGetLauncherID` with the launcher it was fired by, `INVALID_ID` before it has one; the weapon code treats an id no longer in the list as no source, so a lost launcher leaves the damage without a source. A projectile with no detonation weapon (a visible dumb payload fired through the fire-only entry point) stops by name on an object collision; the original dereferences the null weapon template there. A `LeechRangeWeapon` template skips `fireWeaponTemplate`'s maximum-range check, and `privateFireWeapon` records `m_leechWeaponRangeActive` on the firing weapon; `preFireWeapon` records it when a pre-attack delay starts. A newly constructed or copied `Weapon` starts false. The AI attack state's use of the flag (`outOfWeaponRange`'s `hasLeechRange`) and its reset on abort (`WeaponSet::clearLeechRangeModeForAllWeapons`) are not ported yet, so the flag is currently bookkeeping and the template's range bypass alone lets the shot fire.
 
 Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
 
@@ -3755,7 +3772,7 @@ A train kills, hurts, lifts and flings what it runs over and kills faction build
 
 An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
 
-An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object stops by name because there is no detonation weapon to ask for a collide mask. A payload's or put-in container's special power tracking stops with an error. A delivered payload's first `SmartBombTargetHomingUpdate` stores the delivery order's move-to position as its target when it is dropped (`SetTargetPosition(*ai->getMoveToPos())`), refusing a zero target as the original does. Its frame update needs no AI: while the bomb is significantly above the terrain it moves its horizontal position a `1 - CourseCorrectionScalar` fraction (scalar clamped to 0..1) of the way to that target, keeping its height. A transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field now lays its border or footprint as above. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
+An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object stops by name because there is no detonation weapon to ask for a collide mask. A visible neutron missile instead fires in place: `NeutronMissileUpdate::projectileFireAtObjectOrPosition` takes no launcher, so it keeps the constructor's `INVALID_ID` launcher and zero velocity, sets its target to the delivery target and its intermediate point `TargetFromDirectlyAbove` above it, and its first update destroys it for the missing launcher; the weapon template only chooses its exhaust, which is the client's. A payload's or put-in container's special power tracking stops with an error. A delivered payload's first `SmartBombTargetHomingUpdate` stores the delivery order's move-to position as its target when it is dropped (`SetTargetPosition(*ai->getMoveToPos())`), refusing a zero target as the original does. Its frame update needs no AI: while the bomb is significantly above the terrain it moves its horizontal position a `1 - CourseCorrectionScalar` fraction (scalar clamped to 0..1) of the way to that target, keeping its height. A transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field now lays its border or footprint as above. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
 
 An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
 
@@ -3877,10 +3894,16 @@ container made with a payload already inside it still stops the map by name.
 An airborne delivery goes by
 `deliverPayloadViaModuleData`; a ground transport moves in `AI_MOVE_AND_EVACUATE`,
 lets its riders out through its door and exit paths on arrival, activates the
-team, and with `teamTransportsExit` returns in `AI_MOVE_AND_DELETE` to vanish. An
-order to a non-Chinook transport locked into those states, and a team that
-starts full with transports of its own (`PartitionSolver`), stop the map by
-name.
+team, and with `teamTransportsExit` returns in `AI_MOVE_AND_DELETE` to vanish. A
+non-Chinook transport's `AIMoveAndEvacuateState` and `AIMoveAndDeleteState`
+lock its machine: a base order is ignored, though a move-to still clears its
+blocked flags, the command source is kept where the original sets it, and a
+follow path still records its goal path because `setGoalPath` does not check
+the lock; a Chinook's own evacuation and head-off legs stay unlocked. Paths that clear
+the machine outside the base dispatch (an AI player's idle, joining a team
+and the attack entry points) still do not check the lock. A team that
+starts full with transports of its own loads into them through the partition
+solver.
 
 A computer player allowed to build units now builds teams (`AIPlayer`'s
 `selectTeamToBuild`, `selectTeamToReinforce`, `queueUnits`, `checkQueuedTeams`
@@ -3921,9 +3944,9 @@ button without `NEED_TARGET_POS`, does nothing. With an object target and
 temporary lock but orders `aiAttackPosition` at the target object's position
 with the button's `MaxShotsToFire`, keeping no victim; without the option it
 orders `aiAttackObject`. An object that fails the button's enemy, neutral or
-ally relationship check is ignored before the lock or either order. A
-missile's approach still stops by name. A `SELL` button starts
-`BuildAssistant::sellObject` (a non-structure is left alone). On a unit with
+ally relationship check is ignored before the lock or either order. A `SELL`
+button starts `BuildAssistant::sellObject` (a non-structure is left alone).
+On a unit with
 an AI, a `FIRE_WEAPON` button with no object or position requirement takes a
 temporary lock on the button's weapon slot and attacks the object's own
 position (the community 09/08/2025 null-pointer fix), while a `FIRE_WEAPON`
@@ -4171,10 +4194,11 @@ salvagers and pilots may head for what they could act on. The car bomb,
 hijacked-vehicle, veterancy, money, salvage, unit, sabotage command center,
 sabotage superweapon, sabotage supply center, sabotage power plant, sabotage
 internet center, sabotage military factory and sabotage supply dropzone crates
-are ported; the fake building sabotage crate's effect remains to be ported. A jet
-destroyed on a flight deck gives up its space. `NAMED_SET_UNMANNED_STATUS`
-disables a unit and gives it to the neutral team. A power
-plant without its upgrade has nothing to clean up as it is destroyed.
+are ported, and fake-building sabotage deals its target maximum health as
+unresistable, detonated damage. A jet destroyed on a flight deck gives up
+its space. `NAMED_SET_UNMANNED_STATUS` disables a unit and gives it to the
+neutral team. A power plant without its upgrade has nothing to clean up as
+it is destroyed.
 
 Pilots are ported as `VeterancyCrateCollide`, with `PilotFindVehicleUpdate`: a computer
 player's pilot heads for its nearest healthy vehicle, promotes it on touching it, and
@@ -4551,16 +4575,16 @@ pitch, runs its secondary list once after its delay, then its final
 blow-up list and destroys it after the final delay. Its effects and
 audio are the client's.
 
-An assault transport follows waypoint and ordinary paths and takes moves
-to a position or object. Its machine is the plain `AIStateMachine`; as
+An assault transport follows waypoint and ordinary paths, takes moves
+to a position or object, and runs the base `AIAttackMoveToState` for an
+attack move. Its machine is the plain `AIStateMachine`; as
 its `aiDoCommand` does, any such order from outside the AI first resets
 it, forgetting its members (who keep their leave to chase) until its
 next update takes its riders on again. It also enters or gets healed
 through the base enter path and moves out of allies' way on the base
-path. Attack-moves still stop as unported because `m_isAttackMove` is
-not modelled; attacking an object and idling still take the generic base
-paths without the transport's reset or `retrieveMembers`, and the
-transport's attack-move and attack-object state remain unported.
+path. Attacking an object and idling still take the generic base paths
+without the transport's reset or `retrieveMembers`, and the transport's
+attack-object and designated-target assault state remain unported.
 
 A HiveStructureBody passes damage of its propagated types, from a shooter
 still alive, to the slave of its spawner, or else to the rider of its

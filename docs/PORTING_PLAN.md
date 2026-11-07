@@ -553,6 +553,24 @@ and reveal order when its first rider has no `StealthUpdate`; the battle bus's
 first-death integer shock spin; and the `SELL` and no-target `FIRE_WEAPON`
 command buttons (hack buttons still stop by name). The remaining limitations
 are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 046 ports more of movement, weapons, delivery, animation and carrier
+runways without claiming a new milestone: an `OBJECT_STATUS_IMMOBILE`
+move-to, attack-move-to, enter, follow-path or follow-waypoint-path and an
+empty follow path fail to `AI_IDLE` (other internal-move states still stop
+by name), `AI_DEAD`'s exit is a no-op, locked reinforcement transports ignore
+base orders, and an assault transport runs the base attack-move and follow
+states; a projectile's approach keeps its locomotor's precise height until
+it exits, in both the object and fixed-position forms, and an `AI_HUNT`
+computer now chases airborne aircraft; a delivered visible neutron missile
+fires in place and destroys itself on its first update; `FireWeaponCollide`
+fires a persistent self-reloading weapon with assistance and barrel rotation,
+fires nothing without a `CollideWeapon` (where the original crashes), and
+fake-building sabotage deals maximum health as unresistable, detonated
+damage; compressed and morph animations pose with the retail `WWMath`
+`Fast_Slerp` tables; and a short carrier runway row uses the carrier's
+transform (a port choice where the original reads past the list). The
+remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
