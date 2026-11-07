@@ -33,7 +33,20 @@ def env_for(cwd):
     e['OPENCODE_CONFIG'] = str(ROOT/'tools/opencode_workers.json')  # scoped permissions, no --auto
     return e
 
-def run(t):
+def run(t, attempt=0):
+    r = run_once(t)
+    errs = [e['error'] for e in r['events'] if e['type'] == 'error']
+    final = r['events'][-1]['text']
+    overloaded = any(isinstance(x, dict) and 'rate-limit' in str(x.get('type', '')) for x in errs)
+    if overloaded and not final and attempt < 3:
+        sid = r['events'][0]['sessionId']
+        print(t['name'], 'overloaded; retrying', attempt + 1, flush=True)
+        time.sleep(120 * (attempt + 1))
+        return run(dict(t, session=sid or t.get('session'),
+                        prompt=t['prompt'] if not sid else 'Continue the task from where you stopped.'), attempt + 1)
+    return r
+
+def run_once(t):
     cwd = ROOT / t.get('cwd', '.')
     cmd = [CLI, 'run', '-m', t.get('model', MODEL), '--format', 'json',
            '--agent', 'build' if t.get('write') else 'plan', '--title', t['name']]
