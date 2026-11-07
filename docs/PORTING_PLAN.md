@@ -413,8 +413,11 @@ firing, the sequential command-button waits, the remaining skirmish action
 dispatch, initial network buildings and units, `ParticleUplinkCannonUpdate`,
 the staged side-to-player script mapping, and skirmish team owners. The real
 `Tournament Desert` headless skirmish advances 60,000 frames without a stop;
-the AI destroys the idle human base at frame 9514 and `VICTORY_NOBUILDINGS`
-defeats player0, not yet compared with a retail trace. The remaining
+the AI destroys the idle human base at frame 9651 (first AI attack 9165,
+`_LAUNCH_ATTACK1` 5457, end frame 9650) and `VICTORY_NOBUILDINGS` defeats
+player0, not yet compared with a retail trace. The earlier trace moved
+because `blockedBy` now treats a unit as moving when its locomotor goal is
+not `NONE`. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Round 036 ports more of the frame, combat and determinism without claiming a
 new milestone: an immobile in-range position attack enters the aim and fires
@@ -571,6 +574,28 @@ damage; compressed and morph animations pose with the retail `WWMath`
 transform (a port choice where the original reads past the list). The
 remaining limitations are the ones listed in `COMPATIBILITY.md` and the
 handoff below.
+Round 048 ports more of pathfinding, collision, victory, module state and
+Helix containment without claiming a new milestone: the ground-path width
+check reads each cell's own layer and keeps a bridge entry node (a six-wide
+group path at a four-wide entry), movement-terrain checks and
+`fixInvalidPosition` use the object's layer, and `blockedBy` treats a unit
+as moving when its locomotor goal is not `NONE`; victory tracking returns
+outside a multiplayer game (`RecorderClass::isMultiplayer` false for
+single-player and shell, plus a local slot or observer), and a new
+`start_challenge_game` keeps the map's authored teams so an opponent's
+`originalOwner` resolves to that opponent; `GrantStealthBehavior`,
+`WeaponBonusUpdate` with its temporary helper, `OverchargeBehavior` and
+`ProneUpdate` update through the frame loop with state in `ModuleState`; a
+Helix designates a carried portable structure, moves it with itself,
+returns it from `friend_getRider`, kills it on death and clears the
+designation on removal. The accepted `Tournament Desert` America
+12,000-frame trace has `_LAUNCH_ATTACK1` at 5457, first AI attack at 9165,
+the human command center destroyed at 9651 and end frame 9650 (from the
+`blockedBy` change); the China and GLA runs first attack at 7239 and 9927
+with no end, and Golden Oasis ends in victory at 8052. Making a Helix
+`PayloadTemplateName` and a carried portable structure's
+`onBodyDamageStateChange` still stop by name. The remaining limitations are
+the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

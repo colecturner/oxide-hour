@@ -1226,6 +1226,17 @@ interface are not.
    or add challenge relationships; the caller does those around it. The
    campaign branch is a helper only: production `startNewGame` does not
    call it yet.
+2c. Game mode and victory tracking: `PlayerList` carries retail's
+   `GameMode`, whether `TheNetwork` and `TheSkirmishGameInfo` exist, and
+   the local slot number. `start_campaign_game` and `start_challenge_game`
+   run the single-player branch and set `GAME_SINGLE_PLAYER`; staged
+   skirmish sides set `GAME_SKIRMISH` in `new_game` unless the caller
+   chose LAN or Internet. `PlayerList::victory_is_tracked` mirrors
+   `RecorderClass::isMultiplayer` (false for `GAME_SINGLE_PLAYER` and
+   `GAME_SHELL`; otherwise a network or skirmish game info is required)
+   and requires a local slot or an observer, and `update_victory` returns
+   at once when it is false. Recorder replay slot data is still not
+   modelled.
 3. Player type: `Player::initFromDict` uses the saved skirmish sides
    staged by `game_logic::prepare_skirmish_game_sides`. An occupied slot's
    side with `playerIsSkirmish` true becomes a skirmish computer only when
@@ -1235,8 +1246,9 @@ interface are not.
    true, else a campaign computer. `prepare_skirmish_game_sides` saves the
    sides, teams and slot dictionaries, and `PlayerList::new_game` runs the
    branch after the caller's `SidesList::validate_sides`; the full
-   `startNewGame` is still not integrated, and `start_campaign_game` covers
-   only its campaign branch. Human players are preorder when
+   `startNewGame` is still not integrated, and `start_campaign_game` and
+   `start_challenge_game` cover only their single-player branches. Human
+   players are preorder when
    `playerIsPreorder` is true. `NewGameContext::force_skirmish_ai` still
    gives every computer a skirmish AI (`AIData`'s `ForceSkirmishAI` is not
    read here); the skirmish helper does not set it.
@@ -1324,6 +1336,16 @@ interface are not.
    directions are written in player order. A local player not in use is a
    no-op, where retail asserts and would crash. `GameLogic::startNewGame` is
    not integrated yet.
+7c. Challenge start (`game_logic::start_challenge_game`): a challenge's
+   only occupied slot is the local human general, so retail does not run
+   `prepareForMP_or_Skirmish`. The helper adds the slot's side and
+   singleton `team<playerName>` after the map's sides, then the replay
+   observer, validation, team reset and `PlayerList::new_game`, and
+   creates the script engine with `VICTORY_NOBUILDINGS`; the caller places
+   objects and applies the challenge relationships. The map's authored
+   sides and unqualified teams therefore stay as loaded, so an opponent's
+   `originalOwner` team resolves to that opponent rather than the neutral
+   player. It is not wired into production `startNewGame`.
 8. Placing map objects (a new game, not a saved one), after the terrain
    logic's `newMap`: objects with a road or bridge point flag, or without
    a template, are skipped. A first pass makes the bridges and the pieces
@@ -1550,10 +1572,11 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      object's orientation becomes `GameLogicRandomValueReal(-PI, PI)`,
      normalized. Its update logic (`properties::update_emp`) runs the
      disable attack at `tint_env_play_frame` and kills the pulse at
-     `die_frame`, and the frame loop dispatches it. `OpenContain`,
-     `MobNexusContain` and `ProneUpdate` still stop by name; their update
-     state is not modelled. The attack treats only the fourteen
-     `KINDOFMASK_FS` kinds as faction structures, so `FS_POWER` is spared;
+     `die_frame`, and the frame loop dispatches it. `OpenContain` and
+     `MobNexusContain` still stop by name; their update state is not
+     modelled. `ProneUpdate` is dispatched (below). The attack treats only
+     the fourteen `KINDOFMASK_FS` kinds as faction structures, so
+     `FS_POWER` is spared;
      airborne non-`EMP_HARDENED` aircraft are killed. A
      `DisableFXParticleSystem` block consumes the original's logic-random
      footprint, height and initial-delay draws even though the client
@@ -1579,19 +1602,35 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      sets no wake frame.
    - Constructors that set only a wake frame. Next frame:
      `BunkerBusterBehavior`, `CountermeasuresBehavior`,
-     `GrantStealthBehavior`, `ParkingPlaceBehavior`,
-     `PilotFindVehicleUpdate`, `PointDefenseLaserUpdate`,
-     `PropagandaTowerBehavior`, `SmartBombTargetHomingUpdate`,
-     `TechBuildingBehavior` and `WeaponBonusUpdate`. Never:
-     `CommandButtonHuntUpdate`, the default, spawn point and supply
-     center production exits, `FireSpreadUpdate`, `FlammableUpdate`,
-     `NeutronBlastBehavior`, `OverchargeBehavior`, `PoisonedBehavior`,
+     `ParkingPlaceBehavior`, `PilotFindVehicleUpdate`,
+     `PointDefenseLaserUpdate`, `PropagandaTowerBehavior`,
+     `SmartBombTargetHomingUpdate`, `TechBuildingBehavior` and
+     `WeaponBonusUpdate`. Never: `CommandButtonHuntUpdate`, the default,
+     spawn point and supply center production exits, `FireSpreadUpdate`,
+     `FlammableUpdate`, `NeutronBlastBehavior`, `PoisonedBehavior`,
      `PowerPlantUpdate`, `RadiusDecalUpdate`, `SpecialAbilityUpdate`,
      `SpyVisionUpdate`, `StickyBombUpdate`, `StructureCollapseUpdate`,
      `SupplyWarehouseCripplingBehavior`,
-     `ToppleUpdate` (upright), and `SlowDeathBehavior` with the four derived from it
-     (each rejecting a `ProbabilityModifier` below 1). Their own state is
-     not modelled.
+     `ToppleUpdate` (upright), and `SlowDeathBehavior` with the four
+     derived from it (each rejecting a `ProbabilityModifier` below 1).
+     Their own state is not modelled.
+   - `GrantStealthBehavior` keeps its scan radius, starting at
+     `StartRadius`, and wakes next frame; `OverchargeBehavior` starts
+     inactive and asleep; `ProneUpdate` starts at zero prone frames and
+     updates every frame; a `TempWeaponBonusHelper` starts with no
+     condition and asleep. Their state is in `ModuleState` and is not
+     serialized.
+   - Those four modules update through the frame loop: GrantStealth grows
+     its radius by `RadiusGrowRate` to `FinalRadius`, grants permanent
+     stealth to living allies of its KindOf on the same map status, and
+     destroys itself on the final scan; `WeaponBonusUpdate` every
+     `BonusDelay` gives matching living allies in range and their contained
+     objects its condition for `BonusDuration`, which the helper then
+     clears; `OverchargeBehavior` drains its health per frame while active
+     and turns off below its threshold, though nothing activates it yet;
+     and `ProneUpdate` counts
+     down and clears `PRONE` and `NO_ATTACK` at zero. `goProne` still
+     stops by name.
     - `StructureToppleUpdate`: sleeps forever while standing; it keeps its
       standing topple state and the building height taken from the
       constructor's geometry until its death starts the fall, after which
@@ -2342,10 +2381,10 @@ port observations, not a retail trace.
    updates as a transport, and its riders leave through its door and are
    removed with it through the transport's paths; only a rider entering,
    which sets it hacking, differs (its initial payload is an error).
-   `HelixContain` would first move the portable structure it carries to
-   its position and orientation (it carries none, as nothing enters it
-   yet), then updates as a transport; it redeploys its riders, first in first, 8
-   above its position. `AnimationSteeringUpdate`, once its transition
+   `HelixContain` first moves the portable structure it carries to its
+   position and orientation, then updates as a transport; it redeploys
+   its riders, first in first, 8 above its position.
+   `AnimationSteeringUpdate`, once its transition
    frame has come, follows physics' turning: going straight, a turn
    sets `CENTER_TO_RIGHT` (negative) or `CENTER_TO_LEFT` (positive)
    for `MinTransitionTime`; a turn that stops or reverses swaps it for
@@ -2851,8 +2890,10 @@ port observations, not a retail trace.
      cell or more apart ignore each other; nearer, unless the first is
      using an ability, each that is idle looks for the nearest place it
      can stand (`adjustToPossibleDestination`, item 6) and moves there
-     (item 7). A moving unit is blocked (`blockedBy`) unless near the
-     machine's goal (within a cell, with a goal cell), able to crush
+     (item 7). A unit counts as moving when its locomotor goal type is
+     not `NONE`, as `blockedBy` reads it. A moving unit is blocked
+     (`blockedBy`) unless near the machine's goal (within a cell, with a
+     goal cell), able to crush
      the other, facing the other's way while both are infantry
      (crossing infantry pass), backing up, or off the collision's angle
      (behind it, or beyond 45 degrees, 33.75 against one standing
@@ -3192,7 +3233,12 @@ port observations, not a retail trace.
    passable line (`isLinePassable`), onto an unpinched cliff, one
    diagonal step away, or along a straight run of steps on an axis or
    diagonal, the run checks carrying their last differences into those
-   after them as the original's do. The searches take their cells'
+   after them as the original's do. The ground path's width check
+   (`isGroundPathPassable`) looks each cell up on its own layer and lets a
+   narrow cell past only when it is a non-ground cell following another
+   cell of the same bridge layer; a step from the ground onto a
+   deck must be as wide as the path on both, so a group path keeps its
+   entry node. The searches take their cells'
    infos from the pool and give back those of the cells on their lists.
    An ultra-accurate locomotor ends the path exactly at the destination;
    the locomotor's goal becomes the path, the unit claims the path's end
@@ -3235,8 +3281,11 @@ port observations, not a retail trace.
    a fifth of that speed). The locomotor's move toward the point
    (`locoUpdate_moveTowardsPosition`) stops holding the position, stops
    braking far enough out to stop from top speed, pushes a ground unit
-   standing on terrain it cannot cross back toward valid cells
-   (`fixInvalidPosition`, not a dozer, not one already leaving), counts
+   standing on terrain it cannot cross on its current layer back toward
+   valid cells (`fixInvalidPosition`, not a dozer, not one already
+   leaving; the unit's movement checks read the object's layer, while a
+   garrison exit uses the ground layer and a transport's rider check the
+   container's layer), counts
    from the straight distance when that is longer (braking past twice
    the path's), and marks the unit as driven with a null motive force.
    A unit still blocked slows to its speed and only turns toward the
@@ -3594,11 +3643,15 @@ stock skirmish map (default `Tournament Desert`; `IRON_DUNES_MAP`), runs the
 skirmish start order with the supplied human and AI factions (default
 `FactionAmerica`; `IRON_DUNES_HUMAN_FACTION` and `IRON_DUNES_AI_FACTION`), and
 advances `IRON_DUNES_FRAMES` frames (default 900) without an unsupported stop.
-These are headless port observations, not a retail trace comparison. The gate
+These are headless port observations, not a retail trace comparison. At
+12,000 frames the default America run reports `_LAUNCH_ATTACK1` at 5457,
+first AI attack at 9165, the human command center destroyed at 9651 and end
+frame 9650; Golden Oasis at 36,000 frames ends at 8052. The gate
 asserts no stop, frame progress, starting buildings and dozer, build-list
-growth, the exact-one-`AISkirmishPlayer` rule and the per-map civilian types,
-not the victory outcome; the full gate refuses a map or slot that places no
-starting building. `crates/logic/tests/skirmish_gate_maps.rs` runs the
+growth, the exact-one-`AISkirmishPlayer` rule and the per-map civilian types;
+from 30,000 frames it also asserts the AI's attack, the human command
+center's destruction and victory. The full gate refuses a map or slot that
+places no starting building. `crates/logic/tests/skirmish_gate_maps.rs` runs the
 setup-only path for `Tournament Desert`, `Eastern Everglades`, `Mountain Guns`,
 `Rocky Rampage` and `Hovercraft`. `reference/` has no `VictoryConditions.cpp`,
 so the exact `UPDATE` body is not line-verified.
@@ -3672,7 +3725,7 @@ FireWeaponWhenDamagedBehavior's reaction and continuous weapons fire by the body
 
 FlammableUpdate lights, hurts and burns its object, and starts its fire spreading; `FireSpreadUpdate` then creates its embers, picks the closest object by center within `SpreadTryRange` whose first `FlammableUpdate` would ignite, tries to ignite it, and sleeps a random `MinSpreadDelay`-to-`MaxSpreadDelay` (at least one frame). Client embers and persistence are not modelled.
 
-Every behavior module carrying `DamageModuleInterface` walks the body's `onDamage`, `onHealing` and `onBodyDamageStateChange` in module order. The stock callbacks that do nothing are skipped, among them `OpenContain`'s and its subclasses' damage and healing callbacks (and the state callback wherever the subclass does not override it), `GarrisonContain`'s and `OverchargeBehavior`'s damage and healing callbacks, `BoneFXDamage`'s and `TransitionDamageFX`'s damage and healing callbacks, `FlammableUpdate`'s, `SpawnBehavior`'s and `OverchargeBehavior`'s state callback, and `BridgeTowerBehavior`'s state callback. A module outside the stock registry still stops by name. `HelixContain`'s state callback has nothing to pass on in reachable play because `m_portableStructureID` is not modelled and a portable structure cannot enter it; if one were ever present short of rubble, it stops by name.
+Every behavior module carrying `DamageModuleInterface` walks the body's `onDamage`, `onHealing` and `onBodyDamageStateChange` in module order. The stock callbacks that do nothing are skipped, among them `OpenContain`'s and its subclasses' damage and healing callbacks (and the state callback wherever the subclass does not override it), `GarrisonContain`'s and `OverchargeBehavior`'s damage and healing callbacks, `BoneFXDamage`'s and `TransitionDamageFX`'s damage and healing callbacks, `FlammableUpdate`'s, `SpawnBehavior`'s and `OverchargeBehavior`'s state callback, and `BridgeTowerBehavior`'s state callback. A module outside the stock registry still stops by name. `HelixContain`'s portable-structure designation is modelled, but its state callback still stops by name while it carries a portable structure short of rubble; an empty Helix has nothing to pass on.
 
 Physics now applies friction, bounces with a bounce force, and deals falling damage on a steep landing; a parachute that lands releases its rider (above), while a parachute jammed against something immobile is not ported.
 
@@ -3786,7 +3839,7 @@ The script engine's core runs when a game asks for it: each side's scripts and g
 
 Scripts ask about named objects, teams, players, polygon trigger areas and sightings. Objects now note the areas they enter and leave; a built object's script runs.
 
-Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; a captured transport orders its riders out through their AI (or ejects them at once when sniped), a captured tunnel moves between tracker registrations, and an Overlord takes its first rider along. An overcharge or spy-vision module is always in the inactive state its constructor leaves (nothing turns either on yet): `OverchargeBehavior::onCapture` returns before moving any power bonus, and `SpyVisionUpdate::onCapture` marks no player's units spied. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported). A unit or team told to move towards the nearest object type (`UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`, `TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`) goes to the closest object of the named template or `ObjectTypes` list inside the named polygon trigger and on the same map status, with the normal locomotor set; a team measures from its first member's position and orders every member that has an AI.
+Scripts move objects between teams (`Object::setTeam` with `onCapture`), which pays a supply center's capture bonus once and carries power, radars and cost changes to the new player; a captured transport orders its riders out through their AI (or ejects them at once when sniped), a captured tunnel moves between tracker registrations, and an Overlord takes its first rider along. An overcharge or spy-vision module is still always in the inactive state its constructor leaves (nothing turns either on yet): `OverchargeBehavior`'s active drain is dispatched but unreachable, its `onCapture` returns before moving any power bonus, and `SpyVisionUpdate::onCapture` marks no player's units spied. Scripts also make sciences unavailable, change a command set's buttons for the AI's checks, pause and move special power timers, set attitudes and repulsors, stop and disband teams, and send units along waypoint paths (a team's formation is not ported). A unit or team told to move towards the nearest object type (`UNIT_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`, `TEAM_MOVE_TOWARDS_NEAREST_OBJECT_TYPE`) goes to the closest object of the named template or `ObjectTypes` list inside the named polygon trigger and on the same map status, with the normal locomotor set; a team measures from its first member's position and orders every member that has an AI.
 
 `TEAM_INCREASE_PRIORITY` and `TEAM_DECREASE_PRIORITY` add the team
 template's `productionPrioritySuccessIncrease` to or subtract its
@@ -3801,7 +3854,7 @@ it), then orders every group member with an AI to enter it with
 
 `TEAM_KILL` (and `PLAYER_KILL` before its teams die) empties each team member's occupied container first (`Team::evacuateTeam`): every live, non-destroyed member with riders is collected, then each container empties through its own removal path without exposing stealth riders. `TEAM_DELETE`/`TEAM_DELETE_LIVING` empty the player's default team through the same live, non-destroyed filter; unlike `Team::deleteTeam`, a destroyed container keeps its riders. `TEAM_DELETE` destroys an effectively dead container's riders with it, while `TEAM_DELETE_LIVING` skips such a member and leaves them attached. The script action `PLAYER_KILL` still uses its older local path: it does not withdraw the player's money and it revives a computer player's dead flag after killing its teams; `Player::kill_player` is used by the frame's victory pass only.
 
-`Player::hasAnyBuildings`, `hasAnyBuildings(kindOf)`, `hasAnyUnits`, `hasAnyObjects` and `hasAnyBuildFacility` walk the player's team prototypes in list order, each prototype's instances newest first, then each team's members newest first. The building, unit and object queries skip effectively dead and destroyed members; the `kindOf` form ORs in `KIND_OF_STRUCTURE` and requires every bit. Units exclude `STRUCTURE`, `PROJECTILE` and `MINE`; objects exclude `PROJECTILE`, `INERT` and `MINE`, so an inert object is not an object but still counts as a unit. The build-facility query does not skip dead or destroyed members and covers command centers and templates named by `Object` prerequisites. `PlayerList::victory_conditions` defaults to 0, with `VICTORY_NOBUILDINGS` (1) and `VICTORY_NOUNITS` (2). `Player::kill_player` empties each of the player's teams' containers, marks the player dead, kills each surviving team member (a tech building joins the neutral player's default team when it has one; an effectively dead beacon is still processed when its template matches), and zeroes the player's money; the local-player/client branches and single-player computer-stays-alive exception are not modelled. The frame's victory pass, after the delayed damage, runs when `VICTORY_NOUNITS`, `VICTORY_NOBUILDINGS` or both are set. In player index order it considers each player that is not player 0, an observer, already dead, template-less or the civilian faction; each such player not already defeated by this pass is defeated once when its condition holds, and defeat calls `Player::kill_player`. With both conditions a player is defeated when `has_any_objects` is false, with `VICTORY_NOUNITS` alone when `has_any_units` is false, and with `VICTORY_NOBUILDINGS` alone when it has no living, undestroyed member with both `STRUCTURE` and `MP_COUNT_FOR_VICTORY`. Before eliminations, while `single_alliance_remaining` is false, it scans those eligible players not defeated by the current condition; when fewer than two survive or all surviving ones are allied with the first through both players' default-team relationships (`areAllies`), it sets `single_alliance_remaining` and `end_frame` to the current frame and does not rescan. `PlayerList::init` resets the alliance, end-frame and defeated state, and `Player::initFromDict` clears both player and team relationship overrides. `victory_conditions` still defaults to 0 and no new game sets it. The recorder gate, cached player pointer list and its per-slot defeated flags (the port keeps a per-player-index guard), local-player/slot bookkeeping, client messages and sounds, and the later `hasAchievedVictory`/`hasBeenDefeated` queries remain unported.
+`Player::hasAnyBuildings`, `hasAnyBuildings(kindOf)`, `hasAnyUnits`, `hasAnyObjects` and `hasAnyBuildFacility` walk the player's team prototypes in list order, each prototype's instances newest first, then each team's members newest first. The building, unit and object queries skip effectively dead and destroyed members; the `kindOf` form ORs in `KIND_OF_STRUCTURE` and requires every bit. Units exclude `STRUCTURE`, `PROJECTILE` and `MINE`; objects exclude `PROJECTILE`, `INERT` and `MINE`, so an inert object is not an object but still counts as a unit. The build-facility query does not skip dead or destroyed members and covers command centers and templates named by `Object` prerequisites. `PlayerList::victory_conditions` defaults to 0, with `VICTORY_NOBUILDINGS` (1) and `VICTORY_NOUNITS` (2); `start_campaign_game` and `start_challenge_game` set `VICTORY_NOBUILDINGS`, while a skirmish caller still sets its own. `Player::kill_player` empties each of the player's teams' containers, marks the player dead, kills each surviving team member (a tech building joins the neutral player's default team when it has one; an effectively dead beacon is still processed when its template matches), and zeroes the player's money; the local-player/client branches and single-player computer-stays-alive exception are not modelled. The frame's victory pass, after the delayed damage, first returns unless `victory_is_tracked` (2c), then runs when `VICTORY_NOUNITS`, `VICTORY_NOBUILDINGS` or both are set. In player index order it considers each player that is not player 0, an observer, already dead, template-less or the civilian faction; each such player not already defeated by this pass is defeated once when its condition holds, and defeat calls `Player::kill_player`. With both conditions a player is defeated when `has_any_objects` is false, with `VICTORY_NOUNITS` alone when `has_any_units` is false, and with `VICTORY_NOBUILDINGS` alone when it has no living, undestroyed member with both `STRUCTURE` and `MP_COUNT_FOR_VICTORY`. Before eliminations, while `single_alliance_remaining` is false, it scans those eligible players not defeated by the current condition; when fewer than two survive or all surviving ones are allied with the first through both players' default-team relationships (`areAllies`), it sets `single_alliance_remaining` and `end_frame` to the current frame and does not rescan. `PlayerList::init` resets the alliance, end-frame and defeated state, and `Player::initFromDict` clears both player and team relationship overrides. The recorder's replay slot data, cached player pointer list and its per-slot defeated flags (the port keeps a per-player-index guard), the client messages and sounds, and the later `hasAchievedVictory`/`hasBeenDefeated` queries remain unported.
 
 `NAMED_EXIT_ALL`, `TEAM_EXIT_ALL`, `TEAM_EXIT_ALL_BUILDINGS`, `NAMED_EXIT_BUILDING`, `PLAYER_EXIT_ALL_BUILDINGS` and `EXIT_SPECIFIC_BUILDING` order exits through the AI instead of emptying containers at once. `NAMED_EXIT_ALL` selects the normal locomotor set and evacuates the named transport's riders. A team evacuation sends ground units' riders out now, and an airborne aircraft to the highest layer's landing point to empty on arrival (`TEAM_EXIT_ALL`'s Chinook move-and-evacuate now runs in its own states, deferring an order given during a flight or combat drop). The building actions put each named or team member with an AI into its `AIExitState` from whatever contains it; `EXIT_SPECIFIC_BUILDING` accepts only a structure and, without an AI, empties its contain at once through that contain's own removal path, tunnels and heal pads included. `PLAYER_EXIT_ALL_BUILDINGS` follows `Player::ungarrisonAllUnits` and visits only `KINDOF_STRUCTURE` members, so transports stay loaded. Every order keeps `CMD_FROM_SCRIPT`. Issuing the order itself no longer stops the map; a rider leaving a garrison now leaves through `GarrisonContain::exitObjectViaDoor`.
 
@@ -3851,9 +3904,8 @@ rider's player until the last rider leaves. A garrison that dies follows
 `OpenContain::onDie`: its `DamagePercentToUnits` share is dealt to each rider,
 `killRidersWhoAreNotFreeToExit` is the base's empty one, and
 `GarrisonContain::removeAllContained` then empties it without exposing stealth
-riders (its rally-point validation is not modelled). These stop the map by name:
-entering an Overlord that redirects to its rider, and putting a portable
-structure into a Helix.
+riders (its rally-point validation is not modelled). Entering an Overlord that
+redirects to its rider still stops the map by name.
 
 `TEAM_GARRISON_NEAREST_BUILDING` follows
 `ScriptActions::doTeamGarrisonNearestBuilding`: a `MONEY_HACKER` leader
@@ -4032,9 +4084,9 @@ forces the power, while a non-script use still passes
 `SpecialPowerStore::canUseSpecialPower`'s module and science checks.
 `PLAYER_ACQUIRED_SCIENCE` hears of sciences added once scripts run, not of those a
 player starts with, whose order against the script engine's start is unverified.
-`SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE` keeps its first answer. The multiplayer
-victory conditions answer false, since `TheVictoryConditions` only look in a game
-recorded as multiplayer, and none is yet.
+`SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE` keeps its first answer. The three
+multiplayer victory conditions still answer false: the port does not yet
+expose `VictoryConditions`' tracked victory and defeat state to scripts.
 
 `PLAYER_HAS_SCIENCEPURCHASEPOINTS` answers true when the named player exists and
 their current science purchase points are at least the integer parameter.
@@ -4066,7 +4118,7 @@ A team's units are shared among its transports (`PartitionSolver`, which only ev
 solves the fast way), walking in for `TEAM_LOAD_TRANSPORTS` and put straight in for a
 reinforcement team that starts full. The original's `std::sort` keeps equal sizes in
 order up to 16 items; this sort always does, so a larger team with equal sizes could
-differ. Overlords, helixes and tunnels stop by name as the transports here.
+differ. An Overlord that redirects to its rider still stops by name here.
 
 `SUPPLY_SOURCE_SAFE` looks for the warehouse a computer would use
 (`findSupplyCenter`) and for enemies near it. Only a skirmish computer's
@@ -4154,7 +4206,22 @@ its absolute end frame.
 
 A group on the ground moves in columns: `friend_computeGroundPath`, `Pathfinder::findGroundPath` (a search for a path six cells wide, narrower only at a cost) and `Path::optimizeGroundPath`, then `friend_moveInfantryToPos` and `friend_moveVehicleToPos`, with their column evening, their priorities on foot and their places at the goal. The original leaves the cost of a step onto the goal cell unset, which takes the cost last worked out; the port keeps that. Formations, which belong to a human player's orders, are still not ported.
 
-Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held and take the garrisoned bonus, and lose both on leaving; when it dies they come out, and capturing it leaves them inside. It takes a portable structure as valid, but putting one in, or a payload, stops by name: `m_portableStructureID` is not modelled and no stock map carries one. Its `onBodyDamageStateChange` therefore has nothing to pass on in reachable play; if a portable structure were ever present short of rubble, the port stops by name. An attack already under way from a Helix's portable structure uses the weapon's own range and may fire even though it is not infantry; auto-acquisition, guard and move-to-attack still treat the Helix rider as unable to attack.
+Units enter a Helix (`HelixContain`, on `TransportContain`): riders are held
+and take the garrisoned bonus, and lose both on leaving; when it dies they
+come out, and capturing it leaves them inside. A portable structure is valid
+while the Helix carries none; it becomes the Helix's designated portable
+structure, is not added to the contained list or counted by
+`getContainCount`, is marked contained by the Helix (unselectable, not
+masked), takes the held flag, the garrisoned bonus and its transport slots
+less one, and on every update follows the Helix's position and orientation.
+A second portable structure falls back to the transport's list. On death the
+carried structure is killed before the transport's death handling, and its
+removal clears the designation. A Helix's own portable structure may fire
+although it is not infantry, while nested containment still denies it. An
+initial Helix payload is still an error: making one of its
+`PayloadTemplateName`s is not ported, and no stock Helix names one.
+`onBodyDamageStateChange` still stops by name for a carried structure short
+of rubble.
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack, an attack-follow, a position attack or a guard, with its busy state and turrets, is ported.
 
@@ -4393,10 +4460,8 @@ may fire, by `OpenContain`'s flag unless it has its own rule (a garrison
 says true unless it is `DISABLED_SUBDUED`); the
 `PassengersFireUpgrade` that sets the flag is not ported. A Helix's own
 portable structure may fire although it is not infantry, while nested
-containment still denies it. `m_portableStructureID` is not modelled and a
-portable structure cannot yet enter a Helix, so this permission is consulted
-only for an attack already under way; auto-acquisition, guard and
-move-to-attack still treat the Helix rider as unable to attack.
+containment still denies it. The designated portable structure is also the
+Helix's `friend_getRider`, so a Helix's disabledness reaches it.
 
 A script can have a player buy a science, as the player could: with the
 points, the rank and the prerequisites it needs.
