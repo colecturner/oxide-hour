@@ -731,7 +731,7 @@ fn turrets_linked(
 /// not linked to the others. The AI machine's goal position already holds
 /// the point. A new point sets aiming from any other state; no point holds
 /// an aiming turret. The state change wakes the turret.
-pub(super) fn set_turret_target_position(
+pub(crate) fn set_turret_target_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

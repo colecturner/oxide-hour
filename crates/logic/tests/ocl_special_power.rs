@@ -3,9 +3,10 @@
 // `CreateLocation` the module can use.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
+use iron_dunes_data::armor::DEATH_NAMES;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
@@ -27,6 +28,18 @@ End
 Science SCIENCE_EmergencyRepair2
 End
 Science SCIENCE_EmergencyRepair3
+End
+Locomotor DeliveryPlane
+  Surfaces = AIR
+  Appearance = WINGS
+  ZAxisBehavior = ABSOLUTE_HEIGHT
+  PreferredHeight = 100
+  Lift = 3600
+  Speed = 30
+  MinSpeed = 30
+  Acceleration = 30
+  Braking = 30
+  TurnRate = 90
 End
 SpecialPower SuperweaponEmergencyRepair
   ReloadTime = 240000
@@ -63,6 +76,15 @@ ObjectCreationList SUPERWEAPON_RepairVehiclesDeliver
     MaxAttempts = 1
     DeliveryDistance = 20
     Payload = RepairPayload 1
+  End
+End
+ObjectCreationList SUPERWEAPON_OwnerDelivery
+  DeliverPayload
+    Transport = RepairTransport
+    MaxAttempts = 1
+    DeliveryDistance = 20
+    PutInContainer = OwnerDeliveryChute
+    Payload = OwnerDeliveryPayload 1
   End
 End
 Object RepairVehiclesInArea_InvisibleMarker_Level1
@@ -102,6 +124,36 @@ Object RepairPayload
   End
   Geometry = CYLINDER
   GeometryMajorRadius = 1
+End
+Object OwnerDeliveryPayload
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = SpecialPowerCompletionDie ModuleTag_Die
+    SpecialPowerTemplate = SuperweaponEmergencyRepair
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 1
+End
+Object OwnerDeliveryChute
+  KindOf = PARACHUTE UNATTACKABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = SpecialPowerCompletionDie ModuleTag_Die
+    SpecialPowerTemplate = SuperweaponEmergencyRepair
+  End
+  Behavior = ParachuteContain ModuleTag_Contain
+    ParachuteOpenDist = 12.5
+    AllowInsideKindOf = INFANTRY
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 6
+  GeometryHeight = 4
 End
 Object EmergencyRepair
   KindOf = STRUCTURE IMMOBILE
@@ -235,15 +287,27 @@ Object EmergencyRepairOwner
   GeometryHeight = 10
 End
 Object EmergencyRepairOwnerDeliver
-  KindOf = STRUCTURE IMMOBILE
+  KindOf = AIRCRAFT
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
     InitialHealth = 100
   End
   Behavior = OCLSpecialPower ModuleTag_Power
     SpecialPowerTemplate = SuperweaponEmergencyRepair
-    OCL = SUPERWEAPON_RepairVehiclesDeliver
+    OCL = SUPERWEAPON_OwnerDelivery
     CreateLocation = USE_OWNER_OBJECT
+  End
+  Behavior = DeliverPayloadAIUpdate ModuleTag_Delivery
+  End
+  Locomotor = SET_NORMAL DeliveryPlane
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 2
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    AllowInsideKindOf = INFANTRY PARACHUTE
+    NumberOfExitPaths = 0
+    DoorOpenTime = 0
   End
   Geometry = BOX
   GeometryMajorRadius = 10
@@ -394,6 +458,27 @@ fn created_name(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) ->
 
 fn last_created(list: &ObjectList) -> usize {
     list.objects.len() - 1
+}
+
+fn completion_notes(list: &ObjectList) -> &[(usize, Vec<u8>, u32)] {
+    &list
+        .scripts
+        .as_ref()
+        .expect("the script engine")
+        .finished_special_powers
+}
+
+fn lethal() -> DamageInfo {
+    DamageInfo {
+        damage_type: 0,
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|name| *name == "NORMAL")
+            .expect("a death type"),
+        source: None,
+        amount: 1000.0,
+        kill: false,
+    }
 }
 
 #[test]
@@ -723,7 +808,7 @@ fn use_owner_object_creates_a_delivery_transport() {
 }
 
 #[test]
-fn a_locationless_delivery_using_its_owner_is_an_explicit_stop() {
+fn a_locationless_delivery_reuses_its_owner_as_the_transport() {
     with_game(|list, ctx, player| {
         ctx.frame = 100;
         let source = spawn_for(
@@ -733,17 +818,38 @@ fn a_locationless_delivery_using_its_owner_is_an_explicit_stop() {
             b"EmergencyRepairOwnerDeliver",
             [150.0, 150.0, 0.0],
         );
-        let count = list.objects.len();
+        let source_id = list.objects[source].id;
+        let before = list.objects.len();
 
         // `OCLSpecialPower::doSpecialPower` passes `createOwner=false`
-        // through the five-argument `Bool` overload, so a delivery's
-        // transport is the source itself. The ported creation path cannot
-        // express that, and stops by name after the base action.
-        let error = do_special_power(list, ctx, source, b"SuperweaponEmergencyRepair").unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("delivery"));
-        assert_eq!(list.objects.len(), count);
+        // through the five-argument `Bool` overload, so the owner itself is
+        // the delivery's transport. Only its payload and put-in container
+        // are made; the owner's own DeliverPayloadAIUpdate runs the drop.
+        do_special_power(list, ctx, source, b"SuperweaponEmergencyRepair").unwrap();
+
+        assert_eq!(list.objects.len(), before + 2, "no second transport");
+        let payload = before;
+        let chute = before + 1;
+        assert_eq!(created_name(list, ctx, payload), b"OwnerDeliveryPayload");
+        assert_eq!(created_name(list, ctx, chute), b"OwnerDeliveryChute");
+        assert_eq!(list.objects[payload].contained_by, Some(chute));
+        assert_eq!(list.objects[chute].contained_by, Some(source));
+        assert_eq!(list.objects[payload].producer, source_id);
+        assert_eq!(list.objects[chute].producer, source_id);
         assert_eq!(timer(list, source).available_on_frame, 100 + 7200);
+
+        // Both dies name the source as creator, so each notes the completed
+        // power for the owner's player.
+        list.scripts = Some(Box::default());
+        attempt_damage(list, ctx, payload, &lethal()).unwrap();
+        attempt_damage(list, ctx, chute, &lethal()).unwrap();
+        assert_eq!(
+            completion_notes(list),
+            [
+                (player, b"SuperweaponEmergencyRepair".to_vec(), source_id),
+                (player, b"SuperweaponEmergencyRepair".to_vec(), source_id),
+            ]
+        );
     });
 }
 

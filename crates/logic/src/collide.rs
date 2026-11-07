@@ -680,14 +680,29 @@ fn crate_goal_object(list: &ObjectList, object: usize, module: usize) -> crate::
     }
 }
 
+/// The team a null `Player::getDefaultTeam` stands in for: the neutral
+/// player's default team, as `Object`'s constructor uses for a null creation
+/// team. A game with neither is invalid data.
+fn null_team_stand_in(ctx: &NewObjectContext<'_>, player: usize) -> io::Result<usize> {
+    ctx.players.players[player]
+        .default_team
+        .or(ctx.players.players[0].default_team)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a player without a default team needs the neutral player's default team",
+            )
+        })
+}
+
 /// `ConvertToCarBombCrateCollide::executeCrateBehavior`: only its AI's goal
 /// object (any valid target without an AI). A booby trap on the target goes
 /// off first and cancels the conversion if either then dies. The target takes
 /// the car bomb weapon set flag, defects to the terrorist's default team with
-/// no detection time, gets the terrorist's script name, vision and shroud
-/// range (which relooks when it changes), takes the `IS_CARBOMB` status bit,
-/// and takes the terrorist's veterancy level. The crate is used up unless it
-/// returns false.
+/// no detection time (the neutral player's default team when it has none),
+/// gets the terrorist's script name, vision and shroud range (which relooks
+/// when it changes), takes the `IS_CARBOMB` status bit, and takes the
+/// terrorist's veterancy level. The crate is used up unless it returns false.
 /// The FX and the radar's remove and add are the client's.
 fn execute_car_bomb_crate(
     list: &mut ObjectList,
@@ -706,13 +721,11 @@ fn execute_car_bomb_crate(
         return Ok(false);
     }
     list.objects[other].weapon_set_flags |= car_bomb_weapon_set();
+    // `Player::getDefaultTeam` returns null in the original. A null team has
+    // no representation here, so it stands in as the neutral player's default
+    // team, as `Object`'s constructor does for a null creation team.
     let player = controlling_player(list, ctx, object);
-    let team = ctx.players.players[player].default_team.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "converting a car bomb for a player without a default team is not ported",
-        )
-    })?;
+    let team = null_team_stand_in(ctx, player)?;
     crate::capture::defect(list, ctx, other, team)?;
     let name = list.objects[object].name.clone();
     crate::script_engine::transfer_object_name(list, &name, other);
@@ -735,13 +748,14 @@ fn execute_car_bomb_crate(
 
 /// `ConvertToHijackedVehicleCrateCollide::executeCrateBehavior`: only its AI's
 /// goal object (any valid target without an AI). The target changes to the
-/// hijacker's default team, takes the `HIJACKED` status bit, has its AI move
-/// to its own position and then idle, and has every pending dozer task
-/// cancelled. The hijacker's script name goes to the target and the greater of
-/// their two veterancy levels is put on both. With no `EjectPilotDie` on the
-/// target the hijacker is destroyed and the crate used up; the original's
-/// HijackerUpdate ride in a vehicle that can eject is not ported, and is
-/// refused before any of the target's state changes.
+/// hijacker's default team (the neutral player's default team when it has
+/// none), takes the `HIJACKED` status bit, has its AI move to its own position
+/// and then idle, and has every pending dozer task cancelled. The hijacker's
+/// script name goes to the target and the greater of their two veterancy levels
+/// is put on both. With no `EjectPilotDie` on the target the hijacker is
+/// destroyed and the crate used up; the original's HijackerUpdate ride in a
+/// vehicle that can eject is not ported, and is refused before any of the
+/// target's state changes.
 fn execute_hijack_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -772,39 +786,38 @@ fn execute_hijack_crate(
             "a hijacker riding in a vehicle that can eject its pilot is not ported",
         ));
     }
+    // `Player::getDefaultTeam` returns null in the original, and `setTeam`
+    // could take that null team. A null team has no representation here, so it
+    // stands in as the neutral player's default team, as `Object`'s
+    // constructor does for a null creation team.
     let player = controlling_player(list, ctx, object);
-    let team = ctx.players.players[player].default_team.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "hijacking for a player without a default team is not ported",
-        )
-    })?;
+    let team = null_team_stand_in(ctx, player)?;
     crate::capture::set_team(list, ctx, other, team)?;
     list.objects[other].status |= status_bit("HIJACKED");
 
-    let Some(target_ai) = crate::pathfind::ai_module(list, other) else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "hijacking a target without an AI is not ported",
-        ));
-    };
-    let position = list.objects[other].position;
-    crate::ai::moving::ai_move_to_position(
-        list,
-        ctx,
-        other,
-        target_ai,
-        position,
-        CommandSource::Ai,
-    )?;
-    crate::ai_player::ai_idle_from(list, ctx, other, CommandSource::Ai)?;
-    let has_dozer = match &list.objects[other].modules[target_ai].state {
-        ModuleState::Ai(ai) => ai.dozer.is_some(),
-        _ => false,
-    };
-    if has_dozer {
-        crate::ai::dozer::cancel_build_task(list, ctx, other)?;
-        crate::ai::dozer::cancel_repair_task(list, ctx, other)?;
+    // The original assumes `AIUpdateInterface` is valid because
+    // `CrateCollide::isValidToExecute` checks it, except for a building
+    // pickup. Without one there is no AI to move, idle or take the target's
+    // dozer tasks, so those calls are skipped and the rest of the hijack runs.
+    if let Some(target_ai) = crate::pathfind::ai_module(list, other) {
+        let position = list.objects[other].position;
+        crate::ai::moving::ai_move_to_position(
+            list,
+            ctx,
+            other,
+            target_ai,
+            position,
+            CommandSource::Ai,
+        )?;
+        crate::ai_player::ai_idle_from(list, ctx, other, CommandSource::Ai)?;
+        let has_dozer = match &list.objects[other].modules[target_ai].state {
+            ModuleState::Ai(ai) => ai.dozer.is_some(),
+            _ => false,
+        };
+        if has_dozer {
+            crate::ai::dozer::cancel_build_task(list, ctx, other)?;
+            crate::ai::dozer::cancel_repair_task(list, ctx, other)?;
+        }
     }
     let name = list.objects[object].name.clone();
     crate::script_engine::transfer_object_name(list, &name, other);
@@ -961,9 +974,9 @@ fn execute_salvage_crate(
 }
 
 /// `UnitCrateCollide::executeCrateBehavior`: `UnitCount` units of the
-/// named template on the picker's player's default team, each near the
-/// picker and at its orientation. A template that does not exist leaves
-/// the crate alone.
+/// named template on the picker's player's default team, the neutral
+/// player's default team when it has none, each near the picker and at its
+/// orientation. A template that does not exist leaves the crate alone.
 fn execute_unit_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -974,14 +987,13 @@ fn execute_unit_crate(
         return Ok(false);
     };
     let player = controlling_player(list, ctx, other);
-    let team = ctx.players.players[player].default_team.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a unit crate for a player without a default team is not ported",
-        )
-    })?;
     for _ in 0..d.unit_count {
-        let made = crate::object::new_object(list, ctx, template, Some(team), 0)?;
+        // `ThingFactory::newObject` takes this team as it is; a player
+        // without a default team passes none, and the object constructor
+        // puts the unit on the neutral player's default team, as the
+        // original's null team does.
+        let team = ctx.players.players[player].default_team;
+        let made = crate::object::new_object(list, ctx, template, team, 0)?;
         let center = list.objects[other].position;
         let spot = crate::build_assistant::find_position_around(
             list,

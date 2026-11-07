@@ -633,6 +633,25 @@ impl Player {
         }
     }
 
+    /// `Player::getRelationship`: a relationship override for `team`, then
+    /// one for that team's controlling player, else neutral. A missing team
+    /// is neutral, as the original's null team is.
+    pub fn get_relationship(&self, teams: &TeamFactory, team: usize) -> Relationship {
+        if let Some(&relationship) = self.team_relations.get(&team) {
+            return relationship;
+        }
+        let Some(team) = teams.teams.get(team) else {
+            return Relationship::Neutral;
+        };
+        let Some(prototype) = teams.prototypes.get(team.prototype) else {
+            return Relationship::Neutral;
+        };
+        self.relations
+            .get(&prototype.owner)
+            .copied()
+            .unwrap_or(Relationship::Neutral)
+    }
+
     /// `setPlayerRelationship`.
     pub fn set_player_relationship(&mut self, that: usize, relationship: Relationship) {
         self.relations.insert(that, relationship);
@@ -928,6 +947,57 @@ impl PlayerList {
     /// `findPlayerWithNameKey`: among the players in use.
     pub fn find_player_with_name_key(&self, key: NameKey) -> Option<usize> {
         (0..self.player_count).find(|&i| self.players[i].name_key == key)
+    }
+
+    /// `GameLogic::startNewGame`'s challenge-campaign relationship block,
+    /// run after `newMap`. With a `ThePlayer` placeholder, its enemies among
+    /// the players in use, found through their default teams, become the
+    /// local player's mutual enemies; its allies and neutrals are left
+    /// alone. Without one, the local player is allied with itself, neutral
+    /// with the neutral and `PlyrCivilian` players, and mutual enemies with
+    /// every other player. A local player not in use does nothing.
+    ///
+    /// (`reference/ea-GameLogic.cpp:2097-2144`,
+    /// `reference/ea-PlayerList.cpp:397-438`, `reference/ea-Player.cpp:574-614`)
+    pub fn apply_challenge_relationships(
+        &mut self,
+        teams: &TeamFactory,
+        local: usize,
+        the_player: Option<usize>,
+        civilian_name_key: NameKey,
+    ) {
+        if local >= self.player_count {
+            return;
+        }
+        let placeholder = the_player.filter(|&player| player < self.player_count);
+        if let Some(placeholder) = placeholder {
+            let source = &self.players[placeholder];
+            let enemies: Vec<usize> = (0..self.player_count)
+                .filter(|&player| player != placeholder)
+                .filter(|&player| match self.players[player].default_team {
+                    Some(team) => source.get_relationship(teams, team) == Relationship::Enemies,
+                    None => false,
+                })
+                .collect();
+            for enemy in enemies {
+                self.players[enemy].set_player_relationship(local, Relationship::Enemies);
+                self.players[local].set_player_relationship(enemy, Relationship::Enemies);
+            }
+            return;
+        }
+
+        let civilian = self.find_player_with_name_key(civilian_name_key);
+        for player in 0..self.player_count {
+            let relationship = if player == local {
+                Relationship::Allies
+            } else if player != 0 && Some(player) != civilian {
+                Relationship::Enemies
+            } else {
+                Relationship::Neutral
+            };
+            self.players[player].set_player_relationship(local, relationship);
+            self.players[local].set_player_relationship(player, relationship);
+        }
     }
 
     /// `newGame`, after `TeamFactory::reset` in `GameLogic::startNewGame`:

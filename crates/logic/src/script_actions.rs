@@ -14,13 +14,13 @@ use crate::module::{
 };
 use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
 use crate::partition::SightingInfo;
-use crate::player::{PlayerType, Relationship};
+use crate::player::{AiKind, PlayerType, Relationship};
 use crate::script_engine::{
     append_sequential_script, engine, find_script_by_name, notify_of_team_destruction,
     player_named, remove_all_object_sequential_scripts, set_sequential_timer,
     skirmish_enemy_player, team_named, unit_named, SequentialScript,
 };
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
+use iron_dunes_data::command::{COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
@@ -1219,6 +1219,26 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_FIRE_SPECIAL_POWER_AT_NAMED => {
+            // doNamedFireSpecialPowerAtNamed: the unit and target are looked
+            // up before the power template, and all three must exist
+            // (`reference/ea-ScriptActions.cpp:4239-4254`).
+            let (Some(unit), Some(target)) =
+                (unit_named(list, &p[0].string), unit_named(list, &p[2].string))
+            else {
+                return Ok(());
+            };
+            if ctx.special_powers.find(&p[1].string).is_some() {
+                crate::special_power::do_special_power_at_object(
+                    list,
+                    ctx,
+                    unit,
+                    &p[1].string,
+                    target,
+                )?;
+            }
+            Ok(())
+        }
         action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN | action::NAMED_START_SPECIAL_POWER_COUNTDOWN => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 let stop = a.action_type == action::NAMED_STOP_SPECIAL_POWER_COUNTDOWN;
@@ -1743,6 +1763,83 @@ pub(crate) fn execute_action(
                         member,
                         module,
                         target,
+                        GuardMode::Normal,
+                        CommandSource::Script,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        action::TEAM_GUARD_SUPPLY_CENTER => {
+            // doGuardSupplyCenter: the team's controlling player guards the
+            // supply source it was attacked at, else the supply center its
+            // AI finds for the minimum supply value
+            // (`reference/ea-ScriptActions.cpp:6241-6252`).
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(supplies) = p.get(1) else {
+                return Ok(());
+            };
+            let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+            let skirmish = match ctx.players.players[player].ai.as_ref() {
+                Some(ai) => ai.kind == AiKind::Skirmish,
+                None => return Ok(()),
+            };
+            // `AIPlayer::guardSupplyCenter` resets the scan frame, so the
+            // attack check runs now (`reference/ea-AIPlayer.cpp:891-925`).
+            let (attacked, attacked_id) = {
+                let p = &mut ctx.players.players[player];
+                p.supply_source_attack_check_frame = 0;
+                let attacked =
+                    p.is_supply_source_attacked(list, ctx.teams, ctx.things, ctx.frame);
+                (attacked, p.attacked_supply_center)
+            };
+            let warehouse = if attacked {
+                list.find(attacked_id)
+            } else {
+                None
+            };
+            let warehouse = match warehouse {
+                Some(warehouse) => Some(warehouse),
+                None => {
+                    let enemy = if skirmish {
+                        crate::ai_player::get_ai_enemy(list, ctx, player)
+                    } else {
+                        None
+                    };
+                    crate::ai_player::find_supply_center(
+                        list, ctx, player, supplies.int, enemy,
+                    )?
+                }
+            };
+            let Some(warehouse) = warehouse else {
+                return Ok(());
+            };
+            let Some(enemy) = skirmish_enemy_player(list, ctx) else {
+                return Ok(());
+            };
+            let (lo, hi) = crate::ai_player::player_structure_bounds(list, ctx, enemy);
+            let mut location = list.objects[warehouse].position;
+            let mut offset = [
+                location[0] - (lo[0] + hi[0]) * 0.5,
+                location[1] - (lo[1] + hi[1]) * 0.5,
+                0.0,
+            ];
+            offset = crate::terrain::normalize(offset);
+            let radius = crate::minefield::bounding_circle_radius(
+                &ctx.things.templates[list.objects[warehouse].template].geometry,
+            ) * 0.8;
+            location[0] -= offset[0] * radius;
+            location[1] -= offset[1] * radius;
+            for member in crate::ai::group::team_group(list, ctx, team) {
+                if let Some(module) = ai_module_of(list, member) {
+                    crate::ai::guard::ai_guard(
+                        list,
+                        ctx,
+                        member,
+                        module,
+                        GuardTarget::Position(location),
                         GuardMode::Normal,
                         CommandSource::Script,
                     )?;
@@ -2476,15 +2573,34 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::SKIRMISH_FOLLOW_APPROACH_PATH => {
-            // doTeamFollowSkirmishApproachPath. The current player's
-            // checkBridges on the first member is not ported, so a broken
-            // bridge on the path is not repaired here.
+            // doTeamFollowSkirmishApproachPath: the current player checks
+            // the path from the chosen waypoint for a broken bridge, taking
+            // the team's first member, before the group follows it
+            // (`reference/ea-ScriptActions.cpp:1720-1730`).
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
             let Some(way) = skirmish_approach_waypoint(list, ctx, team, &p[1].string) else {
                 return Ok(());
             };
+            let first_unit = ctx.teams.teams[team].members.first().copied();
+            if let (Some(first_unit), Some(ai_player)) =
+                (first_unit, player_named(list, ctx, b"<This Player>"))
+            {
+                // `Waypoint::getNext` walks the terrain's whole waypoint
+                // list, not the path's links.
+                let end = ctx
+                    .terrain
+                    .map_or(way, |terrain| terrain.waypoints.len());
+                let waypoints: Vec<usize> = (way..end).collect();
+                crate::ai::skirmish_build::check_bridges(
+                    list,
+                    ctx,
+                    ai_player,
+                    first_unit,
+                    &waypoints,
+                )?;
+            }
             let as_team = p[2].int != 0;
             for member in crate::ai::group::team_group(list, ctx, team) {
                 if as_team {
@@ -2733,6 +2849,45 @@ pub(crate) fn execute_action(
                         target,
                         CommandSource::Script,
                     )?;
+                }
+            }
+            Ok(())
+        }
+        action::NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH => {
+            // doNamedUseCommandButtonAbilityUsingWaypointPath: the unit's
+            // position chooses the closest waypoint on the path, then every
+            // command-set button of that name is used at it
+            // (`reference/ea-ScriptActions.cpp:4356-4394`).
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            let Some(way) = closest_waypoint_on_path(ctx, list.objects[unit].position, &p[2].string)
+            else {
+                return Ok(());
+            };
+            let can_use_waypoints = 1
+                << COMMAND_OPTION_NAMES
+                    .iter()
+                    .position(|name| *name == "CAN_USE_WAYPOINTS")
+                    .expect("the CAN_USE_WAYPOINTS option");
+            for button in crate::command_button::command_buttons_of(list, ctx, unit) {
+                let b = &ctx.commands.buttons[button];
+                if b.name.is_empty() || b.name != p[1].string {
+                    continue;
+                }
+                // `Object::doCommandButtonUsingWaypoints` DEBUG_CRASHes and
+                // does nothing for a button that cannot use waypoints
+                // (`reference/ea-Object.cpp:5761-5785`).
+                if b.options & can_use_waypoints == 0 {
+                    continue;
+                }
+                if GUI_COMMAND_NAMES[b.command] == "SPECIAL_POWER" {
+                    if let Some(power) = b.special_power.as_deref() {
+                        let options = b.options | crate::particle_uplink::COMMAND_FIRED_BY_SCRIPT;
+                        crate::special_power::do_special_power_using_waypoints_with_options(
+                            list, ctx, unit, power, way, options,
+                        )?;
+                    }
                 }
             }
             Ok(())

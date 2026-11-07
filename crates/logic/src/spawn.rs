@@ -9,28 +9,34 @@
 //! a slave's side.
 
 use crate::ai::ai;
+use crate::ai::locomotion::{current_locomotor_surfaces, valid_movement_terrain};
 use crate::ai::moving::{ai_follow_path, ai_move_to_position, locomotor_distance_to_goal};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms, Matrix3D};
 use crate::body;
 use crate::locomotor::{PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{
-    CommandSource, ModuleState, LOCOMOTORSET_NORMAL, LOCOMOTORSET_PANIC, LOCOMOTORSET_WANDER,
+    CommandSource, ModuleKind, ModuleState, LOCOMOTORSET_NORMAL, LOCOMOTORSET_PANIC,
+    LOCOMOTORSET_WANDER,
 };
 use crate::object::{
     new_object, set_orientation, set_position, set_veterancy_level, NewObjectContext, ObjectId,
     ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{boundary_distance_2d, boundary_distance_2d_to_position};
-use crate::pathfind::{add_object_to_pathfind_map, ai_module, goal_position, PATHFIND_CELL_SIZE_F};
-use crate::physics::{bounding_sphere_radius, DISABLED_UNMANNED};
+use crate::pathfind::{
+    add_object_to_pathfind_map, ai_module, goal_position, remove_unit_from_pathfind_map,
+    update_goal, PATHFIND_CELL_SIZE_F,
+};
+use crate::physics::{bounding_sphere_radius, physics_module, ALLOW_TO_FALL, DISABLED_UNMANNED};
 use crate::player::Relationship;
 use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_data::module::{
-    ModuleData, SlavedUpdateModuleData, SpawnBehaviorModuleData,
-    SpawnPointProductionExitUpdateModuleData, SupplyCenterProductionExitUpdateModuleData,
+    GarrisonContainModuleData, ModuleData, OpenContainModuleData, SlavedUpdateModuleData,
+    SpawnBehaviorModuleData, SpawnPointProductionExitUpdateModuleData,
+    SupplyCenterProductionExitUpdateModuleData,
 };
 use std::f32::consts::PI;
 use std::io;
@@ -236,11 +242,11 @@ fn compute_aggregate_states(
 /// The original's `reclaimOrphanSpawn` never searches: its `prevName`
 /// starts empty and is assigned only after a search, and every non-empty
 /// template name differs from it, so even a spawner with
-/// `CanReclaimOrphans` makes a new object. Only the spawn-point exit (a
+/// `CanReclaimOrphans` makes a new object. The spawn-point exit (a
 /// Stinger site's), the supply center's, the default production exit's, a
-/// parking place's, a tunnel's and a flight deck's doors are ported (a
-/// tunnel's exit makes its slaves selectable again), and leaving by budding
-/// ([`exit_by_budding`], a mob's).
+/// parking place's, a tunnel's, a flight deck's and a contain's doors are
+/// ported (a tunnel's exit makes its slaves selectable again), and leaving
+/// by budding ([`exit_by_budding`], a mob's).
 /// `Player::onUnitCreated`'s score is not kept (nor read by the logic).
 fn create_spawn(
     list: &mut ObjectList,
@@ -252,6 +258,11 @@ fn create_spawn(
     let exit = object_exit(list, ctx, object)?;
     let names = &data.spawn_template_names;
     let s = spawn(list, object, module);
+    // Retail dereferences the first name in the constructor
+    // (SpawnBehavior.cpp:69-70), and `ThingFactory::newObject` throws
+    // `ERROR_BAD_ARG` for a name `findTemplate` could not find
+    // (ThingFactory.cpp:305-308): neither has an observable behaviour to
+    // port beyond the crash.
     let name = names
         .get(s.template_index)
         .ok_or_else(|| unsupported("a spawner without a template is not ported"))?;
@@ -340,7 +351,7 @@ fn reserve_via(
             }
         }
         // "Uses the same door for all production."
-        Exit::FlightDeck(_) | Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Tunnel(_) => {
+        Exit::FlightDeck(_) | Exit::Default(_) | Exit::SupplyCenter(_) | Exit::Contain(_) => {
             ExitReservation::NoneNeeded
         }
     })
@@ -384,7 +395,7 @@ fn exit_via(
     match exit {
         Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made),
         Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made),
-        Exit::Tunnel(exit) => crate::contain::exit_tunnel(list, ctx, object, exit, made),
+        Exit::Contain(module) => exit_contain(list, ctx, object, module, made),
         Exit::Queue(exit) => exit_queue(list, ctx, object, exit, made),
         Exit::Default(exit) => exit_default(list, ctx, object, exit, made),
         Exit::FlightDeck(exit) => {
@@ -548,8 +559,9 @@ enum Exit {
     SpawnPoint(usize),
     SupplyCenter(usize),
     Default(usize),
-    /// A `TunnelContain`'s, which always has a door free.
-    Tunnel(usize),
+    /// A contain's, which always has a door free for a spawner
+    /// (`reserveDoorForExit(NULL, NULL)`).
+    Contain(usize),
     Queue(usize),
     FlightDeck(usize),
     /// A `ParkingPlaceBehavior`'s, whose door reserves a space.
@@ -584,25 +596,30 @@ fn behavior_exit(
     Ok(None)
 }
 
-/// The contain exit, of a tunnel alone.
-fn tunnel_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Exit> {
-    for module in 0..list.objects[object].modules.len() {
-        if let Some(ModuleData::TunnelContain(_)) = module_data(list, ctx, object, module) {
-            return Some(Exit::Tunnel(module));
-        }
-    }
-    None
+/// `Object::getContain`'s module: the first behavior whose name ends in
+/// `Contain`.
+fn contain_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Exit> {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    o.modules.iter().enumerate().find_map(|(module, m)| {
+        let ModuleKind::Behavior(i) = m.kind else {
+            return None;
+        };
+        nuggets[i]
+            .name
+            .ends_with(b"Contain")
+            .then_some(Exit::Contain(module))
+    })
 }
 
 /// `Object::getObjectExitInterface`: the first behavior with an update
-/// exit, else the contain's. Only a tunnel's contain exit is ported; other
-/// contains' are not.
+/// exit, else the contain's.
 fn object_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<Exit> {
     if let Some(exit) = behavior_exit(list, ctx, object)? {
         return Ok(exit);
     }
-    tunnel_exit(list, ctx, object)
-        .ok_or_else(|| unsupported("a spawner leaving through its contain is not ported"))
+    contain_exit(list, ctx, object)
+        .ok_or_else(|| unsupported("a spawner without an exit is not ported"))
 }
 
 /// The exit a spawner's producer would put its slave out, if it has one.
@@ -611,7 +628,208 @@ fn producer_exit(
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<Option<Exit>> {
-    Ok(behavior_exit(list, ctx, object)?.or_else(|| tunnel_exit(list, ctx, object)))
+    Ok(behavior_exit(list, ctx, object)?.or_else(|| contain_exit(list, ctx, object)))
+}
+
+/// `OpenContain::exitObjectViaDoor` for a module whose state cannot keep
+/// its door countdown: the door opens, and the slave leaves by the art's
+/// first exit path. A door that must close again is an explicit stop, as
+/// its `DoorOpenTime` countdown has nowhere to live.
+fn exit_open_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    made: usize,
+    open: &OpenContainModuleData,
+) -> io::Result<()> {
+    if open.door_open_time != 0 {
+        return Err(unsupported(
+            "a spawner's contain door with DoorOpenTime is not ported",
+        ));
+    }
+    let exits = open.number_of_exit_paths;
+    if exits <= 0 {
+        add_object_to_pathfind_map(list, ctx, made);
+        return Ok(());
+    }
+    if exits > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a container's several exit paths are not ported",
+        ));
+    }
+    leave_open_contain_by_path(list, ctx, object, made)
+}
+
+/// The end of `OpenContain::exitObjectViaDoor` with one exit path: the
+/// slave goes to the art's `ExitStart` bone facing the container's way on
+/// its layer, is added to the pathfinder's map, ignores no obstacle and
+/// collisions for a second, and follows the `ExitEnd` path twice over,
+/// ignoring the container. A vehicle container whose AI is idle leaves
+/// and rejoins the pathfinder's map first. A container with no art puts
+/// the slave at its own position.
+fn leave_open_contain_by_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    made: usize,
+) -> io::Result<()> {
+    let start = crate::contain::single_logical_bone_position(list, ctx, object, b"ExitStart")?;
+    let mut end = crate::contain::single_logical_bone_position(list, ctx, object, b"ExitEnd")?;
+    let angle = list.objects[object].orientation;
+    let physics = physics_module(list, ctx, made);
+    let can_fall = physics.is_some_and(|p| {
+        matches!(&list.objects[made].modules[p].state,
+            ModuleState::Physics(physics) if physics.flags & ALLOW_TO_FALL != 0)
+    });
+    set_position(list, ctx, made, start)?;
+    set_orientation(list, ctx, made, angle)?;
+    list.objects[made].layer = list.objects[object].layer;
+    add_object_to_pathfind_map(list, ctx, made);
+    let Some(ai) = ai_module(list, made) else {
+        return Ok(());
+    };
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let container_idle = ai_module(list, object).is_some_and(
+        |m| matches!(&list.objects[object].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
+    );
+    if container_idle && crate::game_logic::is_kind_of(thing, "VEHICLE") {
+        let at = list.objects[object].position;
+        remove_unit_from_pathfind_map(list, ctx, object)?;
+        crate::pathfind::update_pos(list, ctx, object, at)?;
+        let layer = crate::object::layer_for_destination(list, ctx, at)?;
+        update_goal(list, ctx, object, at, layer)?;
+    }
+    let frame = ctx.frame;
+    let ModuleState::Ai(state) = &mut list.objects[made].modules[ai].state else {
+        unreachable!("an AI module");
+    };
+    state.ignore_obstacle = INVALID_ID;
+    state.ignore_collisions_until = frame + LOGICFRAMES_PER_SECOND as u32;
+    crate::pathfind::destination::adjust_to_possible_destination(list, ctx, made, &mut end)?;
+    let set_fall = |list: &mut ObjectList, on: bool| {
+        if let Some(p) = physics {
+            if let ModuleState::Physics(physics) = &mut list.objects[made].modules[p].state {
+                if on {
+                    physics.flags |= ALLOW_TO_FALL;
+                } else {
+                    physics.flags &= !ALLOW_TO_FALL;
+                }
+            }
+        }
+    };
+    set_fall(list, false);
+    let id = list.objects[object].id;
+    ai_follow_path(
+        list,
+        ctx,
+        made,
+        ai,
+        vec![end, end],
+        id,
+        CommandSource::Ai,
+        false,
+    )?;
+    let layer = crate::object::layer_for_destination(list, ctx, end)?;
+    update_goal(list, ctx, made, end, layer)?;
+    set_fall(list, can_fall);
+    Ok(())
+}
+
+/// `GarrisonContain::exitObjectViaDoor` for a newly made spawn: unlike
+/// `OpenContain`, it scatters from the building's centre (moved front or
+/// back when the slave's locomotor cannot stand there), then walks to that
+/// place. The removal that precedes it is `OpenContain::removeFromContain`,
+/// which does nothing for a spawn that is not contained.
+fn exit_garrison_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    made: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    let mut start = list.objects[object].position;
+    let angle = list.objects[object].orientation;
+    if let Some(ai) = ai_module(list, made) {
+        if let Some(surfaces) = current_locomotor_surfaces(list, ctx, made, ai) {
+            if !valid_movement_terrain(list, surfaces, start) {
+                let offset = list.objects[object].geometry.major_radius;
+                start[0] -= offset * angle.cos();
+                start[1] -= offset * angle.sin();
+                if !valid_movement_terrain(list, surfaces, start) {
+                    start[0] += 2.0 * offset * angle.cos();
+                    start[1] += 2.0 * offset * angle.sin();
+                    if !valid_movement_terrain(list, surfaces, start) {
+                        start = list.objects[object].position;
+                    }
+                }
+            }
+        }
+    }
+    if d.is_enclosing_container {
+        let ground = ground_height(ctx.terrain, start[0], start[1]);
+        set_position(list, ctx, made, [start[0], start[1], ground])?;
+    }
+    set_orientation(list, ctx, made, angle)?;
+    add_object_to_pathfind_map(list, ctx, made);
+    let mut end = start;
+    if let Some(ai) = ai_module(list, made) {
+        crate::pathfind::destination::adjust_to_possible_destination(list, ctx, made, &mut end)?;
+        let id = list.objects[object].id;
+        ai_follow_path(list, ctx, made, ai, vec![end], id, CommandSource::Ai, false)?;
+        let layer = crate::object::layer_for_destination(list, ctx, end)?;
+        update_goal(list, ctx, made, end, layer)?;
+    }
+    Ok(())
+}
+
+/// `getObjectExitInterface`'s contain exit, through the module's own
+/// `exitObjectViaDoor`. A fresh spawn is not in the contain, so the
+/// guarded `removeFromContain` is skipped: retail's base removal returns
+/// at its `containedBy` test. A tunnel still announces its removal, as
+/// its override does even for an object it does not hold.
+fn exit_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    made: usize,
+) -> io::Result<()> {
+    let data = module_data(list, ctx, object, module);
+    if matches!(
+        data,
+        Some(ModuleData::TunnelContain(_) | ModuleData::CaveContain(_))
+    ) {
+        return crate::contain::exit_object_via_door(list, ctx, object, made);
+    }
+    if list.objects[made].contained_by == Some(object) {
+        crate::contain::remove_from_contain(list, ctx, object, made)?;
+    }
+    match data {
+        Some(ModuleData::GarrisonContain(d)) => exit_garrison_contain(list, ctx, object, made, d),
+        Some(ModuleData::OpenContain(d)) => exit_open_contain(list, ctx, object, made, d),
+        Some(ModuleData::MobNexusContain(d)) => exit_open_contain(list, ctx, object, made, &d.open),
+        Some(ModuleData::TransportContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.open)
+        }
+        Some(ModuleData::HealContain(d)) => exit_open_contain(list, ctx, object, made, &d.open),
+        Some(ModuleData::HelixContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.transport.open)
+        }
+        Some(ModuleData::InternetHackContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.transport.open)
+        }
+        Some(ModuleData::RiderChangeContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.transport.open)
+        }
+        Some(ModuleData::OverlordContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.transport.open)
+        }
+        Some(ModuleData::ParachuteContain(d)) => {
+            exit_open_contain(list, ctx, object, made, &d.open)
+        }
+        _ => unreachable!("a contain module"),
+    }
 }
 
 /// `getNaturalRallyPoint`, with its offset: two pathfinding cells further
@@ -991,8 +1209,9 @@ pub(crate) fn on_delete(
 }
 
 /// `SpawnBehavior::onDamage` and `onSlaverDamage`: only a slave with a
-/// `ProneUpdate` cares, as `aiGoProne` does nothing else, and none is
-/// ported.
+/// `ProneUpdate` cares, as `aiGoProne` does nothing else. The stop stays
+/// because `ProneUpdate` itself is not ported and this callback has no
+/// `DamageInfo` to give `goProne` the damage it turns into prone frames.
 pub(crate) fn on_damage(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1734,11 +1953,10 @@ pub(crate) fn update_slaved(
         return Ok(UPDATE_SLEEP_NONE);
     };
     {
+        // `getCurLocomotor` is null: a cell the pathfinder cannot classify
+        // leaves no current locomotor, as it does for `isDoingGroundMovement`.
         let ai = ai(list, object, my_ai);
-        if !ai.current_locomotor_known {
-            return Err(unsupported("a slave's unknown locomotor is not ported"));
-        }
-        if ai.current_locomotor.is_none() {
+        if !ai.current_locomotor_known || ai.current_locomotor.is_none() {
             return Ok(UPDATE_SLEEP_NONE);
         }
     }

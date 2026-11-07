@@ -7,13 +7,14 @@
 //! `HighlanderBody`, `HiveStructureBody` and `UndeadBody`, which change
 //! only how damage is taken), `ImmortalBody`, which never drops below one
 //! hit point, and `InactiveBody`, which has none. Damage, healing,
-//! subdual and the damage FX are not ported yet.
+//! subdual and the damage modules' callbacks are ported; their client
+//! effects and the damage FX are not modelled.
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ObjectChanges};
 use crate::object::{NewObjectContext, Object, ObjectList};
 use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData};
+use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData, MODULEINTERFACE_DAMAGE};
 use iron_dunes_data::thing::{
     ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES, WEAPON_SET_NAMES,
 };
@@ -526,18 +527,27 @@ pub struct DamageInfo {
     pub kill: bool,
 }
 
-/// Damage modules whose damage callback does something, ported or not.
-const ON_DAMAGE_MODULES: [&[u8]; 10] = [
-    b"AutoHealBehavior",
-    b"BridgeBehavior",
-    b"MinefieldBehavior",
-    b"FireWeaponWhenDamagedBehavior",
-    b"SupplyWarehouseCripplingBehavior",
-    b"PoisonedBehavior",
-    b"SpawnBehavior",
-    b"BridgeTowerBehavior",
-    b"FlammableUpdate",
-    b"BaseRegenerateUpdate",
+/// Damage modules whose `onDamage` is empty in the original. The containers
+/// inherit `OpenContain`'s empty callback; `GarrisonContain` and
+/// `OverchargeBehavior` override it with an empty body; `BoneFXDamage` and
+/// `TransitionDamageFX` leave the damage callback to their state one.
+const EMPTY_ON_DAMAGE_MODULES: [&[u8]; 16] = [
+    b"BoneFXDamage",
+    b"CaveContain",
+    b"GarrisonContain",
+    b"HealContain",
+    b"HelixContain",
+    b"InternetHackContain",
+    b"MobNexusContain",
+    b"OpenContain",
+    b"OverchargeBehavior",
+    b"OverlordContain",
+    b"ParachuteContain",
+    b"RailedTransportContain",
+    b"RiderChangeContain",
+    b"TransitionDamageFX",
+    b"TransportContain",
+    b"TunnelContain",
 ];
 
 /// `setWakeFrame`, with the module's own phase.
@@ -560,20 +570,22 @@ pub(crate) fn wake_module(
     );
 }
 
-/// The modules among `names` of the object, by index.
-fn damage_callbacks(
+/// The object's damage modules, by index: every behavior module with
+/// `DamageModuleInterface`, as `Object::attemptDamage` and
+/// `attemptHealing` walk them.
+fn damage_modules(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
-    names: &[&[u8]],
 ) -> Vec<(usize, Vec<u8>)> {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     (0..o.modules.len())
         .filter_map(|module| match o.modules[module].kind {
             crate::module::ModuleKind::Behavior(i) => {
-                let name = thing.behavior_modules[i].name.as_slice();
-                names.contains(&name).then(|| (module, name.to_vec()))
+                let nugget = &thing.behavior_modules[i];
+                (nugget.interfaces & MODULEINTERFACE_DAMAGE != 0)
+                    .then(|| (module, nugget.name.clone()))
             }
             crate::module::ModuleKind::Helper(_) => None,
         })
@@ -586,7 +598,8 @@ fn damage_callbacks(
 /// health; `FireWeaponWhenDamagedBehavior` reacts; a warehouse suppresses
 /// its self-heal for `SelfHealSupression` frames; a base regenerator wakes
 /// after `BaseRegenDelay` for non-healing damage and sleeps forever for
-/// healing damage. The others are not ported. A healing hit normally takes
+/// healing damage. The other stock damage modules' callbacks are empty
+/// ([`EMPTY_ON_DAMAGE_MODULES`]). A healing hit normally takes
 /// the body's `onHealing` path instead, so only a module's own defensive
 /// case reaches this with `DAMAGE_HEALING` (the regression test feeds it
 /// directly).
@@ -597,7 +610,10 @@ pub fn on_damage(
     info: &DamageInfo,
     dealt: f32,
 ) -> io::Result<()> {
-    for (module, name) in damage_callbacks(list, ctx, object, &ON_DAMAGE_MODULES) {
+    for (module, name) in damage_modules(list, ctx, object) {
+        if EMPTY_ON_DAMAGE_MODULES.contains(&name.as_slice()) {
+            continue;
+        }
         match crate::upgrade::module_data(list, ctx, object, module) {
             Some(ModuleData::AutoHealBehavior(d)) => {
                 let m = &list.objects[object].modules[module];
@@ -669,6 +685,8 @@ pub fn on_damage(
             _ if name == b"BridgeTowerBehavior" => {
                 crate::bridge::tower_on_damage(list, ctx, object, info)?;
             }
+            // Every stock damage module is handled above or listed as
+            // empty; this catches a module outside the registry.
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -1410,25 +1428,57 @@ pub(crate) fn update_subdual_damage_helper(
     })
 }
 
-/// Damage modules whose healing callback does something, which is not
-/// ported.
-const ON_HEALING_MODULES: [&[u8]; 4] = [
-    b"PoisonedBehavior",
-    b"BridgeTowerBehavior",
-    b"BridgeBehavior",
-    b"MinefieldBehavior",
+/// Damage modules whose `onHealing` is empty in the original; only
+/// `BridgeBehavior`, `BridgeTowerBehavior`, `MinefieldBehavior` and
+/// `PoisonedBehavior` override it with behavior.
+const EMPTY_ON_HEALING_MODULES: [&[u8]; 22] = [
+    b"AutoHealBehavior",
+    b"BaseRegenerateUpdate",
+    b"BoneFXDamage",
+    b"CaveContain",
+    b"FireWeaponWhenDamagedBehavior",
+    b"FlammableUpdate",
+    b"GarrisonContain",
+    b"HealContain",
+    b"HelixContain",
+    b"InternetHackContain",
+    b"MobNexusContain",
+    b"OpenContain",
+    b"OverchargeBehavior",
+    b"OverlordContain",
+    b"ParachuteContain",
+    b"RailedTransportContain",
+    b"RiderChangeContain",
+    b"SpawnBehavior",
+    b"SupplyWarehouseCripplingBehavior",
+    b"TransitionDamageFX",
+    b"TransportContain",
+    b"TunnelContain",
 ];
 
-/// Damage modules whose damage state callback does something.
-const ON_DAMAGE_STATE_MODULES: [&[u8]; 8] = [
+/// Damage modules whose `onBodyDamageStateChange` is empty in the
+/// original; the others are handled by name in
+/// [`on_body_damage_state_change`].
+const EMPTY_ON_DAMAGE_STATE_MODULES: [&[u8]; 19] = [
+    b"AutoHealBehavior",
+    b"BaseRegenerateUpdate",
     b"BridgeTowerBehavior",
-    b"BridgeBehavior",
-    b"SupplyWarehouseCripplingBehavior",
-    b"HelixContain",
-    b"GarrisonContain",
-    b"OverlordContain",
-    b"BoneFXDamage",
-    b"TransitionDamageFX",
+    b"CaveContain",
+    b"FireWeaponWhenDamagedBehavior",
+    b"FlammableUpdate",
+    b"HealContain",
+    b"InternetHackContain",
+    b"MinefieldBehavior",
+    b"MobNexusContain",
+    b"OpenContain",
+    b"OverchargeBehavior",
+    b"ParachuteContain",
+    b"PoisonedBehavior",
+    b"RailedTransportContain",
+    b"RiderChangeContain",
+    b"SpawnBehavior",
+    b"TransportContain",
+    b"TunnelContain",
 ];
 
 /// `Object::attemptHealing` with `ActiveBody::attemptHealing`: healing
@@ -1478,7 +1528,10 @@ pub fn attempt_healing(
         body.damage_state != old_state,
     );
     if raised {
-        for (module, name) in damage_callbacks(list, ctx, object, &ON_HEALING_MODULES) {
+        for (module, name) in damage_modules(list, ctx, object) {
+            if EMPTY_ON_HEALING_MODULES.contains(&name.as_slice()) {
+                continue;
+            }
             match crate::upgrade::module_data(list, ctx, object, module) {
                 Some(ModuleData::BridgeBehavior(_)) => {
                     crate::bridge::on_healing(list, ctx, object, amount, source)?;
@@ -1492,6 +1545,8 @@ pub fn attempt_healing(
                 Some(ModuleData::MinefieldBehavior(d)) => {
                     crate::minefield::on_damage(list, ctx, object, module, d, healing, source)?;
                 }
+                // Every stock damage module is handled above or listed as
+                // empty; this catches a module outside the registry.
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
@@ -1650,10 +1705,12 @@ fn set_damage_state(
 }
 
 /// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
-/// or Helix's rider or portable structure follows its state, short of
-/// rubble; a garrison orders its riders out when really damaged, unless it
-/// stays garrisonable until destroyed; a warehouse's dock is crippled
-/// while really damaged.
+/// rider follows its state, short of rubble; a Helix's portable structure
+/// would too, but `m_portableStructureID` is not modelled and
+/// `contain.rs` refuses to put one aboard, so that callback stops by name
+/// if one is ever present; a garrison orders its riders out when really
+/// damaged, unless it stays garrisonable until destroyed; a warehouse's
+/// dock is crippled while really damaged.
 fn on_body_damage_state_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1664,7 +1721,10 @@ fn on_body_damage_state_change(
     let (old_state, new_state) = (usize::from(old_state), usize::from(new_state));
     const RUBBLE: usize = 3;
     const REALLY_DAMAGED: usize = 2;
-    for (module, name) in damage_callbacks(list, ctx, object, &ON_DAMAGE_STATE_MODULES) {
+    for (module, name) in damage_modules(list, ctx, object) {
+        if EMPTY_ON_DAMAGE_STATE_MODULES.contains(&name.as_slice()) {
+            continue;
+        }
         let riders = || -> Vec<usize> {
             (0..list.objects.len())
                 .filter(|&o| list.objects[o].contained_by == Some(object))
@@ -1687,14 +1747,29 @@ fn on_body_damage_state_change(
                     set_damage_state(list, ctx, riders[0], new_state);
                 }
             }
-            // No stock Helix carries a portable structure to tell.
-            b"HelixContain" => {}
+            b"HelixContain" => {
+                // `m_portableStructureID` is not modelled, and `contain.rs`
+                // refuses to put a portable structure in a Helix, so the
+                // original callback has nothing to tell. If one is ever
+                // present, stop by name rather than pick a rider.
+                let portable = (0..list.objects.len()).any(|rider| {
+                    list.objects[rider].contained_by == Some(object)
+                        && is_kind_of(
+                            &ctx.things.templates[list.objects[rider].template],
+                            "PORTABLE_STRUCTURE",
+                        )
+                });
+                if new_state != RUBBLE && portable {
+                    return Err(not_ported(
+                        "HelixContain's onBodyDamageStateChange is not ported",
+                    ));
+                }
+            }
             b"BridgeBehavior" => {
                 crate::bridge::on_body_damage_state_change(
                     list, ctx, object, module, old_state, new_state,
                 )?;
             }
-            b"BridgeTowerBehavior" => {}
             b"SupplyWarehouseCripplingBehavior" => {
                 // `startCrippledEffects` on entering REALLY_DAMAGED, and
                 // `stopCrippledEffects` on leaving it.
@@ -1713,6 +1788,8 @@ fn on_body_damage_state_change(
                     crate::contain::order_all_passengers_to_exit(list, ctx, object, false)?;
                 }
             }
+            // Every stock damage module is handled above or listed as
+            // empty; this catches a module outside the registry.
             name => {
                 return Err(not_ported(&format!(
                     "the damage state callback of {} is not ported",

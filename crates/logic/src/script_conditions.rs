@@ -1181,6 +1181,12 @@ pub(crate) fn evaluate_condition(
         }
         // Nothing is selected without the client's interface.
         condition::NAMED_SELECTED => false,
+        // Zero Hour's `evaluateMissionAttempts` is a hardcoded false stub.
+        condition::MISSION_ATTEMPTS => false,
+        // The general-selection conditions are retired; the original returns
+        // false for both.
+        condition::DEFUNCT_PLAYER_SELECTED_GENERAL
+        | condition::DEFUNCT_PLAYER_SELECTED_GENERAL_FROM_NAMED => false,
         condition::NAMED_ENTERED_AREA => {
             match (
                 unit_named(list, &p[0].string),
@@ -1245,8 +1251,10 @@ pub(crate) fn evaluate_condition(
             store_answer(list, c, answer, count_frame);
             answer
         }
-        // The client's: with no camera or audio to wait for, these end at once.
+        // The client's: with no camera, video or audio to wait for, these end
+        // at once. Logic never plays the video, so it is complete.
         condition::CAMERA_MOVEMENT_FINISHED
+        | condition::HAS_FINISHED_VIDEO
         | condition::HAS_FINISHED_SPEECH
         | condition::HAS_FINISHED_AUDIO => true,
         condition::PLAYER_TRIGGERED_SPECIAL_POWER

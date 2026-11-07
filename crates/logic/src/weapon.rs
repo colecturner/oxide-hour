@@ -422,19 +422,29 @@ pub(crate) fn on_damage_fire_when_damaged(
     fire_when_ready(list, ctx, object, module, WeaponSlot::Reaction(state))
 }
 
-/// `Weapon::privateFireWeapon`'s checks before the shot, which a weapon
-/// doing something other than damage would act on.
-fn check_fire(template: &WeaponTemplate) -> io::Result<()> {
-    if matches!(DAMAGE_TYPE_NAMES[template.damage_type], "DEPLOY" | "DISARM") {
-        return Err(unsupported(
-            "firing a deploying or disarming weapon but from the weapon set is not ported",
-        ));
+/// `Weapon::privateFireWeapon`'s `DAMAGE_DEPLOY`: an assault transport
+/// begins its assault on the victim. The transport's designated target is
+/// not modelled yet, so a shot from one still stops by name; any other
+/// source's deploying shot fires normally.
+fn begin_deploy_assault(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let assault = crate::pathfind::ai_module(list, object).is_some_and(|module| {
+        matches!(
+            crate::upgrade::module_data(list, ctx, object, module),
+            Some(ModuleData::AssaultTransportAiUpdate(_))
+        )
+    });
+    if assault {
+        return Err(unsupported("a deploying shot is not ported"));
     }
-    check_fire_from_set(template)
+    Ok(())
 }
 
-/// [`check_fire`], but for what the weapon set's own shots act on. A
-/// leech-range template's unlimited range is `fire_template`'s own bypass;
+/// `privateFireWeapon`'s checks for what the weapon set's own shots act on.
+/// A leech-range template's unlimited range is `fire_template`'s own bypass;
 /// the shot paths record the weapon's active flag.
 fn check_fire_from_set(_template: &WeaponTemplate) -> io::Result<()> {
     Ok(())
@@ -507,8 +517,8 @@ pub(crate) fn delay_between_shots(
 
 /// `Weapon::forceFireWeapon` of a module's weapon, at the
 /// object's position, ignoring ranges: `privateFireWeapon` then
-/// `fireWeaponTemplate`, which deals the damage, and the ammunition and
-/// delay after the shot.
+/// `fireWeaponTemplate`, which deals the damage or launches the projectile,
+/// and the ammunition and delay after the shot.
 fn force_fire_weapon(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -526,21 +536,33 @@ fn force_fire_weapon(
             .expect("a weapon to fire")
             .set_leech_range_active(true);
     }
-    check_fire(template)?;
-    if !template.projectile_name.is_empty() {
-        return Err(unsupported(
-            "a module's weapon firing a projectile is not ported",
-        ));
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
+        "DISARM" => {
+            disarm_module(list, ctx, object, module, slot, None, template)?;
+            return Ok(());
+        }
+        _ => {}
     }
     let bonus = compute_bonus(list, ctx, object, template)?;
+    let barrels = crate::art::barrel_count(list, ctx, object, 0)?;
     let mut pos = list.objects[object].position;
-    {
+    let barrel = {
         let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
+        if weapon.cur_barrel >= barrels {
+            weapon.cur_barrel = 0;
+            weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+        }
+        let barrel = weapon.cur_barrel;
         if !weapon.scatter_targets_unused.is_empty() {
             pos = scatter_target_position(ctx, template, &mut weapon.scatter_targets_unused, pos);
         }
-    }
+        barrel
+    };
     let shot = Shot {
+        wslot: 0,
+        weapon: ShotWeapon::Module(module, slot),
+        barrel,
         ignore_ranges: true,
         ..Shot::new(&bonus)
     };
@@ -551,6 +573,12 @@ fn force_fire_weapon(
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.last_fire_frame = now;
     weapon.ammo_in_clip -= 1;
+    weapon.max_shot_count -= 1;
+    weapon.num_shots_for_cur_barrel -= 1;
+    if weapon.num_shots_for_cur_barrel <= 0 {
+        weapon.cur_barrel += 1;
+        weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
+    }
     if weapon.ammo_in_clip <= 0 {
         if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
             weapon.ammo_in_clip = if template.clip_size > 0 {
@@ -581,7 +609,7 @@ fn force_fire_weapon(
 /// the next, or for its reload (`reloadWithBonus`); a clip that does not
 /// reload is out of ammo. A weapon sharing its reload with the set shares
 /// its wait, first asking for assistance. A disarming shot is no shot
-/// ([`disarm`]); deploying is not ported.
+/// ([`disarm`]); a deploying one is an assault transport's assault.
 pub fn fire_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -609,7 +637,7 @@ pub fn fire_weapon_at_object(
     }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),
+        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
         "DISARM" => {
             disarm(list, ctx, object, slot, Some(victim), template)?;
             return Ok(());
@@ -627,7 +655,7 @@ pub fn fire_weapon_at_object(
     }
     let shot = Shot {
         wslot: slot,
-        from_weapon_set: true,
+        weapon: ShotWeapon::Set(slot),
         barrel: weapon.cur_barrel,
         ..Shot::new(&bonus)
     };
@@ -732,7 +760,7 @@ pub fn fire_current_weapon_at_position(
     }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),
+        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
         "DISARM" => {
             // `privateFireWeapon`'s disarm effects look only at a victim;
             // this shot has none, but it still spends the round.
@@ -757,7 +785,7 @@ pub fn fire_current_weapon_at_position(
     }
     let shot = Shot {
         wslot: slot,
-        from_weapon_set: true,
+        weapon: ShotWeapon::Set(slot),
         barrel: weapon.cur_barrel,
         ..Shot::new(&bonus)
     };
@@ -831,20 +859,14 @@ pub fn fire_current_weapon_at_position(
     Ok(())
 }
 
-/// `privateFireWeapon`'s `DAMAGE_DISARM`: a mine disarmed, or a mine
-/// without the interface, booby trap or demo trap destroyed, then the shot
-/// used, a clip emptied reloading (`reloadAmmo`) so that its delay can be
-/// had. Its effect is the client's and the mines cleared are the academy's.
-/// With no victim (a shot at a position) only the shot is spent. Returns
-/// whether the clip auto-reloaded.
-fn disarm(
+/// `privateFireWeapon`'s `DAMAGE_DISARM` effects: a mine disarmed, or a
+/// mine without the interface, booby trap or demo trap destroyed. Its
+/// effect is the client's and the mines cleared are the academy's.
+fn disarm_targets(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    slot: usize,
     victim: Option<usize>,
-    template: &WeaponTemplate,
-) -> io::Result<bool> {
+) -> io::Result<()> {
     if let Some(victim) = victim {
         let mine = list.objects[victim]
             .modules
@@ -861,40 +883,93 @@ fn disarm(
             crate::destroy::destroy_object(list, ctx, victim)?;
         }
     }
+    Ok(())
+}
+
+/// `Weapon::reloadAmmo` after an emptied disarming shot: the whole clip,
+/// [`RELOADING_CLIP`](WeaponStatus::ReloadingClip) one clip reload away.
+fn reload_disarmed_weapon(
+    weapon: &mut Weapon,
+    template: &WeaponTemplate,
+    bonus: &WeaponBonus,
+    now: u32,
+) {
+    weapon.ammo_in_clip = if template.clip_size > 0 {
+        template.clip_size
+    } else {
+        i32::MAX
+    };
+    weapon.when_last_reload_started = now;
+    weapon.status = WeaponStatus::ReloadingClip;
+    weapon.when_we_can_fire_again = now.wrapping_add(
+        (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32,
+    );
+    weapon.rebuild_scatter_targets(template);
+}
+
+/// `privateFireWeapon`'s `DAMAGE_DISARM` for a weapon in the object's
+/// weapon set: the target's effect, then the shot used, a clip emptied
+/// reloading (`reloadAmmo`) so that its delay can be had. With no victim (a
+/// shot at a position) only the shot is spent. Returns whether the clip
+/// auto-reloaded.
+fn disarm(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    slot: usize,
+    victim: Option<usize>,
+    template: &WeaponTemplate,
+) -> io::Result<bool> {
+    disarm_targets(list, ctx, victim)?;
     let bonus = compute_bonus(list, ctx, object, template)?;
-    let weapon = list.objects[object].weapon_set.weapons[slot]
-        .as_mut()
-        .expect("a weapon to fire");
+    let share = {
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        o.weapon_set
+            .set
+            .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+    };
+    let set = &mut list.objects[object].weapon_set;
+    let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
     weapon.max_shot_count -= 1;
     weapon.ammo_in_clip -= 1;
     let empty = weapon.ammo_in_clip <= 0;
     if empty && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
         let now = ctx.frame;
-        let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
-        let share = {
-            let o = &list.objects[object];
-            let thing = &ctx.things.templates[o.template];
-            o.weapon_set
-                .set
-                .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
-        };
-        let set = &mut list.objects[object].weapon_set;
-        let weapon = set.weapons[slot].as_mut().expect("a weapon to fire");
-        weapon.ammo_in_clip = if template.clip_size > 0 {
-            template.clip_size
-        } else {
-            i32::MAX
-        };
-        weapon.when_last_reload_started = now;
-        weapon.status = WeaponStatus::ReloadingClip;
-        weapon.when_we_can_fire_again = now.wrapping_add(reload);
-        weapon.rebuild_scatter_targets(template);
+        reload_disarmed_weapon(weapon, template, &bonus, now);
         if share {
+            let frame = weapon.when_we_can_fire_again;
             for weapon in set.weapons.iter_mut().flatten() {
                 weapon.status = WeaponStatus::ReloadingClip;
-                weapon.when_we_can_fire_again = now.wrapping_add(reload);
+                weapon.when_we_can_fire_again = frame;
             }
         }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// [`disarm`] for a behavior module's own weapon: the target's effect, then
+/// its shot and reload. Returns whether the clip auto-reloaded.
+fn disarm_module(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: WeaponSlot,
+    victim: Option<usize>,
+    template: &WeaponTemplate,
+) -> io::Result<bool> {
+    disarm_targets(list, ctx, victim)?;
+    let bonus = compute_bonus(list, ctx, object, template)?;
+    let now = ctx.frame;
+    let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
+    weapon.max_shot_count -= 1;
+    weapon.ammo_in_clip -= 1;
+    if weapon.ammo_in_clip <= 0
+        && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
+    {
+        reload_disarmed_weapon(weapon, template, &bonus, now);
         return Ok(true);
     }
     Ok(false)
@@ -1041,7 +1116,14 @@ pub(crate) fn fire_temp_weapon_at_object(
     template: &WeaponTemplate,
     target: usize,
 ) -> io::Result<()> {
-    check_fire(template)?;
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DISARM" => {
+            disarm_targets(list, ctx, Some(target))?;
+            return Ok(());
+        }
+        _ => {}
+    }
     let bonus = compute_bonus(list, ctx, source, template)?;
     let mut pos = list.objects[target].position;
     let mut victim = Some(target);
@@ -1073,7 +1155,14 @@ pub(crate) fn handle_projectile_detonation(
     pos: [f32; 3],
     extra_flags: u32,
 ) -> io::Result<()> {
-    check_fire(template)?;
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DISARM" => {
+            disarm_targets(list, ctx, None)?;
+            return Ok(());
+        }
+        _ => {}
+    }
     let bonus = compute_bonus_with(list, ctx, source, template, extra_flags)?;
     let shot = Shot {
         is_projectile_detonation: true,
@@ -1109,7 +1198,14 @@ pub(crate) fn fire_temp_weapon_at_position(
     template: &WeaponTemplate,
     pos: [f32; 3],
 ) -> io::Result<()> {
-    check_fire(template)?;
+    match DAMAGE_TYPE_NAMES[template.damage_type] {
+        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DISARM" => {
+            disarm_targets(list, ctx, None)?;
+            return Ok(());
+        }
+        _ => {}
+    }
     let bonus = compute_bonus(list, ctx, source, template)?;
     let mut pos = pos;
     if !template.scatter_targets.is_empty() {
@@ -1120,12 +1216,21 @@ pub(crate) fn fire_temp_weapon_at_position(
     Ok(())
 }
 
+/// Which weapon fired a shot, and so whose projectile stream it keeps.
+#[derive(Clone, Copy)]
+enum ShotWeapon {
+    /// A weapon thrown away after the shot.
+    Temporary,
+    /// A weapon in the object's weapon set.
+    Set(usize),
+    /// A behavior module's own weapon.
+    Module(usize, WeaponSlot),
+}
+
 /// What a shot of `fireWeaponTemplate` is, besides its victim.
 struct Shot<'a> {
     wslot: usize,
-    /// Whether the weapon firing is the one in the slot, and not a
-    /// temporary one that forgets its projectile stream with the shot.
-    from_weapon_set: bool,
+    weapon: ShotWeapon,
     barrel: usize,
     bonus: &'a WeaponBonus,
     is_projectile_detonation: bool,
@@ -1136,7 +1241,7 @@ impl<'a> Shot<'a> {
     fn new(bonus: &'a WeaponBonus) -> Self {
         Self {
             wslot: 0,
-            from_weapon_set: false,
+            weapon: ShotWeapon::Temporary,
             barrel: 0,
             bonus,
             is_projectile_detonation: false,
@@ -1349,12 +1454,49 @@ fn special_power_completion_die(
     })
 }
 
+/// `SpecialPowerCompletionDie::notifyScriptEngine`: a die whose creator was
+/// set notes its power as completed for its controlling player, exactly as
+/// its `onDie` does when the die's mux applies. The `onDie` mux is not
+/// consulted here.
+fn notify_special_power_completion(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
+    let Some(ModuleData::SpecialPowerCompletionDie(data)) =
+        crate::upgrade::module_data(list, ctx, object, module)
+    else {
+        return;
+    };
+    let Some(power) = data
+        .special_power
+        .as_ref()
+        .filter(|power| !power.is_empty())
+    else {
+        return;
+    };
+    let completion = match &list.objects[object].modules[module].state {
+        ModuleState::StructureCollapse(collapse) => collapse.special_power_completion,
+        _ => None,
+    };
+    let Some(completion) = completion.filter(|completion| completion.creator_set) else {
+        return;
+    };
+    if completion.creator == INVALID_ID || list.scripts.is_none() {
+        return;
+    }
+    let player = controlling_player(list, ctx, object);
+    crate::script_engine::engine(list)
+        .finished_special_powers
+        .push((player, power.clone(), completion.creator));
+}
+
 /// The projectile part of `fireWeaponTemplate`: on the firer's default
 /// team, made by it, launched by the module with a
 /// `ProjectileUpdateInterface`, or, with none, put at the destination.
 /// `original` is the victim a missile's countermeasures would look at, and
-/// the stream's, with `victim_pos`. Battle plans and a projectile source's
-/// special power completion notification are not ported.
+/// the stream's, with `victim_pos`. Battle plans are not ported.
 #[allow(clippy::too_many_arguments)]
 fn launch_projectile(
     list: &mut ObjectList,
@@ -1374,15 +1516,18 @@ fn launch_projectile(
     let team = ctx.players.players[player].default_team;
     let projectile = new_object(list, ctx, plan, team, 0)?;
     list.objects[projectile].producer = list.objects[source].id;
-    // `findSpecialPowerCompletionDie` on the firer then the projectile. The
-    // firer's own `notifyScriptEngine` is not ported; the projectile's
-    // `setCreator(source)` branch is.
-    if special_power_completion_die(list, ctx, source).is_some() {
-        return Err(unsupported(
-            "a projectile source's special power completion notification is not ported",
-        ));
-    }
-    if let Some(module) = special_power_completion_die(list, ctx, projectile) {
+    // `findSpecialPowerCompletionDie` on the firer then the projectile: the
+    // firer's die notes its power now and its projectile's die is left
+    // creatorless; without a firer die, the projectile's die takes the firer
+    // as creator.
+    if let Some(module) = special_power_completion_die(list, ctx, source) {
+        notify_special_power_completion(list, ctx, source, module);
+        if let Some(module) = special_power_completion_die(list, ctx, projectile) {
+            crate::death::set_special_power_completion_creator(
+                list, projectile, module, INVALID_ID,
+            );
+        }
+    } else if let Some(module) = special_power_completion_die(list, ctx, projectile) {
         let creator = list.objects[source].id;
         crate::death::set_special_power_completion_creator(list, projectile, module, creator);
     }
@@ -1437,7 +1582,9 @@ fn launch_projectile(
                     shot.wslot,
                     shot.barrel,
                 )?,
-                _ => return Err(unsupported("a projectile's launch is not ported")),
+                // EA has no other `ProjectileUpdateInterface` implementation;
+                // a projectile without one is put at its destination.
+                _ => set_position(list, ctx, projectile, destination)?,
             }
         }
         None => set_position(list, ctx, projectile, destination)?,
@@ -1467,13 +1614,21 @@ fn new_projectile_fired(
     if template.projectile_stream_name.is_empty() {
         return Ok(());
     }
-    let existing = if shot.from_weapon_set {
-        let weapon = list.objects[source].weapon_set.weapons[shot.wslot]
-            .as_ref()
-            .expect("a weapon to fire");
-        list.find(weapon.projectile_stream)
-    } else {
-        None
+    let existing = match shot.weapon {
+        ShotWeapon::Set(slot) => {
+            let id = list.objects[source].weapon_set.weapons[slot]
+                .as_ref()
+                .expect("a weapon to fire")
+                .projectile_stream;
+            list.find(id)
+        }
+        ShotWeapon::Module(module, slot) => {
+            let id = weapon_slot(list, source, module, slot)
+                .expect("a weapon to fire")
+                .projectile_stream;
+            list.find(id)
+        }
+        ShotWeapon::Temporary => None,
     };
     let stream = match existing {
         Some(stream) => stream,
@@ -1484,12 +1639,20 @@ fn new_projectile_fired(
             let player = controlling_player(list, ctx, source);
             let team = ctx.players.players[player].default_team;
             let stream = new_object(list, ctx, plan, team, 0)?;
-            if shot.from_weapon_set {
-                let id = list.objects[stream].id;
-                list.objects[source].weapon_set.weapons[shot.wslot]
-                    .as_mut()
-                    .expect("a weapon to fire")
-                    .projectile_stream = id;
+            let id = list.objects[stream].id;
+            match shot.weapon {
+                ShotWeapon::Set(slot) => {
+                    list.objects[source].weapon_set.weapons[slot]
+                        .as_mut()
+                        .expect("a weapon to fire")
+                        .projectile_stream = id;
+                }
+                ShotWeapon::Module(module, slot) => {
+                    weapon_slot(list, source, module, slot)
+                        .expect("a weapon to fire")
+                        .projectile_stream = id;
+                }
+                ShotWeapon::Temporary => {}
             }
             stream
         }

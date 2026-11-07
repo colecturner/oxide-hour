@@ -11,7 +11,8 @@ use crate::ai_player::potential_collisions;
 use crate::art::condition_bit;
 use crate::module::ModuleState;
 use crate::object::{
-    new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{active_extent_hi, real_to_int_ceil, real_to_int_floor};
 use crate::pathfind::{maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F};
@@ -25,7 +26,7 @@ use iron_dunes_data::module::{
     CashHackSpecialPowerModuleData, MissileLauncherBuildingUpdateModuleData, ModuleData,
     OclSpecialPowerModuleData, ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData,
 };
-use iron_dunes_data::ocl::OclNugget;
+use iron_dunes_data::ocl::{DeliverPayloadNugget, OclNugget};
 use iron_dunes_data::science::ScienceType;
 use iron_dunes_data::special_power::{
     SpecialPowerStore, SpecialPowerTemplate, SPECIAL_POWER_NAMES,
@@ -595,8 +596,7 @@ fn find_passable_position_around(
 /// Whether the list has a `DeliverPayload` nugget. Only the location-less
 /// `OCLSpecialPower::doSpecialPower` passes `createOwner == false` (the
 /// five-argument `Bool` overload), and then the delivery's transport is
-/// the source object itself, which the ported creation path cannot
-/// express.
+/// the source object itself.
 fn has_deliver_payload(ctx: &NewObjectContext<'_>, ocl: Option<NameKey>) -> bool {
     ocl.and_then(|key| ctx.ocls.lists.get(&key))
         .is_some_and(|ocl| {
@@ -604,6 +604,198 @@ fn has_deliver_payload(ctx: &NewObjectContext<'_>, ocl: Option<NameKey>) -> bool
                 .iter()
                 .any(|n| matches!(n, OclNugget::DeliverPayload(_)))
         })
+}
+
+/// `findSpecialPowerCompletionDie` on an object made by a delivery.
+fn delivery_special_power_completion_die(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::SpecialPowerCompletionDie(_))
+        )
+    })
+}
+
+/// `DeliverPayloadNugget::create` with `createOwner == false`: the owner
+/// object is the transport, so only the payloads (and any container) are
+/// made, the owner's own `DeliverPayloadAIUpdate` runs the delivery, and
+/// its `SpecialPowerCompletionDie` notes the power. The ordinary creation
+/// path always makes a transport, so this form is kept apart.
+fn create_deliver_payload_at_owner(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &DeliverPayloadNugget,
+    primary: usize,
+    primary_at: [f32; 3],
+    secondary: Option<[f32; 3]>,
+) -> io::Result<Option<usize>> {
+    let Some(secondary) = secondary else {
+        return Ok(None);
+    };
+    let player = controlling_player(list, ctx, primary);
+    let team = ctx.players.players[player].default_team;
+    let (mut ccw, mut cw) = ([0.0_f32; 2], [0.0_f32; 2]);
+    if nugget.formation_size > 1 {
+        let mut dx = primary_at[0] - secondary[0];
+        let mut dy = primary_at[1] - secondary[1];
+        let length = (dx * dx + dy * dy).sqrt();
+        dx /= length;
+        dy /= length;
+        let radians = 90.0_f32 * std::f32::consts::PI / 180.0;
+        let (s, c) = (radians.sin(), radians.cos());
+        ccw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
+        let (s, c) = ((-radians).sin(), (-radians).cos());
+        cw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
+    }
+    for index in 0..nugget.formation_size {
+        let multiplier = (index.div_ceil(2) as f32 * nugget.formation_spacing) as i32 as f32;
+        let side = if index % 2 == 1 { ccw } else { cw };
+        let offset = [side[0] * multiplier, side[1] * multiplier];
+        let mut start = primary_at;
+        start[0] += offset[0];
+        start[1] += offset[1];
+        let mut move_to = secondary;
+        move_to[0] += offset[0];
+        move_to[1] += offset[1];
+        let mut target = secondary;
+        target[0] += offset[0] * (1.0 - nugget.convergence_factor);
+        target[1] += offset[1] * (1.0 - nugget.convergence_factor);
+        if nugget.error_radius > 1.0 && index > 0 {
+            let radius = ctx.random.real_f32(0.0, nugget.error_radius);
+            let angle = ctx.random.real_f32(0.0, TAU);
+            target[0] += radius * angle.cos();
+            target[1] += radius * angle.sin();
+        }
+        let orient = (move_to[1] - start[1]).atan2(move_to[0] - start[0]);
+        if nugget.data.dist_to_target > 0.0 {
+            start[0] -= orient.cos() * nugget.data.dist_to_target * 1.5;
+            start[1] -= orient.sin() * nugget.data.dist_to_target * 1.5;
+        }
+        // `createOwner` false: `transport = primaryObj`, with none of the
+        // new transport's position, orientation, producer or script status.
+        let transport = primary;
+        if let Some(die) = delivery_special_power_completion_die(list, ctx, transport) {
+            let creator = if index == 0 {
+                list.objects[primary].id
+            } else {
+                INVALID_ID
+            };
+            crate::death::set_special_power_completion_creator(list, transport, die, creator);
+        }
+        let Some(ai) = crate::pathfind::ai_module(list, transport) else {
+            continue;
+        };
+        if !matches!(
+            module_data(list, ctx, transport, ai),
+            Some(ModuleData::DeliverPayloadAiUpdate(_))
+        ) {
+            continue;
+        }
+        crate::ai::deliver::deliver_payload(
+            list,
+            ctx,
+            transport,
+            ai,
+            move_to,
+            target,
+            &nugget.data,
+        )?;
+        let container = (!nugget.put_in_container_name.is_empty())
+            .then(|| ctx.things.find_index(&nugget.put_in_container_name))
+            .flatten();
+        for payload in &nugget.payload {
+            let Some(template) = ctx.things.find_index(&payload.name) else {
+                return Ok(None);
+            };
+            for i in 0..payload.count {
+                let mut made = new_object(list, ctx, template, team, 0)?;
+                set_position(list, ctx, made, start)?;
+                list.objects[made].producer = list.objects[transport].id;
+                // The first payload of the first formation member gets the
+                // primary as its creator; every later one gets INVALID_ID.
+                if let Some(die) = delivery_special_power_completion_die(list, ctx, made) {
+                    let creator = if index == 0 && i == 0 {
+                        list.objects[primary].id
+                    } else {
+                        INVALID_ID
+                    };
+                    crate::death::set_special_power_completion_creator(list, made, die, creator);
+                }
+                if let Some(container) = container {
+                    let chute = new_object(list, ctx, container, team, 0)?;
+                    set_position(list, ctx, chute, start)?;
+                    if let Some(die) = delivery_special_power_completion_die(list, ctx, chute) {
+                        let creator = if index == 0 && i == 0 {
+                            list.objects[primary].id
+                        } else {
+                            INVALID_ID
+                        };
+                        crate::death::set_special_power_completion_creator(
+                            list, chute, die, creator,
+                        );
+                    }
+                    list.objects[chute].producer = list.objects[transport].id;
+                    if let Some((module, data)) =
+                        crate::parachute::parachute_module(list, ctx, chute)
+                    {
+                        if crate::parachute::is_valid_container_for(
+                            list, ctx, chute, module, made, data,
+                        ) {
+                            crate::parachute::add_to_contain(list, ctx, chute, module, made)?;
+                            made = chute;
+                        }
+                    } else {
+                        return Err(unsupported(
+                            "a delivery's container other than a parachute is not ported",
+                        ));
+                    }
+                }
+                crate::contain::add_to_transport(list, ctx, transport, made)?;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// An OCL with `createOwner == false`: a delivery-only list uses the owner
+/// as its transport. A list that mixes the delivery with another nugget
+/// would also have to run the ordinary creation path, which is not ported
+/// for this form.
+fn ocl_create_at_owner(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: Option<NameKey>,
+    primary: usize,
+    primary_at: [f32; 3],
+    secondary: Option<[f32; 3]>,
+) -> io::Result<Option<usize>> {
+    let Some(ocl) = ocl.and_then(|key| ctx.ocls.lists.get(&key)) else {
+        return Ok(None);
+    };
+    if ocl
+        .nuggets
+        .iter()
+        .any(|nugget| !matches!(nugget, OclNugget::DeliverPayload(_)))
+    {
+        return Err(unsupported(
+            "an object creation list mixing a delivery at its owner with other nuggets is not ported",
+        ));
+    }
+    let mut first = None;
+    for nugget in &ocl.nuggets {
+        if let OclNugget::DeliverPayload(nugget) = nugget {
+            let made =
+                create_deliver_payload_at_owner(list, ctx, nugget, primary, primary_at, secondary)?;
+            if first.is_none() {
+                first = made;
+            }
+        }
+    }
+    Ok(first)
 }
 
 /// `OCLSpecialPower::doSpecialPowerAtLocation`: the disabled check, the
@@ -690,11 +882,10 @@ fn ocl_do_special_power_at_location(
         }
     }
     if !create_owner && has_deliver_payload(ctx, ocl) {
-        return Err(unsupported(
-            "an object creation list's delivery at its owner object is not ported",
-        ));
+        ocl_create_at_owner(list, ctx, ocl, object, creation, Some(target))?;
+    } else {
+        crate::ocl::create_at(list, ctx, ocl, object, creation, Some(target), angle)?;
     }
-    crate::ocl::create_at(list, ctx, ocl, object, creation, Some(target), angle)?;
     Ok(())
 }
 
@@ -798,6 +989,95 @@ fn base_do_special_power(
     Ok(())
 }
 
+/// `Object::reloadAllAmmo(TRUE)` through `WeaponSet::reloadAllAmmo`:
+/// every weapon in the set loads a whole clip now. A set whose template
+/// shares its reload time reloads a full clip too, as the original's
+/// `reloadWithBonus(source, bonus, true)` does.
+fn reload_all_ammo_now(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) {
+    // The original object's constructor has already made the weapon set;
+    // the port loads it lazily, so a direct power use loads it here.
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+    let now = ctx.frame;
+    let shared = {
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        o.weapon_set
+            .set
+            .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+    };
+    for weapon in list.objects[object].weapon_set.weapons.iter_mut().flatten() {
+        if let Some(template) = ctx.weapons.get(weapon.template) {
+            weapon.load_ammo_now(template, now, shared);
+        }
+    }
+    if shared {
+        // `reloadWithBonus` gives every weapon of a shared set the reloading
+        // weapon's next shot frame. All are now, so the status is all that
+        // differs from `loadAmmoNow`'s own state.
+        for weapon in list.objects[object].weapon_set.weapons.iter_mut().flatten() {
+            weapon.status = crate::weapon::WeaponStatus::ReloadingClip;
+            weapon.when_we_can_fire_again = now;
+        }
+    }
+}
+
+/// `FireWeaponPower`'s extension after the base action: reload every
+/// weapon, then tell the AI to attack with `MaxShotsToFire`. A target
+/// object takes the object form; otherwise the position form uses `pos`,
+/// or the source's own position for the location-less form, which is the
+/// community tree's fix for the original's null position. The turrets
+/// follow the object form; the position form's current-weapon turret is
+/// taken by `ai_attack_position` itself.
+fn fire_weapon_power_action(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    target: Option<usize>,
+    pos: Option<[f32; 3]>,
+    max_shots: u32,
+) -> io::Result<()> {
+    reload_all_ammo_now(list, ctx, object);
+    let Some(module) = (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            list.objects[object].modules[module].state,
+            ModuleState::Ai(_)
+        )
+    }) else {
+        return Ok(());
+    };
+    if let Some(target) = target {
+        crate::ai::attack::ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            object,
+            module,
+            target,
+            max_shots as i32,
+            crate::module::CommandSource::Ai,
+        )?;
+        for slot in 0..2 {
+            crate::ai::set_turret_target(list, ctx, object, module, slot, Some(target));
+        }
+    } else {
+        let pos = pos.unwrap_or(list.objects[object].position);
+        crate::ai::chase::ai_attack_position(
+            list,
+            ctx,
+            object,
+            module,
+            pos,
+            max_shots as i32,
+            crate::module::CommandSource::Ai,
+        )?;
+        // `FireWeaponPower` orders every turret to the position immediately,
+        // even the ones `ai_attack_position` did not take while approaching.
+        for slot in 0..2 {
+            crate::ai::attack::set_turret_target_position(list, ctx, object, module, slot);
+        }
+    }
+    Ok(())
+}
+
 /// `BaikonurLaunchPower::doSpecialPowerAtLocation`'s detonation: the
 /// template's object on the source object's team at the location. A name
 /// that does not resolve, or a source without a team, makes none.
@@ -871,16 +1151,21 @@ pub fn do_special_power_at_location_with_options(
     let module = data
         .special_power_module()
         .expect("the object's special power module");
+    // `Object::doSpecialPowerAtLocation` returns before the module while
+    // the object is disabled.
+    if list.objects[object].disabled_mask != 0 {
+        return Ok(());
+    }
     // `SpecialPowerModule::doSpecialPowerAtLocation` tells its update
     // modules of the intent before it triggers. Only a module whose
-    // override calls the base location form (OCL and Baikonur here) does
-    // so; the others return before the base, or have no base action in
-    // this form.
-    if list.objects[object].disabled_mask == 0
-        && !power_is_paused(list, object, power)
-        && matches!(
+    // override calls the base location form does so; `CleanupAreaPower`,
+    // `CashHackSpecialPower` and `DefectorSpecialPower` return before it.
+    if !power_is_paused(list, object, power)
+        && !matches!(
             data,
-            ModuleData::OclSpecialPower(_) | ModuleData::BaikonurLaunchPower(_)
+            ModuleData::CleanupAreaPower(_)
+                | ModuleData::CashHackSpecialPower(_)
+                | ModuleData::DefectorSpecialPower(_)
         )
     {
         initiate_intent_to_do_special_power(list, ctx, object, power);
@@ -911,9 +1196,6 @@ pub fn do_special_power_at_location_with_options(
     }
     match data {
         ModuleData::CleanupAreaPower(d) => {
-            if list.objects[object].disabled_mask != 0 {
-                return Ok(());
-            }
             crate::heal::set_cleanup_area_parameters(list, ctx, object, pos, d.cleanup_move_range)
         }
         ModuleData::OclSpecialPower(d) => {
@@ -922,26 +1204,34 @@ pub fn do_special_power_at_location_with_options(
         ModuleData::CashHackSpecialPower(_) => Ok(()),
         ModuleData::DefectorSpecialPower(_) => Ok(()),
         ModuleData::BaikonurLaunchPower(d) => {
-            if list.objects[object].disabled_mask != 0 {
-                return Ok(());
-            }
             // `BaikonurLaunchPower::doSpecialPowerAtLocation` extends the
             // base with the detonation; the base may decline while paused,
             // but the detonation is still made.
             base_do_special_power(list, ctx, object, timer, power, &d.power, None, Some(pos))?;
             create_baikonur_detonation(list, ctx, object, d, pos)
         }
-        _ => Err(unsupported(
-            "doing this special power at a location is not ported",
-        )),
+        ModuleData::FireWeaponPower(d) => {
+            // `FireWeaponPower::doSpecialPowerAtLocation` calls the base,
+            // reloads, then attacks the location.
+            base_do_special_power(list, ctx, object, timer, power, &d.power, None, Some(pos))?;
+            fire_weapon_power_action(list, ctx, object, None, Some(pos), d.max_shots_to_fire)
+        }
+        // These inherit the base location form unchanged.
+        ModuleData::SpecialPower(_)
+        | ModuleData::SpyVisionSpecialPower(_)
+        | ModuleData::CashBountyPower(_) => {
+            base_do_special_power(list, ctx, object, timer, power, module, None, Some(pos))
+        }
+        _ => unreachable!("a special power module"),
     }
 }
 
 /// `Object::doSpecialPowerUsingWaypoints` through `SpecialPowerModule`'s
 /// module method. Only `ParticleUplinkCannonUpdate` gives a waypoint path a
-/// meaning; the other modules' waypoint forms remain stops. Every original
-/// caller adds `COMMAND_FIRED_BY_SCRIPT` to the button's options, so this
-/// form does too.
+/// meaning; every other module inherits the base waypoint form, which
+/// tells its update modules and triggers the power with no location. Every
+/// original caller adds `COMMAND_FIRED_BY_SCRIPT` to the button's options,
+/// so this form does too.
 pub fn do_special_power_using_waypoints(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -977,18 +1267,19 @@ pub fn do_special_power_using_waypoints_with_options(
             .is_some_and(|p| p.special_power.as_deref() == Some(power))
             .then_some((m, data))
     });
-    let Some((_timer, data)) = found else {
+    let Some((timer, data)) = found else {
         return Ok(());
     };
     let module = data
         .special_power_module()
         .expect("the object's special power module");
+    // `SpecialPowerModule::doSpecialPowerUsingWaypoints` returns while its
+    // object is disabled or its timer is paused.
+    if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
+        return Ok(());
+    }
+    initiate_intent_to_do_special_power(list, ctx, object, power);
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
-        // `SpecialPowerModule::doSpecialPowerUsingWaypoints` returns while
-        // its timer is paused or its object is disabled.
-        if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
-            return Ok(());
-        }
         if crate::particle_uplink::initiate_intent(
             list,
             ctx,
@@ -1008,9 +1299,7 @@ pub fn do_special_power_using_waypoints_with_options(
             return Ok(());
         }
     }
-    Err(unsupported(
-        "doing this special power using waypoints is not ported",
-    ))
+    base_do_special_power(list, ctx, object, timer, power, module, None, None)
 }
 
 /// Whether the power's name is `name` in the retail enumeration.
@@ -1711,6 +2000,13 @@ fn do_special_power_on(
     let Some((timer, data, module)) = found else {
         return Ok(());
     };
+    // `SpyVisionSpecialPower::doSpecialPower` extends the base with
+    // `SpyVisionUpdate::activateSpyVision`, which is not ported; keep the
+    // power from being consumed silently. Its location and object forms
+    // inherit the base action unchanged.
+    if target.is_none() && matches!(data, ModuleData::SpyVisionSpecialPower(_)) {
+        return Err(unsupported("SpyVisionUpdate's activation is not ported"));
+    }
     // `SpecialPowerModule::doSpecialPower` and its at-object form tell
     // their update modules of the intent before they trigger.
     if !power_is_paused(list, object, power) {
@@ -1745,7 +2041,11 @@ fn do_special_power_on(
     let launch = match data {
         ModuleData::SpecialPower(_)
         | ModuleData::CashHackSpecialPower(_)
-        | ModuleData::DefectorSpecialPower(_) => false,
+        | ModuleData::DefectorSpecialPower(_)
+        | ModuleData::SpyVisionSpecialPower(_)
+        | ModuleData::CashBountyPower(_)
+        | ModuleData::CleanupAreaPower(_)
+        | ModuleData::FireWeaponPower(_) => false,
         ModuleData::OclSpecialPower(d) => {
             let pos = target.map_or(list.objects[object].position, |t| list.objects[t].position);
             return ocl_do_special_power_at_location(
@@ -1763,21 +2063,25 @@ fn do_special_power_on(
         // The at-object form inherits the base and makes no detonation;
         // only the location-less form then opens the launch door.
         ModuleData::BaikonurLaunchPower(_) => target.is_none(),
-        _ => {
-            let at = if target.is_some() {
-                " at an object"
-            } else {
-                ""
-            };
-            return Err(unsupported(&format!(
-                "doing this special power{at} is not ported"
-            )));
-        }
+        _ => unreachable!("a special power module"),
     };
     // `SpecialPowerModule::doSpecialPowerAtObject` triggers at the
     // object's position; the location-less `doSpecialPower` passes none.
     let location = target.map(|target| list.objects[target].position);
     base_do_special_power(list, ctx, object, timer, power, module, target, location)?;
+    if let ModuleData::FireWeaponPower(d) = data {
+        // `FireWeaponPower` reloads and attacks after the base action; its
+        // location-less form attacks the source's own position (the
+        // community tree's null-position fix).
+        fire_weapon_power_action(
+            list,
+            ctx,
+            object,
+            target,
+            target.or(Some(object)).map(|o| list.objects[o].position),
+            d.max_shots_to_fire,
+        )?;
+    }
     if let (ModuleData::DefectorSpecialPower(_), Some(target)) = (data, target) {
         // `DefectorSpecialPower::doSpecialPowerAtObject` calls the base and
         // then defects even when the base returned early for a paused power;
