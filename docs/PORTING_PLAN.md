@@ -505,6 +505,22 @@ object creation lists' spread formations, delayed delivery starts and
 containers other than parachutes. An assault transport's attack move and a
 missile's approach still stop by name. The remaining limitations are the ones
 listed in `COMPATIBILITY.md` and the handoff below.
+Round 043 ports more of skirmish script actions, weapons, crates, special
+powers and damage without claiming a new milestone: `SKIRMISH_FOLLOW_APPROACH_PATH`
+now runs `AISkirmishPlayer::check_bridges` over the waypoint chain, and
+`NAMED_FIRE_SPECIAL_POWER_AT_NAMED`, `TEAM_GUARD_SUPPLY_CENTER` and
+`NAMED_USE_COMMANDBUTTON_ABILITY_USING_WAYPOINT_PATH` dispatch through the
+real script engine; deploying and disarming shots for weapon sets, module
+weapons and temporary weapons, a module's weapon launching its projectile,
+the no-interface projectile placement and a firing object's special-power
+completion; hijackers and car bombs for a player without a default team (the
+neutral-player stand-in) and hijacking a target without an AI; special powers
+at a location or using waypoints, `FireWeaponPower` ordering every turret, an
+OCL delivered by its owner object, and body damage callbacks; spawners leaving
+through their contain without rider-exit side effects; campaign conditions
+(including `HAS_FINISHED_VIDEO`, deliberately true headless) and challenge
+relationships. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
