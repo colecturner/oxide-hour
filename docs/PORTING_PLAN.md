@@ -493,6 +493,18 @@ container with `GameState`, `GameStateMap` and `SkirmishGameInfo`/`Money`; and
 is still not called by production `startNewGame`, and no real `.sav` corpus is
 present, so whole-save compatibility is not proven. The remaining limitations
 are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 042 ports more of movement, attacks and creation lists without claiming
+a new milestone: a jet entering an airfield through `JetAIUpdate::privateEnter`
+and `doLandingCommand` (parking reservation, the old airfield's space given up,
+the producer handover and a helipad unit's landing spot); assault transports
+entering heal pads and moving out of the way; a player's, continue-range and
+airborne attacks on a position, with `getMinimumAttackRange`'s quarter-cell
+rationalization and the player-source legality of
+`getAbleToAttackSpecificObject`; jets and Chinooks told to face something; and
+object creation lists' spread formations, delayed delivery starts and
+containers other than parachutes. An assault transport's attack move and a
+missile's approach still stop by name. The remaining limitations are the ones
+listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
