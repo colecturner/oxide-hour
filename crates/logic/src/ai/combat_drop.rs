@@ -42,6 +42,8 @@ const LOGICFRAMES_PER_SECOND: f32 = 30.0;
 
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
+const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 
 /// `DISABLED_SUBDUED` and `DISABLED_UNMANNED`, as the bit indices
 /// `Object::isDisabledByType` uses.
@@ -170,6 +172,71 @@ pub(crate) fn ai_combat_drop(
     private_combat_drop(list, ctx, object, module, target, pos, source)
 }
 
+/// `ActionManager::canEnterObject`'s aircraft/`FS_AIRFIELD` special case, as
+/// `guard::can_enter_airfield` ports it: a deck-height aircraft at or below
+/// its carrier's deck cannot enter, nor can one not above its own layer.
+/// Then only an airfield of the same player that already holds its space, or
+/// can reserve one for its template, lets it in. A `FlightDeckBehavior` is a
+/// `ParkingPlaceBehaviorInterface` too, so both are asked in module order.
+fn can_combat_drop_into_airfield(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+) -> io::Result<bool> {
+    let (o, pad) = (&list.objects[object], &list.objects[target]);
+    if o.status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0
+        && crate::physics::carrier_deck_height(list, ctx, object) >= o.position[2]
+    {
+        return Ok(false);
+    }
+    let [x, y, z] = o.position;
+    // `Object::isAboveTerrain` measures against `getLayerHeight` clipped to
+    // the object's layer.
+    if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, o.layer)?
+        <= 0.0
+    {
+        return Ok(false);
+    }
+    if controlling_player(list, ctx, object) != controlling_player(list, ctx, target) {
+        return Ok(false);
+    }
+    for m in 0..pad.modules.len() {
+        match module_data(list, ctx, target, m) {
+            Some(ModuleData::ParkingPlaceBehavior(_)) => {
+                if crate::parking_place::has_reserved_space(list, target, m, o.id) {
+                    return Ok(true);
+                }
+                if crate::parking_place::should_reserve_door_when_queued(ctx, o.template)
+                    && crate::parking_place::has_available_space_for(
+                        list, ctx, target, m, o.template,
+                    )
+                {
+                    return Ok(true);
+                }
+            }
+            Some(ModuleData::FlightDeckBehavior(_)) => {
+                let ModuleState::Ai(ai) = &pad.modules[m].state else {
+                    continue;
+                };
+                let Some(deck) = ai.flight_deck.as_ref() else {
+                    continue;
+                };
+                if crate::flight_deck::has_reserved_space(deck, o.id) {
+                    return Ok(true);
+                }
+                if crate::flight_deck::should_reserve_door_when_queued()
+                    && crate::flight_deck::has_available_space_for(list, target, m)
+                {
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// `ActionManager::canEnterObject` in its `COMBATDROP_INTO` mode: the usual
 /// enter checks up to the container, including a human's order at a fogged
 /// target, then only that the building is not a faction structure. Unlike an
@@ -215,9 +282,7 @@ fn can_combat_drop_into(
         return Ok(true);
     }
     if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
-        return Err(unsupported(
-            "an aircraft entering an airfield is not ported",
-        ));
+        return can_combat_drop_into_airfield(list, ctx, object, target);
     }
     if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
         return Ok(true);

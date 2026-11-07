@@ -448,7 +448,7 @@ pub(crate) fn calc_time_to_build(
     time = (time as f32 * (1.0 + change)) as i32;
     // Adjust build time based on energy supply: a true ratio, but only a
     // shortage counts, with its penalty, kept within the limits.
-    let energy_percent = p.energy_supply_ratio().min(1.0);
+    let energy_percent = p.energy_supply_ratio_at(ctx.frame).min(1.0);
     let energy_short = (1.0 - energy_percent) * ctx.minefield.low_energy_penalty_modifier;
     let mut penalty_rate = (1.0 - energy_short).max(ctx.minefield.min_low_energy_production_speed);
     if energy_percent < 1.0 {

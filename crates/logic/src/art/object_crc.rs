@@ -137,7 +137,6 @@ fn crc_weapon(w: &Weapon, slot: usize, weapons: &WeaponStore, crc: &mut XferCrc)
     // The constructor's m_pitchLimited test (`reference/ea-Weapon.cpp:1761`).
     let pitch_limited = template.min_target_pitch > -PI || template.max_target_pitch < PI;
     crc.xfer(&[u8::from(pitch_limited)]);
-    // m_leechWeaponRangeActive is not modelled; a leech-range weapon is
-    // rejected before it can fire (`crates/logic/src/weapon.rs:423`).
-    crc.xfer(&[0]);
+    // m_leechWeaponRangeActive (`reference/ea-Weapon.cpp:3340-3341`).
+    crc.xfer(&[u8::from(w.leech_range_active)]);
 }

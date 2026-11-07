@@ -22,6 +22,8 @@ use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
 /// `LEVEL_LAST`, heroic.
 const LEVEL_LAST: usize = 3;
+/// `DISABLED_HACKED`, the second entry of `DISABLED_NAMES`.
+const DISABLED_HACKED: usize = 1;
 use iron_dunes_data::thing::GeometryInfo;
 use std::io;
 
@@ -1069,6 +1071,141 @@ fn execute_sabotage_supply_center_crate(
     Ok(true)
 }
 
+/// `SabotagePowerPlantCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then the target's player records the power outage until the
+/// configured frame and goes brown out immediately. Whether the crate is
+/// used up.
+fn execute_sabotage_power_plant_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::SabotagePowerPlantCrateCollideModuleData,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let player = controlling_player(list, ctx, other);
+    let frame = ctx.frame.wrapping_add(d.power_sabotage_frames);
+    ctx.players.players[player].set_power_sabotaged_till_frame(frame);
+    crate::player::Player::on_power_brown_out_change(list, ctx, player, true);
+    Ok(true)
+}
+
+/// `SabotageInternetCenterCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then the target is `DISABLED_HACKED` until the configured
+/// frame and every hacker inside it is disabled the same way. The original
+/// also disables the spy vision of every internet center of the target's
+/// player; `SpyVisionUpdate` is not ported, so that part is a no-op. Whether
+/// the crate is used up.
+fn execute_sabotage_internet_center_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::SabotageInternetCenterCrateCollideModuleData,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let frame = ctx.frame.wrapping_add(d.sabotage_frames);
+    // `disableInternetCenterSpyVision` walks every internet center of the
+    // target's player and calls `SpyVisionUpdate::setDisabledUntilFrame`.
+    // `SpyVisionUpdate` has no active port here, so there is no spy-vision
+    // timer to move; the normal disabledness below is what remains.
+    crate::properties::set_disabled_until(list, ctx, other, DISABLED_HACKED, frame)?;
+    // `ContainModuleInterface::iterateContained(disableHacker, frame, FALSE)`:
+    // direct riders only, in their contained order, whatever their kind.
+    let riders = crate::contain::contained_items(list, other)
+        .map(<[usize]>::to_vec)
+        .unwrap_or_default();
+    for rider in riders {
+        crate::properties::set_disabled_until(list, ctx, rider, DISABLED_HACKED, frame)?;
+    }
+    Ok(true)
+}
+
+/// `SabotageMilitaryFactoryCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then the factory is `DISABLED_HACKED` until the configured
+/// frame. Whether the crate is used up.
+fn execute_sabotage_military_factory_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::SabotageMilitaryFactoryCrateCollideModuleData,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    let frame = ctx.frame.wrapping_add(d.sabotage_frames);
+    crate::properties::set_disabled_until(list, ctx, other, DISABLED_HACKED, frame)?;
+    Ok(true)
+}
+
+/// `SabotageSupplyDropzoneCrateCollide::executeCrateBehavior`: only the AI's
+/// goal object, then the target's `OCLUpdate` timer starts a fresh random
+/// delay, and `min(StealCashAmount, target money)` moves from the target's
+/// player to the saboteur's and counts as earned. Whether the crate is used
+/// up.
+fn execute_sabotage_supply_dropzone_crate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    d: &iron_dunes_data::module::SabotageSupplyDropzoneCrateCollideModuleData,
+) -> io::Result<bool> {
+    if let Some(module) = crate::pathfind::ai_module(list, object) {
+        if crate_goal_object(list, object, module) != list.objects[other].id {
+            return Ok(false);
+        }
+    }
+    // `OCLUpdate::resetTimer` calls `setNextCreationFrame`: one logic random
+    // draw from `MinDelay..=MaxDelay`, and the timer restarts now.
+    let nuggets = &ctx.things.templates[list.objects[other].template].behavior_modules;
+    let ocl = list.objects[other]
+        .modules
+        .iter()
+        .enumerate()
+        .find_map(|(module, state)| {
+            let ModuleKind::Behavior(i) = state.kind else {
+                return None;
+            };
+            match &ctx.things.module_data[nuggets[i].data].data {
+                ModuleData::OCLUpdate(data) if matches!(state.state, ModuleState::Ocl(_)) => {
+                    Some((module, data.min_delay, data.max_delay))
+                }
+                _ => None,
+            }
+        });
+    if let Some((module, min_delay, max_delay)) = ocl {
+        let delay = ctx.random.inclusive_i32(min_delay as i32, max_delay as i32) as u32;
+        let ModuleState::Ocl(state) = &mut list.objects[other].modules[module].state else {
+            unreachable!("an OCLUpdate module");
+        };
+        state.timer_started_frame = ctx.frame;
+        state.next_creation_frame = ctx.frame.wrapping_add(delay);
+    }
+    let source_player = controlling_player(list, ctx, object);
+    let target_player = controlling_player(list, ctx, other);
+    let cash = ctx.players.players[target_player]
+        .money
+        .min(d.steal_cash_amount);
+    if cash > 0 {
+        ctx.players.players[target_player].money -= cash;
+        let player = &mut ctx.players.players[source_player];
+        player.money = player.money.wrapping_add(cash);
+        player.money_earned = player.money_earned.wrapping_add(cash as i32);
+    }
+    Ok(true)
+}
+
 /// Whether a behavior module of this name has a collide interface: the
 /// crate collides, every contain, physics (and railroads), toppling,
 /// minefields, prisons and POW trucks, and the weapon and squish
@@ -1242,6 +1379,70 @@ pub(crate) fn on_collide(
                 name,
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_supply_center_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SabotagePowerPlantCrateCollide(d) =
+            &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_power_plant_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SabotageInternetCenterCrateCollide(d) =
+            &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_internet_center_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SabotageMilitaryFactoryCrateCollide(d) =
+            &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_military_factory_crate(list, ctx, object, other, d)?
+            {
+                crate::destroy::destroy_object(list, ctx, object)?;
+            }
+            continue;
+        }
+        if let ModuleData::SabotageSupplyDropzoneCrateCollide(d) =
+            &ctx.things.module_data[nuggets[i].data].data
+        {
+            if module_would_like_to_collide_with(
+                list,
+                ctx,
+                object,
+                other,
+                name,
+                &ctx.things.module_data[nuggets[i].data].data,
+            ) && execute_sabotage_supply_dropzone_crate(list, ctx, object, other, d)?
             {
                 crate::destroy::destroy_object(list, ctx, object)?;
             }

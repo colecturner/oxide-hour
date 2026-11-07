@@ -281,6 +281,9 @@ fn update_module(
         Some(ModuleData::HeightDieUpdate(d)) => {
             crate::projectile::update_height_die(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::SmartBombTargetHomingUpdate(d)) => {
+            ai::deliver::update_smart_bomb(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::StealthUpdate(d)) => stealth::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::BridgeBehavior(d)) => {
             crate::bridge::update(list, ctx, at.object, at.module, d)

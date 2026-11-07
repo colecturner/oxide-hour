@@ -3,9 +3,9 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! A player's `Energy`: the power its finished objects produce and consume.
-//! Every change runs `Player::onPowerBrownOutChange`, which takes the radar
-//! from a player short of power and disables its powered objects. Nothing
-//! sabotages power yet.
+//! Every change and a saboteur's power-outage timer run
+//! `Player::onPowerBrownOutChange`, which takes the radar from a player
+//! short of power and disables its powered objects.
 
 use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList};
@@ -17,12 +17,23 @@ use crate::upgrade::controlling_player;
 const DISABLED_UNDERPOWERED: usize = 6;
 
 impl Player {
-    /// `Energy::getEnergySupplyRatio`.
+    /// `Energy::getEnergySupplyRatio`'s production/consumption ratio, without
+    /// the sabotage timer; use [`Self::energy_supply_ratio_at`] where the
+    /// game frame is known.
     pub fn energy_supply_ratio(&self) -> f32 {
         if self.energy_consumption == 0 {
             return self.energy_production as f32;
         }
         self.energy_production as f32 / self.energy_consumption as f32
+    }
+
+    /// `Energy::getEnergySupplyRatio`: a sabotaged player has no supply
+    /// until the frame its outage ends, which still counts as powered.
+    pub fn energy_supply_ratio_at(&self, frame: u32) -> f32 {
+        if frame < self.power_sabotaged_till_frame {
+            return 0.0;
+        }
+        self.energy_supply_ratio()
     }
 
     /// `Player::hasRadar`: a brownout takes the radar away unless a
@@ -39,6 +50,51 @@ impl Player {
     /// `Player::enableRadar`; the "radar online" sound is not logical.
     pub fn enable_radar(&mut self) {
         self.radar_disabled = false;
+    }
+
+    /// `Energy::hasSufficientPower`: enough production for everything
+    /// consuming power, and no active power sabotage.
+    pub fn has_sufficient_power(&self, frame: u32) -> bool {
+        if frame < self.power_sabotaged_till_frame {
+            return false;
+        }
+        self.energy_production >= self.energy_consumption
+    }
+
+    /// `Energy::setPowerSabotagedTillFrame`.
+    pub fn set_power_sabotaged_till_frame(&mut self, frame: u32) {
+        self.power_sabotaged_till_frame = frame;
+    }
+
+    /// `Player::onPowerBrownOutChange`: the radar restriction and every
+    /// `POWERED` object the player controls.
+    pub fn on_power_brown_out_change(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        player: usize,
+        brown_out: bool,
+    ) {
+        if brown_out {
+            ctx.players.players[player].disable_radar();
+        } else {
+            ctx.players.players[player].enable_radar();
+        }
+        for object in 0..list.objects.len() {
+            if !list.is_live(object)
+                || controlling_player(list, ctx, object) != player
+                || !is_kind_of(
+                    &ctx.things.templates[list.objects[object].template],
+                    "POWERED",
+                )
+            {
+                continue;
+            }
+            if brown_out {
+                set_disabled(list, object, DISABLED_UNDERPOWERED, ctx);
+            } else {
+                clear_disabled(list, object, DISABLED_UNDERPOWERED, ctx);
+            }
+        }
     }
 }
 
@@ -73,32 +129,13 @@ pub fn adjust_power(
         return;
     }
     let sign = if adding { 1 } else { -1 };
+    let frame = ctx.frame;
     let p = &mut ctx.players.players[player];
     if delta > 0 {
         p.energy_production += sign * delta;
     } else {
         p.energy_consumption -= sign * delta;
     }
-    let brown_out = p.energy_production < p.energy_consumption;
-    if brown_out {
-        p.disable_radar();
-    } else {
-        p.enable_radar();
-    }
-    for object in 0..list.objects.len() {
-        if !list.is_live(object)
-            || controlling_player(list, ctx, object) != player
-            || !is_kind_of(
-                &ctx.things.templates[list.objects[object].template],
-                "POWERED",
-            )
-        {
-            continue;
-        }
-        if brown_out {
-            set_disabled(list, object, DISABLED_UNDERPOWERED, ctx);
-        } else {
-            clear_disabled(list, object, DISABLED_UNDERPOWERED, ctx);
-        }
-    }
+    let brown_out = !p.has_sufficient_power(frame);
+    Player::on_power_brown_out_change(list, ctx, player, brown_out);
 }

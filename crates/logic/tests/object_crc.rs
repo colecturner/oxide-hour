@@ -166,6 +166,7 @@ fn weapon(template: &WeaponTemplate) -> Weapon {
         cur_barrel: 1,
         num_shots_for_cur_barrel: 2,
         scatter_targets_unused: vec![3, 4],
+        leech_range_active: false,
     }
 }
 
@@ -247,7 +248,7 @@ fn xfer_weapon(crc: &mut XferCrc, w: &Weapon, slot: usize, weapons: &WeaponStore
     let pitch_limited = template.min_target_pitch > -std::f32::consts::PI
         || template.max_target_pitch < std::f32::consts::PI;
     crc.xfer(&[u8::from(pitch_limited)]);
-    crc.xfer(&[0]);
+    crc.xfer(&[u8::from(w.leech_range_active)]);
 }
 
 fn private_status(o: &Object) -> u8 {
@@ -594,6 +595,26 @@ fn pitch_limited_comes_from_the_template_limits() {
     let unlimited = actual_object(&o, &weapons);
     assert_ne!(limited, unlimited);
     assert_eq!(unlimited, digest_object(&o, &weapons));
+}
+
+#[test]
+fn leech_range_active_hashes_its_live_bool() {
+    let mut game = new_game();
+    let weapons = std::mem::take(&mut game.data.weapons);
+    let gun = template(&weapons, b"Gun").clone();
+    let mut o = make_object(&mut game);
+    o.weapon_set.weapons[0] = Some(weapon(&gun));
+
+    let inactive = actual_object(&o, &weapons);
+    assert_eq!(inactive, digest_object(&o, &weapons));
+
+    o.weapon_set.weapons[0]
+        .as_mut()
+        .unwrap()
+        .set_leech_range_active(true);
+    let active = actual_object(&o, &weapons);
+    assert_ne!(active, inactive);
+    assert_eq!(active, digest_object(&o, &weapons));
 }
 
 #[test]

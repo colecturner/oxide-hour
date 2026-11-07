@@ -92,12 +92,12 @@ Object Saboteur
     MaxHealth = 100
     InitialHealth = 100
   End
-  Behavior = SabotagePowerPlantCrateCollide ModuleTag_Crate
+  Behavior = SabotageFakeBuildingCrateCollide ModuleTag_Crate
     BuildingPickup = Yes
   End
 End
-Object Plant
-  KindOf = STRUCTURE FS_POWER
+Object FakeBuilding
+  KindOf = STRUCTURE FS_FAKE
   VisionRange = 0
   Geometry = BOX
   GeometryMajorRadius = 5
@@ -277,21 +277,24 @@ fn a_forbidden_status_stops_the_tree_firing() {
 fn another_collide_module_keeps_the_not_ported_error() {
     with_game(|list, ctx| {
         let saboteur_template = ctx.things.find_index(b"Saboteur").expect("a saboteur");
-        let plant_template = ctx.things.find_index(b"Plant").expect("a plant");
-        let plant_team = ctx.players.players[1].default_team;
+        let building_template = ctx
+            .things
+            .find_index(b"FakeBuilding")
+            .expect("a fake building");
+        let building_team = ctx.players.players[1].default_team;
         // The generic crate gate asks the module's own `isValidToExecute`
-        // first: an `FS_POWER` structure must also be an enemy, so the
+        // first: an `FS_FAKE` structure must also be an enemy, so the
         // neutral saboteur is made Player_1's enemy.
         ctx.players.players[0].set_player_relationship(1, Relationship::Enemies);
         let saboteur = new_object(list, ctx, saboteur_template, None, 0).unwrap();
-        let plant = new_object(list, ctx, plant_template, plant_team, 0).unwrap();
+        let building = new_object(list, ctx, building_template, building_team, 0).unwrap();
         list.objects[saboteur].position = [100.0, 100.0, 0.0];
-        list.objects[plant].position = [103.0, 100.0, 0.0];
+        list.objects[building].position = [103.0, 100.0, 0.0];
         let err = frame::update_objects(list, ctx).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
         assert_eq!(
             err.to_string(),
-            "SabotagePowerPlantCrateCollide's onCollide is not ported"
+            "SabotageFakeBuildingCrateCollide's onCollide is not ported"
         );
     });
 }

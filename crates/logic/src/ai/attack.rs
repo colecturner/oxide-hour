@@ -15,7 +15,7 @@
 
 use super::chase;
 use super::mood::{
-    attack_range, current_weapons, estimate_weapon_damage, eyes, is_able_to_attack,
+    attack_range, current_weapons, estimate_weapon_damage_in_slot, eyes, is_able_to_attack,
     is_able_to_attack_specific_object, is_pitch_limited, is_within_attack_range,
     is_within_target_pitch, victim_anti_mask,
 };
@@ -182,7 +182,7 @@ pub(super) fn choose_best_weapon(
         if is_pitch_limited(template) && !is_within_target_pitch(list, object, victim, template)? {
             continue;
         }
-        let mut damage = estimate_weapon_damage(list, ctx, object, victim, template)?;
+        let mut damage = estimate_weapon_damage_in_slot(list, ctx, object, victim, template, i)?;
         let mut ready = status == WeaponStatus::ReadyToFire;
         if damage <= 0.0 && DAMAGE_TYPE_NAMES[template.damage_type] != "UNRESISTABLE" {
             continue;
@@ -1100,6 +1100,9 @@ pub(super) fn enter_fire_weapon(
             .expect("a current weapon");
         if delay as i32 > 0 {
             weapon.pre_attack_finished_frame = now + delay as u32;
+            if template.leech_range_weapon {
+                weapon.set_leech_range_active(true);
+            }
         }
     }
     Ok(Step::Continue)

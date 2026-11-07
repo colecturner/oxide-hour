@@ -267,6 +267,39 @@ pub fn set_overridable_destination(
     uplink.last_driving_click_frame = ctx.frame;
 }
 
+/// `Object::doSpecialPowerAtLocation`'s manual retarget path: find the
+/// object's `ParticleUplinkCannonUpdate` module whose
+/// `SpecialPowerTemplate` is `power`, then set its overridable
+/// destination. Retail's caller checks that the power's destination is
+/// active first; like `setSpecialPowerOverridableDestination` itself, this
+/// only refuses a disabled object. A missing module or disabled object
+/// changes nothing.
+pub fn retarget_manual_destination(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    loc: [f32; 3],
+) -> io::Result<bool> {
+    let module = (0..list.objects[object].modules.len()).find(|&module| {
+        crate::upgrade::module_data(list, ctx, object, module).is_some_and(|data| {
+            matches!(
+                data,
+                ModuleData::ParticleUplinkCannonUpdate(d)
+                    if d.special_power.as_deref() == Some(power)
+            )
+        })
+    });
+    let Some(module) = module else {
+        return Ok(false);
+    };
+    if list.objects[object].disabled_mask != 0 {
+        return Ok(false);
+    }
+    set_overridable_destination(list, ctx, object, module, loc);
+    Ok(true)
+}
+
 /// A waypoint and the link the logic random picks from it.
 struct WaypointStep {
     id: u32,

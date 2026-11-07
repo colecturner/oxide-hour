@@ -9,7 +9,7 @@
 //! AI, scores and the user interface are not ported yet.
 use crate::ai_player::AiPlayer;
 use crate::dict::{ascii, boolean, int, real, unicode};
-use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
 use iron_dunes_core::dict::Dict;
@@ -213,6 +213,13 @@ pub struct Player {
     pub radar_disabled: bool,
     pub radar_count: i32,
     pub disable_proof_radar_count: i32,
+    /// `Energy::m_powerSabotagedTillFrame`: the frame a saboteur's power
+    /// outage ends, or 0 when power has not been sabotaged.
+    pub power_sabotaged_till_frame: u32,
+    /// `AIPlayer::m_supplySourceAttackCheckFrame`.
+    pub supply_source_attack_check_frame: u32,
+    /// `AIPlayer::m_attackedSupplyCenter`.
+    pub attacked_supply_center: ObjectId,
     /// `m_tunnelSystem`, which only `initFromDict` makes.
     pub tunnel_system: Option<TunnelTracker>,
 }
@@ -313,6 +320,9 @@ impl Player {
             radar_disabled: false,
             radar_count: 0,
             disable_proof_radar_count: 0,
+            power_sabotaged_till_frame: 0,
+            supply_source_attack_check_frame: 0,
+            attacked_supply_center: INVALID_ID,
             tunnel_system: None,
         }
     }
@@ -361,6 +371,76 @@ impl Player {
         self.radar_count -= 1;
         if disable_proof {
             self.disable_proof_radar_count -= 1;
+        }
+    }
+
+    /// `Player::update`'s power-sabotage expiry check: a sabotage frame in
+    /// the future stays until the frame after it, then power returns to
+    /// what the current production and consumption say.
+    pub fn update(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        player: usize,
+    ) -> io::Result<()> {
+        let p = &ctx.players.players[player];
+        if p.power_sabotaged_till_frame == 0 || ctx.frame <= p.power_sabotaged_till_frame {
+            return Ok(());
+        }
+        ctx.players.players[player].set_power_sabotaged_till_frame(0);
+        let brown_out = !ctx.players.players[player].has_sufficient_power(ctx.frame);
+        Player::on_power_brown_out_change(list, ctx, player, brown_out);
+        Ok(())
+    }
+
+    /// `AIPlayer::isSupplySourceAttacked`: at most once every ten frames,
+    /// when the player was attacked in the last ten, look for a supply
+    /// source whose active body was damaged in the last ten frames.
+    pub fn is_supply_source_attacked(
+        &mut self,
+        list: &ObjectList,
+        teams: &TeamFactory,
+        things: &ThingFactory,
+        frame: u32,
+    ) -> bool {
+        if self.ai.is_none() {
+            return false;
+        }
+        const SCAN_RATE: u32 = 10;
+        if frame == 0 {
+            self.supply_source_attack_check_frame = frame.wrapping_add(SCAN_RATE);
+            return false;
+        }
+        self.attacked_supply_center = INVALID_ID;
+        if frame < self.supply_source_attack_check_frame {
+            return false;
+        }
+        if self.attacked_frame.wrapping_add(SCAN_RATE) < frame {
+            return false;
+        }
+        self.supply_source_attack_check_frame = frame.wrapping_add(SCAN_RATE);
+
+        let found = self.team_members(teams).find_map(|member| {
+            let object = &list.objects[member];
+            let thing = &things.templates[object.template];
+            if !crate::game_logic::is_kind_of(thing, "CASH_GENERATOR")
+                && !crate::game_logic::is_kind_of(thing, "DOZER")
+                && !crate::game_logic::is_kind_of(thing, "HARVESTER")
+            {
+                return None;
+            }
+            let body = crate::body::active_body_data(object)?;
+            // The original checks the last damage's `m_noEffect`, not
+            // `m_lastDamageCleared` (which belongs to
+            // `getClearableLastAttacker`). An active body only records
+            // damage that took effect, so the timestamp alone decides.
+            (body.last_damage_timestamp.wrapping_add(SCAN_RATE) > frame).then_some(object.id)
+        });
+        match found {
+            Some(id) => {
+                self.attacked_supply_center = id;
+                true
+            }
+            None => false,
         }
     }
 
@@ -471,6 +551,9 @@ impl Player {
         self.radar_count = 0;
         self.disable_proof_radar_count = 0;
         self.radar_disabled = false;
+        self.power_sabotaged_till_frame = 0;
+        self.supply_source_attack_check_frame = 0;
+        self.attacked_supply_center = INVALID_ID;
         self.tunnel_system = None;
         self.is_preorder = false;
         self.is_player_dead = false;

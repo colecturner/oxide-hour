@@ -308,6 +308,11 @@ pub enum ModuleState {
     DumbProjectile(Box<crate::projectile::DumbProjectile>),
     /// `HeightDieUpdate`'s timer, last position and death flag.
     HeightDie(crate::projectile::HeightDieState),
+    /// `SmartBombTargetHomingUpdate`'s `m_targetReceived` and `m_target`.
+    SmartBombTargetHoming {
+        target_received: bool,
+        target: [f32; 3],
+    },
     /// `NeutronMissileUpdate`'s flight.
     NeutronMissile(Box<crate::ai::missile::NeutronMissile>),
     Physics(Box<Physics>),
@@ -416,10 +421,9 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 5] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 4] = [
     b"BunkerBusterBehavior",
     b"GrantStealthBehavior",
-    b"SmartBombTargetHomingUpdate",
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
@@ -2256,6 +2260,14 @@ impl Module {
             // it starts on the first frame with no timer and no last
             // position.
             ModuleData::HeightDieUpdate(_) => ModuleState::HeightDie(Default::default()),
+            // SmartBombTargetHomingUpdate.cpp: no target yet, and awake.
+            ModuleData::SmartBombTargetHomingUpdate(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::SmartBombTargetHoming {
+                    target_received: false,
+                    target: [0.0; 3],
+                }
+            }
             // NeutronMissileUpdate.cpp: prelaunch, with its no-turn
             // distance from the data.
             ModuleData::NeutronMissileUpdate(d) => ModuleState::NeutronMissile(Box::new(

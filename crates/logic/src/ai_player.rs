@@ -1085,10 +1085,10 @@ fn compute_center_and_radius_of_base(ctx: &mut NewObjectContext<'_>, player: usi
     ai.base_radius = max_radius_sqr.sqrt();
 }
 
-/// `PlayerList::update`, as `AI::update` runs it: each computer player's
-/// `AIPlayer::update`. A player's teams' generic scripts, the power
-/// sabotage timer and the academy stats it then updates are not ported
-/// (no team runs a generic script yet, nor is any power sabotaged).
+/// `PlayerList::update`: each player's `Player::update`, which runs a
+/// computer player's `AIPlayer::update` and then the power-sabotage
+/// expiry. A player's teams' generic scripts, between the two, and the
+/// academy stats after are not ported (no team runs a generic script yet).
 pub(crate) fn update_players(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1097,6 +1097,7 @@ pub(crate) fn update_players(
         if ctx.players.players[player].ai.is_some() {
             update(list, ctx, player)?;
         }
+        crate::player::Player::update(list, ctx, player)?;
     }
     Ok(())
 }

@@ -32,14 +32,14 @@ use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
-use crate::weapon::{compute_bonus, BONUS_DAMAGE, BONUS_RANGE};
+use crate::weapon::{compute_bonus, Weapon, WeaponStatus, BONUS_DAMAGE, BONUS_RANGE};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_ANTI_AIRBORNE_INFANTRY, WEAPON_ANTI_AIRBORNE_VEHICLE,
     WEAPON_ANTI_BALLISTIC_MISSILE, WEAPON_ANTI_GROUND, WEAPON_ANTI_MINE, WEAPON_ANTI_PARACHUTE,
-    WEAPON_ANTI_PROJECTILE, WEAPON_ANTI_SMALL_MISSILE,
+    WEAPON_ANTI_PROJECTILE, WEAPON_ANTI_SMALL_MISSILE, WEAPON_RELOAD_NAMES,
 };
 use std::f32::consts::PI;
 use std::io;
@@ -781,8 +781,11 @@ fn able_to_use_weapon_against(
                 return Ok(CanAttack::InvalidShot);
             }
         }
-        for weapon in weapons.iter().rev().flatten() {
-            if estimate_weapon_damage(list, ctx, source, victim, weapon)? != 0.0 {
+        for slot in (0..weapons.len()).rev() {
+            let Some(weapon) = weapons[slot] else {
+                continue;
+            };
+            if estimate_weapon_damage_in_slot(list, ctx, source, victim, weapon, slot)? != 0.0 {
                 // A hero's sniping needs its mode, not its primary weapon.
                 if DAMAGE_TYPE_NAMES[weapon.damage_type] == "KILL_PILOT"
                     && is_kind_of(thing, "HERO")
@@ -871,9 +874,76 @@ pub(super) fn is_within_target_pitch(
         || (min_pitch <= lo && max_pitch >= hi))
 }
 
-/// `Weapon::estimateWeaponDamage` and `WeaponTemplate::estimateWeaponTemplateDamage`.
-/// (No weapon runs out of ammo yet.)
+/// `Weapon::getStatus`, read without storing its lazy status update: the
+/// pre-attack delay first, then ready or out of ammo once its time has come,
+/// and otherwise the status it already has.
+fn estimate_weapon_status(weapon: &Weapon, now: u32) -> WeaponStatus {
+    if now < weapon.pre_attack_finished_frame {
+        return WeaponStatus::PreAttack;
+    }
+    if now >= weapon.when_we_can_fire_again {
+        return if weapon.ammo_in_clip > 0 {
+            WeaponStatus::ReadyToFire
+        } else {
+            WeaponStatus::OutOfAmmo
+        };
+    }
+    weapon.status
+}
+
+/// `Weapon::estimateWeaponDamage` for the live weapon in a weapon-set slot,
+/// falling back to `WeaponTemplate::estimateWeaponTemplateDamage` for a
+/// module weapon with no matching slot. A weapon out of ammo that does not
+/// reload its clip automatically does no damage.
+pub(super) fn estimate_weapon_damage_in_slot(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+    slot: usize,
+) -> io::Result<f32> {
+    let live = list.objects[source]
+        .weapon_set
+        .weapons
+        .get(slot)
+        .and_then(|weapon| weapon.as_ref())
+        .filter(|live| live.template == weapon.name_key);
+    if let Some(live) = live {
+        if estimate_weapon_status(live, ctx.frame) == WeaponStatus::OutOfAmmo
+            && WEAPON_RELOAD_NAMES[weapon.reload_type] != "YES"
+        {
+            return Ok(0.0);
+        }
+    }
+    estimate_weapon_template_damage(list, ctx, source, victim, weapon)
+}
+
+/// `Weapon::estimateWeaponDamage`: no damage from a live weapon that is out
+/// of ammo and does not auto-reload, then the template's estimate.
 pub fn estimate_weapon_damage(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<f32> {
+    let slot = list.objects[source]
+        .weapon_set
+        .weapons
+        .iter()
+        .position(|live| {
+            live.as_ref()
+                .is_some_and(|live| live.template == weapon.name_key)
+        });
+    match slot {
+        Some(slot) => estimate_weapon_damage_in_slot(list, ctx, source, victim, weapon, slot),
+        None => estimate_weapon_template_damage(list, ctx, source, victim, weapon),
+    }
+}
+
+/// `WeaponTemplate::estimateWeaponTemplateDamage`.
+fn estimate_weapon_template_damage(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,

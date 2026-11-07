@@ -86,6 +86,10 @@ pub struct Weapon {
     /// `m_scatterTargetsUnused`: the scatter pattern's entries not yet shot
     /// at in this clip, as indices into the template's targets.
     pub scatter_targets_unused: Vec<usize>,
+    /// `m_leechWeaponRangeActive`: a leech-range template has fired from
+    /// this weapon, giving it unlimited range until the attack that fired it
+    /// ends. The attack state resets it; a new weapon starts false.
+    pub leech_range_active: bool,
 }
 
 /// `NO_MAX_SHOTS_LIMIT`.
@@ -144,6 +148,7 @@ impl Weapon {
             projectile_stream: INVALID_ID,
             max_shot_count: NO_MAX_SHOTS_LIMIT,
             scatter_targets_unused: Vec::new(),
+            leech_range_active: false,
         };
         weapon.load_ammo_now(template, now, false);
         weapon
@@ -184,6 +189,16 @@ impl Weapon {
             when_we_can_fire_again: now + template.clip_reload_time,
             ..Self::loaded(template, now)
         }
+    }
+
+    /// `setLeechRangeActive`.
+    pub fn set_leech_range_active(&mut self, active: bool) {
+        self.leech_range_active = active;
+    }
+
+    /// `hasLeechRange`.
+    pub fn has_leech_range(&self) -> bool {
+        self.leech_range_active
     }
 
     /// `getStatus`: in its pre-attack delay, then ready, or out of ammo,
@@ -418,11 +433,10 @@ fn check_fire(template: &WeaponTemplate) -> io::Result<()> {
     check_fire_from_set(template)
 }
 
-/// [`check_fire`], but for what the weapon set's own shots act on.
-fn check_fire_from_set(template: &WeaponTemplate) -> io::Result<()> {
-    if template.leech_range_weapon {
-        return Err(unsupported("a leech range weapon is not ported"));
-    }
+/// [`check_fire`], but for what the weapon set's own shots act on. A
+/// leech-range template's unlimited range is `fire_template`'s own bypass;
+/// the shot paths record the weapon's active flag.
+fn check_fire_from_set(_template: &WeaponTemplate) -> io::Result<()> {
     Ok(())
 }
 
@@ -507,6 +521,11 @@ fn force_fire_weapon(
         .expect("a weapon to fire")
         .template;
     let template = weapons.get(key).expect("a weapon's template");
+    if template.leech_range_weapon {
+        weapon_slot(list, object, module, slot)
+            .expect("a weapon to fire")
+            .set_leech_range_active(true);
+    }
     check_fire(template)?;
     if !template.projectile_name.is_empty() {
         return Err(unsupported(
@@ -563,13 +582,16 @@ fn force_fire_weapon(
 /// reload is out of ammo. A weapon sharing its reload with the set shares
 /// its wait, first asking for assistance. A disarming shot is no shot
 /// ([`disarm`]); deploying is not ported.
-pub(crate) fn fire_weapon_at_object(
+pub fn fire_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     slot: usize,
     victim: usize,
 ) -> io::Result<()> {
+    // The original's object constructor has already loaded its weapon set;
+    // the port loads it lazily, so a direct shot loads it here.
+    crate::ai::attack::update_weapon_set(list, ctx, object);
     let weapons = ctx.weapons;
     let key = list.objects[object].weapon_set.weapons[slot]
         .as_ref()
@@ -578,6 +600,12 @@ pub(crate) fn fire_weapon_at_object(
     let template = weapons.get(key).expect("a weapon's template");
     if template.request_assist_range != 0.0 {
         process_request_assistance(list, ctx, object, victim, template)?;
+    }
+    if template.leech_range_weapon {
+        list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon to fire")
+            .set_leech_range_active(true);
     }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
@@ -677,7 +705,7 @@ pub(crate) fn fire_weapon_at_object(
 /// shared reload and ammunition accounting as [`fire_weapon_at_object`]. A
 /// clip that auto-reloaded releases a temporary lock, and the shot gives an
 /// undetected defector away.
-pub(crate) fn fire_current_weapon_at_position(
+pub fn fire_current_weapon_at_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -696,6 +724,12 @@ pub(crate) fn fire_current_weapon_at_position(
     }
     let key = weapon.template;
     let template = ctx.weapons.get(key).expect("a weapon's template");
+    if template.leech_range_weapon {
+        list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon to fire")
+            .set_leech_range_active(true);
+    }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => return Err(unsupported("a deploying shot is not ported")),

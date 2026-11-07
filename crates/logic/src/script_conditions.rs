@@ -63,6 +63,17 @@ fn player_from_param(
     player
 }
 
+/// `Energy::getProduction` minus `Energy::getConsumption`: power sabotage
+/// zeroes production but leaves consumption in place.
+fn energy_excess_at(player: &crate::player::Player, frame: u32) -> i32 {
+    let production = if frame < player.power_sabotaged_till_frame {
+        0
+    } else {
+        player.energy_production
+    };
+    production - player.energy_consumption
+}
+
 /// `getQualifiedTriggerAreaByName`, as an index into the map's triggers.
 pub(crate) fn trigger_named(
     list: &ObjectList,
@@ -1153,10 +1164,9 @@ pub(crate) fn evaluate_condition(
                 p[1].int >= count
             }),
         condition::PLAYER_HAS_POWER | condition::PLAYER_HAS_NO_POWER => {
-            let power = player_from_param(list, ctx, &p[0]).is_some_and(|player| {
-                let player = &ctx.players.players[player];
-                player.energy_production >= player.energy_consumption
-            });
+            let frame = ctx.frame;
+            let power = player_from_param(list, ctx, &p[0])
+                .is_some_and(|player| ctx.players.players[player].has_sufficient_power(frame));
             power == (c.condition_type == condition::PLAYER_HAS_POWER)
         }
         condition::NAMED_REACHED_WAYPOINTS_END => unit_named(list, &p[0].string)
@@ -1351,8 +1361,9 @@ pub(crate) fn evaluate_condition(
             None => false,
         },
         condition::PLAYER_POWER_COMPARE_PERCENT => {
+            let frame = ctx.frame;
             player_from_param(list, ctx, &p[0]).is_some_and(|player| {
-                let ratio = ctx.players.players[player].energy_supply_ratio();
+                let ratio = ctx.players.players[player].energy_supply_ratio_at(frame);
                 let test = p[2].int as f32 / 100.0;
                 match p[1].int {
                     0 => ratio < test,
@@ -1365,15 +1376,16 @@ pub(crate) fn evaluate_condition(
                 }
             })
         }
-        condition::PLAYER_EXCESS_POWER_COMPARE_VALUE => player_from_param(list, ctx, &p[0])
-            .is_some_and(|player| {
-                let player = &ctx.players.players[player];
+        condition::PLAYER_EXCESS_POWER_COMPARE_VALUE => {
+            let frame = ctx.frame;
+            player_from_param(list, ctx, &p[0]).is_some_and(|player| {
                 compare(
                     p[1].int,
-                    player.energy_production - player.energy_consumption,
+                    energy_excess_at(&ctx.players.players[player], frame),
                     p[2].int,
                 )
-            }),
+            })
+        }
         condition::UNIT_HAS_OBJECT_STATUS => unit_named(list, &p[0].string)
             .is_some_and(|unit| list.objects[unit].status & u128::from(p[1].object_status) != 0),
         condition::TEAM_ALL_HAS_OBJECT_STATUS | condition::TEAM_SOME_HAVE_OBJECT_STATUS => {
@@ -1500,6 +1512,14 @@ pub(crate) fn evaluate_condition(
             let safe = crate::ai_player::is_supply_source_safe(list, ctx, player, p[1].int)?;
             store_answer(list, c, safe, frame + 2 * 30);
             safe
+        }
+        condition::SUPPLY_SOURCE_ATTACKED => {
+            let Some(player) = player_from_param(list, ctx, &p[0]) else {
+                return Ok(false);
+            };
+            let frame = ctx.frame;
+            ctx.players.players[player]
+                .is_supply_source_attacked(list, ctx.teams, ctx.things, frame)
         }
         // `evaluateNamedHasFreeContainerSlots`: `getContainCount()` is below
         // `getContainMax()`. A container kind whose accessors this port has

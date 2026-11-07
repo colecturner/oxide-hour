@@ -2,11 +2,15 @@
 //! (`AISkirmishPlayer::buildSpecificAIBuilding` and its build processing).
 use crate::ai::dozer::{ai_resume_construction, choose_skirmish_build_entry};
 use crate::ai_player::{
-    build_structure_with_dozer, find_dozer, is_location_safe, is_possible_to_make_unit, queue_dozer,
+    build_structure_with_dozer, find_dozer, is_location_safe, is_possible_to_make_unit,
+    private_repair, queue_dozer,
 };
+use crate::body::{damage_state, BODY_PRISTINE};
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
+use crate::pathfind::destination::client_safe_quick_does_path_exist;
+use crate::pathfind::{ai_module, find_broken_bridge_for_repair};
 use crate::player::AiKind;
 use crate::upgrade::controlling_player;
 use std::io;
@@ -189,8 +193,7 @@ pub fn process_skirmish_base_building(
         }
     }
 
-    let under_powered = ctx.players.players[player].energy_production
-        < ctx.players.players[player].energy_consumption;
+    let under_powered = !ctx.players.players[player].has_sufficient_power(ctx.frame);
     let mut safe = vec![false; entries.len()];
     for (index, info) in entries.iter().enumerate() {
         if info.template_name.is_empty() || built[index] || delayed[index] {
@@ -258,6 +261,86 @@ pub fn process_skirmish_base_building(
     ai.ready_to_build_structure = false;
     ai.structure_timer = timer;
     Ok(())
+}
+
+/// `AISkirmishPlayer::checkBridges`
+/// (`reference/ea-AISkirmishPlayer.cpp:718-735`): walk the waypoint chain
+/// from `unit`; when the unit's locomotor set cannot quickly reach a
+/// waypoint, look for a destroyed bridge whose repair would join the two
+/// points. Returns true as soon as such a bridge is found, exactly as the
+/// original does; the result does not say whether a repair task started.
+///
+/// `Player::checkBridges` returns false without an AI
+/// (`reference/ea-Player.cpp:1563-1566`), and only `AISkirmishPlayer`
+/// overrides the base `AIPlayer` false, so this building block requires a
+/// skirmish AI player.
+///
+/// The original walks a linked `Waypoint` list and gives the bridge to
+/// `AIPlayer::repairStructure`, whose queue and `updateBridgeRepair` pass
+/// are not ported; this building block takes the port's waypoint indexes
+/// and orders the dozer directly through `find_dozer`/`private_repair` for
+/// a valid, live, damaged bridge. `find_broken_bridge_for_repair` exposes
+/// retail's `INVALID_ID` result for a connecting destroyed layer with no
+/// bridge object; retail still returns true there, while `repairStructure`
+/// ignores it, so this returns true without ordering a repair. The port's
+/// `can_repair_object` still refuses `KINDOF_BRIDGE`, so a stock bridge
+/// object starts no repair until bridge repair itself is ported. The
+/// production `SKIRMISH_FOLLOW_APPROACH_PATH` caller is pending.
+pub fn check_bridges(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    unit: usize,
+    waypoints: &[usize],
+) -> io::Result<bool> {
+    if ctx.players.players[player]
+        .ai
+        .as_ref()
+        .is_none_or(|ai| ai.kind != AiKind::Skirmish)
+    {
+        return Ok(false);
+    }
+    let Some(module) = ai_module(list, unit) else {
+        return Ok(false);
+    };
+    let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+        return Ok(false);
+    };
+    let surfaces = state.locomotor_set.valid_surfaces;
+    let unit_position = list.objects[unit].position;
+    for &index in waypoints {
+        let Some(waypoint_position) = ctx
+            .terrain
+            .and_then(|terrain| terrain.waypoints.get(index))
+            .map(|waypoint| waypoint.location)
+        else {
+            continue;
+        };
+        if client_safe_quick_does_path_exist(list, ctx, surfaces, unit_position, waypoint_position)?
+        {
+            continue;
+        }
+        let Some(bridge_id) =
+            find_broken_bridge_for_repair(list, ctx, surfaces, unit_position, waypoint_position)?
+        else {
+            continue;
+        };
+        // `repairStructure` ignores an invalid id, a missing object, a body
+        // that is pristine, and a full repair queue. There is no queue yet,
+        // so a valid live damaged object is ordered directly.
+        if bridge_id != INVALID_ID {
+            if let Some(bridge) = list.find(bridge_id).filter(|&bridge| list.is_live(bridge)) {
+                if damage_state(list, bridge) != BODY_PRISTINE {
+                    let bridge_position = list.objects[bridge].position;
+                    if let Some(dozer) = find_dozer(list, ctx, player, bridge_position)? {
+                        private_repair(list, ctx, dozer, bridge)?;
+                    }
+                }
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// `DISABLED_UNMANNED`: a dozer captured by another player, or unmanned.

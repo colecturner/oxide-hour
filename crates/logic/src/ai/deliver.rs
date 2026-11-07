@@ -34,7 +34,7 @@ use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use crate::weapon::{fire_current_weapon_at_position, set_weapon_lock, WeaponLock};
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::module::{ModuleData, SmartBombTargetHomingUpdateModuleData};
 use iron_dunes_data::ocl::DeliverPayloadData;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::io;
@@ -431,6 +431,68 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `SmartBombTargetHomingUpdate::SetTargetPosition`: a non-zero target is
+/// stored and marked received; a zero or NaN target is refused, leaving any
+/// earlier target in place. Retail calls this from the delivery drop with
+/// `*ai->getMoveToPos()`. Returns whether the target was stored.
+pub fn set_smart_bomb_target(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    target: [f32; 3],
+) -> bool {
+    let ModuleState::SmartBombTargetHoming {
+        target_received,
+        target: stored,
+    } = &mut list.objects[object].modules[module].state
+    else {
+        return false;
+    };
+    let length_sqr = target[0] * target[0] + target[1] * target[1] + target[2] * target[2];
+    if length_sqr <= 0.0 || length_sqr.is_nan() {
+        return false;
+    }
+    *stored = target;
+    *target_received = true;
+    true
+}
+
+/// `SmartBombTargetHomingUpdate::update`: once it has a target and is
+/// significantly above the terrain, a falling smart bomb moves its
+/// horizontal position a `CourseCorrectionScalar` fraction of the way from
+/// the target toward where it is, keeping its height. It never sleeps.
+pub fn update_smart_bomb(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SmartBombTargetHomingUpdateModuleData,
+) -> io::Result<u32> {
+    let (target_received, target) = match &list.objects[object].modules[module].state {
+        ModuleState::SmartBombTargetHoming {
+            target_received,
+            target,
+        } => (*target_received, *target),
+        _ => return Err(unsupported("a SmartBombTargetHomingUpdate module")),
+    };
+    if !target_received {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if !super::chase::is_significantly_above_terrain(list, ctx, object) {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    let current = list.objects[object].position;
+    let status_coeff = data.course_correction_scalar.clamp(0.0, 1.0);
+    let target_coeff = 1.0 - status_coeff;
+    let pos = [
+        target[0] * target_coeff + current[0] * status_coeff,
+        target[1] * target_coeff + current[1] * status_coeff,
+        current[2],
+    ];
+    set_position(list, ctx, object, pos)?;
+    Ok(UPDATE_SLEEP_NONE)
+}
+
 /// `State::friend_checkForTransitions`: 20 deep gives up. Success and
 /// failure lead on; only the new approach has a condition, being off map.
 fn check_for_transitions(
@@ -703,6 +765,7 @@ fn update_delivering(
             }
             // `findUpdateModule` returns the first module of the name.
             let mut minefield_target_set = false;
+            let mut smart_bomb_target_set = false;
             for at in 0..list.objects[item].modules.len() {
                 match module_data(list, ctx, item, at) {
                     // `GenerateMinefieldBehavior::setMinefieldTarget(getMoveToPos())`:
@@ -721,8 +784,16 @@ fn update_delivering(
                         state.target = move_to;
                         minefield_target_set = true;
                     }
+                    // `SmartBombTargetHomingUpdate::SetTargetPosition(*ai->getMoveToPos())`:
+                    // the payload is still held here, so the move order above
+                    // is ignored by its AI; the first homing module stores the
+                    // delivery order's move-to itself.
                     Some(ModuleData::SmartBombTargetHomingUpdate(_)) => {
-                        return Err(unsupported("a delivered smart bomb is not ported"));
+                        if smart_bomb_target_set {
+                            continue;
+                        }
+                        set_smart_bomb_target(list, item, at, move_to);
+                        smart_bomb_target_set = true;
                     }
                     _ => {}
                 }
