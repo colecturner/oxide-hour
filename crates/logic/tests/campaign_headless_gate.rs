@@ -974,8 +974,13 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
     let mut local_defeat_script = None;
     let mut script_defeat_frame = None;
     let mut script_defeat_name = None;
+    // A script's `FREEZE_TIME` keeps the frame while the script engine still
+    // updates (`GameLogic::update` returns before `m_frame++`), so a frozen
+    // cinematic takes update calls without frames. Run until the requested
+    // frame, allowing ten minutes of frozen updates before calling it stuck.
+    let max_updates = requested_frames + 10 * 60 * 30;
     if stop.is_none() {
-        for _ in 0..requested_frames {
+        while ctx.frame < requested_frames && updates < max_updates {
             let before_forces = player_force_counts(&list, &ctx, local);
             let before_local_defeated =
                 ctx.players.players[local].is_player_dead || ctx.players.is_defeated[local];
@@ -1069,10 +1074,9 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
         assert!(!error.to_string().is_empty(), "a stop must carry a message");
         panic!("the campaign stopped at frame {frame}: {error}");
     }
-    assert_eq!(updates, requested_frames, "the frame loop ended early");
     assert_eq!(
         ctx.frame, requested_frames,
-        "the frame loop did not advance every requested frame"
+        "the frame loop did not reach the requested frame in {updates} updates (time frozen)"
     );
     Ok(())
 }
