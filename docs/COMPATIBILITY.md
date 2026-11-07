@@ -1547,8 +1547,9 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
      object's orientation becomes `GameLogicRandomValueReal(-PI, PI)`,
      normalized. Its update logic (`properties::update_emp`) runs the
      disable attack at `tint_env_play_frame` and kills the pulse at
-     `die_frame`, but the frame loop does not dispatch `EMPUpdate` yet, so
-     a due pulse still stops by name. The attack treats only the fourteen
+     `die_frame`, and the frame loop dispatches it. `OpenContain`,
+     `MobNexusContain` and `ProneUpdate` still stop by name; their update
+     state is not modelled. The attack treats only the fourteen
      `KINDOFMASK_FS` kinds as faction structures, so `FS_POWER` is spared;
      airborne non-`EMP_HARDENED` aircraft are killed. A
      `DisableFXParticleSystem` block consumes the original's logic-random
@@ -2222,8 +2223,8 @@ port observations, not a retail trace.
    or cave's shared tracker, or another open container's objects in
    containment order (`contained_by_frame`, then object index); its stealth
    level, delay and `CAN_STEALTH` status decide;
-   a rider without stealth, whose delay the original leaves unset, is an
-   error), no victim to be revealed
+   a rider without stealth, whose delay the original leaves unset, takes
+   the object's own delay here), no victim to be revealed
    near and no granted frames, an object allowed to stealth does so
    once its allowed frame comes, and one not allowed waits its delay
    from now and unstealths. It is not allowed while firing if it may
@@ -2241,8 +2242,9 @@ port observations, not a retail trace.
    slave in turn has a stealth module that allows it (the first that
    does not ends the check); otherwise every slave with stealth is
    marked detected by `markAsDetected` for its stealth owner's delay
-   (with `UseRiderStealth`, its first rider's), its disguise coming off
-   permanently, and one that orders idle
+   (with `UseRiderStealth`, its first rider's, or the object's own delay
+   and reveal order when that rider has no `StealthUpdate`), its disguise
+   coming off permanently, and one that orders idle
    enemies to attack it wakes each AI of an enemy player within that
    object's vision range (every AI is idle yet, so each checks its mood
    now, randomly offset). The riders-attacking rule applies only to a
@@ -2745,8 +2747,8 @@ port observations, not a retail trace.
    receives the firing object as its creator; the firing object's own
    completion notification still stops with an explicit unsupported error.
    The delivery decal, launch and ignition FX, exhaust particles and
-   drawable hiding are client effects. `EMPUpdate`'s disable attack is
-   implemented but not frame-dispatched, as above.
+   drawable hiding are client effects. `EMPUpdate` is dispatched through
+   the frame loop, as above.
    `NeutronMissileSlowDeathBehavior` is dispatched through its slow-death
    update arm and its die module.
    Any other due
@@ -2857,7 +2859,9 @@ port observations, not a retail trace.
      stuck against a fellow at rest, and waits on a moving one it does
      not block. A vehicle telling infantry out of its way, and a
      deadlocked unit without path priority moving out of the other's
-     way, are errors, as are a projectile's collisions. Otherwise the collision applies a force: between the
+     way, are errors. Projectiles handle their own collisions through their
+     `ProjectileUpdateInterface`, so the collision force is not applied
+     to them. Otherwise the collision applies a force: between the
      geometries' centers (half the height up, but a sphere's), with
      bounding spheres in 3D for an object above the terrain or bounding
      circles in 2D, overlapping objects push each other apart by the
@@ -3626,8 +3630,9 @@ score accounting is not modelled. `Player::sellEverythingUnderTheSun` walks
 the player's team prototypes, instances and members in `iterateObjects`
 order, selling every faction structure, command center and `FS_POWER`
 structure; the
-`PLAYER_SELL_EVERYTHING` script action calls it, while the sell command
-button still stops the map. A host must copy `GlobalData::SellPercentage`
+`PLAYER_SELL_EVERYTHING` script action calls it, and a `SELL` command
+button calls the same `sellObject`, so a structure starts selling and a
+non-structure is left alone. A host must copy `GlobalData::SellPercentage`
 into `ObjectList::sell_percentage`, which defaults to 1.0.
 
 Dozers and workers obey moves from the AI; a move part of the way along a clear line takes a quick path.
@@ -3704,7 +3709,7 @@ A unit whose weapon is not on a turret turns to its victim before firing: in pla
 
 A stealth detector now marks stealthed units in its range, and those in a garrison, as detected for as long as its scan lasts, so they can be targeted again. A weapon with a limited target pitch now tests the victim's whole height against its pitch range, and a path that starts off the map is clipped to its edge.
 
-Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points. A projectile's collision with an `FS_AIRFIELD` is waived when its intended victim holds a space there through a `ParkingPlaceBehavior` or `FlightDeckBehavior` (`hasReservedSpace`: false before the spaces are built and for `INVALID_ID`, and independent of `reservedForExit`); a position shot has no intended victim, so the waiver never applies, and otherwise the relationship, `STRUCTURE`, `SHRUBBERY`, `PROJECTILE`, wall and missile collide-mask computation is unchanged. A `LeechRangeWeapon` template skips `fireWeaponTemplate`'s maximum-range check, and `privateFireWeapon` records `m_leechWeaponRangeActive` on the firing weapon; `preFireWeapon` records it when a pre-attack delay starts. A newly constructed or copied `Weapon` starts false. The AI attack state's use of the flag (`outOfWeaponRange`'s `hasLeechRange`) and its reset on abort (`WeaponSet::clearLeechRangeModeForAllWeapons`) are not ported yet, so the flag is currently bookkeeping and the template's range bypass alone lets the shot fire.
+Weapons now launch dumb projectiles from the bone of the barrel in use, following their Bezier path, with the launcher credited for the damage they deal on detonation. Slow shots deal their damage when they arrive, and scatter and infantry inaccuracy draw their random points. A projectile collision asks its detonation weapon's `shouldProjectileCollideWith`: its intended victim always collides, its launcher and the launcher's container never do, burned targets are skipped by flame and particle-beam weapons, a collision with an `FS_AIRFIELD` is waived when its intended victim holds a space there through a `ParkingPlaceBehavior` or `FlightDeckBehavior` (`hasReservedSpace`: false before the spaces are built and for `INVALID_ID`, and independent of `reservedForExit`), and otherwise the relationship, `STRUCTURE`, `SHRUBBERY`, `PROJECTILE`, wall and missile collide-mask bits decide; a position shot has no intended victim, so the waiver never applies. A projectile answers `projectileGetLauncherID` with the launcher it was fired by, `INVALID_ID` before it has one; the weapon code treats an id no longer in the list as no source, so a lost launcher leaves the damage without a source. A projectile with no detonation weapon (a visible payload fired through the fire-only entry point) stops by name on an object collision; the original dereferences the null weapon template there. A `LeechRangeWeapon` template skips `fireWeaponTemplate`'s maximum-range check, and `privateFireWeapon` records `m_leechWeaponRangeActive` on the firing weapon; `preFireWeapon` records it when a pre-attack delay starts. A newly constructed or copied `Weapon` starts false. The AI attack state's use of the flag (`outOfWeaponRange`'s `hasLeechRange`) and its reset on abort (`WeaponSet::clearLeechRangeModeForAllWeapons`) are not ported yet, so the flag is currently bookkeeping and the template's range bypass alone lets the shot fire.
 
 Hovering objects now brake to a stop as they hold position, and a crusher moving into an object not its ally kills it.
 
@@ -3750,7 +3755,7 @@ A train kills, hurts, lifts and flings what it runs over and kills faction build
 
 An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
 
-An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object still expects a weapon and panics. A payload's or put-in container's special power tracking stops with an error. A delivered payload's first `SmartBombTargetHomingUpdate` stores the delivery order's move-to position as its target when it is dropped (`SetTargetPosition(*ai->getMoveToPos())`), refusing a zero target as the original does. Its frame update needs no AI: while the bomb is significantly above the terrain it moves its horizontal position a `1 - CourseCorrectionScalar` fraction (scalar clamped to 0..1) of the way to that target, keeping its height. A transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field now lays its border or footprint as above. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
+An object creation list's `DeliverPayload` makes its aircraft, with its payload in parachutes or not, on the retail formula: each flies its approach, opens and drops per the delay, makes its allowed new approaches and leaves the map, while a chute falls, opens, flies down to its override or a clear place, lets its rider go on landing, and kills what lands somewhere it cannot stand. A visible payload creates its numbered copies (`VisibleItemsDroppedPerInterval` each interval, up to `VisibleNumBones`) at the numbered drop bone or the owner's position, makes the owner their producer, gives them the controlling player's default team and the owner's orientation, optionally inherits the owner's velocity, and either fires `VisiblePayloadWeaponTemplate` through their projectile interface or takes `ExitPitchRate` and the move order; visible sub-objects and the strafe effect are the client's. A delivery in its dive below 5.0 vertical speed computes the retail strafe point, temporarily locks `StrafingWeaponSlot` and fires it there when that slot is set. A visible dumb projectile keeps the constructor's null detonation weapon, so it does no weapon damage on arrival; its collision with an object stops by name because there is no detonation weapon to ask for a collide mask. A payload's or put-in container's special power tracking stops with an error. A delivered payload's first `SmartBombTargetHomingUpdate` stores the delivery order's move-to position as its target when it is dropped (`SetTargetPosition(*ai->getMoveToPos())`), refusing a zero target as the original does. Its frame update needs no AI: while the bomb is significantly above the terrain it moves its horizontal position a `1 - CourseCorrectionScalar` fraction (scalar clamped to 0..1) of the way to that target, keeping its height. A transport's `SpecialPowerCompletionDie` notes its power on death, from the primary object for the first formation member and from `INVALID_ID` (nothing) for the others. A delivered payload's first `GenerateMinefieldBehavior` takes the delivery order's move-to position as its target (`setMinefieldTarget(ai->getMoveToPos())`), so the stock ClusterMinesBomb lays its mines around the order's destination when it dies; a non-smart-border field now lays its border or footprint as above. A `FireWeapon` delivery fires the transport's current weapon at `target + DropOffset` and destroys the payload without ejecting it. A released rider of a skirmish AI hunts; another player's rider exits through its transport producer's spawn-rally door when it has one, and otherwise goes idle.
 
 An aircraft's `CountermeasuresBehavior` launches its flares on the retail schedule, and a small missile marked to divert (decided on launch, on the module's evasion rate) goes for the newest flare; it reloads by its time, or as a jet taxis to its parking place. A propaganda tower's influence ends as it dies, a dozer or worker cancels its queued tasks as it goes, and a radar upgrade gives its radar back as it is destroyed. A parachute that strikes something immobile is jammed clear of it.
 
@@ -3910,16 +3915,24 @@ and its named form hear of them. `STOP`, `SWITCH_WEAPON` (the permanent weapon
 lock), firing at an object and the hijack, carbomb and sabotage buttons work.
 A `FIRE_WEAPON` button with `NEED_TARGET_POS` on a unit with an AI takes a
 temporary lock on the button's weapon slot and attacks the position with the
-button's `MaxShotsToFire`; a unit without an AI, or a button without
-`NEED_TARGET_POS`, does nothing. With an object target and
+button's `MaxShotsToFire`; at a position, a unit without an AI, or a
+button without `NEED_TARGET_POS`, does nothing. With an object target and
 `ATTACK_OBJECTS_POSITION`, a script- or AI-sourced button takes the same
 temporary lock but orders `aiAttackPosition` at the target object's position
 with the button's `MaxShotsToFire`, keeping no victim; without the option it
 orders `aiAttackObject`. An object that fails the button's enemy, neutral or
 ally relationship check is ignored before the lock or either order. A
-A missile's approach still stops by name. Sell and hack buttons stop the map, naming the
-button;
-a special power button runs its power's module (a non-script one only after
+missile's approach still stops by name. A `SELL` button starts
+`BuildAssistant::sellObject` (a non-structure is left alone). On a unit with
+an AI, a `FIRE_WEAPON` button with no object or position requirement takes a
+temporary lock on the button's weapon slot and attacks the object's own
+position (the community 09/08/2025 null-pointer fix), while a `FIRE_WEAPON`
+button that requires a target and has none does nothing; without an AI the
+no-target button does nothing. On a unit with an AI, a hack button still
+stops the map, naming the button, because `privateHackInternet`'s machine
+clear and `HackInternetAIUpdate::hackInternet`'s UNPACKING state are not
+modelled; without an AI it falls through and does nothing. A special power
+button runs its power's module (a non-script one only after
 `SpecialPowerStore::canUseSpecialPower`), and an effect that is not ported
 stops by name. A combat drop at an object works; one at a position or with no
 target is ignored. Unit-build and
@@ -4131,8 +4144,9 @@ on, or stays on the ground by what cannot move, and goes with a dead target.
 `NAMED_SET_BOOBYTRAPPED` and `TEAM_SET_BOOBYTRAPPED` put a booby trap at a random
 place on a victim's perimeter. It goes off as an enemy enters a transport,
 garrison or tunnel, or as its victim dies, hurting those near by the size of what
-it was on. Its pings and FX are the client's. A shooter placing one is left to the
-special abilities that do so, which stop by name. Capturing an Overlord takes its
+it was on. Its pings and FX are the client's. A shooter placing one does so
+through its special ability; the TNT, timed-charge, booby-trap and
+remote-charge powers are ported. Capturing an Overlord takes its
 first rider along.
 
 `TEAM_GUARD_IN_TUNNEL_NETWORK` is ported with `AITNGuardMachine`: members go into
@@ -4289,9 +4303,13 @@ a duration. A zero `EffectDuration` stores the current frame but leaves the
 mask bit clear, as the original does. `endPreparation` kills the data stream.
 The particle systems are the client's; a structure whose footprint area is
 below 300 toggles the particle flag, and the footprint offset still comes
-from the logic random stream. `checkDisabledStatus`'s expiry clearing is not ported
-yet, so a finite hack ends in an explicit unsupported error when its frame
-is reached; the other unported abilities still stop by name.
+from the logic random stream. `checkDisabledStatus` clears a finite hack's
+`DISABLED_HACKED` frame when it comes. Every `SpecialPowerType` the
+original's `SpecialAbilityUpdate` switches name is ported, including the
+charge powers; only an enum value those switches never name still stops by
+name. The booby trap, timed-charge and remote-charge abilities also abort
+during preparation when their target is stealthed and undetected, the timed
+and remote forms once they have nothing left to unpack.
 The client's laser, capture flashing, EVA and audio
 are not ported. A ported ability turns to face its target first when its data
 asks, by the AI's facing state. A finishing ability flees as its
@@ -4580,9 +4598,10 @@ fully healed to its second life's greatest health, wears its SECOND_LIFE
 armor, and begins one of its applicable slow deaths, rolled by their
 probabilities as on a death. A BattleBusSlowDeathBehavior so begun (not
 a real death) starts its first death: its start list runs, it idles,
-stops, is thrown up (less its shock resistance) and spun by whole random
-steps, and its riders take their share of damage. Past its ground check
-and on the ground it lands: its landing list runs, it is marked
+stops, is thrown up (less its shock resistance) and spun on each of its
+yaw, pitch and roll axes by a whole random step of -1, 0 or 1 times the
+physics data's shock maxima, and its riders take their share of damage.
+Past its ground check and on the ground it lands: its landing list runs, it is marked
 SECOND_LIFE, idles, stops and is held. Thereafter, left empty, it is
 killed (PENALTY, EXTRA_4) once its delay passes without riders, checked
 every half second. A real death marks itself so and is the base's.

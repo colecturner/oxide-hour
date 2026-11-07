@@ -537,6 +537,22 @@ still refuses bridge and bridge-tower repair, and a plain
 `OpenContain`/`MobNexusContain` still keeps no contain list, so deleting one
 with riders while its die mux does not apply stops by name. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
+Round 045 ports more of the frame loop, projectiles, slow death, special
+abilities, stealth and command buttons without claiming a new milestone:
+`EMPUpdate` now updates in the frame loop (its start-fade disable attack and
+death at the life frame), while `OpenContain`, `MobNexusContain`,
+`ProneUpdate`, `FloatUpdate` away from water and a moving `WaveGuideUpdate`
+keep explicit stops; projectile interfaces answer `projectileGetLauncherID`
+(`INVALID_ID` before launch, and a lost launcher gives the damage no source),
+a dumb projectile asks its detonation weapon's collide mask and stops by name
+when there is none, and projectile collisions bypass the generic collision
+force; all twelve `SpecialPowerType`s named by `SpecialAbilityUpdate`'s
+switches are ported, with the booby-trap, timed-charge and remote-charge
+hidden-target aborts; the `UseRiderStealth` fallback to the object's own delay
+and reveal order when its first rider has no `StealthUpdate`; the battle bus's
+first-death integer shock spin; and the `SELL` and no-target `FIRE_WEAPON`
+command buttons (hack buttons still stop by name). The remaining limitations
+are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
