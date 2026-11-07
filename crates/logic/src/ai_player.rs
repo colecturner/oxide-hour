@@ -9,7 +9,7 @@
 //! not kept: what would first queue one is an error, so no order can be
 //! waiting for a unit that is produced.
 use crate::ai::dozer::ai_resume_construction;
-use crate::ai::moving::ai_move_to_position_even_if_sleeping;
+use crate::ai::moving::{ai_move_to_position, ai_move_to_position_even_if_sleeping};
 use crate::build_assistant::{
     adopt_skirmish_build_list, find_position_around, is_location_legal_to_build, CLEAR_PATH,
     NO_ENEMY_OBJECT_OVERLAP, NO_OBJECT_OVERLAP, TERRAIN_RESTRICTIONS,
@@ -27,7 +27,9 @@ use crate::object::{
     OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{self, handle_partition_cell_maintenance, HUGE_DIST};
-use crate::pathfind::destination::client_safe_quick_does_path_exist;
+use crate::pathfind::destination::{
+    adjust_to_possible_destination, client_safe_quick_does_path_exist,
+};
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, remove_object_from_pathfind_map};
 use crate::physics::bounding_sphere_radius;
@@ -110,7 +112,25 @@ pub struct AiPlayer {
     pub cur_right_flank_right_defense_angle: f32,
     /// `AIPlayer::m_curWarehouseID`, beside the supply-center object list.
     pub cur_warehouse_id: ObjectId,
+    /// `m_structuresToRepair`, from its head; at most
+    /// [`MAX_STRUCTURES_TO_REPAIR`].
+    pub structures_to_repair: Vec<ObjectId>,
+    /// `m_repairDozer`.
+    pub repair_dozer: ObjectId,
+    /// `m_repairDozerOrigin`.
+    pub repair_dozer_origin: [f32; 3],
+    /// `m_dozerQueuedForRepair`.
+    pub dozer_queued_for_repair: bool,
+    /// `m_dozerIsRepairing`.
+    pub dozer_is_repairing: bool,
+    /// `m_bridgeTimer`. The original's constructor leaves it unset; the
+    /// retail build starts from zero, so the first queued repair is checked
+    /// at once.
+    pub bridge_timer: i32,
 }
+
+/// `AIPlayer::MAX_STRUCTURES_TO_REPAIR`.
+pub const MAX_STRUCTURES_TO_REPAIR: usize = 2;
 
 /// `WorkOrder`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -171,6 +191,12 @@ impl AiPlayer {
             cur_right_flank_left_defense_angle: 0.0,
             cur_right_flank_right_defense_angle: 0.0,
             cur_warehouse_id: INVALID_ID,
+            structures_to_repair: Vec::new(),
+            repair_dozer: INVALID_ID,
+            repair_dozer_origin: [0.0; 3],
+            dozer_queued_for_repair: false,
+            dozer_is_repairing: false,
+            bridge_timer: 0,
         }
     }
 }
@@ -1103,14 +1129,162 @@ pub(crate) fn update_players(
 }
 
 /// `AIPlayer::update`. No queued team is ever ready, so the ready queue
-/// is empty ([`check_queued_teams`]); no structure is queued for repair,
-/// so bridges wait.
+/// is empty ([`check_queued_teams`]); bridge repairs run last.
 fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, player: usize) -> io::Result<()> {
     do_base_building(list, ctx, player)?;
     crate::ai_team::check_ready_teams(list, ctx, player)?;
     crate::ai_team::check_queued_teams(list, ctx, player)?;
     crate::ai_team::do_team_building(list, ctx, player)?;
-    do_upgrades_and_skills(list, ctx, player)
+    do_upgrades_and_skills(list, ctx, player)?;
+    update_bridge_repair(list, ctx, player)
+}
+
+/// `AIPlayer::repairStructure`: a live object whose body is not pristine
+/// joins the repair queue, once, unless the queue is full. A missing
+/// object, or one without a body, is left alone.
+pub fn repair_structure(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    structure: ObjectId,
+) {
+    if ctx.players.players[player].ai.is_none() {
+        return;
+    }
+    let Some(structure) = list.find(structure) else {
+        return;
+    };
+    if crate::body::damage_state(list, structure) == crate::body::BODY_PRISTINE {
+        return;
+    }
+    let id = list.objects[structure].id;
+    let ai = ai_player(ctx, player);
+    if ai.structures_to_repair.contains(&id) {
+        return;
+    }
+    if ai.structures_to_repair.len() >= MAX_STRUCTURES_TO_REPAIR {
+        return;
+    }
+    ai.structures_to_repair.push(id);
+}
+
+/// `DozerAIUpdate::isAnyTaskPending`: only the build and repair tasks the
+/// port models count.
+fn dozer_has_any_task(list: &ObjectList, dozer: usize) -> bool {
+    let Some(module) = ai_module(list, dozer) else {
+        return false;
+    };
+    let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+        return false;
+    };
+    state
+        .dozer
+        .as_ref()
+        .is_some_and(|d| d.build_task.is_some() || d.repair_task.is_some())
+}
+
+/// `AIPlayer::updateBridgeRepair` (`reference/ea-AIPlayer.cpp:2320-2408`):
+/// once a second the queue's head is looked up, missing entries dropped.
+/// With no repair dozer, the closest dozer is taken, remembered with where
+/// it stood, and sent through `aiRepair`, or one is queued; while one is
+/// queued, the pass waits for `onUnitProduced` to reserve it. With one, the
+/// dozer is retried until its task ends with the bridge pristine; that
+/// entry then leaves the queue, and with none left the dozer goes home to
+/// the base center (or where it started). A repair dozer that died clears
+/// the choice and checks again next frame. The order is `CMD_FROM_AI`, and
+/// retail's `canRepairObject` still refuses bridge and bridge-tower targets,
+/// so a stock bridge starts no task and is retried.
+fn update_bridge_repair(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> io::Result<()> {
+    if ai_player(ctx, player).structures_to_repair.is_empty() {
+        return Ok(());
+    }
+    {
+        let ai = ai_player(ctx, player);
+        ai.bridge_timer -= 1;
+        if ai.bridge_timer > 0 {
+            return Ok(());
+        }
+        ai.bridge_timer = LOGICFRAMES_PER_SECOND;
+    }
+    let mut bridge = None;
+    while bridge.is_none() {
+        let head = ai_player(ctx, player).structures_to_repair.first().copied();
+        let Some(id) = head else {
+            break;
+        };
+        if let Some(object) = list.find(id) {
+            bridge = Some(object);
+        } else {
+            ai_player(ctx, player).structures_to_repair.remove(0);
+        }
+    }
+    let Some(bridge) = bridge else {
+        return Ok(());
+    };
+    let bridge_position = list.objects[bridge].position;
+    let bridge_state = crate::body::damage_state(list, bridge);
+
+    if ai_player(ctx, player).repair_dozer == INVALID_ID {
+        ai_player(ctx, player).dozer_is_repairing = false;
+        // "we're waiting for one": the produced dozer is handed over by
+        // `onUnitProduced`, which reserves it and clears the flag.
+        if ai_player(ctx, player).dozer_queued_for_repair {
+            return Ok(());
+        }
+        let dozer = find_dozer(list, ctx, player, bridge_position)?;
+        if let Some(dozer) = dozer {
+            let dozer_id = list.objects[dozer].id;
+            let origin = list.objects[dozer].position;
+            {
+                let ai = ai_player(ctx, player);
+                ai.repair_dozer = dozer_id;
+                ai.repair_dozer_origin = origin;
+                ai.dozer_is_repairing = true;
+            }
+            return private_repair(list, ctx, dozer, bridge);
+        }
+        // `findDozer` queues only when the player has no dozer at all; a
+        // dozer busy building makes it return null without one, so
+        // `updateBridgeRepair` queues one itself (`queueDozer` is a no-op
+        // when one is already on the way).
+        queue_dozer(list, ctx, player)?;
+        ai_player(ctx, player).dozer_queued_for_repair = true;
+        return Ok(());
+    }
+
+    let Some(dozer) = list.find(ai_player(ctx, player).repair_dozer) else {
+        let ai = ai_player(ctx, player);
+        ai.repair_dozer = INVALID_ID;
+        ai.bridge_timer = 0;
+        return Ok(());
+    };
+    if ai_player(ctx, player).dozer_is_repairing {
+        if dozer_has_any_task(list, dozer) {
+            return Ok(());
+        }
+        if bridge_state == crate::body::BODY_PRISTINE {
+            let ai = ai_player(ctx, player);
+            ai.structures_to_repair.remove(0);
+            ai.dozer_is_repairing = false;
+            if ai.structures_to_repair.is_empty() {
+                let mut pos = if ai.base_center_set {
+                    [ai.base_center[0], ai.base_center[1], 0.0]
+                } else {
+                    ai.repair_dozer_origin
+                };
+                adjust_to_possible_destination(list, ctx, dozer, &mut pos)?;
+                let module = ai_module(list, dozer).expect("a dozer's AI");
+                return ai_move_to_position(list, ctx, dozer, module, pos, CommandSource::Ai);
+            }
+        }
+    }
+    private_repair(list, ctx, dozer, bridge)?;
+    ai_player(ctx, player).dozer_is_repairing = true;
+    Ok(())
 }
 
 /// `AIPlayer::doUpgradesAndSkills`, from frame 2, with points to spend:
@@ -1545,14 +1719,15 @@ pub(crate) fn construct(
 }
 
 /// `DozerAIUpdate::findGoodBuildOrRepairPosition`: the closest spot from
-/// the dozer to the target, biased towards the dozer's side. No stock
-/// dozer flies, so the search keeps near the target's height.
+/// the dozer to the target, biased towards the dozer's side, and whether
+/// the partition found one. No stock dozer flies, so the search keeps near
+/// the target's height.
 fn find_good_build_or_repair_position(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     dozer: usize,
     target: usize,
-) -> io::Result<[f32; 3]> {
+) -> io::Result<([f32; 3], bool)> {
     /// `MAX_Z_DELTA`.
     const MAX_Z_DELTA: f32 = 10.0;
     let ours = list.objects[dozer].position;
@@ -1577,10 +1752,67 @@ fn find_good_build_or_repair_position(
         theirs[1] + v[1] * scale * radius,
         theirs[2] + v[2] * scale * radius,
     ];
-    Ok(
-        find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, Some(dozer))?
-            .unwrap_or(working),
-    )
+    let found = find_position_around(list, ctx, working, 100.0, MAX_Z_DELTA, Some(dozer))?;
+    Ok((found.unwrap_or(working), found.is_some()))
+}
+
+/// `DozerAIUpdate::findGoodBuildOrRepairPositionAndTarget`: a bridge with a
+/// `BridgeBehavior` is worked on at one of its towers, the nearest tower,
+/// by the spot found for it, whose quick path the dozer has. A bridge
+/// without the behavior, or any other target, is its own target at the
+/// good position. No tower reachable is none, and the caller starts no
+/// task (the original's `DEBUG_CRASH` for it is not modelled).
+fn find_good_build_or_repair_position_and_target(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    target: usize,
+) -> io::Result<Option<(usize, [f32; 3])>> {
+    if is_kind_of(
+        &ctx.things.templates[list.objects[target].template],
+        "BRIDGE",
+    ) {
+        let towers = list.objects[target]
+            .modules
+            .iter()
+            .find_map(|module| match module.state {
+                ModuleState::Bridge { towers, .. } => Some(towers),
+                _ => None,
+            });
+        if let Some(towers) = towers {
+            let module = ai_module(list, dozer).expect("a dozer's AI");
+            let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            let surfaces = state.locomotor_set.valid_surfaces;
+            let me = list.objects[dozer].position;
+            let mut best: Option<(usize, [f32; 3], f32)> = None;
+            for id in towers {
+                let Some(tower) = list.find(id) else {
+                    continue;
+                };
+                let (position, found) =
+                    find_good_build_or_repair_position(list, ctx, dozer, tower)?;
+                // `isPathAvailable` is the quick path check against the
+                // found spot, not the tower's often-cliff-bound position.
+                if !found || !client_safe_quick_does_path_exist(list, ctx, surfaces, me, position)?
+                {
+                    continue;
+                }
+                let distance = (me[0] - position[0]) * (me[0] - position[0])
+                    + (me[1] - position[1]) * (me[1] - position[1]);
+                if best.is_none_or(|(_, _, best)| distance < best) {
+                    best = Some((tower, position, distance));
+                }
+            }
+            if let Some((tower, position, _)) = best {
+                return Ok(Some((tower, position)));
+            }
+            return Ok(None);
+        }
+    }
+    let (position, _) = find_good_build_or_repair_position(list, ctx, dozer, target)?;
+    Ok(Some((target, position)))
 }
 
 /// `WorkerAIUpdate::newTask`: a worker given a dozing order stops wanting
@@ -1601,7 +1833,8 @@ fn clear_worker_preferred_dock(list: &mut ObjectList, dozer: usize) {
 /// the good position it finds and becomes the target's builder. A dozer
 /// ends five cells farther from the target; a worker stays where it
 /// worked. A task it had is cancelled, and its idle state starts anew.
-/// Building a bridge is not ported.
+/// A bridge with a `BridgeBehavior` is built at its nearest reachable
+/// tower, as [`find_good_build_or_repair_position_and_target`] says.
 pub(crate) fn new_build_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1609,14 +1842,12 @@ pub(crate) fn new_build_task(
     target: usize,
 ) -> io::Result<()> {
     clear_worker_preferred_dock(list, dozer);
-    if is_kind_of(
-        &ctx.things.templates[list.objects[target].template],
-        "BRIDGE",
-    ) {
-        return Err(unsupported("a dozer building a bridge is not ported"));
-    }
     crate::ai::dozer::cancel_build_task(list, ctx, dozer)?;
-    let position = find_good_build_or_repair_position(list, ctx, dozer, target)?;
+    let Some((target, position)) =
+        find_good_build_or_repair_position_and_target(list, ctx, dozer, target)?
+    else {
+        return Ok(());
+    };
     let dozer_id = list.objects[dozer].id;
     list.objects[target].builder = dozer_id;
     let target_id = list.objects[target].id;
@@ -1678,7 +1909,11 @@ pub(crate) fn new_repair_task(
 ) -> io::Result<()> {
     clear_worker_preferred_dock(list, dozer);
     crate::ai::dozer::cancel_repair_task(list, ctx, dozer)?;
-    let position = find_good_build_or_repair_position(list, ctx, dozer, target)?;
+    let Some((target, position)) =
+        find_good_build_or_repair_position_and_target(list, ctx, dozer, target)?
+    else {
+        return Ok(());
+    };
     let target_id = list.objects[target].id;
     let theirs = list.objects[target].position;
     let mut end = [position[0] - theirs[0], position[1] - theirs[1]];
@@ -1913,14 +2148,20 @@ pub(crate) fn calc_cost_to_build(
 /// `AIPlayer::findDozer`: of the player's dozers (with a dozer AI), the
 /// closest idle one to the place, in the object list's order, or failing
 /// an idle one the first one doing something other than building, which
-/// is skipped. A worker ferrying supplies or forced to want them is left
-/// alone. With no dozer at all, the player queues one.
+/// is skipped. The bridge queue's reserved repair dozer is neither taken
+/// nor counted, so a dozer busy building still has one queued. A worker
+/// ferrying supplies or forced to want them is left alone. With no dozer
+/// at all, the player queues one.
 pub(crate) fn find_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
     location: [f32; 3],
 ) -> io::Result<Option<usize>> {
+    let repair_dozer = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .map_or(INVALID_ID, |ai| ai.repair_dozer);
     let mut closest: Option<(usize, f32)> = None;
     let mut busy: Option<usize> = None;
     let mut need_dozer = true;
@@ -1947,6 +2188,11 @@ pub(crate) fn find_dozer(
             && (crate::ai::supply::is_currently_ferrying_supplies(state.supply_truck)
                 || state.force_wanting)
         {
+            continue;
+        }
+        if list.objects[object].id == repair_dozer {
+            // Don't steal the repair dozer: it neither clears `need_dozer`
+            // nor becomes the busy fallback.
             continue;
         }
         need_dozer = false;

@@ -48,8 +48,8 @@ use iron_dunes_core::xfer::{Xfer, XferMode, XferVersion};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     GarrisonContainModuleData, HealContainModuleData, HelixContainModuleData, ModuleData,
-    OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo, TransportContainModuleData,
-    TunnelContainModuleData, MODEL_CONDITION_NAMES,
+    OpenContainModuleData, OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo,
+    TransportContainModuleData, TunnelContainModuleData, MODEL_CONDITION_NAMES,
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -58,6 +58,9 @@ use std::io;
 /// `BODY_REALLYDAMAGED` and `WEAPONBONUSCONDITION_GARRISONED`.
 const BODY_REALLY_DAMAGED: u8 = 2;
 const WEAPONBONUSCONDITION_GARRISONED: u32 = 1 << 0;
+
+/// `DISABLED_SUBDUED`: a microwave tank's cooking stops a garrison firing.
+const DISABLED_SUBDUED: u32 = 1 << 10;
 
 /// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
 /// `OBJECT_STATUS_STEALTHED`.
@@ -218,10 +221,10 @@ pub(crate) fn contain_module_data<'a>(
 /// infantry, or asks an overlord-style container it rides on; an overlord
 /// also lets portable structures and voids it when it is nested, as a
 /// helix does, which lets only infantry (none carries a portable structure
-/// yet). A garrison always does; the other containers ask only
-/// `OpenContain`'s flag and, nested, the outer container, as do these after
-/// their own tests. The `PassengersFireUpgrade` that sets the flag is not
-/// ported.
+/// yet). A garrison always does unless subdued; the other containers ask
+/// only `OpenContain`'s flag and, nested, the outer container, as do these
+/// after their own tests. The `PassengersFireUpgrade` that sets the flag is
+/// not ported.
 pub(crate) fn is_passenger_allowed_to_fire(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -254,8 +257,10 @@ pub(crate) fn is_passenger_allowed_to_fire(
             }
             (&d.transport.open, false, true)
         }
-        // A GarrisonContain always lets people shoot out.
-        Some(ModuleData::GarrisonContain(_)) => return Ok(true),
+        // A GarrisonContain always lets people shoot out, unless subdued.
+        Some(ModuleData::GarrisonContain(_)) => {
+            return Ok(list.objects[container].disabled_mask & DISABLED_SUBDUED == 0);
+        }
         // The rest keep OpenContain's.
         Some(ModuleData::OpenContain(d)) => (d, false, false),
         Some(ModuleData::HealContain(d)) => (&d.open, false, false),
@@ -1257,31 +1262,110 @@ fn process_damage_to_contained(
     )
 }
 
-/// `processDamageToContained` of a share named by the caller, for a
-/// transport (or no container, or an empty one).
+/// `processDamageToContained` of a share named by the caller, for any
+/// container whose `getContainedItemsList` holds riders: a transport, an
+/// Internet Center, a bike, a helix, an overlord (which passes the question
+/// on to its first rider's contain when redirecting), a garrison, a plain
+/// `OpenContain` or `MobNexusContain`, a heal pad or a tunnel or cave. An
+/// empty container hurts nobody.
 pub(crate) fn process_damage_to_contained_of(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
     percent: f32,
 ) -> io::Result<()> {
-    let module = list.objects[container]
-        .modules
-        .iter()
-        .position(|m| matches!(m.state, ModuleState::Transport(_)));
-    if let Some(module) = module {
-        if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, container, module) {
-            let burned = d.open.is_burned_death_to_units;
-            return process_damage_to_contained_by(list, ctx, container, module, percent, burned);
+    let Some(module) = contain_module_index(list, ctx, container) else {
+        return Ok(());
+    };
+    let Some(data) = module_data(list, ctx, container, module) else {
+        return Ok(());
+    };
+    let burned = open_contain_data(data).is_none_or(|open| open.is_burned_death_to_units);
+    let riders = damage_to_contained_riders(list, ctx, container, module);
+    process_damage_to_riders(list, ctx, container, &riders, percent, burned)
+}
+
+/// The first module whose name ends in `Contain`, as `Object::getContain`
+/// names one.
+fn contain_module_index(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    let o = &list.objects[object];
+    let nuggets = &ctx.things.templates[o.template].behavior_modules;
+    o.modules.iter().position(
+        |m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain")),
+    )
+}
+
+/// `OpenContainModuleData`, which every container class carries (directly or
+/// through a transport).
+fn open_contain_data(data: &ModuleData) -> Option<&OpenContainModuleData> {
+    match data {
+        ModuleData::TransportContain(d) => Some(&d.open),
+        ModuleData::InternetHackContain(d) => Some(&d.transport.open),
+        ModuleData::RiderChangeContain(d) => Some(&d.transport.open),
+        ModuleData::HelixContain(d) => Some(&d.transport.open),
+        ModuleData::OverlordContain(d) => Some(&d.transport.open),
+        ModuleData::OpenContain(d) => Some(d),
+        ModuleData::GarrisonContain(d) => Some(&d.open),
+        ModuleData::HealContain(d) => Some(&d.open),
+        ModuleData::MobNexusContain(d) => Some(&d.open),
+        ModuleData::TunnelContain(d) => Some(&d.open),
+        ModuleData::ParachuteContain(d) => Some(&d.open),
+        ModuleData::CaveContain(d) => Some(&d.open),
+        _ => None,
+    }
+}
+
+/// `getContainedItemsList` of the container: an overlord redirecting answers
+/// with its first rider's contain; a plain `OpenContain` or
+/// `MobNexusContain` and a heal pad answer with the objects naming the
+/// container as theirs; a tunnel's or cave's are its tracker's.
+fn damage_to_contained_riders(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> Vec<usize> {
+    let Some(data) = module_data(list, ctx, container, module) else {
+        return Vec::new();
+    };
+    if matches!(
+        data,
+        ModuleData::OpenContain(_) | ModuleData::MobNexusContain(_)
+    ) {
+        return contained_by_riders(list, container);
+    }
+    if matches!(data, ModuleData::OverlordContain(_)) {
+        if let ModuleState::Overlord(contain) = &list.objects[container].modules[module].state {
+            if contain.redirection_activated {
+                if let Some(&rider) = contain.contained.first() {
+                    if let Some(inner) = contain_module_index(list, ctx, rider) {
+                        return damage_to_contained_riders(list, ctx, rider, inner);
+                    }
+                }
+            }
         }
     }
-    if contain_count(list, ctx, container) > 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "hurting the riders of this kind of container is not ported",
-        ));
+    match &list.objects[container].modules[module].state {
+        ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+            contain.contained.clone()
+        }
+        ModuleState::Garrison(state) => state.contain.contained.clone(),
+        ModuleState::ParachuteContain(p) => p.rider.into_iter().collect(),
+        ModuleState::OpenContain { .. } | ModuleState::Cave(_) => match data {
+            ModuleData::HealContain(_) => heal_riders(list, container),
+            ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
+                tunnel_system(list, ctx, container)
+                    .map(|tunnels| tunnels.contained.clone())
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
     }
-    Ok(())
 }
 
 fn process_damage_to_contained_by(
@@ -1297,8 +1381,7 @@ fn process_damage_to_contained_by(
 }
 
 /// `processDamageToContained` for the riders of a container whose list is
-/// not kept in a transport state (a heal pad's, derived from
-/// `contained_by`).
+/// not kept in a transport state (those derived from `contained_by`).
 fn process_damage_to_riders(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1516,7 +1599,8 @@ pub fn tunnel_on_capture(
     Ok(())
 }
 
-/// The transport module of what holds riders.
+/// The transport module of what holds riders: a transport, an Internet
+/// Center (built on `TransportContain` too), a helix or an overlord.
 fn transport_module<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
@@ -1525,6 +1609,7 @@ fn transport_module<'a>(
     (0..list.objects[container].modules.len()).find_map(|module| {
         match module_data(list, ctx, container, module) {
             Some(ModuleData::TransportContain(d)) => Some((module, d)),
+            Some(ModuleData::InternetHackContain(d)) => Some((module, &d.transport)),
             Some(ModuleData::HelixContain(d)) => Some((module, &d.transport)),
             Some(ModuleData::OverlordContain(d)) => Some((module, &d.transport)),
             _ => None,
@@ -2718,6 +2803,15 @@ fn add_to_heal(
 /// in the order they entered. The original keeps its own insertion-ordered
 /// list; the frame each rider entered stands in for it, ties in object order.
 fn heal_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+    contained_by_riders(list, container)
+}
+
+/// The objects naming `container` as theirs, in the order they entered. The
+/// original keeps its own insertion-ordered list; the frame each rider
+/// entered stands in for it, ties in object order. Plain `OpenContain` and
+/// `MobNexusContain` keep no state of their own in this port, so this is
+/// their contained list too.
+fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
     let mut riders: Vec<usize> = (0..list.objects.len())
         .filter(|&rider| list.objects[rider].contained_by == Some(container))
         .collect();

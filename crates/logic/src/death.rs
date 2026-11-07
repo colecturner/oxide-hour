@@ -4,7 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! An object's death: `Object::kill` and `Object::onDie`, with the die
-//! modules ported. The rest of them are errors, by name.
+//! modules ported.
 use crate::body::{self, DamageInfo};
 use crate::build_assistant::{
     find_position_around, find_position_around_ignoring_allies, ANY_Z_DELTA,
@@ -22,18 +22,15 @@ use crate::upgrade::{activation_masks, controlling_player, module_data, template
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
     BunkerBusterBehaviorModuleData, DieModuleData, DieMuxData,
-    FireWeaponWhenDeadBehaviorModuleData, ModuleData, NeutronBlastBehaviorModuleData,
-    RiderChangeContainModuleData, SpecialPowerCompletionDieModuleData,
-    StructureCollapseUpdateModuleData, TransportContainModuleData,
+    FireWeaponWhenDeadBehaviorModuleData, MobNexusContainModuleData, ModuleData,
+    NeutronBlastBehaviorModuleData, OpenContainModuleData, RiderChangeContainModuleData,
+    SpecialPowerCompletionDieModuleData, StructureCollapseUpdateModuleData,
+    TransportContainModuleData,
 };
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
 use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
-
-/// The modules with a `DieModuleInterface` whose `onDie` does something
-/// that is not ported.
-const UNPORTED_DIE_MODULES: [&[u8]; 2] = [b"MobNexusContain", b"OpenContain"];
 
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
 const DISABLED_DEFAULT: usize = 0;
@@ -81,10 +78,6 @@ const SCPHASE_INITIAL: usize = 0;
 const SCPHASE_DELAY: usize = 1;
 const SCPHASE_BURST: usize = 2;
 const SCPHASE_FINAL: usize = 3;
-
-fn unsupported(message: String) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message)
-}
 
 pub fn status_bit(name: &str) -> u128 {
     1 << OBJECT_STATUS_NAMES
@@ -491,7 +484,7 @@ fn kill_all_contained(
             .filter(|&rider| list.objects[rider].contained_by == Some(object))
             .collect();
         for rider in riders {
-            on_removed_from_for_kill(list, ctx, rider);
+            on_removed_from(list, ctx, rider);
             kill(list, ctx, rider)?;
         }
         return Ok(());
@@ -623,14 +616,239 @@ fn bunker_buster_on_die(
     Ok(())
 }
 
-/// `Object::onRemovedFrom`, which `killAllContained` calls just before the
-/// kill.
-fn on_removed_from_for_kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider: usize) {
+/// `Object::onRemovedFrom`: the rider is no longer masked or unselectable,
+/// forgets its container, and moves in the partition if need be.
+fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider: usize) {
     let o = &mut list.objects[rider];
     o.status &= !(status_bit("MASKED") | status_bit("UNSELECTABLE"));
     o.contained_by = None;
     o.contained_by_frame = 0;
     handle_partition_cell_maintenance(list, ctx, rider);
+}
+
+/// The riders of a plain `OpenContain` or `MobNexusContain`: its list is not
+/// kept yet, so the objects naming it as their container stand in, in the
+/// order they entered (the frame, then the object).
+fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+    let mut riders: Vec<usize> = (0..list.objects.len())
+        .filter(|&rider| list.objects[rider].contained_by == Some(container))
+        .collect();
+    riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
+    riders
+}
+
+/// `OpenContain::processDamageToContained` for a container whose list is
+/// not kept: a share of each rider's greatest health, unresistable, from
+/// the container, then death when the share is all of it.
+fn damage_contained_riders(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    riders: &[usize],
+    percent: f32,
+    burned: bool,
+) -> io::Result<()> {
+    let death = if burned { "BURNED" } else { "NORMAL" };
+    for &rider in riders {
+        let info = DamageInfo {
+            damage_type: DAMAGE_TYPE_NAMES
+                .iter()
+                .position(|n| *n == "UNRESISTABLE")
+                .expect("a damage type"),
+            death_type: DEATH_NAMES
+                .iter()
+                .position(|n| *n == death)
+                .expect("a death type"),
+            source: Some(container),
+            amount: body::max_health(&list.objects[rider]) * percent,
+            kill: false,
+        };
+        body::attempt_damage(list, ctx, rider, &info)?;
+        if !list.objects[rider].effectively_dead && percent == 1.0 {
+            kill(list, ctx, rider)?;
+        }
+    }
+    Ok(())
+}
+
+/// The first half of `OpenContain::removeFromContainViaIterator`: the rider
+/// leaves the container, comes back into the world at its position and on
+/// its layer, and `Object::onRemovedFrom` follows. `OpenContain`'s own
+/// `onRemoving` only plays sounds, so nothing else is done.
+fn remove_open_contain_rider(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    if list.objects[rider].contained_by != Some(container) {
+        return Ok(());
+    }
+    crate::partition::register_object(list, rider);
+    crate::pathfind::add_object_to_pathfind_map(list, ctx, rider);
+    let (position, layer) = (
+        list.objects[container].position,
+        list.objects[container].layer,
+    );
+    crate::object::set_position(list, ctx, rider, position)?;
+    crate::object::set_layer(list, ctx, rider, layer)?;
+    on_removed_from(list, ctx, rider);
+    Ok(())
+}
+
+/// `OpenContain::onDie` of a plain `OpenContain`: with an applicable die
+/// mux, its riders take their share of damage, `killRidersWhoAreNotFreeToExit`
+/// is the base empty one, and `removeAllContained` puts each back in the
+/// world at the container.
+fn open_contain_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    d: &OpenContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, container, &d.die_mux, info) {
+        return Ok(());
+    }
+    if d.damage_percentage_to_units > 0.0 {
+        let riders = contained_by_riders(list, container);
+        damage_contained_riders(
+            list,
+            ctx,
+            container,
+            &riders,
+            d.damage_percentage_to_units,
+            d.is_burned_death_to_units,
+        )?;
+    }
+    for rider in contained_by_riders(list, container) {
+        remove_open_contain_rider(list, ctx, container, rider)?;
+    }
+    Ok(())
+}
+
+/// `MobNexusContain::onRemoving`: `OpenContain`'s, then the rider is no
+/// longer held, leaves at the exit bone if there is one, takes the
+/// container's orientation and velocity if asked, scatters nearby (the
+/// default) and may fall. The extra slots it took are not kept, as the
+/// nexus's contain state is not modelled yet.
+fn mob_nexus_on_removing(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+    d: &MobNexusContainModuleData,
+) -> io::Result<()> {
+    crate::properties::clear_disabled(list, rider, crate::properties::DISABLED_HELD, ctx);
+    if !d.exit_bone.is_empty() {
+        let bones = crate::art::pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
+        if let Some(bone) = bones.first() {
+            let transform = crate::art::object_transform(list, container);
+            let world = transform.transform_vector(bone.translation());
+            crate::object::set_position(list, ctx, rider, world)?;
+        }
+    }
+    if d.orient_like_container_on_exit {
+        let angle = list.objects[container].orientation;
+        crate::object::set_orientation(list, ctx, rider, angle)?;
+    }
+    if d.keep_container_velocity_on_exit {
+        crate::contain::take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
+    }
+    if d.scatter_nearby_on_exit {
+        scatter_to_nearby_position(list, ctx, container, rider)?;
+    }
+    let [x, y, z] = list.objects[container].position;
+    if z - crate::terrain::ground_height(ctx.terrain, x, y) > 0.0 {
+        if let Some(p) = crate::physics::physics_module(list, ctx, rider) {
+            if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
+                physics.flags |= crate::physics::ALLOW_TO_FALL;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `OpenContain::scatterToNearbyPosition`: the rider faces a random way and
+/// walks there from the container's center, ignoring the container, or
+/// without an AI is put there at once.
+fn scatter_to_nearby_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    let angle = ctx.random.real_f32(0.0, std::f32::consts::TAU);
+    let min_radius = crate::minefield::bounding_circle_radius(&list.objects[container].geometry);
+    let max_radius = min_radius + min_radius / 2.0;
+    let center = list.objects[container].position;
+    let dist = ctx.random.real_f32(min_radius, max_radius);
+    let (x, y) = (
+        dist * angle.cos() + center[0],
+        dist * angle.sin() + center[1],
+    );
+    let layer = list.objects[container].layer;
+    let z = crate::ai::layer_height(list, ctx, x, y, layer)?;
+    crate::object::set_orientation(list, ctx, rider, angle)?;
+    let Some(ai) = crate::pathfind::ai_module(list, rider) else {
+        return crate::object::set_position(list, ctx, rider, [x, y, z]);
+    };
+    crate::object::set_position(list, ctx, rider, center)?;
+    let id = list.objects[container].id;
+    if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+        state.ignore_obstacle = id;
+    }
+    crate::ai::moving::ai_move_to_position(
+        list,
+        ctx,
+        rider,
+        ai,
+        [x, y, z],
+        crate::module::CommandSource::Ai,
+    )
+}
+
+/// `OpenContain::onDie` of a `MobNexusContain`, which inherits it: its
+/// riders take their share of damage, the base `killRidersWhoAreNotFreeToExit`
+/// does nothing, and `removeAllContained` sends each out through the
+/// nexus's own `onRemoving`.
+fn mob_nexus_on_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    d: &MobNexusContainModuleData,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    if !is_die_applicable(list, container, &d.open.die_mux, info) {
+        return Ok(());
+    }
+    if d.open.damage_percentage_to_units > 0.0 {
+        let riders = contained_by_riders(list, container);
+        damage_contained_riders(
+            list,
+            ctx,
+            container,
+            &riders,
+            d.open.damage_percentage_to_units,
+            d.open.is_burned_death_to_units,
+        )?;
+    }
+    for rider in contained_by_riders(list, container) {
+        if list.objects[rider].contained_by != Some(container) {
+            continue;
+        }
+        crate::partition::register_object(list, rider);
+        crate::pathfind::add_object_to_pathfind_map(list, ctx, rider);
+        let (position, layer) = (
+            list.objects[container].position,
+            list.objects[container].layer,
+        );
+        crate::object::set_position(list, ctx, rider, position)?;
+        crate::object::set_layer(list, ctx, rider, layer)?;
+        mob_nexus_on_removing(list, ctx, container, rider, d)?;
+        on_removed_from(list, ctx, rider);
+    }
+    Ok(())
 }
 
 /// `TransportContain::onRemoving`, without the world, position and layer
@@ -843,7 +1061,7 @@ fn remove_transport_rider_for_kill(
         }
         _ => {}
     }
-    on_removed_from_for_kill(list, ctx, rider);
+    on_removed_from(list, ctx, rider);
     Ok(())
 }
 
@@ -939,12 +1157,6 @@ pub(crate) fn on_die(
             continue;
         };
         let name = thing.behavior_modules[i].name.as_slice();
-        if UNPORTED_DIE_MODULES.contains(&name) {
-            return Err(unsupported(format!(
-                "{}'s onDie is not ported",
-                String::from_utf8_lossy(name)
-            )));
-        }
         if name == b"BridgeBehavior" {
             crate::bridge::on_die(list, ctx, object, module)?;
         }
@@ -985,6 +1197,14 @@ pub(crate) fn on_die(
             if let Some(ModuleData::TransportContain(d)) = module_data(list, ctx, object, module) {
                 crate::contain::transport_on_die(list, ctx, object, module, d, info)?;
             }
+        }
+        if let Some(ModuleData::OpenContain(d)) = module_data(list, ctx, object, module) {
+            open_contain_on_die(list, ctx, object, d, info)?;
+        }
+        // `MobNexusContain` has no `onDie` override: it inherits
+        // `OpenContain`'s and only its `onRemoving` differs.
+        if let Some(ModuleData::MobNexusContain(d)) = module_data(list, ctx, object, module) {
+            mob_nexus_on_die(list, ctx, object, d, info)?;
         }
         // InternetHackContain.cpp has no onDie override: it inherits
         // TransportContain's, and so OpenContain's.
@@ -1491,8 +1711,10 @@ fn create_crate_die(
 
 /// `CreateCrateDie::createCrate`: a weighted pick of the template's
 /// crates, placed near the dead (whose allies and neutrals do not block),
-/// or failing that at the edge of something large like rubble. Owning a
-/// crate by its maker is not ported; the crate's decal is the drawable's.
+/// or failing that at the edge of something large like rubble. A crate
+/// owned by its maker joins the maker's controlling player's default team;
+/// the killer's computer AI is not told of it, as the port keeps no crate
+/// ID. The crate's decal is the drawable's.
 fn create_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1520,16 +1742,18 @@ fn create_crate(
     let Some(spot) = spot else {
         return Ok(());
     };
-    if template.is_owned_by_maker {
-        return Err(unsupported(
-            "a crate owned by its maker is not ported".to_owned(),
-        ));
-    }
     let made = crate::object::new_object(list, ctx, crate_type, None, 0)?;
     crate::object::set_position(list, ctx, made, spot)?;
     let angle = ctx.random.real_f32(0.0, std::f32::consts::TAU);
     crate::object::set_orientation(list, ctx, made, angle)?;
-    crate::object::set_layer(list, ctx, made, layer)
+    crate::object::set_layer(list, ctx, made, layer)?;
+    if template.is_owned_by_maker {
+        let player = controlling_player(list, ctx, object);
+        if let Some(team) = ctx.players.players[player].default_team {
+            crate::capture::set_team(list, ctx, made, team)?;
+        }
+    }
+    Ok(())
 }
 
 fn create_object_die(

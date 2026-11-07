@@ -1350,11 +1350,13 @@ fn do_locomotor(
 /// `Locomotor::locoUpdate_maintainCurrentPosition`: the position to hold
 /// is where the object first held; the donut timer restarts and the
 /// locomotor stops braking. Legs, climbers, wheels, motorcycles, treads
-/// and other locomotors only stop turning and stop a moving object;
-/// the first five then need no calling. Hover and
-/// wings hold only while still, or wings above the terrain circle. Then the height behavior lifts the
-/// object toward its preferred height (over the surface or absolute),
-/// as a motive force. Thrust is not ported.
+/// and any other appearance only stop turning and stop a moving object;
+/// legs, climbers, wheels, motorcycles and treads then need no calling.
+/// Thrust moves toward the point at its least speed; hover brakes a
+/// motive object (moving across the ground), and wings circle a motive
+/// object above the terrain. Then the height behavior lifts the object
+/// toward its preferred height (over the surface or absolute), as a
+/// motive force.
 fn maintain_current_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1390,12 +1392,9 @@ fn maintain_current_position(
     };
     physics.turning = 0;
     // maintainCurrentPositionOther, which legs, wheels and treads also
-    // use: a motive object has its velocity scrubbed.
-    if matches!(
-        appearance,
-        "TWO_LEGS" | "CLIMBER" | "FOUR_WHEELS" | "MOTORCYCLE" | "TREADS" | "OTHER"
-    ) && motive
-    {
+    // use, and EA's default case: a motive object has its velocity
+    // scrubbed. Thrust, hover and wings have their own maintenance.
+    if !matches!(appearance, "THRUST" | "HOVER" | "WINGS") && motive {
         locomotion::scrub_velocity_2d(physics, 0.0);
     }
     let mut requires_constant_calling = match appearance {
@@ -1423,11 +1422,8 @@ fn maintain_current_position(
             }
             true
         }
-        name => {
-            return Err(unsupported(&format!(
-                "holding a {name} locomotor's position is not ported"
-            )))
-        }
+        // maintainCurrentPositionOther is also EA's default case.
+        _ => true,
     };
     if handle_behavior_z(
         list,
@@ -1577,11 +1573,9 @@ pub(crate) fn handle_behavior_z(
                 }
             }
         }
-        name => {
-            return Err(unsupported(&format!(
-                "a locomotor's {name} height is not ported"
-            )))
-        }
+        // EA's switch has no default case: any other value only needs
+        // calling every frame.
+        _ => requires_constant_calling = true,
     }
     Ok(requires_constant_calling)
 }
@@ -1956,10 +1950,10 @@ pub(crate) fn update_supply_truck(
 /// (moving the last into the place, which this pass then skips), and
 /// passengers join, up to ten, allowed to chase, wounded ones to be healed
 /// and, once the first pass has been, new; with a container, later
-/// occupants are new members from now on. Attacking with only new
-/// members would idle it (an error: nothing attacks yet); with no
-/// designated target or attack orders, it then runs the AI update,
-/// every frame.
+/// occupants are new members from now on, of any kind (a contain whose
+/// list the port does not keep by its contained objects' order). Attacking
+/// with only new members (or none) idles it. With no designated target or
+/// attack orders, it then runs the AI update, every frame.
 pub(crate) fn update_assault_transport(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1999,22 +1993,16 @@ pub(crate) fn update_assault_transport(
     }
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
-    let contain = o.modules.iter().find(|m| match m.kind {
+    let has_contain = o.modules.iter().any(|m| match m.kind {
         ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
         _ => false,
     });
-    if let Some(contain) = contain {
-        let passengers = match &contain.state {
-            ModuleState::Overlord(contain) | ModuleState::Transport(contain) => {
-                contain.contained.clone()
-            }
-            _ if list.objects.iter().any(|p| p.contained_by == Some(object)) => {
-                return Err(unsupported(
-                    "an assault transport's riders in another kind of container are not ported",
-                ));
-            }
-            _ => Vec::new(),
-        };
+    if has_contain {
+        // `contain->getContainedItemsList`: a transport's or garrison's own
+        // list, an overlord's (redirected once its portable structure is
+        // active), a tunnel's or cave's shared tracker, or the open
+        // container's containment order.
+        let passengers = group::rider_list(list, ctx, object);
         let ratio = match module_data(list, ctx, object, module) {
             Some(ModuleData::AssaultTransportAiUpdate(d)) => d.members_get_healed_at_life_ratio,
             _ => unreachable!("an assault transport"),
@@ -2047,12 +2035,50 @@ pub(crate) fn update_assault_transport(
         && state.members.iter().all(|m| m.new_member);
     ai_mut(list, object, module).assault_transport = Some(state);
     if pointless {
-        return Err(unsupported(
-            "an assault transport attacking without members is not ported",
-        ));
+        // `isAttackPointless`: attacking with only new members (or none)
+        // idles the transport from the AI and returns before the base
+        // update. `privateIdle` also idles its contained riders.
+        idle_with_riders(list, ctx, object, CommandSource::Ai)?;
+        return Ok(UPDATE_SLEEP_NONE);
     }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIUpdateInterface::privateIdle`'s contain loop, which an `aiIdle`
+/// reaches through `aiDoCommand`: the object enters idle from the source,
+/// then each contained rider with an AI idles from the same source.
+fn idle_with_riders(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    // `aiIdle`'s dispatch: a projectile's `privateIdle` returns at once,
+    // and the dead or a computer player's sleeping units do not listen.
+    let o = &list.objects[object];
+    if o.effectively_dead
+        || is_kind_of(&ctx.things.templates[o.template], "PROJECTILE")
+        || o.modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .is_none()
+    {
+        return Ok(());
+    }
+    let module = crate::pathfind::ai_module(list, object).expect("an AI module");
+    if moving::is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == AI_SLEEP
+    {
+        return Ok(());
+    }
+    crate::ai_player::ai_idle_from(list, ctx, object, source)?;
+    for rider in group::rider_list(list, ctx, object) {
+        if crate::pathfind::ai_module(list, rider).is_some() {
+            idle_with_riders(list, ctx, rider, source)?;
+        }
+    }
+    Ok(())
 }
 
 /// `setAllowedToChase`, on what still exists and has an AI.
@@ -2402,26 +2428,62 @@ pub(crate) fn update_railed_transport(
                 }
             }
         }
-        let Some((path, waypoint)) = closest else {
-            return Err(unsupported(
-                "a railed transport with no path's end to follow is not ported",
-            ));
-        };
-        moving::ai_follow_waypoint_path(list, ctx, object, module, waypoint, CommandSource::Ai)?;
-        let railed = ai_mut(list, object, module)
-            .railed
-            .as_mut()
-            .expect("a railed transport's state");
-        railed.current_path = path as i32;
-        railed.in_transit = true;
+        if let Some((path, waypoint)) = closest {
+            moving::ai_follow_waypoint_path(
+                list,
+                ctx,
+                object,
+                module,
+                waypoint,
+                CommandSource::Ai,
+            )?;
+            let railed = ai_mut(list, object, module)
+                .railed
+                .as_mut()
+                .expect("a railed transport's state");
+            railed.current_path = path as i32;
+            railed.in_transit = true;
+        } else {
+            // `pickAndMoveToInitialLocation` asserts a path end was found
+            // and follows the null waypoint: an immobile or disabled object
+            // stays; otherwise the machine is cleared and the follow
+            // state's null entry fails into idle, without `privateIdle`'s
+            // contained riders. The current path stays invalid; the transit
+            // check below leaves transit. The community tree still reads
+            // `m_path[-1]` first (retail's undefined read).
+            let o = &list.objects[object];
+            let mobile =
+                !is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0;
+            if mobile {
+                moving::clear_for_command(list, ctx, object, module, CommandSource::Ai)?;
+                moving::enter_idle(list, ctx, object, module);
+            }
+            ai_mut(list, object, module)
+                .railed
+                .as_mut()
+                .expect("a railed transport's state")
+                .in_transit = true;
+        }
     }
     let railed = ai(list, object, module)
         .railed
         .clone()
         .expect("a railed transport's state");
     if railed.in_transit {
-        let end = railed.paths[railed.current_path as usize].1;
-        let w = waypoint_by_id(ctx, end).expect("a railed transport's end waypoint");
+        let end = usize::try_from(railed.current_path)
+            .ok()
+            .and_then(|path| railed.paths.get(path))
+            .map(|&(_, end)| end);
+        let waypoint = end.and_then(|end| waypoint_by_id(ctx, end));
+        // The community guard: no waypoint to arrive at leaves transit.
+        let Some(w) = waypoint else {
+            ai_mut(list, object, module)
+                .railed
+                .as_mut()
+                .expect("a railed transport's state")
+                .in_transit = false;
+            return Ok(UPDATE_SLEEP_NONE);
+        };
         let l = ctx.terrain.map_or(&[][..], |t| t.waypoints)[w].location;
         let p = list.objects[object].position;
         let v = [l[0] - p[0], l[1] - p[1], l[2] - p[2]];

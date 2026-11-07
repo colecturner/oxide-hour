@@ -1318,10 +1318,13 @@ fn join_team(
 /// does nothing), the order waiting for this kind at that factory has one more:
 /// the unit joins the order's team and heads for its home. A supply truck for
 /// an order for one wants work and goes to a center wanting gatherers. A
-/// reinforcement is remembered. A dozer starts base building again, but
-/// `supplyTruck` is uninitialized in the original when no order is found, and
-/// true in the retail build, so such a dozer does not.
-pub(crate) fn on_unit_produced(
+/// reinforcement is remembered. A dozer that is not a supply truck starts base
+/// building again, or, when the bridge queue is waiting for one
+/// (`m_dozerQueuedForRepair`), becomes its reserved repair dozer and clears the
+/// wait. `supplyTruck` is uninitialized in the original unless the unit has a
+/// supply truck AI, and true in the retail build, so any other dozer does
+/// neither.
+pub fn on_unit_produced(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
@@ -1387,10 +1390,16 @@ pub(crate) fn on_unit_produced(
         }
     }
     let dozer = is_kind_of(&ctx.things.templates[template], "DOZER");
+    let unit_id = list.objects[unit].id;
     let ai = ai_of(ctx, player);
     if !supply_truck && dozer {
-        ai.build_delay = 0;
-        ai.structure_timer = 1;
+        if ai.dozer_queued_for_repair {
+            ai.repair_dozer = unit_id;
+            ai.dozer_queued_for_repair = false;
+        } else {
+            ai.build_delay = 0;
+            ai.structure_timer = 1;
+        }
     }
     ai_of(ctx, player).team_delay = 0;
     Ok(())

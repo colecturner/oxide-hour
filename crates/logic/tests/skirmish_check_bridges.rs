@@ -1,12 +1,12 @@
 // `AISkirmishPlayer::checkBridges`: a unit whose locomotor set cannot
 // quickly reach a waypoint looks for a destroyed bridge that joins the two
 // points and returns true as soon as one is found, even if its id is
-// invalid or no dozer exists. A valid, live, damaged bridge object is also
-// ordered repaired through the player's closest idle dozer. The port's
-// `can_repair_object` still refuses `KINDOF_BRIDGE`
-// (docs/COMPATIBILITY.md:3603), so the dispatch test gives the pathfinder
-// layer a damaged plain structure as its object, and the last test asserts
-// the retail boolean for a real bridge-kind object.
+// invalid or no dozer exists. The id goes to `AIPlayer::repairStructure`,
+// exactly as retail does, so a valid live damaged bridge joins the repair
+// queue; the queue's `updateBridgeRepair` pass does the dozer work. The
+// port's `can_repair_object` still refuses `KINDOF_BRIDGE`
+// (docs/COMPATIBILITY.md:3603), so the last test asserts a real
+// bridge-kind object is queued while starting no repair task.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -331,8 +331,17 @@ fn repair_target(list: &ObjectList, dozer: usize) -> Option<ObjectId> {
         .map(|task| task.target)
 }
 
+fn queued(ctx: &NewObjectContext<'_>, player: usize) -> Vec<ObjectId> {
+    ctx.players.players[player]
+        .ai
+        .as_ref()
+        .expect("a computer player")
+        .structures_to_repair
+        .clone()
+}
+
 #[test]
-fn a_damaged_stand_in_for_the_bridge_object_starts_the_closest_dozer_repair() {
+fn a_damaged_stand_in_for_the_bridge_object_joins_the_repair_queue() {
     // The first waypoint is on the unit's side, so the original's quick
     // path succeeds and the loop continues. The second needs the bridge.
     // `BridgePost` is a stand-in for the bridge's damage-system object: the
@@ -346,8 +355,15 @@ fn a_damaged_stand_in_for_the_bridge_object_starts_the_closest_dozer_repair() {
         |list, ctx, player, unit, dozer| {
             let dozer = dozer.expect("a dozer");
             let bridge = list.bridges[0].object.expect("the bridge's object");
+            let bridge_index = list.find(bridge).expect("the bridge object");
             assert!(check_bridges(list, ctx, player, unit, &[0, 1]).unwrap());
-            assert_eq!(repair_target(list, dozer), Some(bridge));
+            assert_eq!(queued(ctx, player), vec![bridge]);
+            assert_eq!(
+                repair_target(list, dozer),
+                None,
+                "checkBridges only queues; updateBridgeRepair sends the dozer"
+            );
+            assert_eq!(list.objects[bridge_index].id, bridge);
         },
     );
 }
@@ -373,7 +389,8 @@ fn an_intact_route_needs_no_bridge_repair() {
 #[test]
 fn a_broken_bridge_without_a_dozer_still_returns_true_like_retail() {
     // Retail's `checkBridges` only queues the structure; it never looks for
-    // a dozer, so the boolean is true even with no dozer on the map.
+    // a dozer, so the boolean is true and the queue fills even with no
+    // dozer on the map.
     with_game(
         true,
         true,
@@ -382,7 +399,9 @@ fn a_broken_bridge_without_a_dozer_still_returns_true_like_retail() {
         false,
         |list, ctx, player, unit, dozer| {
             assert!(dozer.is_none());
+            let bridge = list.bridges[0].object.expect("the bridge's object");
             assert!(check_bridges(list, ctx, player, unit, &[1]).unwrap());
+            assert_eq!(queued(ctx, player), vec![bridge]);
         },
     );
 }
@@ -407,7 +426,8 @@ fn a_unit_without_an_ai_is_ignored() {
 fn an_invalid_bridge_id_still_returns_true_without_a_repair() {
     // A connecting destroyed layer with no bridge object reads as
     // `INVALID_ID`; `findBrokenBridge` returns true and `repairStructure`
-    // ignores the id, so retail's caller still sees true.
+    // ignores the id, so retail's caller still sees true and the queue
+    // stays empty.
     with_game(
         true,
         true,
@@ -417,6 +437,7 @@ fn an_invalid_bridge_id_still_returns_true_without_a_repair() {
         |list, ctx, player, unit, dozer| {
             let dozer = dozer.expect("a dozer");
             assert!(check_bridges(list, ctx, player, unit, &[1]).unwrap());
+            assert!(queued(ctx, player).is_empty());
             assert_eq!(repair_target(list, dozer), None);
         },
     );
@@ -469,10 +490,11 @@ fn a_human_player_is_ignored_before_looking_for_a_dozer() {
 }
 
 #[test]
-fn a_bridge_kind_object_returns_true_but_starts_no_repair() {
+fn a_bridge_kind_object_returns_true_and_joins_the_queue() {
     // `can_repair_object` rejects `KINDOF_BRIDGE`
     // (docs/COMPATIBILITY.md:3603), but retail's `checkBridges` still
-    // returns true once the destroyed bridge joins the points.
+    // queues the object and returns true once the destroyed bridge joins
+    // the points; `updateBridgeRepair` retries it without starting a task.
     with_game(
         true,
         true,
@@ -483,6 +505,7 @@ fn a_bridge_kind_object_returns_true_but_starts_no_repair() {
             let dozer = dozer.expect("a dozer");
             let bridge = list.bridges[0].object.expect("the bridge's object");
             assert!(check_bridges(list, ctx, player, unit, &[1]).unwrap());
+            assert_eq!(queued(ctx, player), vec![bridge]);
             assert_eq!(repair_target(list, dozer), None);
             assert_eq!(list.objects[list.find(bridge).unwrap()].id, bridge);
         },

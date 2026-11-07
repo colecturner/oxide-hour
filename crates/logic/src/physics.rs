@@ -245,9 +245,12 @@ fn apply_random_rotation(
         return;
     }
     set_flag(p, ALLOW_BOUNCE, true);
-    p.yaw_rate += yaw * ctx.random.real_f32(-1.0, 1.0);
-    p.pitch_rate += pitch * ctx.random.real_f32(-1.0, 1.0);
-    p.roll_rate += roll * ctx.random.real_f32(-1.0, 1.0);
+    // `GameLogicRandomValue(-1.0f, 1.0f)` is the integer entry point
+    // (`LogicRandomValue.h:42`): the float literals truncate to -1 and 1,
+    // so each modifier is a whole step.
+    p.yaw_rate += yaw * ctx.random.inclusive_i32(-1, 1) as f32;
+    p.pitch_rate += pitch * ctx.random.inclusive_i32(-1, 1) as f32;
+    p.roll_rate += roll * ctx.random.inclusive_i32(-1, 1) as f32;
     crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
 }
 
@@ -1442,8 +1445,9 @@ pub(crate) fn carrier_deck_height(
 /// after the stunned destruction test.
 /// It sleeps forever once at rest on the ground. Stun relief and the stun
 /// bounce's destruction test are ported, but no shockwave damage sets the
-/// flag yet; freefall and an object tilted to the terrain's slope are not
-/// ported. A jet on a
+/// flag yet; freefall is not ported. An object tilted to the terrain's
+/// slope when it was placed or turned moves its already aligned
+/// transform like any other, the update not aligning it again. A jet on a
 /// carrier's deck (with its deck height status) stands on the deck, the
 /// carrier's deck height above the ground, and taxiing there it has
 /// friction as on the ground.
@@ -1474,7 +1478,6 @@ pub(crate) fn update(
     let rotation = o
         .rotation
         .unwrap_or_else(|| crate::art::orientation_rotation(o.orientation));
-    let stick_to_slope = is_kind_of(thing, "STICK_TO_TERRAIN_SLOPE");
     // applyFrictionalForces: taxiing on a deck with a height offset.
     let on_deck = status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0;
     let deck_taxiing = on_deck
@@ -1506,11 +1509,12 @@ pub(crate) fn update(
         }
         p.prev_accel = p.accel;
         if !held {
-            if stick_to_slope {
-                return Err(unsupported(
-                    "an object tilted to the terrain's slope moving with physics is not ported",
-                ));
-            }
+            // The original has no `STICK_TO_TERRAIN_SLOPE` branch here:
+            // the transform aligned when the object was placed or turned
+            // (`Thing::setPosition`/`setOrientation`) is integrated and
+            // written back, keeping its tilt. The update does not align it
+            // on the terrain again (reference/ea-PhysicsUpdate.cpp:652,
+            // :762-825).
             p.accel[2] += globals.gravity;
             if p.flags & APPLY_FRICTION2D_WHEN_AIRBORNE != 0 || !significantly_above || deck_taxiing
             {
