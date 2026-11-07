@@ -16,7 +16,7 @@ use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{
-    NewGameContext, PlayerList, Relationship, MAX_PLAYER_COUNT, VICTORY_NOBUILDINGS,
+    GameMode, NewGameContext, PlayerList, Relationship, MAX_PLAYER_COUNT, VICTORY_NOBUILDINGS,
     VICTORY_NOUNITS,
 };
 use iron_dunes_logic::team::TeamFactory;
@@ -151,6 +151,7 @@ impl Fixture {
             waypoints: &[],
         };
         players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        mark_multiplayer(&mut players);
         Self {
             data,
             keys,
@@ -175,6 +176,7 @@ impl Fixture {
         self.players
             .new_game(&mut self.teams, &mut self.sides, &mut ctx)
             .unwrap();
+        mark_multiplayer(&mut self.players);
     }
 
     fn run<F>(&mut self, f: F)
@@ -215,6 +217,15 @@ impl Fixture {
         pathfind::new_map(&mut list, &ctx);
         f(&mut list, &mut ctx);
     }
+}
+
+/// These sides stand for a LAN game: `GameLogic::startNewGame` runs with
+/// the client's game mode and TheNetwork present, so
+/// `VictoryConditions::update` tracks it.
+fn mark_multiplayer(players: &mut PlayerList) {
+    players.game_mode = GameMode::Lan;
+    players.network = true;
+    assert!(players.victory_is_tracked());
 }
 
 fn player_index(ctx: &mut NewObjectContext<'_>, name: &str) -> usize {

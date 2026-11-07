@@ -27,7 +27,7 @@ use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level};
 use crate::object::{
     new_object, set_layer, set_orientation, set_position, set_transform_matrix, NewObjectContext,
-    ObjectList,
+    ObjectId, ObjectList,
 };
 use crate::partition::{handle_partition_cell_maintenance, register_object, unregister_object};
 use crate::pathfind::destination::adjust_to_possible_destination;
@@ -86,6 +86,10 @@ pub struct TransportContain {
     pub load_sounds_enabled: bool,
     pub extra_slots_in_use: i32,
     pub redirection_activated: bool,
+    /// `HelixContain`'s `m_portableStructureID`: the portable structure
+    /// riding on the Helix, if it carries one. Every other container
+    /// leaves it unset.
+    pub portable_structure_id: Option<ObjectId>,
     pub payload_created: bool,
     /// `m_conditionState`: the drawable's condition at the last check.
     pub condition_state: u128,
@@ -106,6 +110,7 @@ impl Default for TransportContain {
             load_sounds_enabled: true,
             extra_slots_in_use: 0,
             redirection_activated: false,
+            portable_structure_id: None,
             payload_created: false,
             condition_state: 0,
             door_close_countdown: 0,
@@ -151,6 +156,49 @@ fn open_contain(list: &mut ObjectList, object: usize, module: usize) -> &mut Tra
         ModuleState::Overlord(contain) | ModuleState::Transport(contain) => contain,
         ModuleState::Garrison(state) => &mut state.contain,
         _ => unreachable!("a contain module"),
+    }
+}
+
+/// `HelixContain::getPortableStructure`: the object named by
+/// `m_portableStructureID`, if it still exists.
+pub(crate) fn helix_portable_structure(list: &ObjectList, helix: usize) -> Option<usize> {
+    let id = list.objects[helix]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) => contain.portable_structure_id,
+            _ => None,
+        })?;
+    list.find(id)
+}
+
+/// The `HelixContain` module of the object, if it has one.
+fn helix_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::HelixContain(_))
+        )
+    })
+}
+
+/// `HelixContain`'s `m_portableStructureID` held by the module.
+fn helix_portable_id(list: &ObjectList, container: usize, module: usize) -> Option<ObjectId> {
+    match &list.objects[container].modules[module].state {
+        ModuleState::Transport(contain) => contain.portable_structure_id,
+        _ => None,
+    }
+}
+
+fn set_helix_portable_id(
+    list: &mut ObjectList,
+    container: usize,
+    module: usize,
+    id: Option<ObjectId>,
+) {
+    match &mut list.objects[container].modules[module].state {
+        ModuleState::Transport(contain) => contain.portable_structure_id = id,
+        _ => unreachable!("a helix contain module"),
     }
 }
 
@@ -220,8 +268,8 @@ pub(crate) fn contain_module_data<'a>(
 /// passenger or, with `None`, anyone: `TransportContain` lets only
 /// infantry, or asks an overlord-style container it rides on; an overlord
 /// also lets portable structures and voids it when it is nested, as a
-/// helix does, which lets only infantry (none carries a portable structure
-/// yet). A garrison always does unless subdued; the other containers ask
+/// helix does, which lets its own portable structure and infantry. A
+/// garrison always does unless subdued; the other containers ask
 /// only `OpenContain`'s flag and, nested, the outer container, as do these
 /// after their own tests. The `PassengersFireUpgrade` that sets the flag is
 /// not ported.
@@ -252,7 +300,15 @@ pub(crate) fn is_passenger_allowed_to_fire(
             (&d.transport.open, false, true)
         }
         Some(ModuleData::HelixContain(d)) => {
-            if nested.is_some() || !passenger_is("INFANTRY") {
+            if nested.is_some() {
+                return Ok(false);
+            }
+            // `HelixContain::isPassengerAllowedToFire`: the portable
+            // structure it carries may always fire as itself.
+            if passenger.is_some() && passenger == helix_portable_structure(list, container) {
+                return Ok(true);
+            }
+            if !passenger_is("INFANTRY") {
                 return Ok(false);
             }
             (&d.transport.open, false, true)
@@ -386,6 +442,19 @@ fn is_valid_container_for(
     ctx: &NewObjectContext<'_>,
     check_capacity: bool,
 ) -> bool {
+    // `HelixContain::isValidContainerFor`: a portable structure is valid as
+    // the Helix's rider while it carries none, before the transport's
+    // kinds, player and slots are asked.
+    if matches!(
+        module_data(list, ctx, container, module),
+        Some(ModuleData::HelixContain(_))
+    ) && is_kind_of(
+        &ctx.things.templates[list.objects[rider].template],
+        "PORTABLE_STRUCTURE",
+    ) && helix_portable_id(list, container, module).is_none()
+    {
+        return true;
+    }
     // A "fake" container is judged by what is inside it: a paratrooper, not
     // his chute.
     let rider = crate::parachute::rider_of(list, rider).unwrap_or(rider);
@@ -456,15 +525,20 @@ pub(crate) fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -
 }
 
 /// `isEnclosingContainerFor` of whatever contains the rider: a garrison as
-/// its data says, never a parachute; an overlord's first rider rides on top;
-/// the rest enclose all. (A helix's portable structure rides on top too, but
-/// none is carried yet.)
+/// its data says, never a parachute; an overlord's first rider and a
+/// helix's portable structure ride on top; the rest enclose all.
 pub(crate) fn encloses(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     container: usize,
     rider: usize,
 ) -> bool {
+    if list.objects[container].modules.iter().any(|m| {
+        matches!(&m.state, ModuleState::Transport(contain)
+            if contain.portable_structure_id == Some(list.objects[rider].id))
+    }) {
+        return false;
+    }
     match contain_module_data(list, ctx, container) {
         Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
         Some(ModuleData::ParachuteContain(_)) => false,
@@ -475,8 +549,8 @@ pub(crate) fn encloses(
     }
 }
 
-/// `isEnclosingContainerFor`: an overlord's first rider rides on top,
-/// a transport encloses all.
+/// `isEnclosingContainerFor`: an overlord's first rider and a helix's
+/// portable structure ride on top, a transport encloses all.
 fn is_enclosing_container_for(
     list: &ObjectList,
     container: usize,
@@ -485,6 +559,9 @@ fn is_enclosing_container_for(
 ) -> bool {
     match &list.objects[container].modules[module].state {
         ModuleState::Overlord(contain) => contain.contained.first() != Some(&rider),
+        ModuleState::Transport(contain) => {
+            contain.portable_structure_id != Some(list.objects[rider].id)
+        }
         _ => true,
     }
 }
@@ -551,9 +628,12 @@ pub(crate) fn get_transport_slot_count(
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
 /// the rider joins the list, leaves the world if the container encloses
 /// it, the riders are redeployed, then `onContaining` and the rider's
-/// `onContainedBy`. Not ported: the armed riders' weapon set and the combat
-/// bike's weapon timer, which need weapons. The drawable's `LOADED` follows the list; the
-/// load sounds are off.
+/// `onContainedBy`. `HelixContain::addToContainList` instead designates a
+/// portable structure when the Helix carries none: it rides on top, off
+/// the list, with the Helix as its container; a second portable structure
+/// falls back to the transport's list. Not ported: the combat bike's
+/// weapon timer, which needs weapons. The drawable's `LOADED` follows the
+/// list; the load sounds are off.
 pub(crate) fn add_to_contain(
     list: &mut ObjectList,
     container: usize,
@@ -571,12 +651,27 @@ pub(crate) fn add_to_contain(
     }
     let thing = &ctx.things.templates[list.objects[rider].template];
     let player = controlling_player(list, ctx, rider);
-    let contain = overlord(list, container, module);
-    contain.contained.push(rider);
-    if is_kind_of(thing, "STEALTH_GARRISON") {
-        contain.stealth_units_contained += 1;
+    let helix = matches!(
+        module_data(list, ctx, container, module),
+        Some(ModuleData::HelixContain(_))
+    );
+    let portable = helix
+        && is_kind_of(thing, "PORTABLE_STRUCTURE")
+        && helix_portable_id(list, container, module).is_none();
+    if portable {
+        // `HelixContain::addToContainList`: fool the portable structure
+        // into thinking the Helix is its container; it does not join the
+        // contained list.
+        set_helix_portable_id(list, container, module, Some(list.objects[rider].id));
+        list.objects[rider].contained_by = Some(container);
+    } else {
+        let contain = overlord(list, container, module);
+        contain.contained.push(rider);
+        if is_kind_of(thing, "STEALTH_GARRISON") {
+            contain.stealth_units_contained += 1;
+        }
     }
-    contain.player_entered_mask = 1 << player;
+    overlord(list, container, module).player_entered_mask = 1 << player;
     let enclosing = is_enclosing_container_for(list, container, module, rider);
     if enclosing {
         remove_obj_from_world(list, ctx, rider)?;
@@ -608,7 +703,7 @@ pub(crate) fn add_to_contain(
     }
 
     // HelixContain::onContaining: the garrisoned version of its weapon.
-    if let Kind::Helix = kind {
+    if helix {
         list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
     }
 
@@ -969,9 +1064,11 @@ fn kill_toppled(
 }
 
 /// `TransportContain::update`, for a transport, an overlord (whose
-/// payload is already made) and the containers built on a transport.
-/// The first update makes the initial payload (a hacker's is not
-/// ported: its riders start hacking as they enter). With a health regen,
+/// payload is already made) and the containers built on a transport. A
+/// helix first moves the portable structure it carries to its own
+/// position and orientation. The first update makes the initial payload
+/// (a hacker's is not ported: its riders start hacking as they enter).
+/// With a health regen,
 /// each rider in `getContainedItemsList` (an activated overlord's first
 /// rider's contain, when it has one) below its maximum health heals
 /// `maxHealth * healthRegen / 100 * SECONDS_PER_LOGICFRAME_REAL` this
@@ -990,6 +1087,18 @@ pub(crate) fn update_transport(
     data: &TransportContainModuleData,
     kind: Kind<'_>,
 ) -> io::Result<u32> {
+    // `HelixContain::update`: the portable structure follows the Helix's
+    // position and orientation before the transport's update.
+    if let Kind::Helix = kind {
+        if let Some(portable) = helix_portable_structure(list, object) {
+            let (position, orientation) = (
+                list.objects[object].position,
+                list.objects[object].orientation,
+            );
+            set_position(list, ctx, portable, position)?;
+            set_orientation(list, ctx, portable, orientation)?;
+        }
+    }
     if !overlord(list, object, module).payload_created {
         if data.initial_payload.count > 0 {
             if let Kind::InternetHack = kind {
@@ -1121,6 +1230,11 @@ pub(crate) fn transport_on_die(
     d: &TransportContainModuleData,
     info: &DamageInfo,
 ) -> io::Result<()> {
+    // `HelixContain::onDie`: the portable structure it carries dies before
+    // the base `TransportContain::onDie`, which checks the die mux.
+    if let Some(portable) = helix_portable_structure(list, container) {
+        kill(list, ctx, portable)?;
+    }
     if !is_die_applicable(list, container, &d.open.die_mux, info) {
         return Ok(());
     }
@@ -2488,12 +2602,10 @@ pub(crate) fn is_valid_for_entering(
             }
             transport(&d.transport, Kind::Overlord(d))
         }
-        // HelixContain::isValidContainerFor: it carries no portable structure
-        // yet, so would take one.
-        ModuleData::HelixContain(d) => {
-            let thing = &ctx.things.templates[list.objects[rider].template];
-            is_kind_of(thing, "PORTABLE_STRUCTURE") || transport(&d.transport, Kind::Helix)
-        }
+        // `HelixContain::isValidContainerFor`: a portable structure is
+        // valid while the Helix carries none; everyone else asks the
+        // transport.
+        ModuleData::HelixContain(d) => transport(&d.transport, Kind::Helix),
         // TunnelTracker::isValidContainerFor: all units but aircraft.
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             let thing = &ctx.things.templates[list.objects[rider].template];
@@ -2619,21 +2731,15 @@ pub(crate) fn add_entering(
             Kind::RiderChange(d),
             ctx,
         ),
-        ModuleData::HelixContain(d) => {
-            let thing = &ctx.things.templates[list.objects[rider].template];
-            if is_kind_of(thing, "PORTABLE_STRUCTURE") {
-                return Err(not_enterable("a helix as its portable structure"));
-            }
-            add_to_contain(
-                list,
-                container,
-                module,
-                rider,
-                &d.transport,
-                Kind::Helix,
-                ctx,
-            )
-        }
+        ModuleData::HelixContain(d) => add_to_contain(
+            list,
+            container,
+            module,
+            rider,
+            &d.transport,
+            Kind::Helix,
+            ctx,
+        ),
         ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
         ModuleData::HealContain(_) => add_to_heal(list, ctx, container, rider),
         ModuleData::OverlordContain(d) => {
@@ -3423,13 +3529,26 @@ fn move_objects_with_me(
 }
 
 /// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says
-/// goodbye to its container.
+/// goodbye to its container. A Helix's portable structure was never on
+/// the list, so the Helix only forgets which object it carried.
 pub(crate) fn remove_from_contain(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
     rider: usize,
 ) -> io::Result<()> {
+    // `HelixContain::removeFromContain`: its portable structure is not in
+    // the contained list, so leaving only clears the Helix's designation.
+    if let Some(module) = helix_module(list, ctx, container) {
+        if is_kind_of(
+            &ctx.things.templates[list.objects[rider].template],
+            "PORTABLE_STRUCTURE",
+        ) && helix_portable_id(list, container, module) == Some(list.objects[rider].id)
+        {
+            set_helix_portable_id(list, container, module, None);
+            return Ok(());
+        }
+    }
     if let Some((module, d)) = crate::parachute::parachute_module(list, ctx, container) {
         if crate::parachute::rider_of(list, container) == Some(rider) {
             crate::parachute::remove_from_contain(list, ctx, container, module, d, rider)?;

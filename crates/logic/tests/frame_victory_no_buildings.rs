@@ -13,7 +13,9 @@ use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS, VICTORY_NOUNITS};
+use iron_dunes_logic::player::{
+    GameMode, NewGameContext, PlayerList, VICTORY_NOBUILDINGS, VICTORY_NOUNITS,
+};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
@@ -185,6 +187,12 @@ impl Fixture {
             waypoints: &[],
         };
         players.new_game(&mut teams, &mut sides, &mut ctx).unwrap();
+        // These sides stand for a LAN game: `GameLogic::startNewGame` runs
+        // with the client's game mode and TheNetwork present, so
+        // `VictoryConditions::update` tracks it.
+        players.game_mode = GameMode::Lan;
+        players.network = true;
+        assert!(players.victory_is_tracked());
         Self {
             data,
             keys,

@@ -240,7 +240,10 @@ pub(crate) fn current_locomotor_priority(
 
 /// `Pathfinder::validMovementTerrain` on the ground layer: a cell on the
 /// map that is an obstacle or impassable, or whose type the locomotor's
-/// own surfaces cross.
+/// own surfaces cross. The garrison and transport callers pass
+/// `LAYER_GROUND`, as `reference/ea-GarrisonContain.cpp:1518-1526` does;
+/// a moving unit's own checks use [`valid_movement_terrain_on_layer`]
+/// with its current layer.
 pub(crate) fn valid_movement_terrain(list: &ObjectList, surfaces: u32, pos: [f32; 3]) -> bool {
     valid_movement_terrain_on_layer(list, LAYER_GROUND, surfaces, pos)
 }
@@ -289,7 +292,7 @@ fn fix_invalid_position(
             let mut pos = list.objects[object].position;
             pos[0] += i as f32 * PATHFIND_CELL_SIZE_F;
             pos[1] += j as f32 * PATHFIND_CELL_SIZE_F;
-            if !valid_movement_terrain(list, surfaces, pos) {
+            if !valid_movement_terrain_on_layer(list, list.objects[object].layer, surfaces, pos) {
                 dx -= i.signum();
                 dy -= j.signum();
             }
@@ -504,7 +507,7 @@ pub(crate) fn move_towards_position(
     let air = surface("AIR");
     let pos = list.objects[object].position;
     if loco.surfaces & air == 0
-        && !valid_movement_terrain(list, loco.surfaces, pos)
+        && !valid_movement_terrain_on_layer(list, list.objects[object].layer, loco.surfaces, pos)
         && locomotor.flags & ALLOW_INVALID_POSITION == 0
         && fix_invalid_position(list, ctx, object, loco.surfaces, p)
     {
@@ -1222,9 +1225,17 @@ fn move_towards_position_wheels(
         let offset = [target_angle.cos() * distance, target_angle.sin() * distance];
         let next_pos = [pos[0] + offset[0], pos[1] + offset[1], pos[2]];
         let half_pos = [pos[0] + offset[0] / 2.0, pos[1] + offset[1] / 2.0, pos[2]];
-        if !valid_movement_terrain(list, loco.surfaces, half_pos)
-            || !valid_movement_terrain(list, loco.surfaces, next_pos)
-        {
+        if !valid_movement_terrain_on_layer(
+            list,
+            list.objects[object].layer,
+            loco.surfaces,
+            half_pos,
+        ) || !valid_movement_terrain_on_layer(
+            list,
+            list.objects[object].layer,
+            loco.surfaces,
+            next_pos,
+        ) {
             let (rotating, _) =
                 rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?;
             physics_mut(list, object, p).turning = rotating;
@@ -1528,4 +1539,57 @@ fn move_towards_position_treads(
         apply_motive_force(list, ctx, object, p, force);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pathfind::layer::PathfindLayer;
+    use crate::pathfind::{CellType, PathfindCell, Pathfinder};
+
+    /// `Locomotor::validMovementTerrain` reads the layer the unit is on:
+    /// a wheeled unit on a bridge deck must not be pushed off because the
+    /// ground cells under the deck are `BridgeImpassable`
+    /// (`reference/ea-Locomotor.cpp:993, 1402-1403, 1544`).
+    #[test]
+    fn a_unit_on_a_bridge_reads_the_deck_not_the_ground_beneath_it() {
+        let mut pathfinder = Pathfinder {
+            extent_hi: [2, 2],
+            cells: vec![
+                PathfindCell {
+                    kind: CellType::Clear,
+                    ..PathfindCell::default()
+                };
+                9
+            ],
+            ..Pathfinder::default()
+        };
+        pathfinder.cells[4].kind = CellType::BridgeImpassable;
+        pathfinder.layers[2] = PathfindLayer {
+            layer: 2,
+            origin: [0, 0],
+            size: [3, 3],
+            cells: vec![
+                PathfindCell {
+                    kind: CellType::Clear,
+                    ..PathfindCell::default()
+                };
+                9
+            ],
+            ..PathfindLayer::default()
+        };
+        let mut list = ObjectList::default();
+        list.pathfinder = pathfinder;
+        let ground = surface("GROUND");
+        let middle = [15.0, 15.0, 0.0];
+
+        assert!(
+            !valid_movement_terrain_on_layer(&list, LAYER_GROUND, ground, middle),
+            "the ground cell under the deck blocks the locomotor"
+        );
+        assert!(
+            valid_movement_terrain_on_layer(&list, 2, ground, middle),
+            "the deck cell is clear for the unit standing on the bridge"
+        );
+    }
 }

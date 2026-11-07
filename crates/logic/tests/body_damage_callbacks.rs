@@ -6,8 +6,9 @@
 // (reference/ea-GarrisonContain.cpp:1100), `OverchargeBehavior`'s
 // (reference/ea-OverchargeBehavior.cpp:158) and `OpenContain`'s and its
 // other subclasses' (reference/ea-OpenContain.h:125-127) do nothing.
-// A Helix's portable structure cannot be added by `contain.rs` yet, so its
-// state callback has nothing to act on.
+// A Helix's portable structure can be carried now, but body.rs does not
+// consult `m_portableStructureID` for its state callback yet, so the
+// callback still has nothing to act on.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
@@ -305,9 +306,9 @@ fn a_helix_without_a_portable_structure_has_nothing_to_tell() {
         let team = ctx.players.players[human].default_team.unwrap();
         let helix = spawn(list, ctx, b"Helix", team, [100.0, 100.0, 0.0]);
 
-        // `HelixContain` refuses to take a portable structure through
-        // `add_entering`, so these are ordinary state changes with nothing
-        // for its `onBodyDamageStateChange` to pass on.
+        // This Helix carries no portable structure, and `body.rs` does not
+        // consult `m_portableStructureID` yet, so these are ordinary state
+        // changes with nothing for its `onBodyDamageStateChange` to pass on.
         attempt_damage(list, ctx, helix, &normal_info(60.0)).unwrap();
         assert_eq!(health(&list.objects[helix]), 40.0);
         assert_eq!(body_state(list, helix), BODY_DAMAGED);

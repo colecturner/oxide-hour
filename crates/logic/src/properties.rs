@@ -666,19 +666,10 @@ fn first_contained_rider(
                 ModuleState::Transport(contain) => Some(&contain.contained),
                 _ => None,
             },
+            // `HelixContain::friend_getRider`: the portable structure named
+            // by `m_portableStructureID`, or null when it carries none.
             ModuleData::HelixContain(_) => {
-                let contained = match &list.objects[index].modules[module].state {
-                    ModuleState::Transport(contain) => &contain.contained,
-                    _ => return None,
-                };
-                // `m_portableStructureID`, which the port does not keep:
-                // only a portable structure can be the helix's rider.
-                return contained.iter().copied().find(|&rider| {
-                    is_kind_of(
-                        &ctx.things.templates[list.objects[rider].template],
-                        "PORTABLE_STRUCTURE",
-                    )
-                });
+                return crate::contain::helix_portable_structure(list, index)
             }
             // These keep `OpenContain::friend_getRider`'s null.
             ModuleData::OpenContain(_)

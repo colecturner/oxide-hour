@@ -50,6 +50,20 @@ pub enum PlayerType {
     Computer = 1,
 }
 
+/// `GameLogic.h`'s game mode, in the original's order. `None` is
+/// `GAME_NONE`, which the original keeps last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GameMode {
+    SinglePlayer,
+    Lan,
+    Skirmish,
+    Replay,
+    Shell,
+    Internet,
+    #[default]
+    None,
+}
+
 /// `TunnelTracker`: what a player's tunnels, or a set of joined caves, share.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TunnelTracker {
@@ -903,6 +917,18 @@ pub struct PlayerList {
     pub player_count: usize,
     /// The local player's index.
     pub local: usize,
+    /// `GameLogic::m_gameMode`.
+    pub game_mode: GameMode,
+    /// Whether `TheNetwork` exists, for `RecorderClass::isMultiplayer`.
+    pub network: bool,
+    /// Whether `TheSkirmishGameInfo` exists, for
+    /// `RecorderClass::isMultiplayer`. `prepare_skirmish_game_sides` stages
+    /// the saved sides that make a new game a skirmish.
+    pub skirmish_game_info: bool,
+    /// `VictoryConditions::m_localSlotNum`: the local player's slot, -1
+    /// when the local player is only an observer. `new_game` sets it from
+    /// the side that becomes local.
+    pub local_slot_num: i32,
     /// `VictoryConditions`' `m_victoryConditions`: `VICTORY_NOBUILDINGS`
     /// and/or `VICTORY_NOUNITS`; 0 until a new game sets them.
     pub victory_conditions: i32,
@@ -924,6 +950,10 @@ impl PlayerList {
             players: (0..MAX_PLAYER_COUNT).map(Player::new).collect(),
             player_count: 1,
             local: 0,
+            game_mode: GameMode::None,
+            network: false,
+            skirmish_game_info: false,
+            local_slot_num: -1,
             victory_conditions: 0,
             single_alliance_remaining: false,
             end_frame: 0,
@@ -942,6 +972,26 @@ impl PlayerList {
     /// `VictoryConditions::setVictoryConditions`.
     pub fn set_victory_conditions(&mut self, victory_conditions: i32) {
         self.victory_conditions = victory_conditions;
+    }
+
+    /// `VictoryConditions::update`'s early return: victory is only tracked
+    /// in a multiplayer game, and only for a local slot or an observer.
+    ///
+    /// `RecorderClass::isMultiplayer` is false for `GAME_SINGLE_PLAYER` and
+    /// `GAME_SHELL` and true when a network or `TheSkirmishGameInfo` exists
+    /// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/Recorder.cpp:1589`).
+    /// The port has no recorder game-info slots to inspect in a replay, so
+    /// a replay without a network or skirmish game info is not tracked.
+    /// `m_localSlotNum` is [`Self::local_slot_num`]; a local player that is
+    /// only an observer passes the gate as `m_isObserver` does.
+    pub fn victory_is_tracked(&self) -> bool {
+        if matches!(self.game_mode, GameMode::SinglePlayer | GameMode::Shell) {
+            return false;
+        }
+        if !self.network && !self.skirmish_game_info {
+            return false;
+        }
+        self.local_slot_num != -1 || self.players[self.local].observer
     }
 
     /// `findPlayerWithNameKey`: among the players in use.
@@ -1022,7 +1072,19 @@ impl PlayerList {
         }
         self.init(ctx);
 
+        self.network = ctx.network;
         let mut skirmish_stage = take_skirmish_stage();
+        self.skirmish_game_info = skirmish_stage.is_some();
+        // A staged skirmish start sets the mode for this game even when
+        // this `PlayerList` previously played a campaign: retail re-reads
+        // `m_gameMode` for every `startNewGame`
+        // (`reference/ea-GameLogic.cpp:1175`, `:1200-1206`, `:1313-1316`).
+        // A LAN or Internet caller has already set its own mode, which the
+        // skirmish preparation keeps.
+        if self.skirmish_game_info && !matches!(self.game_mode, GameMode::Lan | GameMode::Internet)
+        {
+            self.game_mode = GameMode::Skirmish;
+        }
         let mut set_local = false;
         let mut side = 0;
         while side < sides.sides.len() {
@@ -1067,12 +1129,14 @@ impl PlayerList {
             let key = ctx.name_keys.name_to_key(b"multiplayerIsLocal");
             if boolean(&sides.sides[side].dict, key).unwrap_or(false) {
                 self.local = p;
+                self.local_slot_num = p as i32;
                 set_local = true;
             }
             if !set_local && !ctx.network {
                 let key = ctx.name_keys.name_to_key(b"playerIsHuman");
                 if boolean(&sides.sides[side].dict, key).unwrap_or(false) {
                     self.local = p;
+                    self.local_slot_num = p as i32;
                     set_local = true;
                 }
             }
@@ -1086,6 +1150,7 @@ impl PlayerList {
         if !set_local && sides.sides.len() > 1 {
             self.players[1].set_player_type(PlayerType::Human, false, false);
             self.local = 1;
+            self.local_slot_num = 1;
         }
 
         self.init_teams_from_sides(teams, sides, ctx);
@@ -1130,6 +1195,7 @@ impl PlayerList {
             player.init(None, ctx);
         }
         self.local = 0;
+        self.local_slot_num = -1;
         self.single_alliance_remaining = false;
         self.end_frame = 0;
         self.is_defeated = [false; MAX_PLAYER_COUNT];

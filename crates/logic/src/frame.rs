@@ -160,6 +160,11 @@ fn update_module(
         // reads each weapon's status, which refreshes it once it can fire
         // again.
         "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
+        // TempWeaponBonusHelper.cpp: one that wakes has reached its timer
+        // and clears the condition it granted.
+        "TempWeaponBonus helper" => {
+            return crate::frame_updates::update_temp_weapon_bonus(list, ctx, at.object, at.module)
+        }
         // ObjectDefectionHelper.cpp: the timer runs in the Normal phase
         // among the other sleepy modules, not after them.
         "Defection helper" => return crate::capture::update_helper(list, at.object, ctx.frame),
@@ -274,6 +279,18 @@ fn update_module(
         Some(ModuleData::OCLUpdate(d)) => ocl::update(list, ctx, at.object, at.module, d),
         Some(ModuleData::StealthDetectorUpdate(d)) => {
             stealth::update_detector(list, ctx, at.object, d)
+        }
+        Some(ModuleData::GrantStealthBehavior(d)) => {
+            crate::frame_updates::update_grant_stealth(list, ctx, at.object, at.module, d)
+        }
+        Some(ModuleData::WeaponBonusUpdate(d)) => {
+            crate::frame_updates::update_weapon_bonus(list, ctx, at.object, d)
+        }
+        Some(ModuleData::OverchargeBehavior(d)) => {
+            crate::frame_updates::update_overcharge(list, ctx, at.object, at.module, d)
+        }
+        Some(ModuleData::ProneUpdate(_)) => {
+            crate::frame_updates::update_prone(list, at.object, at.module)
         }
         Some(ModuleData::DumbProjectileBehavior(d)) => {
             crate::projectile::update(list, ctx, at.object, at.module, d)
@@ -825,6 +842,10 @@ fn has_single_player_been_defeated(
 /// runs before eliminations, as in the original, and an already-defeated
 /// player is not defeated again.
 pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    // `VictoryConditions::update` returns at once outside a multiplayer game.
+    if !ctx.players.victory_is_tracked() {
+        return Ok(());
+    }
     if ctx.players.victory_conditions & (VICTORY_NOUNITS | VICTORY_NOBUILDINGS) == 0 {
         return Ok(());
     }

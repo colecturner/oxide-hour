@@ -11,7 +11,7 @@ use crate::object::{
     set_trigger_area_flags_for_change_in_position, NewObjectContext, ObjectList,
 };
 use crate::pathfind;
-use crate::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
+use crate::player::{GameMode, NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
 use crate::properties::update_obj_values_from_map_properties;
 use crate::script_engine::ScriptEngine;
 use crate::team::{TeamFactory, MAX_GENERIC_SCRIPTS};
@@ -142,6 +142,50 @@ pub fn start_campaign_game(
     multiplayer: &MultiplayerSettings,
     random: &mut Random,
 ) -> io::Result<Box<ScriptEngine>> {
+    start_single_player_game(players, teams, sides, ctx, multiplayer, random)
+}
+
+/// `GameLogic::startNewGame`'s Generals' Challenge branch. A challenge game
+/// runs in `GAME_SINGLE_PLAYER` but has a `TheChallengeGameInfo` whose only
+/// occupied slot is the local human general. That slot is human, so
+/// `isSkirmishOrSkirmishReplay` stays false and
+/// `TheSidesList->prepareForMP_or_Skirmish` does **not** run
+/// (`reference/ea-GameLogic.cpp:1313-1316`, `:1368-1514`): the map's own
+/// sides and unqualified teams stay as loaded, and the opponent general's
+/// map objects keep their `originalOwner` teams. Only after that are the
+/// challenge slot's `player0` side and default team, the replay observer,
+/// `validateSides` and `PlayerList::newGame` run. Callers place map objects
+/// and apply [`PlayerList::apply_challenge_relationships`] after this, as
+/// `startNewGame` does.
+///
+/// `slot` is the occupied challenge slot's dictionary as `startNewGame`
+/// builds it: `playerName`, `playerIsHuman`, `playerDisplayName`,
+/// `playerFaction`, the ally/enemy strings, `playerColor`,
+/// `multiplayerStartIndex` and `multiplayerIsLocal`. It is added after the
+/// map's sides, before the observer, with its `team<playerName>` singleton.
+pub fn start_challenge_game(
+    players: &mut PlayerList,
+    teams: &mut TeamFactory,
+    sides: &mut SidesList,
+    ctx: &mut NewGameContext<'_>,
+    multiplayer: &MultiplayerSettings,
+    random: &mut Random,
+    slot: &Dict,
+) -> io::Result<Box<ScriptEngine>> {
+    add_slot_side(sides, slot, ctx);
+    start_single_player_game(players, teams, sides, ctx, multiplayer, random)
+}
+
+/// The tail both single-player branches share: replay observer, validation,
+/// team factory reset, players and scripts, and `VICTORY_NOBUILDINGS`.
+fn start_single_player_game(
+    players: &mut PlayerList,
+    teams: &mut TeamFactory,
+    sides: &mut SidesList,
+    ctx: &mut NewGameContext<'_>,
+    multiplayer: &MultiplayerSettings,
+    random: &mut Random,
+) -> io::Result<Box<ScriptEngine>> {
     add_replay_observer(
         sides,
         &mut *ctx.name_keys,
@@ -152,11 +196,41 @@ pub fn start_campaign_game(
     // `TheTeamFactory->reset()` starts the ids over before `newGame`;
     // `PlayerList::newGame`'s `initFromSides` clears again but keeps them.
     teams.reset();
+    players.game_mode = GameMode::SinglePlayer;
     players.new_game(teams, sides, ctx)?;
     let scripts =
         crate::script_engine::new_map_for_players(teams, ctx.name_keys, random, sides, players);
     players.set_victory_conditions(VICTORY_NOBUILDINGS);
     Ok(scripts)
+}
+
+/// `startNewGame`'s slot loop for one occupied slot: the side dictionary
+/// unchanged, then its singleton `team<playerName>`.
+fn add_slot_side(sides: &mut SidesList, slot: &Dict, ctx: &mut NewGameContext<'_>) {
+    let player_name_key = ctx.name_keys.name_to_key(b"playerName");
+    let name = ascii(slot, player_name_key).unwrap_or_default();
+    if sides.sides.len() < MAX_SIDES {
+        sides.sides.push(SidesInfo {
+            dict: slot.clone(),
+            ..SidesInfo::default()
+        });
+    }
+    let team_name = [b"team".as_slice(), name.as_slice()].concat();
+    let mut team = Dict::default();
+    set(
+        &mut *ctx.name_keys,
+        &mut team,
+        b"teamName",
+        text(&team_name),
+    );
+    set(&mut *ctx.name_keys, &mut team, b"teamOwner", text(&name));
+    set(
+        &mut *ctx.name_keys,
+        &mut team,
+        b"teamIsSingleton",
+        DictValue::Bool(true),
+    );
+    sides.teams.push(team);
 }
 
 /// The team scripts `Player::initFromDict` qualifies with the start index.

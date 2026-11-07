@@ -82,6 +82,24 @@ pub enum ModuleKind {
 pub enum ModuleState {
     /// A helper, whose state is not modelled yet.
     Helper,
+    /// `TempWeaponBonusHelper`'s `m_currentBonus` and `m_frameToRemove`.
+    TempWeaponBonus {
+        /// `WEAPONBONUSCONDITION_INVALID` (-1) when none is granted.
+        current_bonus: i32,
+        frame_to_remove: u32,
+    },
+    /// `GrantStealthBehavior`'s `m_currentScanRadius`.
+    GrantStealth {
+        current_scan_radius: f32,
+    },
+    /// `OverchargeBehavior`'s `m_overchargeActive`.
+    Overcharge {
+        active: bool,
+    },
+    /// `ProneUpdate`'s `m_proneFrames`.
+    Prone {
+        frames: i32,
+    },
     /// `SubdualDamageHelper`, once told of subdual damage.
     SubdualDamageHelper {
         healing_step_countdown: i32,
@@ -421,17 +439,15 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 4] = [
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 3] = [
     b"BunkerBusterBehavior",
-    b"GrantStealthBehavior",
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 9] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 8] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
-    b"OverchargeBehavior",
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
     b"SpyVisionUpdate",
@@ -1774,11 +1790,20 @@ impl Module {
         if helper == Helper::WeaponStatus {
             update.set_wake_frame_unlisted(now, UPDATE_SLEEP_NONE, Phase::Final);
         }
+        // TempWeaponBonusHelper.cpp: no condition and no timer, asleep.
+        let state = if helper == Helper::TempWeaponBonus {
+            ModuleState::TempWeaponBonus {
+                current_bonus: -1,
+                frame_to_remove: 0,
+            }
+        } else {
+            ModuleState::Helper
+        };
         Self {
             kind: ModuleKind::Helper(helper),
             update: Some(update),
             upgrade: None,
-            state: ModuleState::Helper,
+            state,
         }
     }
 
@@ -2290,6 +2315,22 @@ impl Module {
             }
             // RebuildHoleBehavior.cpp: no wake frame.
             ModuleData::RebuildHoleBehavior(_) => ModuleState::RebuildHole(Default::default()),
+            // GrantStealthBehavior.cpp: the scan starts at StartRadius and
+            // wakes next frame.
+            ModuleData::GrantStealthBehavior(d) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::GrantStealth {
+                    current_scan_radius: d.start_radius,
+                }
+            }
+            // OverchargeBehavior.cpp: inactive and asleep until enabled.
+            ModuleData::OverchargeBehavior(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::Overcharge { active: false }
+            }
+            // ProneUpdate.cpp: no prone frames; it sets no wake frame, so
+            // it starts on this frame.
+            ModuleData::ProneUpdate(_) => ModuleState::Prone { frames: 0 },
             _ if WAKE_NEXT_FRAME_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Scheduled

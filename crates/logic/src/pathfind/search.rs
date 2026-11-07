@@ -3166,8 +3166,13 @@ fn examine_ground_cell_on_line(
     0
 }
 
-/// `Pathfinder::isGroundPathPassable`: each cell along the line is as wide as
-/// the path, or follows another of its bridge's.
+/// `Pathfinder::isGroundPathPassable`: each cell along the line, on its own
+/// layer, is as wide as the path, or follows another of its bridge's
+/// (`groundPathPassableCallback`). The line is looked at on `layer`, which
+/// the optimizer has already set to the layer being optimized onto, so the
+/// cells before a transition still report the ground's layer and must be as
+/// wide as the path: only a clear bridge cell following another cell of the
+/// same bridge gets past the width check.
 fn is_ground_path_passable(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -3180,12 +3185,22 @@ fn is_ground_path_passable(
     let (start, _) = world_to_cell(list, start);
     let (end, _) = world_to_cell(list, end);
     let ret = iterate_cells_along_line(&list.pathfinder, start, end, |from, to| {
-        if list.pathfinder.on(layer, to[0], to[1]).is_none() {
+        let Some(at) = list.pathfinder.on(layer, to[0], to[1]) else {
+            return Ok(0);
+        };
+        let to_layer = list.pathfinder.layer_of(at);
+        let wide = clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], to_layer, diameter);
+        if wide == diameter {
             return Ok(0);
         }
-        let wide = clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], layer, diameter);
-        if wide == diameter || (from.is_some() && layer != LAYER_GROUND) {
-            return Ok(0);
+        if let Some(from) = from {
+            if to_layer != LAYER_GROUND {
+                if let Some(f) = list.pathfinder.on(layer, from[0], from[1]) {
+                    if list.pathfinder.layer_of(f) == to_layer {
+                        return Ok(0);
+                    }
+                }
+            }
         }
         Ok(1)
     })?;

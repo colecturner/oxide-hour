@@ -12,7 +12,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::CommandSource;
-use crate::module::{AiState, ModuleKind, ModuleState, LOCOMOTORSET_TAXIING};
+use crate::module::{AiState, LocomotorGoalType, ModuleKind, ModuleState, LOCOMOTORSET_TAXIING};
 use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     OBJECT_STATUS_DESTROYED,
@@ -517,8 +517,7 @@ fn blocked_by(
     if backwards {
         return Ok(false);
     }
-    // Locomotor goals are set only with a path, which none has yet.
-    let other_moving = false;
+    let other_moving = ai(list, other).expect("an AI").locomotor_goal != LocomotorGoalType::None;
     let t = &list.objects[other];
     let other_pos = t.position;
     let (mut dx, mut dy) = (pos[0] - other_pos[0], pos[1] - other_pos[1]);

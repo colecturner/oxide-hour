@@ -1217,7 +1217,8 @@ pub(crate) fn on_die(
         if let Some(ModuleData::OverlordContain(o)) = module_data(list, ctx, object, module) {
             crate::contain::overlord_on_die(list, ctx, object, module, o, info)?;
         }
-        // HelixContain::onDie: it carries no portable structure to kill yet.
+        // HelixContain::onDie: its portable structure is killed first, then
+        // TransportContain::onDie runs.
         if let Some(ModuleData::HelixContain(h)) = module_data(list, ctx, object, module) {
             crate::contain::transport_on_die(list, ctx, object, module, &h.transport, info)?;
         }

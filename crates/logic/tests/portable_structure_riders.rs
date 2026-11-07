@@ -503,9 +503,9 @@ fn a_mobile_non_portable_rider_still_pursues() {
     });
 }
 
-/// Puts `rider` in `helix` without the unsupported portable-structure
-/// payload path: the container list and the rider's `contained_by` are the
-/// state that path would leave.
+/// Puts `rider` directly in `helix`'s contained list for these weapon
+/// tests; the real `HelixContain` designation path is covered by
+/// `helix_portable_structure.rs`.
 fn carry_portable_structure(list: &mut ObjectList, helix: usize, rider: usize) {
     let module = list.objects[helix]
         .modules

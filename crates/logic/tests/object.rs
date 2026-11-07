@@ -4368,6 +4368,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
             load_sounds_enabled: true,
             extra_slots_in_use: 1,
             redirection_activated: false,
+            portable_structure_id: None,
             payload_created: true,
             // LOADED and WEAPONSET_PLAYER_UPGRADE, at the update's check.
             condition_state: 1 << 70 | 1 << 17,
@@ -4613,6 +4614,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             load_sounds_enabled: true,
             extra_slots_in_use: 0,
             redirection_activated: true,
+            portable_structure_id: None,
             payload_created: true,
             condition_state: 0,
             frame_exit_not_busy: 0,
