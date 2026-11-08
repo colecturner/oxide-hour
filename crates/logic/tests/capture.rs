@@ -467,6 +467,7 @@ fn a_dying_garrison_hurts_its_riders_then_removes_them() {
             source: None,
             amount: 1000.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, bunker, &info).unwrap();
         assert_eq!(health(&list.objects[rider]), 50.0);

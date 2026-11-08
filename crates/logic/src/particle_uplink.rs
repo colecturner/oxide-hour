@@ -785,6 +785,7 @@ pub(crate) fn update(
                         source: Some(object),
                         amount: damage_per_pulse,
                         kill: false,
+                        status_type: 0,
                     };
                     let position = uplink.current_target_position;
                     let targets =

@@ -4373,6 +4373,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
             // LOADED and WEAPONSET_PLAYER_UPGRADE, at the update's check.
             condition_state: 1 << 70 | 1 << 17,
             frame_exit_not_busy: 0,
+            containing: false,
             door_close_countdown: 0,
             which_exit_path: 1,
         }
@@ -4474,6 +4475,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
     assert!(list.objects[made].effectively_dead);
@@ -4618,6 +4620,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             payload_created: true,
             condition_state: 0,
             frame_exit_not_busy: 0,
+            containing: false,
             door_close_countdown: 0,
             which_exit_path: 1,
         }
@@ -5736,6 +5739,7 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
         source: Some(enemy),
         amount: 1.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, shooter, &info).unwrap();
     let id = list.objects[enemy].id;
@@ -6027,6 +6031,7 @@ fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
         source: None,
         amount: hurt,
         kill: false,
+        status_type: 0,
     };
     iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
     assert_eq!(health(&list.objects[unit]), hurt);
@@ -7658,6 +7663,7 @@ fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
             source: None,
             amount: 1000.0,
             kill: true,
+            status_type: 0,
         },
     )
     .unwrap();
@@ -7970,6 +7976,7 @@ fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis()
         source: Some(raider),
         amount: 1.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, second, &info).unwrap();
     let raider_id = list.objects[raider].id;
@@ -7990,6 +7997,7 @@ fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis()
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, raider, &kill).unwrap();
     for _ in 0..400 {
@@ -8130,6 +8138,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, truck, &info).unwrap();
     assert!(list.objects[second].effectively_dead);
@@ -8246,6 +8255,7 @@ fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, helix, &info).unwrap();
     assert_eq!(list.objects[unit].contained_by, None);
@@ -8380,6 +8390,7 @@ fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
@@ -14932,6 +14943,7 @@ fn subdual_damage_disables_a_unit_until_it_heals_away() {
         source: None,
         amount: 120.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
     // Its health is untouched; past its greatest health, it is subdued.
@@ -15322,6 +15334,7 @@ fn a_subdued_missile_is_jammed_and_loses_its_victim() {
         source: None,
         amount: 150.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, fired, &info).unwrap();
     // Subdued, it shows it, and no longer heads for its victim, but for a
@@ -15615,6 +15628,7 @@ fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, flier, &info).unwrap();
     assert!(list.objects[flier].effectively_dead);
@@ -15736,6 +15750,7 @@ fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
         source,
         amount,
         kill: false,
+        status_type: 0,
     };
     // With a slave, the slave takes it.
     attempt_damage(&mut list, &mut ctx, hive, &blow(10.0, Some(shooter))).unwrap();
@@ -15830,6 +15845,7 @@ fn a_dying_building_leaves_a_hole_that_heals_while_it_waits() {
         source: None,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(&mut list, &mut ctx, shack, &blow).unwrap();
     // The hole stands where it stood, as big, its health as made but its
@@ -15942,6 +15958,7 @@ fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
         source: None,
         amount,
         kill: false,
+        status_type: 0,
     };
     // A killing blow leaves it alive on its second life, its rider hurt.
     attempt_damage(&mut list, &mut ctx, bus, &blow(1000.0)).unwrap();

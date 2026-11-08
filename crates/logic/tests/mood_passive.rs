@@ -315,6 +315,7 @@ fn damage(
         source: Some(source),
         amount,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(list, ctx, target, &info).unwrap();
 }

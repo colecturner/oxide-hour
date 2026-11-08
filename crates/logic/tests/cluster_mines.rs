@@ -340,6 +340,7 @@ fn kill_info() -> DamageInfo {
         source: None,
         amount: 1000.0,
         kill: true,
+        status_type: 0,
     }
 }
 

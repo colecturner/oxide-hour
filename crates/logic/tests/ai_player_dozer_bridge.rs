@@ -609,6 +609,7 @@ fn a_queued_bridge_is_retried_but_retail_still_refuses_its_repair() {
                 source: Some(dozer),
                 amount: 60.0,
                 kill: false,
+                status_type: 0,
             },
         )
         .unwrap();
@@ -774,6 +775,7 @@ fn find_dozer_leaves_the_reserved_repair_dozer_for_the_bridge_queue() {
                 source: Some(other),
                 amount: 60.0,
                 kill: false,
+                status_type: 0,
             },
         )
         .unwrap();

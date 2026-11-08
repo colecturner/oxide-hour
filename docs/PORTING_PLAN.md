@@ -631,6 +631,19 @@ Helix's carried portable structure follows its damage state.
 `CAMERA_MOD_FREEZE_TIME` stops by name, since its logic freeze needs the
 view's camera-path timing. The remaining limitations are the ones listed in
 `COMPATIBILITY.md` and the handoff below.
+Rounds 050 and 052 finish wave 050's damage, AI and containment pieces
+without claiming a new milestone: `DAMAGE_STATUS` sets the weapon's status
+for its duration through each object's `StatusDamageHelper`; an assault
+transport's deploying shot names its designated target, and
+`AssaultTransportAIUpdate` sends healthy members out to attack it, calls
+wounded ones back to be healed, resets on outside commands and hands its
+order to its members when it dies; a hijacker rides in an ejecting vehicle
+through `HijackerUpdate` and is ejected, by parachute when airborne, when
+the vehicle dies; a Helix makes its `PayloadTemplateName`s; and a bike's
+new rider replaces the old one by instant evacuation. The `MD_USA01`,
+`MD_CHI01` and `MD_GLA01` gates run 9,000 frames with no stop. The
+remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

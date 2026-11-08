@@ -171,6 +171,9 @@ fn update_module(
         "SubdualDamage helper" => {
             return crate::body::update_subdual_damage_helper(list, ctx, at.object, at.module)
         }
+        "StatusDamage helper" => {
+            return crate::body::update_status_damage_helper(list, ctx, at.object, at.module)
+        }
         _ => {}
     }
     match data {
@@ -520,10 +523,9 @@ fn update_module(
         Some(ModuleData::ProductionUpdate(_)) => {
             crate::production::update(list, ctx, at.object, at.module)
         }
-        // HijackerUpdate.cpp: only hijacking a vehicle (a crate collide,
-        // which is not ported) flags it for updating, so until then it
-        // does nothing, every frame.
-        Some(ModuleData::HijackerUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
+        Some(ModuleData::HijackerUpdate(d)) => {
+            crate::collide::update_hijacker(list, ctx, at.object, at.module, d)
+        }
         // BunkerBusterBehavior.cpp: every frame it would record the AI's
         // current victim and, on the crash-through frequency, play the
         // crashing FX on the client. The port takes the AI's current victim
@@ -573,8 +575,8 @@ fn update_module(
             &d.transport,
             contain::Kind::InternetHack,
         ),
-        // HelixContain.cpp: the portable structure it carries (none: none
-        // gets in yet) would follow it; then TransportContain's update.
+        // HelixContain.cpp: the portable structure it carries follows it;
+        // then TransportContain's update.
         Some(ModuleData::HelixContain(d)) => contain::update_transport(
             list,
             ctx,

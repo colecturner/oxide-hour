@@ -1944,16 +1944,146 @@ pub(crate) fn update_supply_truck(
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// `AssaultTransportAIUpdate::update`: a dead one tells its members (it
-/// has no orders to give them) they may no longer chase, and sleeps
-/// forever. Otherwise members dead or commanded by others leave the group
-/// (moving the last into the place, which this pass then skips), and
-/// passengers join, up to ten, allowed to chase, wounded ones to be healed
-/// and, once the first pass has been, new; with a container, later
-/// occupants are new members from now on, of any kind (a contain whose
-/// list the port does not keep by its contained objects' order). Attacking
-/// with only new members (or none) idles it. With no designated target or
-/// attack orders, it then runs the AI update, every frame.
+/// `AssaultTransportAIUpdate::beginAssault`: a deploying shot at a victim
+/// designates it; the transport keeps its members and orders.
+pub(crate) fn begin_assault(list: &mut ObjectList, object: usize, victim: Option<usize>) {
+    let Some(victim) = victim else {
+        return;
+    };
+    let Some(module) = crate::pathfind::ai_module(list, object) else {
+        return;
+    };
+    let target = list.objects[victim].id;
+    if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
+        state.designated_target = target;
+    }
+}
+
+/// `isMemberWounded`: below the module's `MembersGetHealedAtLifeRatio`.
+fn is_member_wounded(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    member: usize,
+) -> bool {
+    let ratio = match module_data(list, ctx, object, module) {
+        Some(ModuleData::AssaultTransportAiUpdate(d)) => d.members_get_healed_at_life_ratio,
+        _ => unreachable!("an assault transport"),
+    };
+    member_health(list, member).is_some_and(|(health, max)| health / max < ratio)
+}
+
+/// `isMemberHealthy`: at full health.
+fn is_member_healthy(list: &ObjectList, member: usize) -> bool {
+    member_health(list, member).is_some_and(|(health, max)| health == max)
+}
+
+fn member_health(list: &ObjectList, member: usize) -> Option<(f32, f32)> {
+    list.objects[member]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::ActiveBody(body) => Some((body.current_health, body.max_health)),
+            _ => None,
+        })
+}
+
+/// `getAIStateType() == AI_ENTER`.
+fn is_entering(list: &ObjectList, member: usize, module: usize) -> bool {
+    ai(list, member, module)
+        .machine
+        .as_ref()
+        .is_some_and(|machine| matches!(machine.state, AiStateId::Enter(_)))
+}
+
+/// `retrieveMembers`: every outside member not already entering goes
+/// back inside.
+pub(crate) fn retrieve_assault_members(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let members = {
+        let state = ai(list, object, module)
+            .assault_transport
+            .as_ref()
+            .expect("an assault transport");
+        state.members.clone()
+    };
+    for member in members {
+        let Some(id) = list.find(member.id) else {
+            continue;
+        };
+        let Some(m) = crate::pathfind::ai_module(list, id) else {
+            continue;
+        };
+        if list.objects[id].contained_by.is_none() && !is_entering(list, id, m) {
+            crate::ai::moving::ai_enter(list, ctx, id, m, object, CommandSource::Ai)?;
+        }
+    }
+    Ok(())
+}
+
+/// `giveFinalOrders`: a dead transport transfers its attack object or
+/// attack move to its members, from the player, and stops them chasing.
+fn give_assault_final_orders(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let orders = ai(list, object, module)
+        .assault_transport
+        .clone()
+        .expect("an assault transport");
+    for member in &orders.members {
+        let Some(id) = list.find(member.id) else {
+            continue;
+        };
+        let Some(m) = crate::pathfind::ai_module(list, id) else {
+            continue;
+        };
+        let designated = list.find(orders.designated_target);
+        if let Some(target) = designated.filter(|_| orders.is_attack_object) {
+            crate::ai::attack::ai_attack_object_with_max_shots(
+                list,
+                ctx,
+                id,
+                m,
+                target,
+                crate::weapon::NO_MAX_SHOTS_LIMIT,
+                CommandSource::Player,
+            )?;
+        } else if orders.is_attack_move {
+            crate::ai::moving::ai_attack_move_to_position(
+                list,
+                ctx,
+                id,
+                m,
+                orders.attack_move_goal,
+                CommandSource::Player,
+            )?;
+        }
+        set_allowed_to_chase(list, member.id, false);
+    }
+    Ok(())
+}
+
+/// `AssaultTransportAIUpdate::update`: a dead one gives its members
+/// final orders (it has nothing else to give them) and sleeps forever.
+/// Otherwise members dead or commanded by others leave the group (moving
+/// the last into the place, which this pass then skips), and passengers
+/// join, up to ten, allowed to chase, wounded ones to be healed and, once
+/// the first pass has been, new; with a container, later occupants are
+/// new members from now on, of any kind (a contain whose list the port
+/// does not keep by its contained objects' order). Attacking with only
+/// new members (or none) idles it. With a designated target, contained
+/// healthy members leave to fight, wounded outside members go back to be
+/// healed, and other outside members attack the target; without one, an
+/// attack move is reissued or (for an attack-object order) the members
+/// return. Then it runs the AI update, every frame.
 pub(crate) fn update_assault_transport(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1970,23 +2100,25 @@ pub(crate) fn update_assault_transport(
     };
     if list.objects[object].effectively_dead {
         let state = assault(list);
-        for member in &state.members {
-            set_allowed_to_chase(list, member.id, false);
-        }
         ai_mut(list, object, module).assault_transport = Some(state);
+        give_assault_final_orders(list, ctx, object, module)?;
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     let mut state = assault(list);
+    let mut members = std::mem::take(&mut state.members);
     let mut i = 0;
-    while i < state.members.len() {
-        let id = state.members[i].id;
+    while i < members.len() {
+        let id = members[i].id;
         let gone = list.find(id).is_none_or(|member| {
             list.objects[member].effectively_dead
                 || crate::pathfind::ai_module(list, member)
                     .is_some_and(|m| ai(list, member, m).last_command_source != CommandSource::Ai)
         });
         if gone {
-            state.members.swap_remove(i);
+            // Move the last real member into this slot, as the original
+            // does; the for-loop still advances past it.
+            members[i] = *members.last().expect("a member");
+            members.pop();
             set_allowed_to_chase(list, id, false);
         }
         i += 1;
@@ -2009,20 +2141,14 @@ pub(crate) fn update_assault_transport(
         };
         for passenger in passengers {
             let id = list.objects[passenger].id;
-            if state.members.iter().any(|m| m.id == id) {
+            if members.iter().any(|m| m.id == id) {
                 continue;
             }
-            if state.members.len() < MAX_TRANSPORT_SLOTS {
+            if members.len() < MAX_TRANSPORT_SLOTS {
                 set_allowed_to_chase(list, id, true);
-                let body = list.objects[passenger]
-                    .modules
-                    .iter()
-                    .find_map(|m| match &m.state {
-                        ModuleState::ActiveBody(body) => Some(body),
-                        _ => None,
-                    });
-                let wounded = body.is_some_and(|b| b.current_health / b.max_health < ratio);
-                state.members.push(AssaultMember {
+                let wounded =
+                    member_health(list, passenger).is_some_and(|(h, max)| h / max < ratio);
+                members.push(AssaultMember {
                     id,
                     healing: wounded,
                     new_member: state.new_occupants_are_new_members,
@@ -2032,7 +2158,8 @@ pub(crate) fn update_assault_transport(
         state.new_occupants_are_new_members = true;
     }
     let pointless = list.objects[object].status & OBJECT_STATUS_IS_ATTACKING != 0
-        && state.members.iter().all(|m| m.new_member);
+        && members.iter().all(|m| m.new_member);
+    state.members = members;
     ai_mut(list, object, module).assault_transport = Some(state);
     if pointless {
         // `isAttackPointless`: attacking with only new members (or none)
@@ -2040,6 +2167,72 @@ pub(crate) fn update_assault_transport(
         // update. `privateIdle` also idles its contained riders.
         idle_with_riders(list, ctx, object, CommandSource::Ai)?;
         return Ok(UPDATE_SLEEP_NONE);
+    }
+
+    // Reacquire the designated target; a dead one counts as none.
+    let orders = ai(list, object, module)
+        .assault_transport
+        .clone()
+        .expect("an assault transport");
+    let designated = list
+        .find(orders.designated_target)
+        .filter(|&target| !list.objects[target].effectively_dead);
+    if let Some(target) = designated {
+        // Look for members not currently attacking this target.
+        for member in &orders.members {
+            let Some(id) = list.find(member.id) else {
+                continue;
+            };
+            let Some(m) = crate::pathfind::ai_module(list, id) else {
+                continue;
+            };
+            let contained = list.objects[id].contained_by.is_some();
+            let wounded = is_member_wounded(list, ctx, object, module, id);
+            if contained && is_member_healthy(list, id) && !member.new_member {
+                // This contained member is healthy, so it exits to fight;
+                // new members are exempt.
+                crate::ai::deliver::ai_exit(list, ctx, id, m)?;
+            }
+            if !contained {
+                if wounded {
+                    if !is_entering(list, id, m) {
+                        // Wounded members go back to be healed.
+                        crate::ai::moving::ai_enter(list, ctx, id, m, object, CommandSource::Ai)?;
+                    }
+                } else if !ai(list, id, m).is_moving()
+                    && crate::ai::attack::goal_object(list, id, m) != list.objects[target].id
+                {
+                    // Outside and waiting: attack the designated target.
+                    crate::ai::attack::ai_attack_object_with_max_shots(
+                        list,
+                        ctx,
+                        id,
+                        m,
+                        target,
+                        crate::weapon::NO_MAX_SHOTS_LIMIT,
+                        CommandSource::Ai,
+                    )?;
+                }
+            }
+        }
+    } else if orders.is_attack_move {
+        let moving = ai(list, object, module)
+            .machine
+            .as_ref()
+            .is_some_and(|machine| matches!(machine.state, AiStateId::AttackMoveTo(_)));
+        if !moving {
+            // Continue towards the attack-move area.
+            crate::ai::moving::ai_attack_move_to_position(
+                list,
+                ctx,
+                object,
+                module,
+                orders.attack_move_goal,
+                CommandSource::Ai,
+            )?;
+        }
+    } else if orders.is_attack_object {
+        retrieve_assault_members(list, ctx, object, module)?;
     }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)

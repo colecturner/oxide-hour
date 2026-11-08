@@ -201,6 +201,7 @@ fn taking_damage_blocks_stealth_for_two_frames() {
         source: None,
         amount: 5.0,
         kill: false,
+        status_type: 0,
     };
     let states = run_frames(b"Ghost", 5, |list, ctx, made, frame| {
         if frame == 3 {
@@ -301,6 +302,7 @@ fn without_the_condition_damage_does_not_block_stealth() {
         source: None,
         amount: 5.0,
         kill: false,
+        status_type: 0,
     };
     let states = run_frames(b"Control", 5, |list, ctx, made, frame| {
         if frame == 3 {

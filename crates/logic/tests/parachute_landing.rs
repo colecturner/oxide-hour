@@ -247,6 +247,7 @@ fn release(
         source: None,
         amount: 1000.0,
         kill: true,
+        status_type: 0,
     };
     attempt_damage(list, ctx, chute, &info)
 }

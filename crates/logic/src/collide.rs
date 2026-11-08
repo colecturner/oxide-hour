@@ -17,7 +17,7 @@ use crate::object::{
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{CrateCollideModuleData, ModuleData};
+use iron_dunes_data::module::{CrateCollideModuleData, HijackerUpdateModuleData, ModuleData};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -51,6 +51,23 @@ pub struct CollideInfo {
 pub struct CollideLocAndNormal {
     pub loc: [f32; 3],
     pub normal: [f32; 3],
+}
+
+/// `HijackerUpdate`'s state: `m_targetID`, `m_ejectPos`, `m_update`,
+/// `m_isInVehicle` and `m_wasTargetAirborne`, all clear from the
+/// constructor.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HijackerRide {
+    /// `m_targetID`, `INVALID_ID` when not riding.
+    pub target: crate::object::ObjectId,
+    /// `m_ejectPos`: the target's position at the last update.
+    pub eject_pos: [f32; 3],
+    /// `m_update`.
+    pub update: bool,
+    /// `m_isInVehicle`.
+    pub is_in_vehicle: bool,
+    /// `m_wasTargetAirborne`.
+    pub was_target_airborne: bool,
 }
 
 /// `GeometryInfo::getMaxHeightAbovePosition`.
@@ -434,6 +451,7 @@ fn squish_collide(
             kill: false,
             source: Some(other),
             amount: HUGE_DAMAGE_AMOUNT,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
         // `friend_setUndetectedDefector( FALSE )`: my secret is out.
@@ -754,9 +772,9 @@ fn execute_car_bomb_crate(
 /// and then idle, and has every pending dozer task cancelled. The hijacker's
 /// script name goes to the target and the greater of their two veterancy levels
 /// is put on both. With no `EjectPilotDie` on the target the hijacker is
-/// destroyed and the crate used up; the original's HijackerUpdate ride in a
-/// vehicle that can eject is not ported, and is refused before any of the
-/// target's state changes.
+/// destroyed and the crate used up; with one, the hijacker's `HijackerUpdate`
+/// rides in the target, hidden and out of the partition manager, until the
+/// target is gone.
 fn execute_hijack_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -768,25 +786,8 @@ fn execute_hijack_crate(
             return Ok(false);
         }
     }
-    // The original reads this after converting, but its ejection branch rides
-    // along in the vehicle through `HijackerUpdate`, which is not ported.
-    // Refuse the case before changing the target instead of leaving it half
-    // converted.
-    let target_can_eject = ctx.things.templates[list.objects[other].template]
-        .behavior_modules
-        .iter()
-        .any(|module| {
-            matches!(
-                ctx.things.module_data[module.data].data,
-                ModuleData::EjectPilotDie(_)
-            )
-        });
-    if target_can_eject {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a hijacker riding in a vehicle that can eject its pilot is not ported",
-        ));
-    }
+    // `TheRadar->tryInfiltrationEvent`, the `EVA_VehicleStolen` event and the
+    // `HijackDriver` audio event are the client's.
     // `Player::getDefaultTeam` returns null in the original, and `setTeam`
     // could take that null team. A null team has no representation here, so it
     // stands in as the neutral player's default team, as `Object`'s
@@ -827,8 +828,167 @@ fn execute_hijack_crate(
         .max(list.objects[other].veterancy_level);
     crate::object::set_veterancy_level(list, object, level, ctx)?;
     crate::object::set_veterancy_level(list, other, level, ctx)?;
-    crate::destroy::destroy_object(list, ctx, object)?;
-    Ok(true)
+
+    let target_can_eject = ctx.things.templates[list.objects[other].template]
+        .behavior_modules
+        .iter()
+        .any(|module| {
+            matches!(
+                ctx.things.module_data[module.data].data,
+                ModuleData::EjectPilotDie(_)
+            )
+        });
+    if !target_can_eject {
+        crate::destroy::destroy_object(list, ctx, object)?;
+        return Ok(true);
+    }
+
+    // `findUpdateModule(NAMEKEY("HijackerUpdate"))`: only the first one is
+    // touched. A hijacker without one still leaves the world below; the
+    // original does not check for it.
+    if let Some(module) = hijacker_update_module(list, ctx, object) {
+        let target = list.objects[other].id;
+        let ride = hijacker_ride_mut(list, object, module);
+        ride.target = target;
+        ride.is_in_vehicle = true;
+        ride.update = true;
+        // `m_ejectPos` is not written here: the original leaves the last
+        // ride's position until the next update overwrites it.
+        list.objects[object].status |=
+            OBJECT_STATUS_NO_COLLISIONS | status_bit("MASKED") | status_bit("UNSELECTABLE");
+    }
+    // `obj->leaveGroup()`: groups are not kept.
+    if crate::pathfind::ai_module(list, object).is_some() {
+        // By idling, the hijacker does not re-enter the target after this.
+        crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
+    }
+    // The new ride takes the hijacker's vision and shroud clearing range.
+    let vision = list.objects[object].vision_range;
+    let shroud = list.objects[object].shroud_clearing_range;
+    list.objects[other].vision_range = vision;
+    crate::shroud_range::set_shroud_clearing_range(list, ctx, other, shroud);
+    // The hijacker rides hidden: out of the partition manager, its drawable
+    // hidden in the original (the client's). The crate is not used up.
+    crate::partition::unregister_object(list, object);
+    Ok(false)
+}
+
+/// The first `HijackerUpdate` behavior module, as `findUpdateModule` finds it.
+fn hijacker_update_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+    list.objects[object]
+        .modules
+        .iter()
+        .position(|module| match module.kind {
+            ModuleKind::Behavior(i) => nuggets[i].name == b"HijackerUpdate",
+            ModuleKind::Helper(_) => false,
+        })
+}
+
+fn hijacker_ride_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut HijackerRide {
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Hijacker(ride) => ride,
+        _ => unreachable!("a HijackerUpdate"),
+    }
+}
+
+/// `HijackerUpdate::update`: while flagged, a hijacker in a vehicle follows
+/// the target's position, keeps the greater of their veterancy levels on both,
+/// and records whether the target is significantly above the terrain and where
+/// it last was. Once the target is gone it rejoins the partition manager,
+/// takes back its collisions, mask and selectability, idles, and drops into
+/// the `ParachuteName` container at the recorded position if the target was
+/// airborne. The drawable's visibility is the client's. Every frame.
+pub(crate) fn update_hijacker(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &HijackerUpdateModuleData,
+) -> io::Result<u32> {
+    let ride = hijacker_ride_mut(list, object, module);
+    let (update, in_vehicle, target, eject_pos, was_airborne) = (
+        ride.update,
+        ride.is_in_vehicle,
+        ride.target,
+        ride.eject_pos,
+        ride.was_target_airborne,
+    );
+    if !update {
+        return Ok(crate::update::UPDATE_SLEEP_NONE);
+    }
+    if !in_vehicle {
+        hijacker_ride_mut(list, object, module).was_target_airborne = false;
+        return Ok(crate::update::UPDATE_SLEEP_NONE);
+    }
+    let Some(target) = list.find(target) else {
+        return eject_hijacker(list, ctx, object, module, was_airborne, eject_pos, data);
+    };
+    // The target is alive: follow it, sample the ejection facts, then give
+    // both the greater veterancy level.
+    let position = list.objects[target].position;
+    crate::object::set_position(list, ctx, object, position)?;
+    let airborne = crate::ai::chase::is_significantly_above_terrain(list, ctx, target);
+    {
+        let ride = hijacker_ride_mut(list, object, module);
+        ride.was_target_airborne = airborne;
+        ride.eject_pos = position;
+    }
+    let level = list.objects[object]
+        .veterancy_level
+        .max(list.objects[target].veterancy_level);
+    crate::object::set_veterancy_level(list, object, level, ctx)?;
+    crate::object::set_veterancy_level(list, target, level, ctx)?;
+    Ok(crate::update::UPDATE_SLEEP_NONE)
+}
+
+/// The target is gone: `HijackerUpdate::update`'s ejection branch.
+fn eject_hijacker(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    was_target_airborne: bool,
+    eject_pos: [f32; 3],
+    data: &HijackerUpdateModuleData,
+) -> io::Result<u32> {
+    crate::partition::register_object(list, object);
+    // `getDrawable()->setDrawableHidden(false)` is the client's.
+    let clear = OBJECT_STATUS_NO_COLLISIONS | status_bit("MASKED") | status_bit("UNSELECTABLE");
+    list.objects[object].status &= !clear;
+    if crate::pathfind::ai_module(list, object).is_some() {
+        crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
+    }
+    if was_target_airborne {
+        if let Some(template) = ctx.things.find_index(&data.parachute_name) {
+            let team = list.objects[object].team;
+            let container = crate::object::new_object(list, ctx, template, Some(team), 0)?;
+            crate::object::set_position(list, ctx, container, eject_pos)?;
+            if let Some((module, d)) = crate::parachute::parachute_module(list, ctx, container) {
+                if crate::parachute::is_valid_container_for(list, ctx, container, module, object, d)
+                {
+                    crate::parachute::add_to_contain(list, ctx, container, module, object)?;
+                }
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "a hijacker's ParachuteName container other than a ParachuteContain is not ported",
+                ));
+            }
+        }
+    }
+    {
+        let ride = hijacker_ride_mut(list, object, module);
+        ride.target = crate::object::INVALID_ID;
+        ride.is_in_vehicle = false;
+        ride.update = false;
+        ride.was_target_airborne = false;
+    }
+    Ok(crate::update::UPDATE_SLEEP_NONE)
 }
 
 /// A `WeaponSetFlags` or `ArmorSetFlags` bit by name.
@@ -1248,6 +1408,7 @@ fn execute_sabotage_fake_building_crate(
         source: Some(object),
         amount: crate::body::max_health(&list.objects[other]),
         kill: false,
+        status_type: 0,
     };
     crate::body::attempt_damage(list, ctx, other, &info)?;
     Ok(true)

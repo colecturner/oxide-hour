@@ -1488,6 +1488,7 @@ fn a_computer_player_rebuilds_a_lost_structure_from_its_hole() {
                 source: None,
                 amount: 1000.0,
                 kill: false,
+                status_type: 0,
             };
             iron_dunes_logic::body::attempt_damage(list, ctx, depot, &info).unwrap();
             let hole_template = ctx.things.find_index(b"DepotHole").unwrap();

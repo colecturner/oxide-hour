@@ -1182,6 +1182,7 @@ fn die_on_bad_land(
             kill: false,
             source: None,
             amount: HUGE_DAMAGE_AMOUNT,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
     }

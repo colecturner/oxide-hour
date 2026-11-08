@@ -176,7 +176,7 @@ pub(crate) fn update(
 
 /// `Object::setShroudClearingRange`: a new range relooks, unless the
 /// object is still at the origin.
-fn set_shroud_clearing_range(
+pub(crate) fn set_shroud_clearing_range(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

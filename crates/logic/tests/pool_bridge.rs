@@ -196,6 +196,7 @@ fn a_bridge_going_down_puts_what_stood_on_it_on_the_ground_to_fall() {
                 source: None,
                 amount: 1000.0,
                 kill: true,
+                status_type: 0,
             },
         )
         .unwrap();
@@ -263,6 +264,7 @@ fn a_bridge_with_no_road_template_still_drops_what_stood_on_it() {
                 source: None,
                 amount: 1000.0,
                 kill: true,
+                status_type: 0,
             },
         )
         .unwrap();

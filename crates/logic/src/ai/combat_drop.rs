@@ -118,7 +118,7 @@ fn potential_rappeller(
 /// `AIUpdateInterface::isAllowedToRespondToAiCommands`: the dead, a computer
 /// player's sleeping units and a player's command to a module that forbids
 /// them are ignored before any command is stored or dispatched.
-fn allowed_to_respond_to_ai_commands(
+pub(crate) fn allowed_to_respond_to_ai_commands(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

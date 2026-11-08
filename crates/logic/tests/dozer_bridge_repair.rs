@@ -278,6 +278,7 @@ fn private_repair_rejects_a_destroyed_bridge() {
             source: Some(dozer),
             amount: 1000.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, bridge, &hit).unwrap();
         assert_eq!(health(&list.objects[bridge]), 0.0);

@@ -303,6 +303,15 @@ pub fn ai_attack_object_with_max_shots(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AssaultTransportAIUpdate::aiDoCommand` resets its own state for a
+    // command from outside the AI and records the attack-object order.
+    super::moving::assault_transport_command(
+        list,
+        object,
+        module,
+        source,
+        super::moving::AssaultCommand::AttackObject,
+    );
     let command = AiCommand::AttackObject {
         victim: list.objects[victim].id,
         max_shots: Some(max_shots),
@@ -329,6 +338,15 @@ pub(super) fn attack_object_from(
     victim: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AssaultTransportAIUpdate::aiDoCommand` resets its own state for a
+    // command from outside the AI and records the attack-object order.
+    super::moving::assault_transport_command(
+        list,
+        object,
+        module,
+        source,
+        super::moving::AssaultCommand::AttackObject,
+    );
     if list.objects[object].effectively_dead {
         return Ok(());
     }

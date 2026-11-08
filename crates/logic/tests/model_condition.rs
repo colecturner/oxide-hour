@@ -155,6 +155,7 @@ fn damage(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) 
         source: None,
         amount: 60.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &info).unwrap();
 }

@@ -476,8 +476,14 @@ fn a_no_ai_hijacker_takes_a_valid_enemy_dozer_and_cancels_its_tasks() {
     });
 }
 
+/// A target with `EjectPilotDie` keeps the hijacker riding inside
+/// (ConvertToHijackedVehicleCrateCollide.cpp:204-257 under
+/// reference/checkouts/ea): the
+/// vehicle defects and takes the hijacker's vision and shroud ranges, and
+/// the hijacker is idled and leaves the partition manager rather than being
+/// destroyed. Without a `HijackerUpdate` no ride statuses are set.
 #[test]
-fn a_hijack_target_that_can_eject_is_refused_before_any_change() {
+fn a_hijack_target_that_can_eject_keeps_the_hijacker_riding() {
     with_game(|list, ctx, human, computer| {
         let human_team = ctx.players.players[human].default_team.unwrap();
         let computer_team = ctx.players.players[computer].default_team.unwrap();
@@ -489,35 +495,18 @@ fn a_hijack_target_that_can_eject_is_refused_before_any_change() {
             computer_team,
             [104.0, 100.0, 0.0],
         );
-        list.objects[hijacker].name = b"StolenRide".to_vec();
-        list.objects[hijacker].veterancy_level = 2;
-        list.objects[hijacker].experience = 10;
-        list.objects[target].veterancy_level = 1;
-        list.objects[target].experience = 5;
-        list.objects[target].status |= status_bit("IS_ATTACKING");
-        let before = list.objects[target].clone();
-        let hijacker_before = list.objects[hijacker].clone();
+        let hijacker_status = list.objects[hijacker].status;
 
-        let result = partition::update(list, ctx);
+        partition::update(list, ctx).expect("the hijack of an ejecting target is ported");
 
-        // `HijackerUpdate`'s ride in the vehicle is not ported, so the case is
-        // refused before the target is defected, marked, ordered or renamed.
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
-        assert_eq!(list.objects[target].team, before.team);
-        assert_eq!(list.objects[target].status, before.status);
-        assert_eq!(list.objects[target].name, before.name);
-        assert_eq!(list.objects[target].veterancy_level, before.veterancy_level);
-        assert_eq!(list.objects[target].experience, before.experience);
-        assert_eq!(list.objects[hijacker].name, hijacker_before.name);
-        assert_eq!(
-            list.objects[hijacker].veterancy_level,
-            hijacker_before.veterancy_level
-        );
-        assert_eq!(
-            list.objects[hijacker].experience,
-            hijacker_before.experience
-        );
+        assert_eq!(list.objects[target].team, human_team);
+        assert_eq!(list.objects[target].vision_range, 70.0);
+        assert_eq!(list.objects[target].shroud_clearing_range, 80.0);
         assert_eq!(list.objects[hijacker].status & status_bit("DESTROYED"), 0);
+        assert_eq!(list.objects[hijacker].status, hijacker_status);
+        assert!(list.partition.data[hijacker].is_none());
+        destroy::process_destroy_list(list, ctx).unwrap();
+        assert_ne!(list.objects[hijacker].id, INVALID_ID);
     });
 }
 

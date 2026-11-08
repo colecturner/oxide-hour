@@ -374,6 +374,7 @@ fn a_dying_helix_kills_the_portable_structure_it_carries() {
             source: None,
             amount: 1000.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, helix, &info).unwrap();
         assert!(list.objects[portable].effectively_dead);

@@ -403,6 +403,7 @@ fn a_flying_chinook_ordered_to_face_forgets_its_repair_airfield() {
                 source: None,
                 amount: 40.0,
                 kill: false,
+                status_type: 0,
             },
         )
         .unwrap();

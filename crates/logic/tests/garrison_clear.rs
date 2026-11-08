@@ -333,6 +333,7 @@ fn clear_info(source: usize, amount: f32) -> DamageInfo {
         source: Some(source),
         amount,
         kill: false,
+        status_type: 0,
     }
 }
 
@@ -437,6 +438,7 @@ fn an_immune_garrison_loses_no_riders_to_a_clear_but_takes_normal_damage() {
             source: Some(attacker),
             amount: 10.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, shelter, &normal).unwrap();
         assert_eq!(health(&list.objects[shelter]), 190.0);

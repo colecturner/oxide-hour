@@ -294,6 +294,7 @@ fn ignite(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) 
         source: None,
         amount: 100.0,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &damage).unwrap();
     assert_ne!(list.objects[object].status & status_bit("AFLAME"), 0);

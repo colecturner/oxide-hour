@@ -290,6 +290,7 @@ fn lethal() -> DamageInfo {
         source: None,
         amount: 2_000_000_000.0,
         kill: false,
+        status_type: 0,
     }
 }
 

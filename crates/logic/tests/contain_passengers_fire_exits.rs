@@ -418,6 +418,7 @@ fn a_garrisoned_battle_bus_hurts_its_riders_on_its_first_death() {
             source: None,
             amount: 1000.0,
             kill: false,
+            status_type: 0,
         };
         // The bus lives on its second life; its garrisoned rider takes the
         // 50% share of its greatest health.
@@ -449,6 +450,7 @@ fn open_and_mob_nexus_containers_hurt_their_contained_riders() {
                 source: None,
                 amount: 1000.0,
                 kill: false,
+                status_type: 0,
             };
             attempt_damage(list, ctx, container, &blow).unwrap();
             assert!(!list.objects[container].effectively_dead);

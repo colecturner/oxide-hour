@@ -591,6 +591,7 @@ fn reclassifying_a_bridge_layer_releases_its_cells_infos() {
                 source: None,
                 amount: 1000.0,
                 kill: true,
+                status_type: 0,
             },
         )
         .unwrap();
@@ -655,6 +656,7 @@ fn a_destroyed_bridge_layer_disconnects_and_repair_reconnects() {
                 source: None,
                 amount: 1000.0,
                 kill: true,
+                status_type: 0,
             },
         )
         .unwrap();

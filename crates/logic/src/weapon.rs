@@ -48,10 +48,6 @@ const WEAPON_KILLS_SELF: u32 = 1 << 4;
 const WEAPON_DOESNT_AFFECT_SIMILAR: u32 = 1 << 5;
 const WEAPON_DOESNT_AFFECT_AIRBORNE: u32 = 1 << 6;
 
-fn unsupported(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, message)
-}
-
 /// `WeaponStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeaponStatus {
@@ -423,24 +419,10 @@ pub(crate) fn on_damage_fire_when_damaged(
 }
 
 /// `Weapon::privateFireWeapon`'s `DAMAGE_DEPLOY`: an assault transport
-/// begins its assault on the victim. The transport's designated target is
-/// not modelled yet, so a shot from one still stops by name; any other
-/// source's deploying shot fires normally.
-fn begin_deploy_assault(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) -> io::Result<()> {
-    let assault = crate::pathfind::ai_module(list, object).is_some_and(|module| {
-        matches!(
-            crate::upgrade::module_data(list, ctx, object, module),
-            Some(ModuleData::AssaultTransportAiUpdate(_))
-        )
-    });
-    if assault {
-        return Err(unsupported("a deploying shot is not ported"));
-    }
-    Ok(())
+/// begins its assault on the victim, if it has one; any other source's
+/// deploying shot, or one at a position, fires normally.
+fn begin_deploy_assault(list: &mut ObjectList, object: usize, victim: Option<usize>) {
+    crate::ai::begin_assault(list, object, victim);
 }
 
 /// `privateFireWeapon`'s checks for what the weapon set's own shots act on.
@@ -537,7 +519,7 @@ fn force_fire_weapon(
             .set_leech_range_active(true);
     }
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
+        "DEPLOY" => begin_deploy_assault(list, object, None),
         "DISARM" => {
             disarm_module(list, ctx, object, module, slot, None, template)?;
             return Ok(());
@@ -637,7 +619,7 @@ pub fn fire_weapon_at_object(
     }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
+        "DEPLOY" => begin_deploy_assault(list, object, Some(victim)),
         "DISARM" => {
             disarm(list, ctx, object, slot, Some(victim), template)?;
             return Ok(());
@@ -760,7 +742,7 @@ pub fn fire_current_weapon_at_position(
     }
     check_fire_from_set(template)?;
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, object)?,
+        "DEPLOY" => begin_deploy_assault(list, object, None),
         "DISARM" => {
             // `privateFireWeapon`'s disarm effects look only at a victim;
             // this shot has none, but it still spends the round.
@@ -1117,7 +1099,7 @@ pub(crate) fn fire_temp_weapon_at_object(
     target: usize,
 ) -> io::Result<()> {
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DEPLOY" => begin_deploy_assault(list, source, Some(target)),
         "DISARM" => {
             disarm_targets(list, ctx, Some(target))?;
             return Ok(());
@@ -1156,7 +1138,7 @@ pub(crate) fn handle_projectile_detonation(
     extra_flags: u32,
 ) -> io::Result<()> {
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DEPLOY" => begin_deploy_assault(list, source, None),
         "DISARM" => {
             disarm_targets(list, ctx, None)?;
             return Ok(());
@@ -1199,7 +1181,7 @@ pub(crate) fn fire_temp_weapon_at_position(
     pos: [f32; 3],
 ) -> io::Result<()> {
     match DAMAGE_TYPE_NAMES[template.damage_type] {
-        "DEPLOY" => begin_deploy_assault(list, ctx, source)?,
+        "DEPLOY" => begin_deploy_assault(list, source, None),
         "DISARM" => {
             disarm_targets(list, ctx, None)?;
             return Ok(());
@@ -1737,6 +1719,7 @@ fn deal_damage(
                         kill: false,
                         source: Some(source),
                         amount: crate::collide::HUGE_DAMAGE_AMOUNT,
+                        status_type: template.damage_status_type,
                     },
                 )?;
             }
@@ -1950,6 +1933,7 @@ fn deal(
             kill: false,
             source,
             amount,
+            status_type: template.damage_status_type,
         },
     )?;
     crate::physics::apply_shockwave(list, ctx, shockwave_source, victim, template);

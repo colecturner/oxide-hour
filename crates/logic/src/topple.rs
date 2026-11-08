@@ -221,6 +221,7 @@ fn death_by_toppling(
         source: None,
         amount: HUGE_DAMAGE_AMOUNT,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &info)
 }

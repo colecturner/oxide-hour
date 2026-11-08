@@ -926,6 +926,7 @@ fn check_for_overlap_collision(
             kill: false,
             source: Some(object),
             amount: 999_999.0,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, other, &info)?;
     }
@@ -978,6 +979,7 @@ fn attempt_no_crush_damage(
             kill: false,
             source: Some(source),
             amount: 0.0,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
         return Ok(());
@@ -1754,6 +1756,7 @@ pub(crate) fn update(
             source: Some(object),
             amount,
             kill: false,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
     }

@@ -635,6 +635,7 @@ pub(crate) fn detonated_damage(
         kill: false,
         source: None,
         amount: body::max_health(&list.objects[object]),
+        status_type: 0,
     };
     body::attempt_damage(list, ctx, object, &info)
 }

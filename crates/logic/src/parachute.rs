@@ -317,6 +317,7 @@ pub(crate) fn remove_from_contain(
             source: None,
             amount: crate::collide::HUGE_DAMAGE_AMOUNT,
             kill: false,
+            status_type: 0,
         };
         body::attempt_damage(list, ctx, rider, &info)?;
     }
@@ -548,6 +549,7 @@ pub(crate) fn on_die(
                     source: info.source,
                     amount: body::max_health(&list.objects[them]) * d.free_fall_damage_percent,
                     kill: false,
+                    status_type: 0,
                 };
                 body::attempt_damage(list, ctx, them, &damage)?;
             }

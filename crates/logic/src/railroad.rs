@@ -969,6 +969,7 @@ pub(crate) fn on_collide(
                 source: Some(object),
                 amount: speed * 10.0,
                 kill: false,
+                status_type: 0,
             };
             crate::body::attempt_damage(list, ctx, other, &info)?;
         }

@@ -105,6 +105,7 @@ pub(crate) fn kill(
         source: None,
         amount: body::max_health(&list.objects[object]),
         kill: true,
+        status_type: 0,
     };
     body::attempt_damage(list, ctx, object, &info)
 }
@@ -129,6 +130,7 @@ pub(crate) fn damage_unresistable(
         source: None,
         amount,
         kill: false,
+        status_type: 0,
     };
     body::attempt_damage(list, ctx, object, &info)
 }
@@ -580,6 +582,7 @@ fn bunker_buster_on_die(
                     source: Some(object),
                     amount: 100.0,
                     kill: false,
+                    status_type: 0,
                 };
                 // `harmAndForceExitAllContained` restarts from the front of
                 // the list after every rider (Patch 1.01/1.03), because a
@@ -662,6 +665,7 @@ fn damage_contained_riders(
             source: Some(container),
             amount: body::max_health(&list.objects[rider]) * percent,
             kill: false,
+            status_type: 0,
         };
         body::attempt_damage(list, ctx, rider, &info)?;
         if !list.objects[rider].effectively_dead && percent == 1.0 {
@@ -1790,6 +1794,7 @@ fn create_object_die(
                 source,
                 amount,
                 kill: false,
+                status_type: 0,
             };
             body::attempt_damage(list, ctx, made, &info)?;
         }

@@ -279,6 +279,7 @@ fn lethal(death: &str, source: Option<usize>) -> DamageInfo {
         source,
         amount: 1000.0,
         kill: false,
+        status_type: 0,
     }
 }
 

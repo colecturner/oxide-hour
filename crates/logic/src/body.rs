@@ -525,6 +525,10 @@ pub struct DamageInfo {
     pub amount: f32,
     /// `m_kill`: it dies no matter what.
     pub kill: bool,
+    /// `m_damageStatusType`: the status a `STATUS` hit sets, an index into
+    /// [`OBJECT_STATUS_NAMES`](iron_dunes_data::weapon::OBJECT_STATUS_NAMES)
+    /// (`OBJECT_STATUS_NONE`, 0, otherwise).
+    pub status_type: usize,
 }
 
 /// Damage modules whose `onDamage` is empty in the original. The containers
@@ -865,6 +869,7 @@ pub(crate) fn attempt_damage_reporting(
         source: info.source,
         amount: info.amount.min(health - 1.0),
         kill: info.kill,
+        status_type: info.status_type,
     };
     let out = attempt_damage_out(list, ctx, object, &clamped)?;
     start_second_life(list, ctx, object, module, &clamped, out)?;
@@ -1099,8 +1104,6 @@ fn attempt_damage_out(
     object: usize,
     info: &DamageInfo,
 ) -> io::Result<crate::slow_death::DamageOut> {
-    let unsupported =
-        |message: &str| io::Error::new(io::ErrorKind::Unsupported, message.to_owned());
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let Some(module) = o.body else {
@@ -1181,7 +1184,16 @@ fn attempt_damage_out(
             already_handled = true;
         }
         "STATUS" => {
-            return Err(unsupported("status damage is not ported"));
+            // The weapon's `m_damageStatusType`, for the damage amount's
+            // msecs as whole frames (reference/ea-ActiveBody.cpp:484-491).
+            do_status_damage(
+                list,
+                ctx,
+                object,
+                info.status_type,
+                crate::status_damage::status_duration_from_msecs(amount),
+            )?;
+            already_handled = true;
         }
         _ => {}
     }
@@ -1360,6 +1372,54 @@ fn notify_subdual_damage(
     wake_module(list, ctx, object, helper, crate::update::UPDATE_SLEEP_NONE);
 }
 
+/// `Object::doStatusDamage`: the object's status damage helper, if it has
+/// one, sets the status and its wake frame. The helper keeps its own state,
+/// so it is taken out for the call and put back.
+fn do_status_damage(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    status: usize,
+    duration: f32,
+) -> io::Result<()> {
+    let Some(helper) = list.objects[object].modules.iter().position(|m| {
+        m.kind == crate::module::ModuleKind::Helper(crate::module::Helper::StatusDamage)
+    }) else {
+        return Ok(());
+    };
+    let state = std::mem::replace(
+        &mut list.objects[object].modules[helper].state,
+        ModuleState::Helper,
+    );
+    let ModuleState::StatusDamage(mut helper_state) = state else {
+        unreachable!("a StatusDamageHelper");
+    };
+    let delay = helper_state.do_status_damage(list, ctx, object, status, duration)?;
+    list.objects[object].modules[helper].state = ModuleState::StatusDamage(helper_state);
+    wake_module(list, ctx, object, helper, delay);
+    Ok(())
+}
+
+/// `StatusDamageHelper::update`: sleep driven, so an update means the
+/// timer is ready; clear the status and sleep forever.
+pub(crate) fn update_status_damage_helper(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let state = std::mem::replace(
+        &mut list.objects[object].modules[module].state,
+        ModuleState::Helper,
+    );
+    let ModuleState::StatusDamage(mut helper) = state else {
+        unreachable!("a StatusDamageHelper");
+    };
+    let sleep = helper.update(list, ctx, object)?;
+    list.objects[object].modules[module].state = ModuleState::StatusDamage(helper);
+    Ok(sleep)
+}
+
 /// `SubdualDamageHelper::update`: every heal rate, its body takes back the
 /// heal amount, as unresistable subdual damage; it sleeps once there is
 /// none.
@@ -1415,6 +1475,7 @@ pub(crate) fn update_subdual_damage_helper(
             kill: false,
             source: None,
             amount: -amount,
+            status_type: 0,
         },
     )?;
     let o = &list.objects[object];

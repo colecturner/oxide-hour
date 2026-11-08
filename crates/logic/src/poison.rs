@@ -113,6 +113,7 @@ pub(crate) fn update(
             source: None,
             amount: state.damage_amount,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, object, &info)?;
         state_mut(list, object, module).damage_frame = now + data.poison_damage_interval;

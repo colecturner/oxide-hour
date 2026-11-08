@@ -167,6 +167,7 @@ pub(crate) fn update(
             source: Some(object),
             amount: data.aflame_damage_amount as f32,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, object, &info)?;
     }

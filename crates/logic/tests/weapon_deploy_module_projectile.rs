@@ -31,7 +31,7 @@ use iron_dunes_logic::weapon::{fire_weapon_at_object, WeaponStatus};
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::script::ScriptList;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io::{ErrorKind, Result};
+use std::io::Result;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -391,8 +391,10 @@ fn a_deploying_weapon_still_fires_from_a_normal_source() {
     });
 }
 
+/// The `DAMAGE_DEPLOY` arm (reference/ea-Weapon.cpp:2519-2531): an assault
+/// transport's shot begins its assault on the victim, then fires as usual.
 #[test]
-fn a_deploying_assault_transport_still_stops_by_name() {
+fn a_deploying_assault_transport_begins_its_assault() {
     with_game(|list, ctx| {
         let own = ctx.players.players[1].default_team.unwrap();
         let enemy = ctx.players.players[0].default_team.unwrap();
@@ -404,10 +406,19 @@ fn a_deploying_assault_transport_still_stops_by_name() {
             [100.0, 100.0, 0.0],
         );
         let target = spawn(list, ctx, b"Target", Some(enemy), [120.0, 100.0, 0.0]);
-        let error = fire_weapon_at_object(list, ctx, transport, 0, target).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(error.to_string(), "a deploying shot is not ported");
-        assert_eq!(body::health(&list.objects[target]), 100.0);
+        partition::update(list, ctx).unwrap();
+        fire_weapon_at_object(list, ctx, transport, 0, target).expect("the deploying shot");
+        let designated = list.objects[transport]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                iron_dunes_logic::module::ModuleState::Ai(ai) => ai.assault_transport.as_ref(),
+                _ => None,
+            })
+            .expect("an assault transport")
+            .designated_target;
+        assert_eq!(designated, list.objects[target].id);
+        assert_eq!(body::health(&list.objects[target]), 90.0);
     });
 }
 

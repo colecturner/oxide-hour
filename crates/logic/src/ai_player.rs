@@ -1630,15 +1630,28 @@ pub(crate) fn ai_idle_from(
         let player = controlling_player(list, ctx, object);
         ctx.players.players[player].ai.is_some()
     };
-    let o = &mut list.objects[object];
-    let dead = o.effectively_dead;
-    let module = o
+    let module = list.objects[object]
         .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
     let Some(module) = module else {
         return Ok(());
     };
+    // `AssaultTransportAIUpdate::aiDoCommand`'s `AICMD_IDLE` from outside
+    // the AI, before the base dispatch: forget the target, call every
+    // outside member back in, and reset.
+    let assault = match &list.objects[object].modules[module].state {
+        ModuleState::Ai(state) => state.assault_transport.is_some(),
+        _ => false,
+    };
+    if assault && source != CommandSource::Ai {
+        crate::ai::retrieve_assault_members(list, ctx, object, module)?;
+        if let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state {
+            state.assault_transport = Some(Default::default());
+        }
+    }
+    let o = &mut list.objects[object];
+    let dead = o.effectively_dead;
     let ModuleState::Ai(state) = &mut o.modules[module].state else {
         unreachable!("an AI module");
     };

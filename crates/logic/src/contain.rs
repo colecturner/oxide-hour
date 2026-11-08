@@ -96,6 +96,9 @@ pub struct TransportContain {
     /// `TransportContain`'s `m_frameExitNotBusy`. A bike's `isExitBusy` is
     /// always false, so its copy is free to hold `m_scuttledOnFrame`.
     pub frame_exit_not_busy: u32,
+    /// `RiderChangeContain::m_containing`: a bike is taking on a rider, so
+    /// the one it replaces leaves without scuttling it.
+    pub containing: bool,
     /// `m_doorCloseCountdown` and `m_whichExitPath`.
     pub door_close_countdown: u32,
     pub which_exit_path: i32,
@@ -116,6 +119,7 @@ impl Default for TransportContain {
             door_close_countdown: 0,
             which_exit_path: 1,
             frame_exit_not_busy: 0,
+            containing: false,
         }
     }
 }
@@ -784,8 +788,9 @@ fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider:
 /// locomotor chosen for where it is), and the rider's veterancy level,
 /// whose experience is then 0. The entry's model condition is the one
 /// its weapon set flag implies (another is an error), and its command
-/// set is the control bar's. A new rider replacing an old one and a
-/// stealthed bike's detection are not ported.
+/// set is the control bar's. A bike that already made its payload first
+/// evacuates the rider it replaces, instantly and exposing stealth
+/// garrison riders, then marks itself detected if it is stealthed.
 fn rider_change_on_containing(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -796,7 +801,45 @@ fn rider_change_on_containing(
 ) -> io::Result<()> {
     let unsupported = |m: &str| io::Error::new(io::ErrorKind::Unsupported, m.to_owned());
     if overlord(list, bike, module).payload_created {
-        return Err(unsupported("a bike's rider being replaced is not ported"));
+        // `m_containing`: the rider this one replaces leaves without
+        // scuttling the bike. The original keeps it set through the
+        // transport's `onContaining` too, which never reads it.
+        // `AIUpdateInterface::aiEvacuateInstantly(TRUE, CMD_FROM_AI)`
+        // through `aiDoCommand`: a bike that may not respond (asleep under
+        // a computer player) or is subdued stays shut; otherwise
+        // stealth-garrison riders are exposed and every rider is ordered
+        // out at once. The new rider is already on the list but not yet
+        // contained by the bike, so its `removeFromContain` does nothing
+        // (see `exit_object_via_door`).
+        let Some(ai) = crate::pathfind::ai_module(list, bike) else {
+            return Err(unsupported(
+                "a bike without an AI replacing its rider is not ported",
+            ));
+        };
+        if crate::ai::combat_drop::allowed_to_respond_to_ai_commands(
+            list,
+            ctx,
+            bike,
+            ai,
+            CommandSource::Ai,
+        ) && list.objects[bike].disabled_mask & DISABLED_SUBDUED == 0
+        {
+            overlord(list, bike, module).containing = true;
+            let evacuated = (|| {
+                let riders = overlord(list, bike, module).contained.clone();
+                for rider in riders {
+                    if is_kind_of(
+                        &ctx.things.templates[list.objects[rider].template],
+                        "STEALTH_GARRISON",
+                    ) {
+                        crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
+                    }
+                }
+                order_all_passengers_to_exit(list, ctx, bike, true)
+            })();
+            overlord(list, bike, module).containing = false;
+            evacuated?;
+        }
     }
     let Some(info) = rider_info(ctx, data, list.objects[rider].template) else {
         return Ok(());
@@ -811,7 +854,7 @@ fn rider_change_on_containing(
     o.weapon_set_flags |= 1 << info.weapon_set_flag;
     o.status |= 1 << info.object_status;
     if let Some(ai) = crate::pathfind::ai_module(list, bike) {
-        let Some(ModuleData::AiUpdate(ai_data)) = module_data(list, ctx, bike, ai) else {
+        let Some(ai_data) = module_data(list, ctx, bike, ai).and_then(ModuleData::ai_update) else {
             return Err(unsupported("a bike's special AI is not ported"));
         };
         let [x, y, _] = list.objects[bike].position;
@@ -829,7 +872,7 @@ fn rider_change_on_containing(
         );
     }
     if list.objects[bike].status & OBJECT_STATUS_STEALTHED != 0 {
-        return Err(unsupported("a stealthed bike's rider is not ported"));
+        crate::stealth::mark_as_detected_by_ability(list, ctx, bike)?;
     }
     let level = list.objects[rider].veterancy_level;
     set_veterancy_level(list, bike, level, ctx)?;
@@ -872,17 +915,19 @@ fn rider_change_on_removing(
         }
     }
     // Not replacing a rider: the bike is scuttled, unselectable and
-    // immobile if it was not already moving. `m_containing` is false for
-    // every exit.
-    let now = ctx.frame;
-    let moving = ai_module(list, bike).is_some_and(
-        |m| matches!(&list.objects[bike].modules[m].state, ModuleState::Ai(ai) if ai.is_moving()),
-    );
-    overlord(list, bike, module).frame_exit_not_busy = now;
-    let o = &mut list.objects[bike];
-    o.status |= OBJECT_STATUS_UNSELECTABLE;
-    if !moving {
-        o.status |= crate::death::status_bit("IMMOBILE");
+    // immobile if it was not already moving. `m_containing` is true only
+    // while the replacement rider is taken on.
+    if !overlord(list, bike, module).containing {
+        let now = ctx.frame;
+        let moving = ai_module(list, bike).is_some_and(
+            |m| matches!(&list.objects[bike].modules[m].state, ModuleState::Ai(ai) if ai.is_moving()),
+        );
+        overlord(list, bike, module).frame_exit_not_busy = now;
+        let o = &mut list.objects[bike];
+        o.status |= OBJECT_STATUS_UNSELECTABLE;
+        if !moving {
+            o.status |= crate::death::status_bit("IMMOBILE");
+        }
     }
     Ok(())
 }
@@ -1095,6 +1140,7 @@ fn kill_toppled(
         source: None,
         amount: crate::body::max_health(&list.objects[object]),
         kill: true,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &info)
 }
@@ -1185,28 +1231,48 @@ pub(crate) fn update_transport(
 }
 
 /// `HelixContain::onObjectCreated` (`createPayload`): each payload
-/// template would be made on the container's team and put inside, a
-/// portable structure becoming the one it carries; no stock Helix names
-/// one, and making one is not ported. The payload counts as made, so
-/// `TransportContain`'s initial payload never is.
+/// template that exists is made on the container's team and put inside if
+/// the Helix can take it, with the load sounds off; a portable structure
+/// becomes the one it carries. A payload it cannot take stays where it was
+/// made. The payload counts as made either way.
 pub(crate) fn create_helix_payload(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     container: usize,
     module: usize,
     data: &HelixContainModuleData,
 ) -> io::Result<()> {
-    if data
-        .payload_template_names
-        .iter()
-        .any(|name| ctx.things.find_index(name).is_some())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a Helix's payload is not ported",
-        ));
+    overlord(list, container, module).load_sounds_enabled = false;
+    for name in &data.payload_template_names {
+        let Some(template) = ctx.things.find_index(name) else {
+            continue;
+        };
+        let team = list.objects[container].team;
+        let payload = new_object(list, ctx, template, Some(team), 0)?;
+        if is_valid_container_for(
+            list,
+            container,
+            module,
+            payload,
+            &data.transport,
+            Kind::Helix,
+            ctx,
+            true,
+        ) {
+            add_to_contain(
+                list,
+                container,
+                module,
+                payload,
+                &data.transport,
+                Kind::Helix,
+                ctx,
+            )?;
+        }
     }
-    overlord(list, container, module).payload_created = true;
+    let contain = overlord(list, container, module);
+    contain.load_sounds_enabled = true;
+    contain.payload_created = true;
     Ok(())
 }
 
@@ -1554,6 +1620,7 @@ fn process_damage_to_riders(
             source: Some(container),
             amount: crate::body::max_health(&list.objects[rider]) * percent,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, rider, &info)?;
         if !list.objects[rider].effectively_dead && percent == 1.0 {
@@ -2393,7 +2460,13 @@ pub(crate) fn exit_object_via_door(
             "leaving a container other than a transport is not ported",
         ));
     };
-    remove_from_contain_via_iterator(list, ctx, container, module, rider, d)?;
+    // `OpenContain::removeFromContain` only removes a rider this container
+    // really contains; a bike's new rider, evacuated with the one it
+    // replaces before `onContainedBy`, stays on the list, while the rest of
+    // the exit still runs for it.
+    if list.objects[rider].contained_by == Some(container) {
+        remove_from_contain_via_iterator(list, ctx, container, module, rider, d)?;
+    }
     overlord(list, container, module).door_close_countdown = d.open.door_open_time;
     if d.open.door_open_time != 0 {
         let c = &mut list.objects[container].module_conditions;
@@ -3752,7 +3825,13 @@ fn remove_from_contain_via_iterator(
         }
     }
     let exit_not_busy = ctx.frame.wrapping_add(d.exit_delay);
-    overlord(list, container, module).frame_exit_not_busy = exit_not_busy;
+    // `TransportContain::onRemoving` writes `m_frameExitNotBusy` for every
+    // exit, but a bike's copy holds `m_scuttledOnFrame` instead and
+    // `RiderChangeContain::isExitBusy` never reads it; keep the scuttle
+    // frame intact while a replacement rider is being taken on.
+    if !overlord(list, container, module).containing {
+        overlord(list, container, module).frame_exit_not_busy = exit_not_busy;
+    }
     if d.armed_riders_upgrade_weapon_set {
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }

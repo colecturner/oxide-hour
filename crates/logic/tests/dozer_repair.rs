@@ -489,6 +489,7 @@ fn an_expired_sole_healing_benefactor_does_not_block_another_repairer() {
             source: None,
             amount: 30.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, damaged, &hit).unwrap();
         assert_eq!(health(&list.objects[damaged]), 70.0);

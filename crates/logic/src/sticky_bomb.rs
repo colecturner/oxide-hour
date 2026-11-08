@@ -321,6 +321,7 @@ fn detonate(
                     weapon.secondary_damage
                 },
                 kill: false,
+                status_type: 0,
             };
             attempt_damage(list, ctx, victim, &info)?;
         }

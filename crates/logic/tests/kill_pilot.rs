@@ -246,6 +246,7 @@ fn kill_pilot_info() -> DamageInfo {
         source: None,
         amount: 1.0,
         kill: false,
+        status_type: 0,
     }
 }
 
@@ -410,8 +411,10 @@ fn a_carbomb_blows_itself_up_when_its_pilot_is_killed() {
     });
 }
 
+/// `DAMAGE_STATUS` hands its duration to the status damage helper
+/// (reference/ea-ActiveBody.cpp:484-492) and takes no health.
 #[test]
-fn status_damage_remains_an_explicit_unsupported_stop() {
+fn status_damage_takes_no_health() {
     with_game(|list, ctx, human, computer| {
         let _ = (human, computer);
         let computer_team = ctx.players.players[computer].default_team.unwrap();
@@ -422,11 +425,10 @@ fn status_damage_remains_an_explicit_unsupported_stop() {
             source: None,
             amount: 1.0,
             kill: false,
+            status_type: 0,
         };
 
-        let error = attempt_damage(list, ctx, tank, &info).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("status damage"));
+        attempt_damage(list, ctx, tank, &info).expect("status damage is ported");
         assert_eq!(health(&list.objects[tank]), 100.0);
     });
 }

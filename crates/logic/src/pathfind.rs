@@ -1255,6 +1255,7 @@ fn remove_wall_piece_from_pathfind_map(
             source: Some(other),
             amount: crate::collide::HUGE_DAMAGE_AMOUNT,
             kill: false,
+            status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, other, &info)?;
     }

@@ -295,6 +295,7 @@ fn die(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) {
         source: None,
         amount: iron_dunes_logic::body::max_health(&list.objects[object]),
         kill: true,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &info).unwrap();
     process_destroy_list(list, ctx).unwrap();

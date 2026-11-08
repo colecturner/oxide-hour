@@ -60,6 +60,7 @@ fn damage_share(
         source: Some(source),
         amount: fraction * crate::body::max_health(&list.objects[object]),
         kill: false,
+        status_type: 0,
     };
     crate::body::attempt_damage(list, ctx, object, &share)
 }
@@ -316,6 +317,7 @@ fn update_damage_state(
                     source: Some(other),
                     amount: crate::collide::HUGE_DAMAGE_AMOUNT,
                     kill: false,
+                    status_type: 0,
                 };
                 crate::body::attempt_damage(list, ctx, other, &info)?;
             }

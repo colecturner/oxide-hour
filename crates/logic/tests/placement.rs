@@ -700,6 +700,7 @@ End
         source,
         amount,
         kill: false,
+        status_type: 0,
     };
 
     // A hit on the bridge takes the same fraction from each tower.

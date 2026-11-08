@@ -1852,8 +1852,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     stealth granted by a stealthed container (none is yet) and the combat bike's weapon timer.
     A `TransportContain` makes its payload at its first update (below).
     A `HelixContain` counts its payload as made once created (so
-    `TransportContain`'s initial payload never is); making one of its
-    `PayloadTemplateName`s is an error, and no stock Helix names one.
+    `TransportContain`'s initial payload never is); at its first update
+    it makes each `PayloadTemplateName` on its own team with load sounds
+    off and adds it when `isValidContainerFor` (capacity counted) accepts
+    it, though no stock Helix names one.
     A `GarrisonContain` makes its `InitialRoster` during
     `onObjectCreated`: the template is resolved once, and each rider is
     made as a whole new object on the controlling player's default team,
@@ -2328,8 +2330,18 @@ port observations, not a retail trace.
    entry order), allowed to chase, wounded ones to be healed, and later
    occupants are new members from its first update on; attacking with
    only new members, or none, idles it and its contained riders from the
-   AI and returns before the base update; with no designated target or
-   attack orders it is then the AI update, every frame.
+   AI and returns before the base update. A deploying shot
+   (`beginAssault`) names the designated target: while it lives, healthy
+   contained members that are not new get `aiExit`, wounded outside ones
+   `aiEnter` unless already entering, and idle outside ones not already
+   after it `aiAttackObject` from the AI. Without one, an attack move
+   reissues itself unless the transport is in `AI_ATTACK_MOVE_TO`, and an
+   attack-object order calls its outside members back; then it is the AI
+   update, every frame. A command from outside the AI resets the state
+   (members, target and orders), recording an attack move's goal or an
+   attack-object order, and an idle order first calls the members back.
+   Dead, it hands the members its attack-object order (target alive) or
+   attack move from the player and stops them chasing.
    `CountermeasuresBehavior` keeps its loaded volleys (their number
    times their size) and wakes next frame; dead or without its upgrade
    it sleeps forever, and otherwise, with no flares out, shot to react
@@ -2377,7 +2389,7 @@ port observations, not a retail trace.
    check, redeploys its riders; no door closes and no one waits to enter
    or exit. Every frame. `RiderChangeContain` (a combat bike)
    would kill a bike being scuttled once its time passes, which only a
-   rider leaving starts (not ported), then updates as a transport. Its
+   rider leaving starts, then updates as a transport. Its
    initial riders get on whatever its slots (`isValidContainerFor`
    ignores its capacity), if they are like one of its rider entries
    (`isEquivalentTo`: the same template, reskinned from one another or
@@ -2386,8 +2398,14 @@ port observations, not a retail trace.
    and locomotor set (the current locomotor chosen where it stands) and
    the rider's veterancy level, the rider's experience then 0. The
    entry's model condition must be its weapon set's (as stock ones are);
-   its command set is the control bar's. A rider replacing another, a
-   stealthed bike and a veteran rider are errors. `InternetHackContain`
+   its command set is the control bar's. A rider getting on after the
+   payload is made replaces the one there: with `m_containing` set, the
+   bike's `aiEvacuateInstantly(TRUE, CMD_FROM_AI)` (skipped when the bike
+   may not respond to commands or is subdued) marks stealth-garrison
+   riders detected and orders every rider out at once, without
+   scuttling; the new rider, listed but not yet contained, stays. A
+   stealthed bike is marked detected, and the rider's veterancy level
+   passes to the bike, the rider's (when trainable) going to 0. `InternetHackContain`
    updates as a transport, and its riders leave through its door and are
    removed with it through the transport's paths; only a rider entering,
    which sets it hacking, differs (its initial payload is an error).
@@ -3015,9 +3033,17 @@ port observations, not a retail trace.
      repair tasks, transfers the script name and gives both the greater
      veterancy; a target without an AI, which only a building pickup
      admits, still takes the team, status, name and veterancy but no AI
-     orders. A target with `EjectPilotDie` would carry the hijacker along
-     (`HijackerUpdate`), which is not ported and is an error before the
-     target changes. A salvage crate takes the first eligible armor
+     orders. A target with `EjectPilotDie` carries the hijacker along:
+     its `HijackerUpdate` (when it has one) gets the target, rides and
+     updates, and the hijacker becomes `NO_COLLISIONS`, `MASKED` and
+     `UNSELECTABLE`; the hijacker is idled, gives the vehicle its vision
+     and shroud ranges and leaves the partition manager, and is not
+     destroyed. `HijackerUpdate` keeps it at the vehicle's position (its
+     `KINDOF_AIRCRAFT` or airborne state remembered) and, when the vehicle
+     dies or is gone, ejects it: back in the partition, the three statuses
+     cleared, idled, and when the target was airborne put in a new
+     `ParachuteName` chute (a chute other than a `ParachuteContain` is an
+     error). A salvage crate takes the first eligible armor
      upgrade with no chance draw, else a weapon upgrade that passes
      `WeaponChance`, else a level that passes `LevelChance`, else money in
      `MinMoney..MaxMoney` (a 100% chance and a constant money range draw
@@ -3841,7 +3867,7 @@ A unit moving to attack (`AIAttackMoveToState`) stops for what its mood finds, i
 
 An object whose deletion update's time is up is destroyed, not killed.
 
-A train kills, hurts, lifts and flings what it runs over and kills faction buildings and demo traps in its way. A disarming shot destroys a mine or leaves a regenerating one empty and masked: the weapon set and a behavior module's weapon spend a round without firing, while a temporary weapon only disarms. Any other source's deploying shot fires normally, and an assault transport's deploying shot still stops by name because its `beginAssault` designated-target state is not modelled. A slave's death queues its replacement, and a spawner's death frees its slaves and kills those that need it. A minefield laid on death is placed. An object closed to the AI's attacks is open to other commands.
+A train kills, hurts, lifts and flings what it runs over and kills faction buildings and demo traps in its way. A disarming shot destroys a mine or leaves a regenerating one empty and masked: the weapon set and a behavior module's weapon spend a round without firing, while a temporary weapon only disarms. Any other source's deploying shot fires normally; an assault transport's first calls `beginAssault` with its victim, which becomes the designated target, and then fires normally too. A slave's death queues its replacement, and a spawner's death frees its slaves and kills those that need it. A minefield laid on death is placed. An object closed to the AI's attacks is open to other commands.
 
 An OCLUpdate may create at the map's nearest edge point. A module's weapon emptying its clip reloads, or runs out. A unit may stop following waypoints, entering or docking.
 
@@ -4238,10 +4264,9 @@ A second portable structure falls back to the transport's list. On death the
 carried structure is killed before the transport's death handling, and its
 removal clears the designation. A Helix's own portable structure may fire
 although it is not infantry, while nested containment still denies it. An
-initial Helix payload is still an error: making one of its
-`PayloadTemplateName`s is not ported, and no stock Helix names one.
-`onBodyDamageStateChange` still stops by name for a carried structure short
-of rubble.
+initial Helix payload is made from its `PayloadTemplateName`s at its first
+update (no stock Helix names one), and `onBodyDamageStateChange` passes a
+state short of rubble to the carried structure.
 
 A deploy-style unit (`DeployStyleAIUpdate`) moves as any other while it stays ready to move. Deploying for an attack, an attack-follow, a position attack or a guard, with its busy state and turrets, is ported.
 
@@ -4573,8 +4598,16 @@ A rider leaving a living bike follows `RiderChangeContain::onRemoving`: the bike
 clears the entry's weapon-set flag and object status, gives the rider its
 veterancy level and returns to zero, then becomes unselectable and, if it was
 not moving, immobile; with no replacement rider it is killed with
-`DEATH_TOPPLED` after `ScuttleDelay`. A replacement rider after payload
-creation is not ported.
+`DEATH_TOPPLED` after `ScuttleDelay`. A rider leaving while another
+replaces it (`m_containing`) neither starts the scuttle nor is removed by
+`removeFromContainViaIterator`.
+
+`DAMAGE_STATUS` damage takes no health: its amount is a duration in
+milliseconds, converted to frames and rounded up, for the weapon's
+`DamageStatusType`. Every object's `StatusDamageHelper` clears any
+different status it set, sets the new one and wakes that many frames later
+(the floor of the duration) to clear it; the same status again only
+restarts the timer.
 
 Subdual damage works on a body with a `SubdualDamageCap`. It adds to the
 body's subdual damage, up to the cap, instead of taking health; the rest

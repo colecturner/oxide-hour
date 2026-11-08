@@ -277,6 +277,7 @@ pub(crate) fn update_overcharge(
             source: Some(object),
             amount: max_health * data.health_percent_to_drain_per_second / 30.0,
             kill: false,
+            status_type: 0,
         };
         body::attempt_damage(list, ctx, object, &info)?;
         let health = match list.objects[object].body {
@@ -526,6 +527,7 @@ fn do_firestorm_damage_scan(
                 source: Some(object),
                 amount: data.damage_amount,
                 kill: false,
+                status_type: 0,
             },
         )?;
     }

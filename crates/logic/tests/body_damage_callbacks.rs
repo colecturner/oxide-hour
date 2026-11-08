@@ -253,6 +253,7 @@ fn normal_info(amount: f32) -> DamageInfo {
         source: None,
         amount,
         kill: false,
+        status_type: 0,
     }
 }
 

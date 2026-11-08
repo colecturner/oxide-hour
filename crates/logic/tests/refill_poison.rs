@@ -180,6 +180,7 @@ fn poison(
         source: Some(source),
         amount,
         kill: false,
+        status_type: 0,
     };
     attempt_damage(list, ctx, victim, &info).unwrap();
 }

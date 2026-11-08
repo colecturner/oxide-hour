@@ -340,6 +340,7 @@ fn damage_itself(
         source: Some(object),
         amount,
         kill: false,
+        status_type: 0,
     };
     crate::body::attempt_damage(list, ctx, object, &info)
 }

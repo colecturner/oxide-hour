@@ -276,6 +276,7 @@ fn kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) {
         source: None,
         amount: max_health(&list.objects[object]),
         kill: true,
+        status_type: 0,
     };
     attempt_damage(list, ctx, object, &info).unwrap();
 }

@@ -215,6 +215,7 @@ fn normal_damage(amount: f32) -> DamageInfo {
         source: None,
         amount,
         kill: false,
+        status_type: 0,
     }
 }
 
@@ -314,6 +315,7 @@ fn a_regenerating_structure_waits_the_base_regen_delay_and_heals() {
             source: None,
             amount: 10.0,
             kill: false,
+            status_type: 0,
         };
         on_damage(list, ctx, structure, &heal, 0.0).unwrap();
         assert_eq!(

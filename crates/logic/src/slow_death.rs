@@ -533,6 +533,7 @@ fn do_neutron_blast(
                 source: Some(object),
                 amount,
                 kill: false,
+                status_type: 0,
             };
             body::attempt_damage(list, ctx, other, &info)?;
             // `TheGameClient->addScorch` is the client's; remember only
@@ -1046,6 +1047,7 @@ pub(crate) fn update_battle_bus(
                 source: None,
                 amount: body::max_health(&list.objects[object]),
                 kill: true,
+                status_type: 0,
             };
             body::attempt_damage(list, ctx, object, &info)?;
             return Ok(crate::update::UPDATE_SLEEP_FOREVER);

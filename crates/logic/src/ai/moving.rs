@@ -283,21 +283,53 @@ fn cancel_player_dozer_task(
     Ok(())
 }
 
-/// `AssaultTransportAIUpdate::aiDoCommand`'s default branch: a command
-/// from outside the AI forgets the transport's members before the base
-/// dispatch. Attack move and attack object are still unported: their own
-/// reset and flags would need the assault state this port does not have.
+/// What `AssaultTransportAIUpdate::aiDoCommand` records of a command.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AssaultCommand {
+    /// `AICMD_ATTACKMOVE_TO_POSITION`: its goal.
+    AttackMove([f32; 3]),
+    /// `AICMD_ATTACK_OBJECT`.
+    AttackObject,
+    /// Every other command.
+    Other,
+}
+
+/// `AssaultTransportAIUpdate::aiDoCommand`: a command from outside the AI
+/// resets the transport's state before the base dispatch, then an attack
+/// move keeps its goal and an attack object its flag (a designated target
+/// comes only from the deploying shot). `AICMD_IDLE` is
+/// [`crate::ai_player::ai_idle_from`]'s, as it also calls the members back.
+pub(crate) fn assault_transport_command(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+    command: AssaultCommand,
+) {
+    if source == CommandSource::Ai {
+        return;
+    }
+    if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
+        *state = Default::default();
+        match command {
+            AssaultCommand::AttackMove(pos) => {
+                state.attack_move_goal = pos;
+                state.is_attack_move = true;
+            }
+            AssaultCommand::AttackObject => state.is_attack_object = true,
+            AssaultCommand::Other => {}
+        }
+    }
+}
+
+/// [`assault_transport_command`]'s default branch.
 fn reset_assault_transport_for_command(
     list: &mut ObjectList,
     object: usize,
     module: usize,
     source: CommandSource,
 ) {
-    if source != CommandSource::Ai {
-        if let Some(state) = ai_mut(list, object, module).assault_transport.as_mut() {
-            *state = Default::default();
-        }
-    }
+    assault_transport_command(list, object, module, source, AssaultCommand::Other);
 }
 
 /// `StateMachine::m_locked` while `AIMoveAndEvacuateState` or
@@ -1227,9 +1259,14 @@ pub fn ai_attack_move_to_position(
     source: CommandSource,
 ) -> io::Result<()> {
     // `AssaultTransportAIUpdate::aiDoCommand` resets its own state for a
-    // command from outside the AI before the base dispatch; its attack
-    // move then runs the base state.
-    reset_assault_transport_for_command(list, object, module, source);
+    // command from outside the AI and keeps the attack move's goal.
+    assault_transport_command(
+        list,
+        object,
+        module,
+        source,
+        AssaultCommand::AttackMove(pos),
+    );
     let o = &list.objects[object];
     if o.effectively_dead {
         return Ok(());

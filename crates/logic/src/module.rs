@@ -138,6 +138,10 @@ pub enum ModuleState {
     /// `DynamicGeometryInfoUpdate`'s transition, also the firestorm
     /// subclass's.
     DynamicGeometry(crate::frame_updates::DynamicGeometry),
+    /// `HijackerUpdate`'s ride in a hijacked vehicle.
+    Hijacker(crate::collide::HijackerRide),
+    /// `StatusDamageHelper`'s status and clear frame.
+    StatusDamage(crate::status_damage::StatusDamageHelper),
     Poisoned(crate::poison::PoisonedState),
     Flammable(crate::flammable::Flammable),
     MissileLauncher(crate::special_power::MissileLauncherState),
@@ -631,12 +635,20 @@ pub enum SupplyTruckState {
     Docking,
 }
 
-/// `AssaultTransportAIUpdate`'s state, as reset: its members and
-/// `m_newOccupantsAreNewMembers`. It has no designated target or attack
-/// orders.
+/// `AssaultTransportAIUpdate`'s state: its members, the target a
+/// deploying shot designated, the attack orders it was given and
+/// `m_newOccupantsAreNewMembers`. `reset` is the default. Its
+/// `m_state` and `m_framesRemaining` are only ever reset.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AssaultTransport {
     pub members: Vec<AssaultMember>,
+    /// `m_designatedTarget`.
+    pub designated_target: crate::object::ObjectId,
+    /// `m_isAttackMove` and `m_attackMoveGoalPos`.
+    pub is_attack_move: bool,
+    pub attack_move_goal: [f32; 3],
+    /// `m_isAttackObject`.
+    pub is_attack_object: bool,
     pub new_occupants_are_new_members: bool,
 }
 
@@ -1794,13 +1806,16 @@ impl Module {
             update.set_wake_frame_unlisted(now, UPDATE_SLEEP_NONE, Phase::Final);
         }
         // TempWeaponBonusHelper.cpp: no condition and no timer, asleep.
-        let state = if helper == Helper::TempWeaponBonus {
-            ModuleState::TempWeaponBonus {
+        // StatusDamageHelper.cpp: no status and no timer, asleep.
+        let state = match helper {
+            Helper::TempWeaponBonus => ModuleState::TempWeaponBonus {
                 current_bonus: -1,
                 frame_to_remove: 0,
+            },
+            Helper::StatusDamage => {
+                ModuleState::StatusDamage(crate::status_damage::StatusDamageHelper::new())
             }
-        } else {
-            ModuleState::Helper
+            _ => ModuleState::Helper,
         };
         Self {
             kind: ModuleKind::Helper(helper),
@@ -2429,6 +2444,9 @@ impl Module {
             ),
             // SpawnBehavior.cpp: active, its slaves' times set on its
             // first update.
+            // HijackerUpdate.cpp: no target, not in a vehicle and not
+            // flagged for updating, every frame.
+            ModuleData::HijackerUpdate(_) => ModuleState::Hijacker(Default::default()),
             // DynamicShroudClearingRangeUpdate.cpp: its constructor captures
             // `Object::getShroudClearingRange` as the object is made.
             ModuleData::DynamicShroudClearingRangeUpdate(d) => ModuleState::ShroudRange(Box::new(

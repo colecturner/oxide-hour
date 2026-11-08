@@ -256,6 +256,7 @@ fn hurt(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize, am
             source: None,
             amount,
             kill: false,
+            status_type: 0,
         },
     )
     .unwrap();

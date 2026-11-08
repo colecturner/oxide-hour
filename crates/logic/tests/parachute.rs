@@ -245,6 +245,7 @@ fn a_dying_chute_wakes_its_falling_riders_physics() {
             source: None,
             amount: 1000.0,
             kill: true,
+            status_type: 0,
         };
         attempt_damage(list, ctx, chute, &info).unwrap();
 

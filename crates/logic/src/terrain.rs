@@ -1121,6 +1121,7 @@ pub(crate) fn set_water_height(
         source: None,
         amount: damage_amount,
         kill: false,
+        status_type: 0,
     };
     for object in underwater {
         attempt_damage(list, ctx, object, &damage)?;

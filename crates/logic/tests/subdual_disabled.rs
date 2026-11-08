@@ -355,6 +355,7 @@ fn subduing_a_garrisoned_building_disables_it_and_pauses_its_power_but_not_its_r
             source: None,
             amount: 150.0,
             kill: false,
+            status_type: 0,
         };
         attempt_damage(list, ctx, building, &info).unwrap();
 

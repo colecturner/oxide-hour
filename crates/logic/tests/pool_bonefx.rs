@@ -166,6 +166,7 @@ fn stopping_bone_fx_clears_its_timers_until_the_next_damage_state() {
         source: None,
         amount: 60.0,
         kill: false,
+        status_type: 0,
     };
     let spawned = |list: &ObjectList| list.objects.iter().filter(|o| o.template == spawn).count();
 

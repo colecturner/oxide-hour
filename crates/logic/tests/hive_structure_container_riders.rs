@@ -232,6 +232,7 @@ fn blow(damage_type: usize, amount: f32, source: usize) -> DamageInfo {
         source: Some(source),
         amount,
         kill: false,
+        status_type: 0,
     }
 }
 
