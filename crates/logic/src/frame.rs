@@ -900,6 +900,8 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     }
     // `TerrainLogic::update`: bridge damage states have not changed this frame now.
     list.bridge_damage_states_changed = false;
+    // `TerrainLogic::update`'s changing water tables.
+    crate::terrain::update_water(list, ctx)?;
     // `ObjectDefectionHelper::update`: the helper is a Normal-phase sleepy
     // module, so it updates in its own phase, not after the whole loop.
     update_sleepy_modules(list, ctx)?;

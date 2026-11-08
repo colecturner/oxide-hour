@@ -1449,12 +1449,44 @@ pub(crate) fn execute_action(
             e.end_game_timer = crate::script_engine::FRAMES_TO_SHOW_WIN_LOSE_MESSAGE;
             Ok(())
         }
+        action::LOCALDEFEAT => {
+            // doLocalDefeat: the local defeat window, its close timer and
+            // the shown flag are the client's; the campaign result is the
+            // logic-visible part. Unlike DEFEAT, the game keeps running.
+            engine(list).victorious = Some(false);
+            Ok(())
+        }
         action::FREEZE_TIME => {
             engine(list).freeze_by_script = true;
             Ok(())
         }
         action::UNFREEZE_TIME => {
             engine(list).freeze_by_script = false;
+            Ok(())
+        }
+        action::WATER_CHANGE_HEIGHT => {
+            // doWaterChangeHeight: an unnamed or non-water area does
+            // nothing. The pathfinder is forced to recalculate and a rise
+            // damages what it puts underwater.
+            let water = ctx
+                .terrain
+                .and_then(|terrain| terrain.water_handle_by_name(&p[0].string));
+            if let Some(water) = water {
+                crate::terrain::set_water_height(list, ctx, water, p[1].real, 999_999.9, true)?;
+            }
+            Ok(())
+        }
+        action::WATER_CHANGE_HEIGHT_OVER_TIME => {
+            // doWaterChangeHeightOverTime. TerrainLogic::update advances it
+            // once a frame after the scripts.
+            let water = ctx
+                .terrain
+                .and_then(|terrain| terrain.water_handle_by_name(&p[0].string));
+            if let Some(water) = water {
+                if let Some(terrain) = ctx.terrain {
+                    terrain.change_water_height_over_time(water, p[1].real, p[2].real, p[3].real);
+                }
+            }
             Ok(())
         }
         action::NAMED_ENTER_NAMED => {
@@ -3327,6 +3359,16 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::PLAYER_REPAIR_NAMED_STRUCTURE => {
+            // doPlayerRepairStructure -> Player::repairStructure ->
+            // AIPlayer::repairStructure.
+            if let Some(player) = player_named(list, ctx, &p[0].string) {
+                if let Some(structure) = unit_named(list, &p[1].string) {
+                    crate::ai_player::repair_structure(list, ctx, player, list.objects[structure].id);
+                }
+            }
+            Ok(())
+        }
         action::PLAYER_SET_MONEY => {
             if let Some(player) = player_named(list, ctx, &p[0].string) {
                 ctx.players.players[player].money = 0;
@@ -3449,6 +3491,31 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::NAMED_SET_EVAC_LEFT_OR_RIGHT => {
+            // doNamedSetGarrisonEvacDisposition: no unit, or a unit whose
+            // contain is not a garrison, does nothing. A garrison needs
+            // `GarrisonContain::setEvacDisposition` (`m_evacDisposition`)
+            // and `exitObjectViaDoor`'s EVAC_TO_LEFT/RIGHT start offsets,
+            // neither of which crates/logic/src/contain.rs has yet.
+            let Some(unit) = unit_named(list, &p[0].string) else {
+                return Ok(());
+            };
+            let garrison = (0..list.objects[unit].modules.len()).any(|module| {
+                matches!(
+                    crate::upgrade::module_data(list, ctx, unit, module),
+                    Some(ModuleData::GarrisonContain(_))
+                )
+            });
+            if garrison {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "NAMED_SET_EVAC_LEFT_OR_RIGHT needs GarrisonState::evac_disposition \
+                     in crates/logic/src/contain.rs and its EVAC_TO_LEFT/RIGHT exit positions",
+                ))
+            } else {
+                Ok(())
+            }
+        }
         action::NAMED_DAMAGE => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 attempt_damage(list, ctx, unit, &unresistable(p[1].int as f32))?;
@@ -3550,6 +3617,16 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
+        action::CAMERA_MOD_FREEZE_TIME => Err(io::Error::new(
+            // cameraModFreezeTime latches W3DView's
+            // m_freezeTimeForCameraMovement, and GameLogic::update skips
+            // the terrain and object updates while that view's camera
+            // movement is unfinished (reference/ea-GameLogic.cpp:3627). The
+            // logic port has no camera paths to time that freeze with.
+            io::ErrorKind::Unsupported,
+            "CAMERA_MOD_FREEZE_TIME freezes the logic until the view's camera \
+             movement finishes, which needs the camera paths' timing",
+        )),
         // The camera.
         action::MOVE_CAMERA_TO
         | action::SETUP_CAMERA
@@ -3562,6 +3639,9 @@ pub(crate) fn execute_action(
         | action::CAMERA_MOD_SET_FINAL_PITCH
         | action::CAMERA_MOD_FINAL_LOOK_TOWARD
         | action::CAMERA_MOD_FREEZE_ANGLE
+        // CAMERA_MOTION_BLUR_END_FOLLOW only sets the view filter
+        // (reference/ea-ScriptActions.cpp:6974).
+        | action::CAMERA_MOTION_BLUR_END_FOLLOW
         | action::CAMERA_LOOK_TOWARD_WAYPOINT
         | action::CAMERA_LOOK_TOWARD_OBJECT
         | action::CAMERA_FOLLOW_NAMED

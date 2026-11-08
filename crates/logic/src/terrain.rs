@@ -7,7 +7,10 @@
 //! ground height, water areas and cliff cells, and the bridges the
 //! terrain makes from the map's bridge points and their models.
 use crate::art::ArtLibrary;
+use crate::body::{attempt_damage, DamageInfo};
+use crate::object::{NewObjectContext, ObjectList};
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::roads::TerrainRoads;
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
@@ -17,12 +20,41 @@ use iron_dunes_map::map_object::{
 };
 use iron_dunes_map::polygon_trigger::PolygonTrigger;
 use iron_dunes_map::terrain_logic;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
 
 /// Whether a point on the map lies in a flattened object's shape.
 type InShape = Box<dyn Fn(f32, f32) -> bool>;
+
+/// `MAX_DYNAMIC_WATER`, the water tables that can change at once.
+const MAX_DYNAMIC_WATER: usize = 64;
+/// `WATER_GRID`, the name `getWaterHandleByName` gives the gridded water.
+const WATER_GRID: &[u8] = b"Water Grid";
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+
+/// A `WaterHandle`: a water area's polygon trigger, or the grid water.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaterHandle {
+    /// An index into [`Terrain::polygon_triggers`].
+    Area(usize),
+    /// `TerrainLogic::m_gridWaterHandle`.
+    Grid,
+}
+
+/// `TerrainLogic::DynamicWaterEntry`: a water table changing one step per
+/// frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DynamicWater {
+    pub water: WaterHandle,
+    /// How much the height changes each frame (negative lowers it).
+    pub change_per_frame: f32,
+    pub target_height: f32,
+    pub damage_amount: f32,
+    /// Kept here because a polygon's points hold whole heights only.
+    pub current_height: f32,
+}
 
 /// The loaded map's terrain.
 #[derive(Debug, Clone)]
@@ -48,6 +80,15 @@ pub struct Terrain<'a> {
     /// The raw heights `setRawMapHeight` has lowered, by the height map's
     /// own cell.
     pub lowered: RefCell<BTreeMap<(i32, i32), u8>>,
+    /// `setWaterHeight`'s heights, by water-area trigger index. The
+    /// trigger's points hold the height the map loaded with; this
+    /// replacement leaves the map data untouched.
+    water_levels: RefCell<BTreeMap<usize, f32>>,
+    /// The grid water's `setWaterHeight` height, over
+    /// [`WaterGrid::height`].
+    water_grid_height: Cell<Option<f32>>,
+    /// `TerrainLogic::m_waterToUpdate`, in update order.
+    dynamic_water: RefCell<Vec<DynamicWater>>,
 }
 
 /// The client's `WaterRenderObjClass` water grid: where it lies and how
@@ -475,6 +516,9 @@ impl<'a> Terrain<'a> {
             waypoints: &[],
             terrain_types: None,
             lowered: RefCell::new(BTreeMap::new()),
+            water_levels: RefCell::new(BTreeMap::new()),
+            water_grid_height: Cell::new(None),
+            dynamic_water: RefCell::new(Vec::new()),
         }
     }
 
@@ -853,16 +897,20 @@ impl<'a> Terrain<'a> {
     pub(crate) fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
         let point = [x + 0.5, y + 0.5].map(|v| fast_float2long_round(fast_float_floor(v)));
         let mut water_z = None;
-        for trigger in self.polygon_triggers {
+        for (index, trigger) in self.polygon_triggers.iter().enumerate() {
             if !trigger.is_water_area || !trigger.point_in_trigger(point) {
                 continue;
             }
-            let z = trigger.points[0][2] as f32;
+            let z = self.water_area_height(index);
             if z >= water_z.unwrap_or(0.0) {
                 water_z = Some(z);
             }
         }
-        if let Some(mesh_z) = self.water_grid.and_then(|grid| grid.height_at(x, y)) {
+        let grid_height = self.grid_height();
+        if let Some(mesh_z) = self
+            .water_grid
+            .and_then(|grid| grid.height_at(x, y).map(|_| grid_height))
+        {
             if mesh_z >= water_z.unwrap_or(0.0) {
                 water_z = Some(mesh_z);
             }
@@ -870,6 +918,274 @@ impl<'a> Terrain<'a> {
         Ok(water_z)
     }
 
+    /// The height of a water area's polygon trigger: the height
+    /// `setWaterHeight` gave it, else its first point's z.
+    fn water_area_height(&self, index: usize) -> f32 {
+        self.water_levels
+            .borrow()
+            .get(&index)
+            .copied()
+            .unwrap_or_else(|| self.polygon_triggers[index].points[0][2] as f32)
+    }
+
+    /// The grid water's height, `getWaterTransform`'s z translation.
+    fn grid_height(&self) -> f32 {
+        self.water_grid_height
+            .get()
+            .unwrap_or_else(|| self.water_grid.map_or(0.0, |grid| grid.height))
+    }
+
+    /// `getWaterHandleByName`: the grid by its name, else the named water
+    /// area's trigger.
+    pub(crate) fn water_handle_by_name(&self, name: &[u8]) -> Option<WaterHandle> {
+        if name == WATER_GRID {
+            return Some(WaterHandle::Grid);
+        }
+        self.polygon_triggers
+            .iter()
+            .position(|trigger| trigger.trigger_name == name && trigger.is_water_area)
+            .map(WaterHandle::Area)
+    }
+
+    /// `getWaterHeight`: the water's height. The grid's height varies over
+    /// its surface, so the query answers 0.0 for the grid handle (after a
+    /// debug-only crash), as retail does.
+    fn water_height_of(&self, water: WaterHandle) -> f32 {
+        match water {
+            WaterHandle::Area(index) => self.water_area_height(index),
+            WaterHandle::Grid => 0.0,
+        }
+    }
+
+    /// The setter part of `setWaterHeight`, without the pathfinder update
+    /// or the damage. A polygon's points hold whole heights, so its new
+    /// height truncates towards zero as the original's `ICoord3D` z does;
+    /// the grid's transform keeps the real height. Returns the previous and
+    /// the effective new height.
+    fn set_water_height_state(&self, water: WaterHandle, height: f32) -> (f32, f32) {
+        match water {
+            WaterHandle::Area(index) => {
+                let previous = self.water_area_height(index);
+                let height = height as i32 as f32;
+                self.water_levels.borrow_mut().insert(index, height);
+                (previous, height)
+            }
+            WaterHandle::Grid => {
+                // The grid's transform's z translation.
+                let previous = self.grid_height();
+                self.water_grid_height.set(Some(height));
+                (previous, height)
+            }
+        }
+    }
+
+    /// `findAxisAlignedBoundingRect` of a water table, in the 2D.
+    fn water_bounds(&self, water: WaterHandle) -> Option<[[f32; 2]; 2]> {
+        match water {
+            WaterHandle::Area(index) => {
+                let points = &self.polygon_triggers[index].points;
+                let mut bounds = [[points[0][0] as f32, points[0][1] as f32]; 2];
+                for point in points {
+                    for axis in 0..2 {
+                        bounds[0][axis] = bounds[0][axis].min(point[axis] as f32);
+                        bounds[1][axis] = bounds[1][axis].max(point[axis] as f32);
+                    }
+                }
+                Some(bounds)
+            }
+            WaterHandle::Grid => {
+                let grid = self.water_grid?;
+                let mut bounds: Option<[[f32; 2]; 2]> = None;
+                for (x, y) in [
+                    (0.0, 0.0),
+                    (grid.cells[0] * grid.cell_size, 0.0),
+                    (
+                        grid.cells[0] * grid.cell_size,
+                        grid.cells[1] * grid.cell_size,
+                    ),
+                    (0.0, grid.cells[1] * grid.cell_size),
+                ] {
+                    let corner = [
+                        grid.origin[0] + x * grid.direction_x[0] + y * grid.direction_y[0],
+                        grid.origin[1] + x * grid.direction_x[1] + y * grid.direction_y[1],
+                    ];
+                    bounds = Some(match bounds {
+                        None => [corner, corner],
+                        Some(mut b) => {
+                            for axis in 0..2 {
+                                b[0][axis] = b[0][axis].min(corner[axis]);
+                                b[1][axis] = b[1][axis].max(corner[axis]);
+                            }
+                            b
+                        }
+                    });
+                }
+                bounds
+            }
+        }
+    }
+
+    /// `changeWaterHeightOverTime`: queue a water table's change, replacing
+    /// an earlier entry for the same table.
+    pub(crate) fn change_water_height_over_time(
+        &self,
+        water: WaterHandle,
+        final_height: f32,
+        transition_time_in_seconds: f32,
+        damage_amount: f32,
+    ) {
+        if self.dynamic_water.borrow().len() >= MAX_DYNAMIC_WATER {
+            return;
+        }
+        let mut entries = self.dynamic_water.borrow_mut();
+        let mut i = 0;
+        while i < entries.len() {
+            if entries[i].water == water {
+                let last = entries.len() - 1;
+                entries[i] = entries[last];
+                entries.pop();
+            } else {
+                i += 1;
+            }
+        }
+        let current_height = self.water_height_of(water);
+        entries.push(DynamicWater {
+            water,
+            change_per_frame: (final_height - current_height)
+                / (LOGICFRAMES_PER_SECOND * transition_time_in_seconds),
+            target_height: final_height,
+            damage_amount,
+            current_height,
+        });
+    }
+}
+
+/// `TerrainLogic::setWaterHeight`, with the pathfinding remap and the
+/// water damage. A rising table damages the objects that the new height
+/// leaves underwater.
+pub(crate) fn set_water_height(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    water: WaterHandle,
+    height: f32,
+    damage_amount: f32,
+    force_pathfind_update: bool,
+) -> io::Result<()> {
+    let underwater = {
+        let Some(terrain) = ctx.terrain else {
+            return Ok(());
+        };
+        let (previous_height, height) = terrain.set_water_height_state(water, height);
+        if force_pathfind_update || previous_height != height {
+            crate::pathfind::force_map_recalculation(list, ctx);
+        }
+        if damage_amount > 0.0 && height > previous_height {
+            let mut underwater = Vec::new();
+            if let Some([lo, hi]) = terrain.water_bounds(water) {
+                let center = [
+                    lo[0] + (hi[0] - lo[0]) / 2.0,
+                    lo[1] + (hi[1] - lo[1]) / 2.0,
+                    0.0,
+                ];
+                let width = hi[0] - lo[0];
+                let height = hi[1] - lo[1];
+                let max_dist = (width * width + height * height).sqrt();
+                for object in
+                    crate::partition::objects_in_range_of_position(list, center, max_dist, |_| {
+                        Ok(true)
+                    })?
+                {
+                    let position = list.objects[object].position;
+                    if terrain.is_underwater(position[0], position[1])? {
+                        underwater.push(object);
+                    }
+                }
+            }
+            underwater
+        } else {
+            Vec::new()
+        }
+    };
+    if underwater.is_empty() {
+        return Ok(());
+    }
+    let damage = DamageInfo {
+        damage_type: DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|&name| name == "WATER")
+            .expect("the water damage type"),
+        death_type: DEATH_NAMES
+            .iter()
+            .position(|&name| name == "NORMAL")
+            .expect("the normal death"),
+        source: None,
+        amount: damage_amount,
+        kill: false,
+    };
+    for object in underwater {
+        attempt_damage(list, ctx, object, &damage)?;
+    }
+    Ok(())
+}
+
+/// `TerrainLogic::update`'s water tables, which the frame loop runs after
+/// the script engine and before the object updates, as the original does.
+pub(crate) fn update_water(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let count = {
+        let Some(terrain) = ctx.terrain else {
+            return Ok(());
+        };
+        terrain.dynamic_water.borrow().len()
+    };
+    for i in (0..count).rev() {
+        let (entry, final_transition) = {
+            let terrain = ctx.terrain.expect("checked terrain");
+            let mut entries = terrain.dynamic_water.borrow_mut();
+            let Some(entry) = entries.get(i).copied() else {
+                continue;
+            };
+            let final_transition = if entry.change_per_frame > 0.0 {
+                entry.current_height + entry.change_per_frame >= entry.target_height
+            } else {
+                entry.current_height + entry.change_per_frame <= entry.target_height
+            };
+            if final_transition {
+                entries.swap_remove(i);
+                (entry, true)
+            } else {
+                let mut stepped = entry;
+                stepped.current_height += entry.change_per_frame;
+                entries[i] = stepped;
+                (stepped, false)
+            }
+        };
+        if final_transition {
+            set_water_height(
+                list,
+                ctx,
+                entry.water,
+                entry.target_height,
+                entry.damage_amount,
+                true,
+            )?;
+        } else {
+            // Damage is expensive, so the original only does it once a
+            // second, never on every frame's step.
+            let damage = if ctx.frame.is_multiple_of(LOGICFRAMES_PER_SECOND as u32) {
+                entry.damage_amount
+            } else {
+                0.0
+            };
+            set_water_height(list, ctx, entry.water, entry.current_height, damage, false)?;
+        }
+    }
+    Ok(())
+}
+
+impl<'a> Terrain<'a> {
     /// `isCliffCell`: the cliff flag of the cell holding the point, the
     /// cell clamped to the map's.
     pub fn is_cliff_cell(&self, x: f32, y: f32) -> bool {

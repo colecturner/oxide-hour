@@ -877,6 +877,31 @@ pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     list.pathfinder.map_ready = true;
 }
 
+/// `Pathfinder::forceMapRecalculation`: `classifyMap` over the cells the
+/// map already has, keeping their obstacles, then the layers, the walls
+/// and the zones.
+pub(crate) fn force_map_recalculation(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
+    let Some(terrain) = ctx.terrain else {
+        return;
+    };
+    if list.pathfinder.cells.is_empty() {
+        return;
+    }
+    let walls: Vec<_> = list
+        .pathfinder
+        .wall_pieces
+        .iter()
+        .filter_map(|&id| list.find(id))
+        .map(|o| layer::WallPiece::new(&list.objects[o]))
+        .collect();
+    if let Err(e) = list.pathfinder.classify_map(terrain, &list.bridges, &walls) {
+        list.pathfinder = Pathfinder {
+            unknown: Some(e.to_string()),
+            ..Pathfinder::default()
+        };
+    }
+}
+
 /// `Pathfinder::findBrokenBridge` for a repair: the bridge whose repair
 /// would join the two points for these surfaces, if the terrain does not
 /// already. The zones are compared as terrain and back through the
