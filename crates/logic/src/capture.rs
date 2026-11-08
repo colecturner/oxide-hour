@@ -490,9 +490,13 @@ fn on_capture(
             // remain unported with the toggle.
             Some(ModuleData::OverchargeBehavior(_)) => {}
             // `SpyVisionUpdate::onCapture` only flicks the switch while
-            // `m_currentlyActive`; activation is not modelled either, so
-            // it stays false and no player's units are marked spied.
-            Some(ModuleData::SpyVisionUpdate(_)) => {}
+            // `m_currentlyActive`: the old owner's spied marks come off and
+            // the new owner's go on over the same spawn timer.
+            Some(ModuleData::SpyVisionUpdate(d)) => {
+                crate::module::spy_vision::on_capture(
+                    list, ctx, object, module, d, old_owner, new_owner,
+                );
+            }
             Some(ModuleData::TunnelContain(_)) => {
                 crate::contain::tunnel_on_capture(list, ctx, object, old_owner, new_owner)?;
             }

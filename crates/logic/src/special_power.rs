@@ -2000,13 +2000,6 @@ fn do_special_power_on(
     let Some((timer, data, module)) = found else {
         return Ok(());
     };
-    // `SpyVisionSpecialPower::doSpecialPower` extends the base with
-    // `SpyVisionUpdate::activateSpyVision`, which is not ported; keep the
-    // power from being consumed silently. Its location and object forms
-    // inherit the base action unchanged.
-    if target.is_none() && matches!(data, ModuleData::SpyVisionSpecialPower(_)) {
-        return Err(unsupported("SpyVisionUpdate's activation is not ported"));
-    }
     // `SpecialPowerModule::doSpecialPower` and its at-object form tell
     // their update modules of the intent before they trigger.
     if !power_is_paused(list, object, power) {
@@ -2069,6 +2062,12 @@ fn do_special_power_on(
     // object's position; the location-less `doSpecialPower` passes none.
     let location = target.map(|target| list.objects[target].position);
     base_do_special_power(list, ctx, object, timer, power, module, target, location)?;
+    // `SpyVisionSpecialPower::doSpecialPower` extends the base with
+    // `SpyVisionUpdate::activateSpyVision`; only the location-less form
+    // overrides the base, so the object form makes no activation.
+    if let (ModuleData::SpyVisionSpecialPower(d), None) = (data, target) {
+        activate_spy_vision_power(list, ctx, object, d);
+    }
     if let ModuleData::FireWeaponPower(d) = data {
         // `FireWeaponPower` reloads and attacks after the base action; its
         // location-less form attacks the source's own position (the
@@ -2107,6 +2106,37 @@ fn do_special_power_on(
         cash_hack_steal(list, ctx, object, target, d);
     }
     Ok(())
+}
+
+/// `SpyVisionSpecialPower::doSpecialPower`'s extension after the base
+/// action: the duration grows by every captured unit, capped at
+/// `MaxDuration` only while the source has a container, and the first
+/// `SpyVisionUpdate` is activated. A source without the update module
+/// returns without doing anything, as the original's null check does.
+fn activate_spy_vision_power(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    d: &iron_dunes_data::module::SpyVisionSpecialPowerModuleData,
+) {
+    let mut duration = d.base_duration;
+    if let Some(contained) = crate::contain::contained_items(list, object) {
+        duration = duration
+            .wrapping_add((contained.len() as u32).wrapping_mul(d.bonus_duration_per_captured));
+        if duration > d.max_duration {
+            duration = d.max_duration;
+        }
+    }
+    let found = (0..list.objects[object].modules.len()).find_map(|module| {
+        match module_data(list, ctx, object, module) {
+            Some(ModuleData::SpyVisionUpdate(update)) => Some((module, update.clone())),
+            _ => None,
+        }
+    });
+    let Some((module, update)) = found else {
+        return;
+    };
+    crate::module::spy_vision::activate(list, ctx, object, module, &update, duration);
 }
 
 /// `SpecialPowerModule::triggerSpecialPower` with no location: scripts hear

@@ -520,14 +520,16 @@ fn a_railed_transport_ignores_player_commands_but_takes_script_commands() {
     });
 }
 
-/// The gate still stops an AI-derived module whose commands are not ported:
-/// a flight deck's move keeps the named `Unsupported` error.
+/// `FlightDeckBehavior` is an `AIUpdateInterface` whose `aiDoCommand`
+/// records the order and never calls the base, so a move to position on a
+/// stock airfield resets its designated command to `AICMD_NO_COMMAND` and
+/// leaves the deck's machine alone instead of stopping.
 #[test]
-fn a_flight_deck_keeps_its_named_stop() {
+fn a_flight_deck_handles_its_own_move() {
     with_game(|list, ctx, team| {
         let deck = spawn(list, ctx, b"ChinaFlightDeck", team, [100.0, 100.0, 0.0]);
         let module = ai_module(list, deck);
-        let error = ai_move_to_position(
+        ai_move_to_position(
             list,
             ctx,
             deck,
@@ -535,11 +537,20 @@ fn a_flight_deck_keeps_its_named_stop() {
             [200.0, 200.0, 0.0],
             CommandSource::Player,
         )
-        .expect_err("a flight deck's move is not ported");
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        .expect("a flight deck handles its own move to position");
+        assert!(
+            matches!(machine(list, deck).state, AiStateId::Idle),
+            "{:?}",
+            machine(list, deck).state
+        );
         assert_eq!(
-            error.to_string(),
-            "moving a unit with FlightDeckBehavior, to a position, is not ported"
+            ai_state(list, deck)
+                .flight_deck
+                .as_ref()
+                .expect("a flight deck")
+                .designated_command,
+            None,
+            "a move to position is AICMD_NO_COMMAND on a flight deck"
         );
     });
 }

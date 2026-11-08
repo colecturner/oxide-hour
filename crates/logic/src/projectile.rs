@@ -485,11 +485,12 @@ pub(crate) fn handle_collision(
         let (launcher, victim, weapon) = (state.launcher, state.victim, state.detonation_weapon);
         let launcher = list.find(launcher);
         let weapon = weapon.and_then(|k| ctx.weapons.get(k));
-        // The original dereferences `m_detonationWeaponTmpl` to ask the
-        // weapon's collide mask. A visible payload fired through the
-        // fire-only entry point keeps the constructor's null weapon, so
-        // there is no mask to consult; the original would crash. Stop by
-        // name instead of panicking.
+        // `reference/ea-DumbProjectileBehavior.cpp:476` dereferences
+        // `m_detonationWeaponTmpl` to ask the weapon's collide mask. A
+        // visible payload fired through `DeliverPayloadAIUpdate.cpp:874`'s
+        // fire-only entry point keeps the constructor's null weapon
+        // (`DumbProjectileBehavior.cpp:118`), so retail has no defined
+        // behavior here: it crashes. Stop by name instead of panicking.
         let Some(weapon) = weapon else {
             return Err(unsupported(
                 "a projectile collision with no detonation weapon is not ported",

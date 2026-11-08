@@ -16,7 +16,7 @@ use super::moving::{
     enter_idle, exit_state_to_clear, internal_move_status, internal_on_enter, machine, new_move_to,
     update_move_to_goal, wake_up_now, MoveStatus,
 };
-use super::{ai, ai_mut, layer_height, unsupported};
+use super::{ai, ai_mut, layer_height};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::collide::max_height_above_position;
 use crate::contain::{contained_items, has_contain};
@@ -466,7 +466,11 @@ pub(super) fn exit_move_to_building(list: &mut ObjectList, object: usize, module
 
 /// `ChinookCombatDropState::onEnter`: held, dropping, its boxes gone; a rope
 /// for each pair of `RopeStart` and `RopeEnd` bones up to its count, each
-/// with its first drop a while off. With no ropes, idle.
+/// with its first drop a while off. With no ropes, idle. When the rope
+/// template is missing the original still creates the rope record but skips
+/// its geometry, leaving those fields uninitialized (undefined behaviour);
+/// this port computes the same geometry deterministically, the drawable being
+/// the only thing the missing template actually removes.
 fn enter_combat_drop(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -479,9 +483,6 @@ fn enter_combat_drop(
     state.chinook = Some(ChinookFlightStatus::DoingCombatDrop);
     state.number_boxes = 0;
     let now = ctx.frame;
-    if ctx.things.find_index(&d.rope_name).is_none() {
-        return Err(unsupported("a combat drop with no rope is not ported"));
-    }
     let starts = pristine_bone_transforms(list, ctx, object, b"RopeStart", 1, 32)?;
     let ends = pristine_bone_transforms(list, ctx, object, b"RopeEnd", 1, 32)?;
     let count = (d.num_ropes as usize).min(starts.len()).min(ends.len());

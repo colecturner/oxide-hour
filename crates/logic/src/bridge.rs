@@ -7,7 +7,10 @@
 //! the same fraction of damage and healing, and die together; a bridge made
 //! rubble takes its pathfinding layer and what stands on it, and throws off
 //! its effects. Sounds and the radar's refresh are the client's. The
-//! scaffolding a dozer's repair raises is not ported, so none is ever up.
+//! scaffolding a dozer's repair raises is not modelled because retail 1.04
+//! cannot raise it: `ActionManager::canRepairObject` rejects `KINDOF_BRIDGE`
+//! and `KINDOF_BRIDGE_TOWER` (bridge repair was cut on 12/12/02), so no
+//! repair task ever reaches `BridgeBehavior::createScaffolding`.
 
 use crate::body::{DamageInfo, BODY_RUBBLE};
 use crate::game_logic::is_kind_of;
@@ -324,6 +327,8 @@ fn update_damage_state(
         }
     }
     if current == BODY_RUBBLE {
+        // The original re-enables the layer only when no scaffolding is up.
+        // `canRepairObject` rejects bridge targets, so none ever is.
         change_bridge_state(list, ctx, at, true)?;
         list.bridges[at].damage_state_changed = true;
     }

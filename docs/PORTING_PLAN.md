@@ -545,7 +545,7 @@ abilities, stealth and command buttons without claiming a new milestone:
 `EMPUpdate` now updates in the frame loop (its start-fade disable attack and
 death at the life frame), while `OpenContain`, `MobNexusContain`,
 `ProneUpdate`, `FloatUpdate` away from water and a moving `WaveGuideUpdate`
-keep explicit stops; projectile interfaces answer `projectileGetLauncherID`
+kept explicit stops; projectile interfaces answer `projectileGetLauncherID`
 (`INVALID_ID` before launch, and a lost launcher gives the damage no source),
 a dumb projectile asks its detonation weapon's collide mask and stops by name
 when there is none, and projectile collisions bypass the generic collision
@@ -554,7 +554,7 @@ switches are ported, with the booby-trap, timed-charge and remote-charge
 hidden-target aborts; the `UseRiderStealth` fallback to the object's own delay
 and reveal order when its first rider has no `StealthUpdate`; the battle bus's
 first-death integer shock spin; and the `SELL` and no-target `FIRE_WEAPON`
-command buttons (hack buttons still stop by name). The remaining limitations
+command buttons (hack buttons were still stops then). The remaining limitations
 are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Round 046 ports more of movement, weapons, delivery, animation and carrier
 runways without claiming a new milestone: an `OBJECT_STATUS_IMMOBILE`
@@ -584,10 +584,10 @@ container in the first formation member the primary as
 `CreateObject` nugget's
 `ContainInsideSourceObject` contains what the source accepts and destroys the
 rest, `DiesOnBadLand` reads its own layer's cell, and the `Floating`
-disposition remains an explicit stop; a spawner with no exit retries later, a
+disposition was an explicit stop; a spawner with no exit retries later, a
 spawner's open-contain exit cycles `ExitStart01`/`ExitEnd01` onward, a missing
-or unknown spawn template is invalid data, and a slave going prone still
-stops; a weapon's unknown `ProjectileObject` fires as one without a
+or unknown spawn template is invalid data, and a slave going prone was not yet
+ported; a weapon's unknown `ProjectileObject` fires as one without a
 projectile, and a historic bonus with no live source fires nothing and clears
 its list while the triggering blow lands; the 26 stock damage modules' state
 and healing callbacks are audited, with `HelixContain`'s still stopping and
@@ -641,8 +641,44 @@ order to its members when it dies; a hijacker rides in an ejecting vehicle
 through `HijackerUpdate` and is ejected, by parachute when airborne, when
 the vehicle dies; a Helix makes its `PayloadTemplateName`s; and a bike's
 new rider replaces the old one by instant evacuation. The `MD_USA01`,
-`MD_CHI01` and `MD_GLA01` gates run 9,000 frames with no stop. The
+`MD_CHI01` and `MD_GLA01` gates ran 9,000 frames with no stop. The
 remaining limitations are the ones listed in `COMPATIBILITY.md` and the
+handoff below.
+Round 053 ports more of spy vision, floating, containment, jets, movement,
+bodies, physics and special abilities without claiming a new milestone:
+`SpyVisionUpdate` activates from its special power or a `NeedsUpgrade`
+upgrade, marks targets as spied so a moving target carries the reveal,
+handles capture, deletion and a disabled edge, and internet-center sabotage
+disables every center's update; `FloatUpdate` snaps an enabled object to the
+water height at its point and uses zero with no water handle;
+`addOrRemoveObjFromWorld` recursively moves only the contained objects a
+container does not enclose, and a combat bike and its hero rider exchange
+the secondary weapon's next-shot stats; a deck-height jet from a land
+airfield fails its hangar taxi to idle while its parking taxi remains an
+explicit stop for EA's uninitialised point, and the locomotor position move
+uses the upstream default for `LOCO_OTHER`; a flight deck handles its own
+move command, a failed enter runs its state exit and a failed move out of
+the way clears its temporary state; `TransitionDamageFX` aims at the
+state-changing hit's source, `ProneUpdate` goes prone from its slaver's
+damage, physics' `getMass()` sums every contained item's mass, and
+`SpecialAbilityUpdate` removes charges that do not persist when their owner
+dies; a hack button without `HackInternetAIUpdate` clears the machine
+instead of stopping, a delivery craft's riders wait or leave per
+`getAiFreeToExit`, a combat drop without a rope template proceeds, leech
+range skips the attack state's range and view checks
+and is cleared on attack exit, and the two `TEAM_WAIT_FOR_NOT_CONTAINED_*`
+actions are release no-ops where retail only debug-crashes. The `GC_`
+challenge gate now follows retail's single-occupied-slot challenge start
+instead of `prepare_for_mp_or_skirmish`. All 15 `MD_` campaign maps and all
+9 `GC_` maps run 9,000 frames with no stop at normal difficulty;
+`MD_CHI04`'s idle defeat and `MD_GLA04`'s idle victory are authored
+map-script outcomes. A four-player free-for-all with US, China and GLA AIs
+runs 20,000 frames with no stop on Golden Oasis, Fallen Empire and Homeland
+Alliance. The assault transport's initial payload joins as a new member only
+for a frame-0 registration, matching retail's update-heap order.
+`CAMERA_MOD_FREEZE_TIME`, a moving `WaveGuideUpdate` and a vertical bridge
+plane remain explicit stops.
+The remaining limitations are the ones listed in `COMPATIBILITY.md` and the
 handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

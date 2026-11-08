@@ -1488,7 +1488,12 @@ fn notify_special_power_completion(
 /// team, made by it, launched by the module with a
 /// `ProjectileUpdateInterface`, or, with none, put at the destination.
 /// `original` is the victim a missile's countermeasures would look at, and
-/// the stream's, with `victim_pos`. Battle plans are not ported.
+/// the stream's, with `victim_pos`. Battle plans are not ported: the original
+/// asks `Player::getNumBattlePlansActive` and applies
+/// `Player::applyBattlePlanBonusesForObject` to the new projectile
+/// (`reference/ea-Weapon.cpp:1107-1113`), setting its
+/// `WEAPONBONUSCONDITION_BATTLEPLAN_*` conditions from the producer's kinds.
+/// `Player` keeps no `m_battlePlanBonuses` here, so nothing can be applied.
 #[allow(clippy::too_many_arguments)]
 fn launch_projectile(
     list: &mut ObjectList,

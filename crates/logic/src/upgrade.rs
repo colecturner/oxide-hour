@@ -479,6 +479,12 @@ fn upgrade_implementation(
                 _ => {}
             }
         }
+        // `SpyVisionUpdate::upgradeImplementation`: a `NeedsUpgrade`
+        // module activates for its `SelfPoweredDuration` as its upgrade
+        // fires (`giveSelfUpgrade` runs this before marking it executed).
+        ModuleData::SpyVisionUpdate(d) => {
+            crate::module::spy_vision::upgrade_implementation(list, ctx, object, module, d);
+        }
         ModuleData::AutoHealBehavior(_)
         | ModuleData::CountermeasuresBehavior(_)
         | ModuleData::FireWeaponWhenDamagedBehavior(_) => {

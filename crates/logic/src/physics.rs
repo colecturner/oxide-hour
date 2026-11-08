@@ -3,10 +3,12 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `PhysicsBehavior`: its constructor's state, and its collisions as far
-//! as an object at rest takes them. An AI object leaves collisions to its
-//! AI, which ignores them unless both objects move on the ground; what it
-//! does then, and the force a collision applies, are not ported.
+//! `PhysicsBehavior`: its constructor's state, its collisions and the
+//! force they apply. An AI object leaves collisions to its AI, which
+//! ignores them unless both objects move on the ground; `process_collision`
+//! is that question. A collision pushes overlapping geometries apart,
+//! bounces an object off an immobile one, jams a parachute out of it, or
+//! crashes a vehicle falling onto a structure.
 use crate::ai::moving::{ai_move_to_position, point_on_path};
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
@@ -705,14 +707,15 @@ fn process_collision(
 /// container and what it holds, two parachuting objects, or an object
 /// either ignores; none with an object without physics unless it is
 /// immobile; and an AI object leaves it to its AI unless dead or
-/// parachuting into something immobile. Projectiles handle their own,
-/// which is not ported. An object overlapping the other as a crusher or
-/// crushee ([`check_for_overlap_collision`]) goes no further. Then the
-/// force: between the geometries' centers (in 3D above the terrain,
-/// with bounding spheres, else in 2D with bounding circles), overlapping
-/// objects push apart by the overlap (at most 5), or, against something
-/// immobile, bounce off it as off the ground (stopping the object; a
-/// parachute's jam and falling onto it are not ported); the force is an
+/// parachuting into something immobile. Projectiles handle their own
+/// through their `ProjectileUpdateInterface`. An object overlapping the
+/// other as a crusher or crushee ([`check_for_overlap_collision`]) goes no
+/// further. Then the force: between the geometries' centers (in 3D above
+/// the terrain, with bounding spheres, else in 2D with bounding circles),
+/// overlapping objects push apart by the overlap (at most 5), or, against
+/// something immobile, bounce off it as off the ground: the object stops,
+/// a parachute is jammed out of it, and a vehicle falling onto a structure
+/// crashes (firing its crash weapon and being destroyed). The force is an
 /// acceleration over the mass, waking physics.
 pub(crate) fn on_collide(
     list: &mut ObjectList,
@@ -1169,6 +1172,8 @@ fn collide_force(
         o.position[2],
         is_kind_of(&ctx.things.templates[o.template], "VEHICLE"),
     );
+    // `getMass`, which adds the contained items for the bounce factor.
+    let us_mass = get_mass(list, ctx, object);
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
@@ -1209,7 +1214,7 @@ fn collide_force(
         // MINBOUNCESPEED, in single precision.
         let min_bounce_speed = 1.0f32 / (30.0f32 * 5.0f32);
         let mag = p.vel_mag.max(min_bounce_speed);
-        let factor = -mag * p.mass * stiffness;
+        let factor = -mag * us_mass * stiffness;
         if delta[2] < 0.0 && z >= ctx.body.default_structure_rubble_height {
             let structure = is_kind_of(
                 &ctx.things.templates[list.objects[other].template],
@@ -1346,7 +1351,17 @@ fn friction(f: f32) -> f32 {
     f.clamp(0.01, 0.99)
 }
 
-/// `getMass`: its own and that of what it carries.
+/// `getMass`: its own and that of everything it contains.
+///
+/// `OpenContain::getContainedItemsMass` sums the physics mass of every
+/// contained item, and no contain kind overrides it
+/// (`reference/ea-OpenContain.cpp:767-778`). Some contain states keep no
+/// list of their own in this port (an open contain, a cave), so the
+/// container link every add-to-contain maintains is the common source. A
+/// stock object has one contain module (`reference/ea-Object.cpp:428-432`),
+/// so that link is the same set its list would walk, in creation order; a
+/// contained object without physics adds nothing, as the original's null
+/// check does.
 fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
     let o = &list.objects[object];
     let Some(module) = physics_module(list, ctx, object) else {
@@ -1355,14 +1370,13 @@ fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32
     let ModuleState::Physics(p) = &o.modules[module].state else {
         unreachable!("a physics module");
     };
-    let contained = o.modules.iter().find_map(|m| match &m.state {
-        ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(&c.contained),
-        _ => None,
-    });
-    p.mass
-        + contained.map_or(0.0, |riders| {
-            riders.iter().map(|&r| get_mass(list, ctx, r)).sum()
-        })
+    let mut mass = p.mass;
+    for rider in 0..list.objects.len() {
+        if list.objects[rider].contained_by == Some(object) {
+            mass += get_mass(list, ctx, rider);
+        }
+    }
+    mass
 }
 
 /// `INVALID_VEL_MAG`.
@@ -1444,9 +1458,11 @@ pub(crate) fn carrier_deck_height(
 /// taking the orientation from the rotation (`Get_Z_Rotation`, a double
 /// `atan2` rounded to single precision). A bounce rights it at that yaw
 /// after the stunned destruction test.
-/// It sleeps forever once at rest on the ground. Stun relief and the stun
-/// bounce's destruction test are ported, but no shockwave damage sets the
-/// flag yet; freefall is not ported. An object tilted to the terrain's
+/// It sleeps forever once at rest on the ground. Stun relief, the
+/// shockwave that sets the flag, the stun bounce's destruction test and
+/// freefall are ported: a parachute's `IS_IN_FREEFALL` disables the object
+/// with `DISABLED_FREEFALL` while it is above the ground, and the update
+/// clears both when it lands. An object tilted to the terrain's
 /// slope when it was placed or turned moves its already aligned
 /// transform like any other, the update not aligning it again. A jet on a
 /// carrier's deck (with its deck height status) stands on the deck, the

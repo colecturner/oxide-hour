@@ -92,11 +92,11 @@ fn encloses(list: &ObjectList, ctx: &NewObjectContext<'_>, container: usize, rid
 /// the transport itself. A parachute keeps its own contain path; another
 /// contain module is entered through the shared dispatch, as the original's
 /// virtual `addToContain` does. The original fills the container before the
-/// transport takes it. The port's enclosing removal does not yet move a
-/// container's riders, so the empty container is carried first; it is put
-/// back at its pre-board position while it is filled, and only then moved to
-/// the transport, so the rider is deployed and `onContainedBy` sees the same
-/// position as the original.
+/// transport takes it. The port boards the empty container first; it is put
+/// back at its pre-board position while it is filled, and a non-enclosed
+/// rider it takes on then leaves the world as boarding the already-filled
+/// container would have made it, so the rider is deployed and
+/// `onContainedBy` sees the same position as the original.
 fn put_in_container(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -120,18 +120,18 @@ fn put_in_container(
     {
         let container_position = list.objects[container].position;
         // A container the constructor already filled (an overlord payload)
-        // still stops here: `remove_obj_from_world` refuses to enclose a
-        // container that has riders.
+        // boards the transport first; `remove_obj_from_world` takes its
+        // non-enclosed riders out of the world with it.
         crate::contain::add_entering(list, ctx, transport, container)?;
         // The transport's redeploy moved the empty container. Put it back
         // where the original filled it, so the rider is redeployed there.
         let carried_position = list.objects[container].position;
         set_position(list, ctx, container, container_position)?;
         crate::contain::add_entering(list, ctx, container, rider)?;
-        // `addOrRemoveObjFromWorld` takes an enclosed container's riders that
-        // it does not itself enclose out of the world with it: an overlord's
-        // first rider rides on top, the rest are enclosed. The recursion only
-        // happens when the transport encloses the container.
+        // The rider added after boarding would have been taken out with the
+        // container had the container been filled first: an overlord's first
+        // rider rides on top and is not enclosed. The removal only happens
+        // when the transport encloses the container.
         if encloses(list, ctx, transport, container) && !encloses(list, ctx, container, rider) {
             crate::partition::unregister_object(list, rider);
             crate::pathfind::remove_unit_from_pathfind_map(list, ctx, rider)?;

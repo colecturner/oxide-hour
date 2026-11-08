@@ -2779,12 +2779,14 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_ALL
-        | action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL => {
+        | action::SKIRMISH_WAIT_FOR_COMMANDBUTTON_AVAILABLE_PARTIAL
+        | action::TEAM_WAIT_FOR_NOT_CONTAINED_ALL
+        | action::TEAM_WAIT_FOR_NOT_CONTAINED_PARTIAL => {
             // These are sequential-script waits handled by
             // `ScriptEngine::update`; the original's dispatch only
             // debug-crashes if one reaches `executeAction`
-            // (`reference/ea-ScriptEngine.cpp:7980-7987`,
-            // `reference/ea-ScriptActions.cpp:7348-7356`).
+            // (`reference/ea-ScriptEngine.cpp:7980-7995`,
+            // `reference/ea-ScriptActions.cpp:7348-7367`).
             Ok(())
         }
         action::NAMED_FOLLOW_WAYPOINTS_EXACT => {
@@ -3603,14 +3605,16 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::CAMERA_MOD_FREEZE_TIME => Err(io::Error::new(
-            // cameraModFreezeTime latches W3DView's
-            // m_freezeTimeForCameraMovement, and GameLogic::update skips
-            // the terrain and object updates while that view's camera
-            // movement is unfinished (reference/ea-GameLogic.cpp:3627). The
-            // logic port has no camera paths to time that freeze with.
+            // `cameraModFreezeTime` latches W3DView's
+            // `m_freezeTimeForCameraMovement` (reference/ea-ScriptActions.cpp:
+            // 6530-6532). `GameLogic::update` skips the rest of the logic
+            // frame while that view state is frozen and a camera movement is
+            // unfinished (reference/ea-GameLogic.cpp:3627-3636). The logic
+            // port has no camera paths to time that freeze with, so this
+            // cannot be a no-op.
             io::ErrorKind::Unsupported,
-            "CAMERA_MOD_FREEZE_TIME freezes the logic until the view's camera \
-             movement finishes, which needs the camera paths' timing",
+            "CAMERA_MOD_FREEZE_TIME freezes logic frames until the view's \
+             camera movement finishes, which needs the camera paths' timing",
         )),
         // The camera.
         action::MOVE_CAMERA_TO

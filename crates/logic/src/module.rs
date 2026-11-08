@@ -31,6 +31,12 @@ use std::io;
 #[path = "fire_ocl.rs"]
 pub(crate) mod fire_ocl;
 
+// `SpyVisionUpdate`'s state and functions live beside this file; declaring
+// it here keeps the module list in `lib.rs` untouched. The module is public
+// so the focused regression tests can drive its update entry point.
+#[path = "spy_vision.rs"]
+pub mod spy_vision;
+
 /// The helper modules the `Object` constructor puts before the template's
 /// behavior modules, in that order, with their module tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +112,9 @@ pub enum ModuleState {
     },
     /// `ProjectileStreamUpdate`, once told of a projectile.
     ProjectileStream(Box<crate::projectile::ProjectileStream>),
+    /// `SpyVisionUpdate`'s timers, active flag and the partition looks it
+    /// added for the spying player.
+    SpyVision(Box<spy_vision::SpyVision>),
     /// A behavior module whose constructor is not ported yet: its
     /// schedule is only what `registerObject` gives a module that sets
     /// none.
@@ -451,13 +460,12 @@ const WAKE_NEXT_FRAME_MODULES: [&[u8]; 3] = [
     b"TechBuildingBehavior",
     b"WeaponBonusUpdate",
 ];
-const SLEEP_FOREVER_MODULES: [&[u8]; 8] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 7] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
     b"PowerPlantUpdate",
     b"RadiusDecalUpdate",
-    b"SpyVisionUpdate",
     b"SupplyCenterProductionExitUpdate",
     b"SupplyWarehouseCripplingBehavior",
 ];
@@ -2424,6 +2432,12 @@ impl Module {
             ModuleData::SpecialAbilityUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::SpecialAbility(Box::default())
+            }
+            // SpyVisionUpdate.cpp: inactive, no timer, asleep forever until
+            // a special power, an upgrade or a disable wakes it.
+            ModuleData::SpyVisionUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::SpyVision(Box::default())
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);

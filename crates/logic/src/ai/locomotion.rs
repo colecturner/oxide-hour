@@ -6,7 +6,7 @@
 //! A locomotor moving its object toward a point
 //! (`Locomotor::locoUpdate_moveTowardsPosition`): it turns the object
 //! and pushes it with motive forces, which physics then integrates.
-use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template, unsupported};
+use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template};
 use crate::art::Matrix3D;
 use crate::body::damage_state;
 use crate::game_logic::is_kind_of;
@@ -612,7 +612,7 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
-            "HOVER" | "OTHER" | "WINGS" => move_towards_position_other(
+            "HOVER" | "WINGS" => move_towards_position_other(
                 list,
                 ctx,
                 object,
@@ -623,11 +623,21 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
-            name => {
-                return Err(unsupported(&format!(
-                    "moving a {name} locomotor toward a position is not ported"
-                )))
-            }
+            // `case LOCO_OTHER: default:` in `Locomotor.cpp`: every other
+            // appearance, including one this port has not named, uses the
+            // same behaviour. `APPEARANCE_NAMES` has exactly nine entries
+            // today, so only `"OTHER"` reaches this arm.
+            _ => move_towards_position_other(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
         }
     }
     handle_behavior_z(list, ctx, object, module, current, p, goal)?;

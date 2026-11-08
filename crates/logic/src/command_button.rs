@@ -152,6 +152,11 @@ fn can_do_special_power(
     )
 }
 
+/// Of the stock `CommandButton.ini` commands, only `HACK_INTERNET` (the
+/// `Command_ChinaInfantryHackerInternetHack` button) reaches this stop. The
+/// other commands that fall through `do_command_button`'s match are the
+/// original's own debug no-ops (`reference/ea-Object.cpp:5515-5543`), not
+/// unported work.
 fn not_ported(button: &CommandButton, at: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
@@ -167,6 +172,19 @@ fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
         .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+/// `privateHackInternet`'s `findUpdateModule(NAMEKEY("HackInternetAIUpdate"))`:
+/// whether the object has the update whose UNPACKING state a hack begins.
+/// It is a separate behavior from the AI module, so a hack button on any other
+/// unit has no module to start.
+fn has_hack_internet_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    (0..list.objects[object].modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, object, m),
+            Some(ModuleData::HackInternetAiUpdate(_))
+        )
+    })
 }
 
 /// `Object::doCommandButton`: nothing from a disabled object, or for a
@@ -268,7 +286,40 @@ pub fn do_command_button(
                 );
             }
         }
-        "HACK_INTERNET" if ai_module(list, object).is_some() => return Err(not_ported(b, "")),
+        "HACK_INTERNET" if ai_module(list, object).is_some() => {
+            // `AIUpdateInterface::privateHackInternet` runs through
+            // `aiDoCommand`, which checks `isAllowedToRespondToAiCommands`
+            // before it clears anything: a dead or sleeping unit, or a
+            // player's command to a `ForbidPlayerCommands` module, ignores
+            // the button.
+            let ai = ai_module(list, object).expect("an AI module");
+            if !crate::ai::combat_drop::allowed_to_respond_to_ai_commands(
+                list, ctx, object, ai, source,
+            ) {
+                return Ok(());
+            }
+            // `privateHackInternet` clears the machine, records the source,
+            // and then asks the object's `HackInternetAIUpdate` to start.
+            // Only that module can run the UNPACKING, HACK_INTERNET and
+            // PACKING states, so a stock hacker still stops by name; a unit
+            // without the module has nothing to start and only keeps the
+            // cleared machine. The original's `clear()` calls the state's
+            // `onExit` but not `AIIdleState::onEnter`, so this path must not
+            // start idle behaviour or draw its random sleep offset.
+            if has_hack_internet_module(list, ctx, object) {
+                return Err(not_ported(
+                    b,
+                    " (HackInternetAIUpdate's UNPACKING, HACK_INTERNET and PACKING \
+                     states are not modelled)",
+                ));
+            }
+            crate::ai::moving::exit_state_to_clear(list, ctx, object, ai)?;
+            let ModuleState::Ai(state) = &mut list.objects[object].modules[ai].state else {
+                unreachable!("an AI module")
+            };
+            state.last_command_source = source;
+            crate::ai::moving::wake_up_now(list, ctx, object, ai);
+        }
         "SELL" => crate::sell::sell_object(list, ctx, object)?,
         _ => {}
     }

@@ -51,6 +51,31 @@ fn kind_of_multi(
     template.kind_of & required == required && template.kind_of & forbidden == 0
 }
 
+/// `SpyVisionUpdate::update`: the reset-after-disable timers, the
+/// deactivation at its frame, a self-powered reactivation and the next
+/// sleep. The frame dispatch arm calls this.
+pub(crate) fn update_spy_vision(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
+    let data = module_data(list, ctx, object, module)
+        .and_then(|data| match data {
+            ModuleData::SpyVisionUpdate(d) => Some(d.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a SpyVisionUpdate without its module data",
+            )
+        })?;
+    Ok(crate::module::spy_vision::update(
+        list, ctx, object, module, &data,
+    ))
+}
+
 /// `GrantStealthBehavior::update`: dead, it sleeps forever. Otherwise the
 /// scan radius grows by `RadiusGrowRate`, clamped to `FinalRadius`; every
 /// living allied object on the same map status inside that radius of the

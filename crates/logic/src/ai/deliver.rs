@@ -7,8 +7,8 @@
 //! object creation list, dropping what it holds, trying again a few times,
 //! and leaving the map. Also `AIExitState`, how a rider asks to leave. The
 //! delivery decal, doors, sounds and sub-objects are the client's.
-//! Scripted reinforcements (`deliverPayloadViaModuleData`) need the script
-//! engine, which is not ported.
+//! Scripted reinforcements build a `DeliverPayloadData` from the module's
+//! own fields and call [`deliver_payload`] (`reinforce.rs`).
 
 use super::locomotion::{max_speed, max_turn_rate};
 use super::moving::{ai_move_to_position, enter_idle, exit_state_to_clear, machine, wake_up_now};
@@ -20,7 +20,7 @@ use crate::contain::{
     is_specific_rider_free_to_exit,
 };
 use crate::locomotor::{ALLOW_INVALID_POSITION, PRECISE_Z_POS, ULTRA_ACCURATE};
-use crate::module::{AiStateId, CommandSource, ModuleState};
+use crate::module::{AiStateId, CommandSource, ModuleKind, ModuleState};
 use crate::object::{
     set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
@@ -1115,9 +1115,57 @@ pub fn ai_exit(
     Ok(())
 }
 
+/// `AIFreeToExitType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FreeToExit {
+    Free,
+    Wait,
+    NotFree,
+}
+
+/// `AIUpdateInterface::getAiFreeToExit`'s virtual dispatch: a delivery craft
+/// is free only while `freeToExit`, a Chinook only landed or dropping a
+/// rappeller, and every other AI (transports included) is free.
+fn free_to_exit_status(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    goal: usize,
+    exiter: usize,
+) -> FreeToExit {
+    let Some(ai) = ai_module(list, goal) else {
+        return FreeToExit::Free;
+    };
+    let ModuleKind::Behavior(i) = list.objects[goal].modules[ai].kind else {
+        return FreeToExit::Free;
+    };
+    let thing = &ctx.things.templates[list.objects[goal].template];
+    if thing.behavior_modules[i].name == b"DeliverPayloadAIUpdate" {
+        return if list.objects[goal].effectively_dead || !free_to_exit(list, goal, ai) {
+            FreeToExit::NotFree
+        } else {
+            FreeToExit::Free
+        };
+    }
+    if let ModuleState::Ai(state) = &list.objects[goal].modules[ai].state {
+        if let Some(status) = state.chinook {
+            use crate::module::ChinookFlightStatus::{DoingCombatDrop, Landed};
+            let rappels = crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[exiter].template],
+                "CAN_RAPPEL",
+            );
+            return if status == Landed || (status == DoingCombatDrop && rappels) {
+                FreeToExit::Free
+            } else {
+                FreeToExit::Wait
+            };
+        }
+    }
+    FreeToExit::Free
+}
+
 /// `AIExitState::update`, then its way back to idle: the goal gone or not
-/// letting it out, it fails; a busy exit waits; otherwise it leaves.
-/// Wanting to leave only matters to a Chinook, which lands first.
+/// letting it out, it fails; a Chinook still flying, or a delivery craft not
+/// yet free, waits; a busy exit waits; otherwise it leaves.
 pub(super) fn update_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1136,14 +1184,16 @@ pub(super) fn update_exit(
         enter_idle(list, ctx, object, module);
         return Ok(());
     };
-    // ChinookAIUpdate::getAiFreeToExit answers WAIT_TO_EXIT until it has landed.
-    if let Some(goal_ai) = crate::pathfind::ai_module(list, goal) {
-        if ai(list, goal, goal_ai)
-            .chinook
-            .is_some_and(|status| status != crate::module::ChinookFlightStatus::Landed)
-        {
+    // The original asks `getAiFreeToExit` before `isExitBusy`: a Chinook
+    // still flying answers WAIT_TO_EXIT and keeps the exit state waiting,
+    // while a delivery craft that is not free fails the door question below.
+    match free_to_exit_status(list, ctx, goal, object) {
+        FreeToExit::Wait => return Ok(()),
+        FreeToExit::NotFree => {
+            enter_idle(list, ctx, object, module);
             return Ok(());
         }
+        FreeToExit::Free => {}
     }
     if is_exit_busy(list, ctx, goal)? {
         return Ok(());

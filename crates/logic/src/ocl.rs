@@ -11,7 +11,7 @@ use crate::art::Matrix3D;
 use crate::body::DamageInfo;
 use crate::build_assistant::ANY_Z_DELTA;
 use crate::game_logic::is_kind_of;
-use crate::module::ModuleState;
+use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
     NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -1090,14 +1090,29 @@ fn do_stuff_to_obj(
         }
     }
     if disposition(FLOATING) {
-        let thing = &ctx.things.templates[list.objects[object].template];
-        if thing
-            .behavior_modules
+        // ObjectCreationList.cpp: `findUpdateModule("FloatUpdate")` then
+        // `setEnabled(TRUE)`. A module already enabled by its data is
+        // unchanged; enabling a disabled one needs per-object runtime
+        // state, which `ModuleState` does not have yet, so that case
+        // still stops. No stock list reaches it: every `FLOATING`
+        // nugget is a `CreateDebris` for `GenericDebris`, which names no
+        // `FloatUpdate`.
+        let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+        let found = list.objects[object]
+            .modules
             .iter()
-            .any(|b| b.name == b"FloatUpdate")
-        {
+            .position(|module| match module.kind {
+                ModuleKind::Behavior(i) => nuggets[i].name == b"FloatUpdate",
+                ModuleKind::Helper(_) => false,
+            });
+        if found.is_some_and(|module| {
+            matches!(
+                module_data(list, ctx, object, module),
+                Some(ModuleData::FloatUpdate(d)) if !d.enabled
+            )
+        }) {
             return Err(unsupported(
-                "enabling a float update from an object creation list is not ported",
+                "enabling a disabled float update from an object creation list is not ported: FloatUpdate has no runtime enabled state",
             ));
         }
     }

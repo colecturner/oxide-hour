@@ -1715,17 +1715,23 @@ fn enter_taxi(
     match mode {
         // A deck jet taxis over its runway's bones, then to wherever the best
         // assignment sends it: the carrier may promote it forward as it lands.
+        // A land airfield with `LandingDeckHeightOffset` marks its jets the
+        // same way, but its `getTaxiLocations` is NULL and its
+        // `calcBestParkingAssignment` returns false without writing the point
+        // EA then appends anyway; that `Coord3D` is uninitialised, so retail
+        // has no defined path there.
         TaxiMode::ToParking if on_deck => {
             let ParkingPlace::FlightDeck(deck, m) = pp else {
                 return Err(unsupported(
-                    "a jet at a flight deck's height from an airfield is not ported",
+                    "a deck-height jet taxiing to parking at a land airfield is not ported: \
+                     EA appends an uninitialised best-parking point",
                 ));
             };
             if let Some(taxi) = flight_deck::taxi_locations(list, deck, m, id) {
                 points.extend(taxi);
             }
-            // We just landed; see if a better space forward is available so
-            // it does not stop and pause at its initially assigned one.
+            // We just landed; see if a better space forward is available
+            // so it does not stop and pause at its initially assigned one.
             if let Some(best) = flight_deck::calc_best_parking_assignment(list, deck, m, id)? {
                 points.push(best.pos);
             }
@@ -1740,18 +1746,18 @@ fn enter_taxi(
         }
         // A carrier's jet comes up over its creation points but the first, to
         // its space. A promoted jet was reassigned a space under it, so it
-        // drives straight to the new front prep instead.
+        // drives straight to the new front prep instead. A deck-height jet
+        // whose producer is a land airfield has no creation locations; EA
+        // returns `STATE_FAILURE` there.
         TaxiMode::FromHangar if on_deck => {
-            let ParkingPlace::FlightDeck(deck, m) = pp else {
-                return Err(unsupported(
-                    "a jet at a flight deck's height from an airfield is not ported",
-                ));
-            };
             let reassigned = crate::death::status_bit("REASSIGN_PARKING");
             if list.objects[object].status & reassigned != 0 {
                 list.objects[object].status &= !reassigned;
                 points.push(info.runway_prep);
             } else {
+                let ParkingPlace::FlightDeck(deck, m) = pp else {
+                    return Ok(Step::Failure);
+                };
                 let creation =
                     flight_deck::creation_locations(list, deck, m, id).unwrap_or_default();
                 points.extend(creation.into_iter().skip(1));

@@ -1266,28 +1266,66 @@ pub(crate) fn on_delete(
     Ok(())
 }
 
-/// `SpawnBehavior::onDamage` and `onSlaverDamage`: only a slave with a
-/// `ProneUpdate` cares, as `aiGoProne` does nothing else. The stop stays
-/// because `ProneUpdate` itself is not ported and this callback has no
-/// `DamageInfo` to give `goProne` the damage it turns into prone frames.
+/// `SpawnBehavior::onDamage` and `onSlaverDamage`: every living slave's
+/// first `SlavedUpdate` interface hears its slaver's damage. Both
+/// `SlavedUpdate` and `MobMemberSlavedUpdate` answer `onSlaverDamage` by
+/// making the slave's AI go prone (`aiGoProne`), which passes the damage
+/// through `aiDoCommand` (the dead and a computer player's sleeping units
+/// do not listen) before finding the slave's `ProneUpdate` update module
+/// by name and calling its `goProne` with the damage
+/// (reference/ea-SpawnBehavior.cpp:800-821,
+/// reference/ea-SlavedUpdate.cpp:105-111,
+/// reference/ea-MobMemberSlavedUpdate.cpp:124-130,
+/// reference/ea-AIUpdate.cpp:2596-2622, :3944-3951). A slave without an
+/// AI or a `ProneUpdate` takes nothing.
 pub(crate) fn on_damage(
-    list: &ObjectList,
+    list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<()> {
+    actual_damage_dealt: f32,
+) {
     for slave in living_spawns(list, object, module) {
-        let o = &list.objects[slave];
-        let thing = &ctx.things.templates[o.template];
-        let prone = thing
-            .behavior_modules
-            .iter()
-            .any(|m| m.name == b"ProneUpdate");
-        if prone {
-            return Err(unsupported("a slave going prone is not ported"));
+        let hears = list.objects[slave].modules.iter().any(|m| {
+            matches!(
+                m.state,
+                ModuleState::Slaved { .. } | ModuleState::MobMemberSlaved { .. }
+            )
+        });
+        if !hears {
+            continue;
+        }
+        let Some(ai) = ai_module(list, slave) else {
+            continue;
+        };
+        // `AIUpdateInterface::aiGoProne` sends `AICMD_GO_PRONE` through
+        // `aiDoCommand`, whose `isAllowedToRespondToAiCommands` rejects the
+        // effectively dead and a computer player's sleeping units.
+        if !crate::ai::combat_drop::allowed_to_respond_to_ai_commands(
+            list,
+            ctx,
+            slave,
+            ai,
+            CommandSource::Ai,
+        ) {
+            continue;
+        }
+        let prone = (0..list.objects[slave].modules.len()).find_map(|module| {
+            match module_data(list, ctx, slave, module) {
+                Some(ModuleData::ProneUpdate(d)) => Some((module, d.damage_to_frames_ratio)),
+                _ => None,
+            }
+        });
+        if let Some((module, damage_to_frames_ratio)) = prone {
+            crate::prone::go_prone(
+                list,
+                slave,
+                module,
+                damage_to_frames_ratio,
+                actual_damage_dealt,
+            );
         }
     }
-    Ok(())
 }
 
 /// `SpawnBehavior::onSpawnDeath`: its replacement is due after the delay,

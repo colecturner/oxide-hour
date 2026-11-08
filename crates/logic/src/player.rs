@@ -647,6 +647,34 @@ impl Player {
         }
     }
 
+    /// `Player::setUnitsVisionSpied`: every live object of this player whose
+    /// template is any of `which_units` changes its spied reference count
+    /// for `by_whom`. Being spied is a property of each object, because a
+    /// spy may watch only part of the enemy's kind.
+    pub(crate) fn set_units_vision_spied(
+        list: &mut ObjectList,
+        ctx: &NewObjectContext<'_>,
+        player: usize,
+        setting: bool,
+        which_units: u128,
+        by_whom: usize,
+    ) {
+        for object in 0..list.objects.len() {
+            if !list.is_live(object) {
+                continue;
+            }
+            if crate::upgrade::controlling_player(list, ctx, object) != player {
+                continue;
+            }
+            let template = list.objects[object].template;
+            let thing = &ctx.things.templates[template];
+            if thing.kind_of & which_units == 0 {
+                continue;
+            }
+            crate::object::set_vision_spied(list, ctx, object, setting, by_whom);
+        }
+    }
+
     /// `Player::getRelationship`: a relationship override for `team`, then
     /// one for that team's controlling player, else neutral. A missing team
     /// is neutral, as the original's null team is.

@@ -357,7 +357,9 @@ fn locked_into_reinforcement_run(list: &ObjectList, object: usize, module: usize
 /// map's extent), its blocked state cleared, the command's source kept,
 /// and it enters `AI_MOVE_TO`. Each change of state wakes the module.
 /// A unit busy with something else would move in a temporary state,
-/// which is not ported, nor are the other AI modules' moves.
+/// which is not ported. A module that overrides `aiDoCommand` (a flight
+/// deck on an airfield, whose own command only records the order) handles
+/// it before the base move; another AI module's move is not ported.
 pub fn ai_move_to_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -418,6 +420,14 @@ pub fn ai_move_to_position_even_if_sleeping(
     }
     // An assault transport's machine is the plain AIStateMachine.
     if !MOVING_AI_MODULES.contains(&name) && name != b"AssaultTransportAIUpdate" {
+        // `aiMoveToPosition` dispatches through the virtual `aiDoCommand`,
+        // so a behavior that overrides it (a flight deck on an airfield,
+        // which records the order and never calls the base) handles the
+        // command before the base's private move. Only a module with no
+        // such handling still stops.
+        if intercept_command(list, ctx, object, module, AiCommand::MoveTo(pos), source)? {
+            return Ok(());
+        }
         return Err(unsupported(&format!(
             "moving a unit with {}, to a position, is not ported",
             String::from_utf8_lossy(name)
@@ -1041,10 +1051,14 @@ pub(super) fn internal_on_enter(
 ) -> io::Result<()> {
     if list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0 {
         // `AIInternalMoveToState::onEnter` returns `STATE_FAILURE`. The
-        // move, follow-path and attack-move states check this first
-        // ([`move_on_enter_fails`]) and enter their failure state,
-        // `AI_IDLE`; the other states built on this one do not handle the
-        // failure yet, so they still stop by name.
+        // states whose `onEnter` is here (`AIMoveToState`,
+        // `AIFollowPathState`, `AIAttackMoveToState` and `AIEnterState`)
+        // check this first ([`move_on_enter_fails`]) and enter their
+        // failure state, `AI_IDLE`; so does `AI_MOVE_OUT_OF_THE_WAY`.
+        // The other states built on this one (a jet's landing, a
+        // docking or evacuation leg, a guard's return, a wander) live in
+        // other modules and still stop by name, because their callers
+        // must choose the failure state themselves.
         return Err(unsupported("an immobile unit's failed move is not ported"));
     }
     let adjusts = internal_on_enter_before_path(list, ctx, object, module, state)?;
@@ -1474,7 +1488,10 @@ fn private_enter(
     m.goal_position = position;
     m.sleep_till = 0;
     if !can_enter_object(list, ctx, object, goal, true)? {
-        enter_idle(list, ctx, object, module);
+        // `AIEnterState::onEnter` fails; its failure state is `AI_IDLE`,
+        // and the failed state's `onExit` still runs (`AIEnterState::onExit`
+        // -> `AIInternalMoveToState::onExit`, then the enter flags).
+        exit_enter(list, ctx, object, module);
         return Ok(());
     }
     let state = ai_mut(list, object, module);
@@ -1483,8 +1500,10 @@ fn private_enter(
         state.locomotor_set.locomotors[current].flags |= ALLOW_INVALID_POSITION;
     }
     if move_on_enter_fails(list, object) {
-        // `AIEnterState`'s failure state is `AI_IDLE`.
-        enter_idle(list, ctx, object, module);
+        // `AIEnterState`'s failure state is `AI_IDLE`. The original's
+        // `AIEnterState::onExit` still runs for the failed `onEnter` and
+        // ends the move and clears the ignored goal and invalid position.
+        exit_enter(list, ctx, object, module);
         return Ok(());
     }
     let mut move_to = new_move_to(list, object, module, position, false);
@@ -3691,7 +3710,8 @@ pub fn ai_move_away_from_unit(
 /// already there exits, losing the path just found, so that the new one
 /// has none to take and fails at once. `AIMoveOutOfTheWayState::onEnter`
 /// heads for the path's end, adjusting it, and keeps the path
-/// (`computePath`).
+/// (`computePath`); an `OBJECT_STATUS_IMMOBILE` unit fails the internal
+/// move, so the state exits (destroying the path) and none is kept.
 fn set_temporary_move_out_of_the_way(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -3707,6 +3727,15 @@ fn set_temporary_move_out_of_the_way(
     }
     if ai(list, object, module).path.is_none() {
         exit_temporary_state(list, object, module);
+        return Ok(());
+    }
+    if move_on_enter_fails(list, object) {
+        // `AIMoveOutOfTheWayState::onEnter` passes on the internal move's
+        // failure; `StateMachine::setTemporaryState` then exits the state
+        // it just entered, whose `onExit` destroys the path and clears
+        // the through-units and moved-out-of-way flags, and keeps no
+        // temporary state.
+        exit_out_of_the_way(list, object, module);
         return Ok(());
     }
     let move_to = out_of_the_way_on_enter(list, ctx, object, module)?;

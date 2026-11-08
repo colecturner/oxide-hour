@@ -269,7 +269,9 @@ impl Bridge {
     /// `getBridgeHeight`: where a vertical line from 0 to 1000 meets the
     /// plane of the from left, from right and to left corners
     /// (`PlaneClass`, its normal normalized with `WWMath::Inv_Sqrt`). A
-    /// vertical plane, which the original meets nowhere, is an error.
+    /// vertical bridge, whose plane the line never meets, leaves the
+    /// original's intersection fraction uninitialized; that is an explicit
+    /// stop here rather than an invented height.
     pub fn bridge_height(&self, x: f32, y: f32) -> io::Result<f32> {
         Ok(self.bridge_height_and_normal(x, y)?.0)
     }
@@ -299,10 +301,16 @@ impl Bridge {
         }
         const FACTOR: f32 = 1000.0;
         let den = n[0] * 0.0 + n[1] * 0.0 + n[2] * FACTOR;
+        // `PlaneClass::Compute_Intersection` returns false before setting `t`
+        // when the line is parallel to the plane, and `getBridgeHeight` reads
+        // the uninitialized fraction anyway. Retail's value is undefined, so
+        // the port stops instead of inventing one. Real bridge corners, which
+        // offset the ends along a horizontal normal, never make the plane
+        // vertical, so stock maps do not take this branch.
         if den == 0.0 {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "the height of a vertical bridge is not ported",
+                "a vertical bridge plane leaves the retail intersection fraction uninitialized",
             ));
         }
         let num = -((n[0] * x + n[1] * y + n[2] * 0.0) - d);

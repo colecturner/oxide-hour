@@ -292,6 +292,9 @@ fn update_module(
         Some(ModuleData::OverchargeBehavior(d)) => {
             crate::frame_updates::update_overcharge(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::SpyVisionUpdate(_)) => {
+            crate::frame_updates::update_spy_vision(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::ProneUpdate(_)) => {
             crate::frame_updates::update_prone(list, at.object, at.module)
         }
@@ -380,10 +383,11 @@ fn update_module(
         Some(ModuleData::EMPUpdate(d)) => {
             crate::frame_updates::update_emp(list, ctx, at.object, at.module, d)
         }
-        // FloatUpdate.cpp: enabled (scripts that change it are not
-        // ported), the object snaps to the height of the water it is in;
-        // away from water the original reads an unset height, which is
-        // an error. Its bobbing is the drawable's. Every frame.
+        // FloatUpdate.cpp: enabled, the object snaps to the water's
+        // height at its point, whatever `isUnderwater` answers; the
+        // original then leaves `waterZ` untouched when there is no water
+        // handle, so the port deterministically uses zero there. The
+        // bobbing is the drawable's. Every frame.
         Some(ModuleData::FloatUpdate(d)) => {
             if d.enabled {
                 let [x, y, _] = list.objects[at.object].position;
@@ -391,11 +395,7 @@ fn update_module(
                     Some(terrain) => terrain.water_height(x, y)?,
                     None => None,
                 };
-                let Some(z) = water else {
-                    return Err(unsupported(
-                        "a floating object away from water is not ported".to_owned(),
-                    ));
-                };
+                let z = water.unwrap_or(0.0);
                 crate::object::set_position(list, ctx, at.object, [x, y, z])?;
             }
             Ok(UPDATE_SLEEP_NONE)
@@ -507,7 +507,14 @@ fn update_module(
         }
         // WaveGuideUpdate::update: a wave disables itself at its first
         // update (it cannot in its constructor) and waits for a script to
-        // enable it, which moving it, not ported, would then follow.
+        // enable it. It is stock-reachable: `OCL_DamDie` creates the
+        // `WaveGuide` template from a destroyed `Dam`, and the maps with a
+        // `WaveGuide1` waypoint path give it a route. Moving it needs the
+        // original's active frame, initialized flag, splash-sound frame,
+        // cached final destination and shape points, which this port has
+        // no per-object state for yet; it also needs the terrain
+        // visual's water motion, shoreline particles and bridge
+        // replacement, which are not ported.
         Some(ModuleData::WaveGuideUpdate(_)) => {
             let need_disable = match &mut list.objects[at.object].modules[at.module].state {
                 ModuleState::WaveGuide { need_disable } => std::mem::take(need_disable),
@@ -516,7 +523,10 @@ fn update_module(
             if need_disable {
                 crate::properties::set_disabled(list, at.object, DISABLED_DEFAULT, ctx);
             } else if list.objects[at.object].disabled_mask == 0 {
-                return Err(unsupported("a moving wave is not ported".to_owned()));
+                return Err(unsupported(
+                    "a moving wave is not ported: WaveGuideUpdate has no runtime state (active frame, initialized flag, splash-sound frame, final destination, shape points) and the terrain visual's water motion, shoreline particles and bridge replacement are missing"
+                        .to_owned(),
+                ));
             }
             Ok(UPDATE_SLEEP_NONE)
         }

@@ -10,9 +10,9 @@ use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
-use crate::partition::{self, real_to_int, PartitionManager, Sightings};
+use crate::partition::{self, real_to_int, PartitionManager, PlayerMask, Sightings};
 use crate::pathfind::Pathfinder;
-use crate::player::PlayerList;
+use crate::player::{PlayerList, MAX_PLAYER_COUNT};
 use crate::team::{TeamFactory, MAX_GENERIC_SCRIPTS};
 use crate::terrain::{ground_height, ground_normal, normalize, Terrain};
 use crate::update::{SleepyUpdates, UpdateRef};
@@ -171,6 +171,12 @@ pub struct Object {
     /// Where the object last looked, shrouded, and added its value and
     /// threat in the partition manager's cells.
     pub sightings: Sightings,
+    /// `m_visionSpiedBy`: how many of each player's `SpyVisionUpdate`s are
+    /// looking through this object's eyes.
+    pub vision_spied_by: [i32; MAX_PLAYER_COUNT],
+    /// `m_visionSpiedMask`: the players currently looking through this
+    /// object's eyes, as `Object::look` ORs into its looking mask.
+    pub vision_spied_mask: PlayerMask,
 }
 
 /// `Object::TriggerAreaInfo`.
@@ -411,6 +417,41 @@ fn can_possibly_have_any_weapon(template: &ThingTemplate) -> bool {
         .any(|set| set.weapons.iter().any(Option::is_some))
 }
 
+/// `Object::setVisionSpied`: change the spying reference count for one
+/// player and, when the count crosses 0, rebuild `m_visionSpiedMask` and
+/// re-run the object's partition look. Only a crossing refreshes, as the
+/// original's `needRefresh` edge test does.
+pub(crate) fn set_vision_spied(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    setting: bool,
+    by_whom: usize,
+) {
+    let need_refresh = {
+        let o = &mut list.objects[object];
+        let count = &mut o.vision_spied_by[by_whom];
+        if setting {
+            *count = count.wrapping_add(1);
+            *count == 1
+        } else {
+            *count = count.wrapping_sub(1);
+            *count == 0
+        }
+    };
+    if need_refresh {
+        let o = &mut list.objects[object];
+        let mut mask = 0;
+        for (player, &count) in o.vision_spied_by.iter().enumerate() {
+            if count > 0 {
+                mask |= 1 << player;
+            }
+        }
+        o.vision_spied_mask = mask;
+        crate::partition::handle_partition_cell_maintenance(list, ctx, object);
+    }
+}
+
 /// `ThingFactory::newObject` with the `Object` constructor and
 /// `initObject`: returns the new object's index in `objects`.
 ///
@@ -616,6 +657,8 @@ pub fn new_object(
         sole_healing_benefactor_expiration_frame: 0,
         command_set_override: Vec::new(),
         sightings: Sightings::default(),
+        vision_spied_by: [0; MAX_PLAYER_COUNT],
+        vision_spied_mask: 0,
     });
     // The constructor gives the AI module its team's initial attitude and
     // attack priority.

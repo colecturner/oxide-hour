@@ -24,7 +24,10 @@ Hour installation you own.
   - combat, the economy and production;
   - the script engine and the skirmish AI.
 
-  A two-player skirmish on a stock map runs headless until one side wins.
+  A two-player skirmish on a stock map runs headless until one side wins;
+  all 15 campaign and 9 General's Challenge maps run 9,000 frames with no
+  stop, as does a four-player free-for-all on Golden Oasis, Fallen Empire
+  and Homeland Alliance.
   Many object modules are still unported and stop with an explicit
   "not ported" error rather than guessing.
 

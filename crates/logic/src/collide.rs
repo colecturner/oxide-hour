@@ -1268,11 +1268,10 @@ fn execute_sabotage_power_plant_crate(
 }
 
 /// `SabotageInternetCenterCrateCollide::executeCrateBehavior`: only the AI's
-/// goal object, then the target is `DISABLED_HACKED` until the configured
-/// frame and every hacker inside it is disabled the same way. The original
-/// also disables the spy vision of every internet center of the target's
-/// player; `SpyVisionUpdate` is not ported, so that part is a no-op. Whether
-/// the crate is used up.
+/// goal object, then every `SpyVisionUpdate` of every internet center of the
+/// target's player is disabled until the configured frame, the target is
+/// `DISABLED_HACKED` the same way, and every hacker inside it is too.
+/// Whether the crate is used up.
 fn execute_sabotage_internet_center_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1287,9 +1286,34 @@ fn execute_sabotage_internet_center_crate(
     }
     let frame = ctx.frame.wrapping_add(d.sabotage_frames);
     // `disableInternetCenterSpyVision` walks every internet center of the
-    // target's player and calls `SpyVisionUpdate::setDisabledUntilFrame`.
-    // `SpyVisionUpdate` has no active port here, so there is no spy-vision
-    // timer to move; the normal disabledness below is what remains.
+    // target's player and calls `SpyVisionUpdate::setDisabledUntilFrame` on
+    // each of its updates, before the target itself is disabled.
+    let target_player = controlling_player(list, ctx, other);
+    let centers: Vec<usize> = (0..list.objects.len())
+        .rev()
+        .filter(|&center| {
+            is_kind_of(
+                &ctx.things.templates[list.objects[center].template],
+                "FS_INTERNET_CENTER",
+            ) && controlling_player(list, ctx, center) == target_player
+        })
+        .collect();
+    for center in centers {
+        let updates: Vec<(usize, iron_dunes_data::module::SpyVisionUpdateModuleData)> =
+            (0..list.objects[center].modules.len())
+                .filter_map(|module| {
+                    match crate::upgrade::module_data(list, ctx, center, module)? {
+                        ModuleData::SpyVisionUpdate(update) => Some((module, update.clone())),
+                        _ => None,
+                    }
+                })
+                .collect();
+        for (module, update) in updates {
+            crate::module::spy_vision::set_disabled_until_frame(
+                list, ctx, center, module, &update, frame,
+            );
+        }
+    }
     crate::properties::set_disabled_until(list, ctx, other, DISABLED_HACKED, frame)?;
     // `ContainModuleInterface::iterateContained(disableHacker, frame, FALSE)`:
     // direct riders only, in their contained order, whatever their kind.

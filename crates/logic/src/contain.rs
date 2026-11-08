@@ -583,7 +583,14 @@ pub(crate) fn encloses(
         Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
         Some(ModuleData::ParachuteContain(_)) => false,
         Some(ModuleData::OverlordContain(_)) => {
-            contained_items(list, container).and_then(|items| items.first().copied()) != Some(rider)
+            let first = list.objects[container]
+                .modules
+                .iter()
+                .find_map(|m| match &m.state {
+                    ModuleState::Overlord(contain) => contain.contained.first().copied(),
+                    _ => None,
+                });
+            first != Some(rider)
         }
         _ => true,
     }
@@ -606,33 +613,52 @@ fn is_enclosing_container_for(
     }
 }
 
+/// `getContainedItemsList` of the container's module, as the world
+/// removal walks it. An activated overlord redirects to its first rider's
+/// contain when that rider has one, as the original does. A tunnel keeps
+/// its riders on the shared tracker, not in a module list.
+fn contained_for_world(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Vec<usize> {
+    for module in &list.objects[container].modules {
+        match &module.state {
+            ModuleState::Transport(contain) => return contain.contained.clone(),
+            ModuleState::Overlord(contain) => {
+                if contain.redirection_activated {
+                    if let Some(&first) = contain.contained.first() {
+                        if contain_module_data(list, ctx, first).is_some() {
+                            return contained_for_world(list, ctx, first);
+                        }
+                    }
+                }
+                return contain.contained.clone();
+            }
+            ModuleState::Garrison(state) => return state.contain.contained.clone(),
+            ModuleState::ParachuteContain(parachute) => {
+                return parachute.rider.into_iter().collect()
+            }
+            _ => {}
+        }
+    }
+    Vec::new()
+}
+
 /// `OpenContain::addOrRemoveObjFromWorld`, removing: the rider leaves the
-/// partition (a structure would keep a ghost, which is not ported) and
-/// the pathfinder's map (`removeUnitFromPathfindMap`: a unit's position
-/// and goal; a fence, a wall walker and its own riders are not ported).
-/// A new rider is in no group.
+/// partition and the pathfinder's map (`removeUnitFromPathfindMap`: a
+/// unit's position and goal; the original only warns about a structure, a
+/// wall walker or a fence). Then every contained object its container
+/// does not enclose, such as the rider of a parachute, leaves too. A new
+/// rider is in no group. This port keeps no ghost objects, so a structure
+/// leaves the partition like anything else.
 fn remove_obj_from_world(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     rider: usize,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[rider].template];
-    if is_kind_of(thing, "STRUCTURE")
-        || is_kind_of(thing, "WALK_ON_TOP_OF_WALL")
-        || thing.fence_width > 0.0
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "enclosing a structure, wall walker or fence is not ported",
-        ));
-    }
-    let chute_rider = crate::parachute::rider_of(list, rider);
-    if chute_rider.is_none() && list.objects.iter().any(|o| o.contained_by == Some(rider)) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "enclosing a container's riders is not ported",
-        ));
-    }
+    let contained = contained_for_world(list, ctx, rider);
     unregister_object(list, rider);
     if !is_kind_of(thing, "MINE")
         && !is_kind_of(thing, "PROJECTILE")
@@ -641,9 +667,30 @@ fn remove_obj_from_world(
     {
         remove_unit_from_pathfind_map(list, ctx, rider)?;
     }
-    // A chute inside a plane takes its rider along.
-    if let Some(chute_rider) = chute_rider {
-        remove_obj_from_world(list, ctx, chute_rider)?;
+    for item in contained {
+        if !encloses(list, ctx, rider, item) {
+            remove_obj_from_world(list, ctx, item)?;
+        }
+    }
+    Ok(())
+}
+
+/// `OpenContain::addOrRemoveObjFromWorld`, adding: the rider returns to
+/// the partition and the pathfinder's map, then every contained object
+/// its container does not enclose, such as the rider of a parachute,
+/// comes back with it. A new rider is in no group.
+fn add_obj_to_world(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    rider: usize,
+) -> io::Result<()> {
+    let contained = contained_for_world(list, ctx, rider);
+    register_object(list, rider);
+    add_object_to_pathfind_map(list, ctx, rider);
+    for item in contained {
+        if !encloses(list, ctx, rider, item) {
+            add_obj_to_world(list, ctx, item)?;
+        }
     }
     Ok(())
 }
@@ -665,14 +712,79 @@ pub(crate) fn get_transport_slot_count(
     i32::from(ctx.things.templates[o.template].transport_slot_count)
 }
 
+/// `Weapon::transferNextShotStatsFrom`: refresh the source's status for
+/// the current frame (`Weapon::getStatus`, which the original calls), then
+/// copy its next shot and reload frames and that status to the other
+/// weapon. The source keeps the refreshed status, as in the original.
+fn transfer_next_shot_stats(
+    from: &mut crate::weapon::Weapon,
+    to: &mut crate::weapon::Weapon,
+    frame: u32,
+) {
+    let status = from.get_status(frame);
+    to.when_we_can_fire_again = from.when_we_can_fire_again;
+    to.when_last_reload_started = from.when_last_reload_started;
+    to.status = status;
+}
+
+/// `TransportContain::onContaining` and `onRemoving`, the post-ship
+/// Jarmen Kell fix: a combat bike and the hero salvager it carries swap
+/// their secondary weapon's next-shot time, reload start and status.
+/// `to_bike` picks the direction (the rider's to the bike as it enters,
+/// the bike's to the rider as it leaves).
+fn transfer_combat_bike_weapon_timer(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    bike: usize,
+    rider: usize,
+    to_bike: bool,
+) {
+    let bike_thing = &ctx.things.templates[list.objects[bike].template];
+    let rider_thing = &ctx.things.templates[list.objects[rider].template];
+    if !is_kind_of(bike_thing, "CLIFF_JUMPER")
+        || !is_kind_of(rider_thing, "HERO")
+        || !is_kind_of(rider_thing, "SALVAGER")
+    {
+        return;
+    }
+    crate::ai::attack::update_weapon_set(list, ctx, bike);
+    crate::ai::attack::update_weapon_set(list, ctx, rider);
+    // `SECONDARY_WEAPON`.
+    const SECONDARY_WEAPON: usize = 1;
+    let (source_index, target_index) = if to_bike {
+        (rider, bike)
+    } else {
+        (bike, rider)
+    };
+    if source_index == target_index {
+        return;
+    }
+    let (source_slot, target_slot) = if source_index < target_index {
+        let (low, high) = list.objects.split_at_mut(target_index);
+        (
+            low[source_index].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+            high[0].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+        )
+    } else {
+        let (low, high) = list.objects.split_at_mut(source_index);
+        (
+            high[0].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+            low[target_index].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+        )
+    };
+    let (Some(source), Some(target)) = (source_slot, target_slot) else {
+        return;
+    };
+    transfer_next_shot_stats(source, target, ctx.frame);
+}
+
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
 /// the rider joins the list, leaves the world if the container encloses
 /// it, the riders are redeployed, then `onContaining` and the rider's
 /// `onContainedBy`. `HelixContain::addToContainList` instead designates a
 /// portable structure when the Helix carries none: it rides on top, off
 /// the list, with the Helix as its container; a second portable structure
-/// falls back to the transport's list. Not ported: the combat bike's
-/// weapon timer, which needs weapons. The drawable's `LOADED` follows the
+/// falls back to the transport's list. The drawable's `LOADED` follows the
 /// list; the load sounds are off.
 pub(crate) fn add_to_contain(
     list: &mut ObjectList,
@@ -729,6 +841,7 @@ pub(crate) fn add_to_contain(
     if data.armed_riders_upgrade_weapon_set {
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }
+    transfer_combat_bike_weapon_timer(list, ctx, container, rider, true);
     // OverlordContain::onContaining: a portable structure turns on the
     // redirection, and gives the container its experience. Stealth would
     // be granted to it by a stealthed container, which none is yet.
@@ -3753,12 +3866,7 @@ fn remove_from_contain_via_iterator(
     }
     // addOrRemoveObjFromWorld, adding.
     if enclosing {
-        register_object(list, rider);
-        add_object_to_pathfind_map(list, ctx, rider);
-    }
-    if let Some(chute_rider) = crate::parachute::rider_of(list, rider) {
-        register_object(list, chute_rider);
-        add_object_to_pathfind_map(list, ctx, chute_rider);
+        add_obj_to_world(list, ctx, rider)?;
     }
     let (position, layer) = (
         list.objects[container].position,
@@ -3835,13 +3943,7 @@ fn remove_from_contain_via_iterator(
     if d.armed_riders_upgrade_weapon_set {
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }
-    let container_thing = &things.templates[list.objects[container].template];
-    if is_kind_of(container_thing, "CLIFF_JUMPER") && is_kind_of(thing, "HERO") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a hero's weapon timer leaving a combat bike is not ported",
-        ));
-    }
+    transfer_combat_bike_weapon_timer(list, ctx, container, rider, false);
     if let Some(ModuleData::RiderChangeContain(rider_change)) =
         module_data(list, ctx, container, module)
     {
@@ -3965,8 +4067,8 @@ pub(crate) fn exit_tunnel(
 /// and sets its safe occlusion frame (the drawable is taken to exist);
 /// then `Object::onRemovedFrom` clears its masked and unselectable
 /// status and its container, and redoes its looks where it is. The
-/// controlling player must have a tunnel system (the original would
-/// crash), and it drops the object if it holds it.
+/// controlling player must have a tunnel system (the original dereferences
+/// it), and an object the system does not hold is left as it is.
 fn tunnel_on_removing(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -3988,11 +4090,13 @@ fn tunnel_on_removing(
     o.contained_by_frame = 0;
     handle_partition_cell_maintenance(list, ctx, object);
     let Some(tunnels) = tunnel_system_mut(list, ctx, container) else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a tunnel whose player has no tunnel system is not ported",
-        ));
+        // A null owning player is game teardown in the original, which
+        // returns after the removal events above.
+        return Ok(());
     };
+    if !tunnels.contained.contains(&object) {
+        return Ok(());
+    }
     tunnels.contained.retain(|&rider| rider != object);
     // CaveContain::onRemoving, with no one left: back to the original team.
     let empty = tunnels.contained.is_empty();

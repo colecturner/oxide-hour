@@ -1439,12 +1439,14 @@ fn self_look(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
         let mask = if is_kind_of(template, "REVEAL_TO_ALL") {
             PLAYERMASK_ALL
         } else {
-            (0..count)
+            let allies = (0..count)
                 .rev()
                 .filter(|&p| {
                     relationship_to_default_team(ctx, controller, p) == Relationship::Allies
                 })
-                .fold(0, |mask, p| mask | 1 << p)
+                .fold(0, |mask, p| mask | 1 << p);
+            // Other players can also be looking through our eyes.
+            allies | o.vision_spied_mask
         };
         let look = SightingInfo {
             location: position,

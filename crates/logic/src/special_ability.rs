@@ -409,20 +409,23 @@ pub(crate) fn initiate_intent(
                 EXCLUSIVE_ABILITIES.contains(&SPECIAL_POWER_NAMES[power.power_type])
             });
         if exclusive {
-            on_exit(list, ctx, object, other, other_data)?;
+            on_exit(list, ctx, object, other, other_data, false)?;
         }
     }
     crate::body::wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
     Ok(true)
 }
 
-/// `SpecialAbilityUpdate::onExit`.
+/// `SpecialAbilityUpdate::onExit`: cleaning up after the owner's death
+/// (`cleanup`) destroys the special objects that do not persist when it dies,
+/// and a non-persistent special object never outlives the ability.
 fn on_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
+    cleanup: bool,
 ) -> io::Result<()> {
     clear_conditions(
         list,
@@ -431,11 +434,30 @@ fn on_exit(
     );
     list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
     end_preparation(list, ctx, object, module, data)?;
+    if !data.special_objects_persistent
+        || (cleanup && !data.special_objects_persist_when_owner_dies)
+    {
+        kill_special_objects(list, ctx, object, module)?;
+    }
     let s = state(list, object, module);
     s.active = false;
     s.within_start_ability_range = false;
     s.packing = PackingState::None;
     Ok(())
+}
+
+/// `SpecialAbilityUpdate::~SpecialAbilityUpdate`'s `onExit(TRUE)`: the
+/// destructor removes the charges that do not persist when their owner dies.
+/// The original runs it as the object leaves the world; the update's
+/// effectively-dead branch and a destroy hook both call it.
+pub fn on_delete_instance(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &SpecialAbilityUpdateModuleData,
+) -> io::Result<()> {
+    on_exit(list, ctx, object, module, data, true)
 }
 
 /// `handlePackingProcessing`: true while an animation runs. Unpacked, it may
@@ -1161,7 +1183,7 @@ fn finish_ability(
     } else if ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
     }
-    on_exit(list, ctx, object, module, data)?;
+    on_exit(list, ctx, object, module, data, false)?;
     Ok(())
 }
 
@@ -1188,22 +1210,23 @@ pub(crate) fn update(
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<u32> {
+    // The original validates on every update, before anything else: a charge
+    // that detonated or was cleaned up frees its slot even while the ability
+    // is inactive with `AlwaysValidateSpecialObjects`.
+    validate_special_objects(list, object, module);
     if list.objects[object].effectively_dead {
-        on_exit(list, ctx, object, module, data)?;
+        on_delete_instance(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     if !state(list, object, module).active {
         return Ok(calc_sleep_time(list, object, module, data));
     }
-    if data.always_validate_special_objects {
-        validate_special_objects(list, object, module);
-    }
     let Some(ai) = ai_module(list, object) else {
-        on_exit(list, ctx, object, module, data)?;
+        on_exit(list, ctx, object, module, data, false)?;
         return Ok(calc_sleep_time(list, object, module, data));
     };
     if crate::ai::ai(list, object, ai).last_command_source != CommandSource::Ai {
-        on_exit(list, ctx, object, module, data)?;
+        on_exit(list, ctx, object, module, data, false)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     // Capture is broken by movement just as by a direct command. Facing the
@@ -1214,7 +1237,7 @@ pub(crate) fn update(
         let s = state(list, object, module);
         let in_use = s.packing != PackingState::None && s.within_start_ability_range;
         if in_use && !s.facing_initiated && crate::ai::ai(list, object, ai).is_moving() {
-            on_exit(list, ctx, object, module, data)?;
+            on_exit(list, ctx, object, module, data, false)?;
             return Ok(calc_sleep_time(list, object, module, data));
         }
     }
@@ -1271,7 +1294,7 @@ pub(crate) fn update(
     });
     if target_dead || target_structure || target_allied || target_hidden || !has_power {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
-        on_exit(list, ctx, object, module, data)?;
+        on_exit(list, ctx, object, module, data, false)?;
         return Ok(calc_sleep_time(list, object, module, data));
     }
     // `isPersistentAbility` and `getDoesPersistenceRequireRecharge`: a

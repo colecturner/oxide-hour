@@ -5,7 +5,7 @@
 //! `StickyBombUpdate`: a charge that rides on what it is put on, and booby traps
 //! that go off when what they are on is entered or dies. Pings are the audio's.
 //! Being made by a shooter, whose AI's goal would have it from `onObjectCreated`,
-//! is left to the special abilities that place them, which are not ported.
+//! is left to the special abilities that place them (`SpecialAbilityUpdate`).
 
 use crate::art::object_transform;
 use crate::body::{attempt_damage, wake_module, DamageInfo};

@@ -51,6 +51,7 @@ pub mod player;
 pub mod poison;
 pub mod production;
 pub mod projectile;
+pub mod prone;
 pub mod propaganda;
 pub mod properties;
 pub mod railroad;

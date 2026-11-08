@@ -84,8 +84,15 @@ pub(crate) fn set_team_target_object(
     }
 }
 
-/// `aiHunt`, through `aiDoCommand`, then `privateHunt`: an immobile unit and
-/// a projectile ignore it.
+/// `Object::isMobile`: not `KINDOF_IMMOBILE` and no disabled bit. The hunt
+/// and attack-area commands ignore a unit that is not mobile; attack-team
+/// does not (it never asks `isMobile`).
+fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    !is_immobile(list, ctx, object) && list.objects[object].disabled_mask == 0
+}
+
+/// `aiHunt`, through `aiDoCommand`, then `privateHunt`: an immobile or
+/// disabled unit and a projectile ignore it.
 pub fn ai_hunt(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -98,7 +105,7 @@ pub fn ai_hunt(
     {
         return Ok(());
     }
-    if is_immobile(list, ctx, object) || is_projectile(list, ctx, object) {
+    if !is_mobile(list, ctx, object) || is_projectile(list, ctx, object) {
         return Ok(());
     }
     enter(list, ctx, object, module, source, false)
@@ -106,7 +113,7 @@ pub fn ai_hunt(
 
 /// `aiAttackArea`, through `aiDoCommand`, then `privateAttackArea`: as
 /// [`ai_hunt`], remembering the trigger area to guard.
-pub(crate) fn ai_attack_area(
+pub fn ai_attack_area(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -126,7 +133,7 @@ pub(crate) fn ai_attack_area(
     {
         return Ok(());
     }
-    if is_immobile(list, ctx, object) || is_projectile(list, ctx, object) {
+    if !is_mobile(list, ctx, object) || is_projectile(list, ctx, object) {
         return Ok(());
     }
     ai_mut(list, object, module).area_to_guard = Some(area);

@@ -641,7 +641,7 @@ pub fn on_damage(
                 crate::poison::on_damage(list, ctx, object, module, d, info, dealt);
             }
             Some(ModuleData::SpawnBehavior(_)) => {
-                crate::spawn::on_damage(list, ctx, object, module)?;
+                crate::spawn::on_damage(list, ctx, object, module, dealt);
             }
             Some(ModuleData::FlammableUpdate(d)) => {
                 crate::flammable::on_damage(list, ctx, object, module, d, info.damage_type, dealt);
@@ -1290,7 +1290,7 @@ fn attempt_damage_out(
             on_damage(list, ctx, object, info, amount)?;
         }
         if new_state != old_state {
-            on_body_damage_state_change(list, ctx, object, old_state, new_state)?;
+            on_body_damage_state_change(list, ctx, object, old_state, new_state, info.source)?;
         }
         if prev / max > YELLOW_DAMAGE_PERCENT && cur / max < YELLOW_DAMAGE_PERCENT && cur > 0.0 {
             ctx.random.inclusive_i32(0, 99);
@@ -1619,7 +1619,7 @@ pub fn attempt_healing(
     }
     if changed {
         let new_state = damage_state(list, object);
-        on_body_damage_state_change(list, ctx, object, old_state, new_state)?;
+        on_body_damage_state_change(list, ctx, object, old_state, new_state, source)?;
     }
     Ok(())
 }
@@ -1699,8 +1699,9 @@ fn local_effect_pos(
 /// each slot of the new state plays its effects, as the last damage's type
 /// allows them. They are the client's, but for what they draw from the
 /// logic stream for their places (a particle system's only as the retail
-/// game keeps it), but for an object creation list, for a damage source
-/// that still exists.
+/// game keeps it), but for an object creation list, whose target is the
+/// source of the damage state change's own `DamageInfo` (not necessarily
+/// the body's retained last damage source) when it still exists.
 fn transition_damage_fx(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1708,6 +1709,7 @@ fn transition_damage_fx(
     data: &iron_dunes_data::module::TransitionDamageFxModuleData,
     old_state: usize,
     new_state: usize,
+    damage_source: Option<usize>,
 ) -> io::Result<()> {
     if new_state <= old_state {
         return Ok(());
@@ -1716,7 +1718,8 @@ fn transition_damage_fx(
     let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
         return Ok(());
     };
-    let (damage_type, source) = (body.last_damage_type, list.find(body.last_damage_source));
+    let damage_type = body.last_damage_type;
+    let source = damage_source;
     let allows = |types: u64| types & (1u64 << damage_type) != 0;
     for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
         let fx = &data.fx_list[new_state][i];
@@ -1769,13 +1772,15 @@ fn set_damage_state(
 /// rider follows its state, short of rubble; a Helix's portable structure
 /// does too; a garrison orders its riders out when really
 /// damaged, unless it stays garrisonable until destroyed; a warehouse's
-/// dock is crippled while really damaged.
+/// dock is crippled while really damaged. `damage_source` is the callback's
+/// own `DamageInfo` source, which `TransitionDamageFX` aims its OCLs at.
 fn on_body_damage_state_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     old_state: u8,
     new_state: u8,
+    damage_source: Option<usize>,
 ) -> io::Result<()> {
     let (old_state, new_state) = (usize::from(old_state), usize::from(new_state));
     const RUBBLE: usize = 3;
@@ -1798,7 +1803,7 @@ fn on_body_damage_state_change(
                 let Some(ModuleData::TransitionDamageFx(data)) = data else {
                     unreachable!("a TransitionDamageFX");
                 };
-                transition_damage_fx(list, ctx, object, data, old_state, new_state)?;
+                transition_damage_fx(list, ctx, object, data, old_state, new_state, damage_source)?;
             }
             b"OverlordContain" => {
                 let riders = riders();
@@ -1869,8 +1874,26 @@ pub(crate) fn set_crushed(object: &mut Object, front: bool, back: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{EMPTY_ON_DAMAGE_STATE_MODULES, EMPTY_ON_HEALING_MODULES, MODULEINTERFACE_DAMAGE};
+    use super::{
+        EMPTY_ON_DAMAGE_MODULES, EMPTY_ON_DAMAGE_STATE_MODULES, EMPTY_ON_HEALING_MODULES,
+        MODULEINTERFACE_DAMAGE,
+    };
     use iron_dunes_data::module::MODULES;
+
+    /// The stock damage modules whose `onDamage` does something. All are
+    /// handled in [`super::on_damage`].
+    const ON_DAMAGE_MODULES: [&[u8]; 10] = [
+        b"AutoHealBehavior",
+        b"BaseRegenerateUpdate",
+        b"BridgeBehavior",
+        b"BridgeTowerBehavior",
+        b"FireWeaponWhenDamagedBehavior",
+        b"FlammableUpdate",
+        b"MinefieldBehavior",
+        b"PoisonedBehavior",
+        b"SpawnBehavior",
+        b"SupplyWarehouseCripplingBehavior",
+    ];
 
     /// The stock damage modules whose `onBodyDamageStateChange` does
     /// something. All are handled in [`super::on_body_damage_state_change`].
@@ -1903,6 +1926,11 @@ mod tests {
             .filter(|m| m.interfaces & MODULEINTERFACE_DAMAGE != 0)
         {
             let name = module.name.as_bytes();
+            assert!(
+                EMPTY_ON_DAMAGE_MODULES.contains(&name) || ON_DAMAGE_MODULES.contains(&name),
+                "{} has no onDamage classification",
+                module.name
+            );
             assert!(
                 EMPTY_ON_DAMAGE_STATE_MODULES.contains(&name)
                     || ON_DAMAGE_STATE_MODULES.contains(&name),

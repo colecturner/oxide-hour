@@ -62,6 +62,11 @@ pub fn destroy_object(
             Some(ModuleData::PropagandaTowerBehavior(d)) => {
                 crate::propaganda::on_die_or_delete(list, ctx, object, module, d)?;
             }
+            // `SpyVisionUpdate::onDelete`: if it was left on, clear the
+            // spied marks it put on the enemy's objects.
+            Some(ModuleData::SpyVisionUpdate(d)) => {
+                crate::module::spy_vision::on_delete(list, ctx, object, module, d);
+            }
             // `PowerPlantUpgrade::onDelete`: an executed module removes the
             // template's `EnergyBonus` from its controlling player's power
             // and is no longer upgraded. Without the upgrade it early
@@ -194,6 +199,16 @@ pub fn process_destroy_list(
         // `onDelete` work and before the script engine hears of it: a
         // rebuild hole takes its tracked worker with it.
         crate::rebuild_hole::on_delete_instance(list, ctx, object)?;
+        // `~SpecialAbilityUpdate` -> `onExit(TRUE)`: a charge whose
+        // `SpecialObjectsPersistWhenOwnerDies` is false dies with its owner
+        // even when the owner leaves the world without a final update.
+        for module in 0..list.objects[object].modules.len() {
+            if let Some(ModuleData::SpecialAbilityUpdate(d)) =
+                crate::upgrade::module_data(list, ctx, object, module)
+            {
+                crate::special_ability::on_delete_instance(list, ctx, object, module, d)?;
+            }
+        }
         crate::script_engine::notify_of_object_destruction(list, object);
         let o = &mut list.objects[object];
         o.id = INVALID_ID;

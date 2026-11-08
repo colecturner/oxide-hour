@@ -6,14 +6,16 @@
 // first frames of `GameLogic::update`.
 //
 // A General's Challenge map (`GC_`) uses retail's challenge path instead of
-// the plain campaign branch: `prepareForMP_or_Skirmish`, a player slot for
-// the chosen general, one slot per map opponent, the script engine's
-// challenge aliases (`ThePlayer`/`teamThePlayer`) and
-// `apply_challenge_relationships` (`reference/ea-GameLogic.cpp:1200-1210`,
-// `:1313-1498`, `:2097-2144`). `IRON_DUNES_CHALLENGE_GENERAL` chooses the
+// the plain campaign branch: the challenge game info's only occupied slot is
+// the human general (`reference/ea-GameLogic.cpp:1200-1206`,
+// `ChallengeMenu.cpp:186-196`), so `isSkirmishOrSkirmishReplay` stays false
+// and `prepareForMP_or_Skirmish` does not run. The map's authored opponent
+// general sides stay as loaded; only `player0` is added before the observer.
+// The script engine's challenge aliases (`ThePlayer`/`teamThePlayer`) and
+// `apply_challenge_relationships` follow (`reference/ea-GameLogic.cpp:
+// :1313-1498`, `:2097-2144`). `IRON_DUNES_CHALLENGE_GENERAL` chooses the
 // player general (a campaign, bio name, player-template name or persona
-// index); it defaults to the first challenge persona. The opponents come
-// from the map's non-player general sides.
+// index); it defaults to the first challenge persona.
 //
 // `IRON_DUNES_CAMPAIGN_MAP` names the map (matched like `find_map`, default
 // `MD_USA01`), `IRON_DUNES_FRAMES` the number of logic frames (default 900),
@@ -30,6 +32,7 @@ use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::campaign::GameDifficulty;
 use iron_dunes_data::challenge::{ChallengeGenerals, GeneralPersona};
+use iron_dunes_data::multiplayer::MultiplayerColor;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
@@ -38,10 +41,10 @@ use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::ai_player::new_map as ai_new_map;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::dict::{ascii, boolean};
+use iron_dunes_logic::dict::{ascii, boolean, int};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::game_logic::{
-    add_skirmish_player_side, place_map_objects, start_campaign_game, PlacementOptions,
+    place_map_objects, start_campaign_game, start_challenge_game, PlacementOptions,
 };
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::network_start::{place_challenge_network_buildings, NetworkStartSlot};
@@ -54,8 +57,6 @@ use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::logical::LogicalMap;
 use iron_dunes_map::script::{Script, ScriptTemplateKeys};
 use iron_dunes_map::script_templates::action;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::skirmish_scripts::{merge_skirmish_scripts, parse_skirmish_scripts};
 use iron_dunes_map::terrain_logic::TerrainLogic;
 use std::io;
 use std::path::Path;
@@ -71,25 +72,8 @@ struct ChallengeSetup {
     general: Vec<u8>,
     campaign: Vec<u8>,
     player_template: Vec<u8>,
+    player_display_name: Vec<u8>,
     opponents: Vec<ChallengeOpponent>,
-}
-
-/// Add an occupied slot's live side and default `team<slot>` singleton, as
-/// `startNewGame`'s slot loop does (`reference/ea-GameLogic.cpp:1432-1446`).
-fn append_slot_side(sides: &mut SidesList, slot: &Dict, keys: &mut NameKeyGenerator) {
-    let name = ascii(slot, keys.name_to_key(b"playerName")).unwrap_or_default();
-    sides.sides.push(SidesInfo {
-        dict: slot.clone(),
-        ..SidesInfo::default()
-    });
-    let mut team = Dict::default();
-    team.set(
-        keys.name_to_key(b"teamName"),
-        DictValue::AsciiString([b"team".as_slice(), name.as_slice()].concat()),
-    );
-    team.set(keys.name_to_key(b"teamOwner"), DictValue::AsciiString(name));
-    team.set(keys.name_to_key(b"teamIsSingleton"), DictValue::Bool(true));
-    sides.teams.push(team);
 }
 
 fn set_text(keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: &[u8]) {
@@ -263,34 +247,38 @@ fn player_template_index(
     data.player_templates.find_index(key, keys)
 }
 
-/// The dictionary `startNewGame` builds for an occupied challenge slot
-/// (`reference/ea-GameLogic.cpp:1313-1441`).
+/// The dictionary `startNewGame` builds for the challenge game info's
+/// single occupied slot (`reference/ea-GameLogic.cpp:1346-1441`). The slot is
+/// `player0`, the local human general; retail's `setGeneralCampaign` copies
+/// the player template's display name into it (`ChallengeMenu.cpp:186-196`).
+/// There is no `playerIsSkirmish` mark, because `isSkirmishOrSkirmishReplay`
+/// stays false for a challenge; the map's authored opponent sides are the
+/// computer players. `color` and `start_pos` are already the random choices
+/// `populateRandomSideAndColor` and `populateRandomStartPosition` made.
 fn challenge_slot(
     keys: &mut NameKeyGenerator,
     data: &GameData,
-    index: usize,
-    human: bool,
     faction: &[u8],
-    enemy: &[u8],
+    display_name: &[u8],
+    color: usize,
+    start_pos: i32,
 ) -> io::Result<Dict> {
-    let mut dict = Dict::default();
-    let name = format!("player{index}");
-    set_text(keys, &mut dict, b"playerName", name.as_bytes());
-    set_text(keys, &mut dict, b"playerFaction", faction);
-    dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(human));
-    dict.set(keys.name_to_key(b"playerIsSkirmish"), DictValue::Bool(true));
-    dict.set(
-        keys.name_to_key(b"playerDisplayName"),
-        DictValue::UnicodeString(format!("Player {index}").encode_utf16().collect()),
-    );
-    set_text(keys, &mut dict, b"playerAllies", b"");
-    set_text(keys, &mut dict, b"playerEnemies", enemy);
-    let color = data.multiplayer.colors.get(index).ok_or_else(|| {
+    let color = data.multiplayer.colors.get(color).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("the multiplayer settings have no color {index}"),
+            format!("the multiplayer settings have no color {color}"),
         )
     })?;
+    let mut dict = Dict::default();
+    set_text(keys, &mut dict, b"playerName", b"player0");
+    set_text(keys, &mut dict, b"playerFaction", faction);
+    dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(true));
+    dict.set(
+        keys.name_to_key(b"playerDisplayName"),
+        DictValue::UnicodeString(display_name.iter().map(|&c| u16::from(c)).collect()),
+    );
+    set_text(keys, &mut dict, b"playerAllies", b"");
+    set_text(keys, &mut dict, b"playerEnemies", b"");
     dict.set(
         keys.name_to_key(b"playerColor"),
         DictValue::Int(color.color as i32),
@@ -301,13 +289,50 @@ fn challenge_slot(
     );
     dict.set(
         keys.name_to_key(b"multiplayerStartIndex"),
-        DictValue::Int(index as i32),
+        DictValue::Int(start_pos),
     );
     dict.set(
         keys.name_to_key(b"multiplayerIsLocal"),
-        DictValue::Bool(human),
+        DictValue::Bool(true),
     );
     Ok(dict)
+}
+
+/// `populateRandomSideAndColor` for the one occupied challenge slot: a random
+/// index into the multiplayer colors (`reference/ea-GameLogic.cpp:781-792`).
+/// The slot starts with color -1, no other slot is occupied, so the first
+/// draw is accepted; it still consumes one `GameLogicRandomValue`.
+fn random_challenge_color(data: &GameData, random: &mut Random) -> io::Result<usize> {
+    let count = i32::try_from(data.multiplayer.colors.len()).unwrap_or(i32::MAX);
+    if count == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the multiplayer settings have no colors",
+        ));
+    }
+    Ok(random.inclusive_i32(0, count - 1) as usize)
+}
+
+/// `populateRandomStartPosition` for the one occupied challenge slot: the
+/// map cache's `numPlayers`, or `MAX_SLOTS` when the map is not cached
+/// (`reference/ea-GameLogic.cpp:809-820`, `:1022-1035`). The slot has start
+/// position -1, so its first random choice is accepted and consumes one
+/// `GameLogicRandomValue`; no authored map side is in the game info's taken
+/// set, exactly as in retail.
+fn random_challenge_start_position(data: &GameData, map_name: &str, random: &mut Random) -> i32 {
+    const MAX_SLOTS: i32 = 8;
+    // `TheMapCache->findMap` looks up the campaign's canonical map name, so
+    // normalize archive slash direction and case. A cached entry is used even
+    // when `numPlayers` is zero: retail passes `0, -1` to
+    // `GameLogicRandomValue`, whose zero-width delta returns -1 without
+    // consuming a draw (`reference/ea-RandomValue.cpp:217-220`). Only a
+    // missing entry falls back to `MAX_SLOTS`.
+    let key = normalized_map_name(map_name.as_bytes());
+    let num_players = data
+        .map_cache
+        .get(&key)
+        .map_or(MAX_SLOTS, |meta| meta.num_players);
+    random.inclusive_i32(0, num_players - 1)
 }
 
 /// `ThingTemplate::isKindOf`: a template's bit for a `KindOf` name.
@@ -504,6 +529,15 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
         }
     }
 
+    // `TheMapCache` is what `populateRandomStartPosition` reads for the
+    // challenge slot's `numPlayers` (`reference/ea-GameLogic.cpp:812-816`).
+    // The startup INI list does not include it.
+    let mut map_cache = Vec::new();
+    if fs.copy(b"Maps\\MapCache.ini", &mut map_cache)?.is_some() {
+        data.load_ini(&map_cache, LoadType::Overwrite, None)
+            .unwrap_or_else(|e| panic!("Maps\\MapCache.ini: {e:?}"));
+    }
+
     // `CampaignManager`'s difficulty. The logic does not consult it yet, so
     // it is recorded and printed rather than silently ignored.
     data.campaigns.current_difficulty = campaign_difficulty();
@@ -542,15 +576,24 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
         let general = persona.bio_name.clone();
         let campaign_name = persona.campaign.clone();
         let player_template = persona.player_template_name.clone();
-        if player_template_index(&mut data, &mut map.name_keys, &player_template).is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "the challenge general's player template {:?} is missing",
-                    String::from_utf8_lossy(&player_template)
-                ),
-            ));
-        }
+        let player_template_position =
+            player_template_index(&mut data, &mut map.name_keys, &player_template).ok_or_else(
+                || {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "the challenge general's player template {:?} is missing",
+                            String::from_utf8_lossy(&player_template)
+                        ),
+                    )
+                },
+            )?;
+        // `setGeneralCampaign` copies the template's `DisplayName` into the
+        // slot (`ChallengeMenu.cpp:186-196`).
+        let player_display_name = data.player_templates.templates[player_template_position]
+            .display_name
+            .clone()
+            .unwrap_or_default();
         data.campaigns.set_campaign(&campaign_name);
         if !data
             .campaigns
@@ -606,100 +649,32 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
             general,
             campaign: campaign_name,
             player_template,
+            player_display_name,
             opponents,
         })
     } else {
         None
     };
 
-    let mut challenge_slots = Vec::new();
-    if let Some(setup) = &challenge {
-        challenge_slots.push(challenge_slot(
+    // Retail's challenge game info has one occupied slot: the local human
+    // general. `populateRandomSideAndColor` and `populateRandomStartPosition`
+    // fill its color and start position from `GameLogicRandomValue` before
+    // `startNewGame` builds the side dictionary. No other slot exists, so
+    // every map opponent stays an authored side and the map's teams and
+    // scripts are not replaced by `prepareForMP_or_Skirmish`
+    // (`reference/ea-GameLogic.cpp:1226-1253`, `:1313-1316`).
+    let mut random = Random::new(0);
+    let challenge_slot = if let Some(setup) = &challenge {
+        let color = random_challenge_color(&data, &mut random)?;
+        let start_pos = random_challenge_start_position(&data, &map_name, &mut random);
+        let slot = challenge_slot(
             &mut map.name_keys,
             &data,
-            0,
-            true,
             &setup.player_template,
-            b"player1",
-        )?);
-        for (index, opponent) in setup.opponents.iter().enumerate() {
-            challenge_slots.push(challenge_slot(
-                &mut map.name_keys,
-                &data,
-                index + 1,
-                false,
-                &opponent.template,
-                b"player0",
-            )?);
-        }
-    }
-    let standard_scripts = if challenge.is_some() {
-        let mut bytes = Vec::new();
-        assert!(
-            fs.copy(b"Data\\Scripts\\SkirmishScripts.scb", &mut bytes)?
-                .is_some(),
-            "the installation has no Data\\Scripts\\SkirmishScripts.scb"
-        );
-        Some(bytes)
-    } else {
-        None
-    };
-
-    // `SidesList::prepareForMP_or_Skirmish`, then the slot sides and teams.
-    // The saved sides are reused through the public
-    // `add_skirmish_player_side`; each opponent is put in slot order at the
-    // front of the saved list so a duplicate template side (`GC_Stealth`
-    // has two `AIOpponent`s) still finds its own map side and teams.
-    let mut saved_sides = Vec::new();
-    let mut saved_teams = Vec::new();
-    if let Some(setup) = &challenge {
-        let mut saved = map.sides.prepare_for_mp_or_skirmish(&mut map.name_keys);
-        if saved.needs_standard_scripts {
-            saved.teams.clear();
-            if let Some(bytes) = standard_scripts.as_deref() {
-                let known_players: Vec<_> = saved
-                    .sides
-                    .iter()
-                    .map(|side| {
-                        ascii(&side.dict, map.name_keys.name_to_key(b"playerName"))
-                            .unwrap_or_default()
-                    })
-                    .collect();
-                if let Ok(parsed) = parse_skirmish_scripts(
-                    bytes,
-                    &known_players,
-                    &mut map.name_keys,
-                    &map.script_templates,
-                ) {
-                    merge_skirmish_scripts(&mut saved.sides, &mut saved.teams, &parsed);
-                }
-            }
-        }
-        let player_name_key = map.name_keys.name_to_key(b"playerName");
-        let mut ordered = Vec::new();
-        for opponent in &setup.opponents {
-            let index = saved
-                .sides
-                .iter()
-                .position(|side| {
-                    ascii(&side.dict, player_name_key).as_deref() == Some(opponent.name.as_slice())
-                })
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!(
-                            "the challenge opponent side {:?} is not among the saved sides",
-                            String::from_utf8_lossy(&opponent.name)
-                        ),
-                    )
-                })?;
-            ordered.push(saved.sides.remove(index));
-        }
-        ordered.extend(saved.sides);
-        saved.sides = ordered;
-        for slot in &challenge_slots {
-            append_slot_side(&mut map.sides, slot, &mut map.name_keys);
-        }
+            &setup.player_display_name,
+            color,
+            start_pos,
+        )?;
         let opponents: Vec<_> = setup
             .opponents
             .iter()
@@ -712,19 +687,19 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
             })
             .collect();
         eprintln!(
-            "challenge: campaign {:?}, player general {:?} ({:?}), opponents {:?}",
+            "challenge: campaign {:?}, player general {:?} ({:?}), player0 color {color} start {start_pos}, opponents {:?}",
             String::from_utf8_lossy(&setup.campaign),
             String::from_utf8_lossy(&setup.general),
             String::from_utf8_lossy(&setup.player_template),
             opponents,
         );
-        saved_sides = saved.sides;
-        saved_teams = saved.teams;
-    }
+        Some(slot)
+    } else {
+        None
+    };
 
     let mut players = PlayerList::new(&mut map.name_keys);
     let mut teams = TeamFactory::default();
-    let mut random = Random::new(0);
     let scripts = {
         let mut ctx = NewGameContext {
             name_keys: &mut map.name_keys,
@@ -736,36 +711,26 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
             network: false,
             waypoints: &logic.waypoints,
         };
-        if challenge.is_some() {
-            let human_slot = &challenge_slots[0];
-            add_skirmish_player_side(
+        let mut scripts = if let Some(slot) = &challenge_slot {
+            start_challenge_game(
+                &mut players,
+                &mut teams,
                 &mut map.sides,
-                &mut saved_sides,
-                &saved_teams,
-                human_slot,
-                0,
                 &mut ctx,
-            )?;
-            for index in 0..challenge_slots.len() - 1 {
-                add_skirmish_player_side(
-                    &mut map.sides,
-                    &mut saved_sides,
-                    &saved_teams,
-                    &challenge_slots[index + 1],
-                    (index + 1) as u32,
-                    &mut ctx,
-                )?;
-                saved_sides.remove(0);
-            }
-        }
-        let mut scripts = start_campaign_game(
-            &mut players,
-            &mut teams,
-            &mut map.sides,
-            &mut ctx,
-            &data.multiplayer,
-            &mut random,
-        )?;
+                &data.multiplayer,
+                &mut random,
+                slot,
+            )?
+        } else {
+            start_campaign_game(
+                &mut players,
+                &mut teams,
+                &mut map.sides,
+                &mut ctx,
+                &data.multiplayer,
+                &mut random,
+            )?
+        };
         scripts.challenge = challenge.is_some();
         scripts
     };
@@ -796,28 +761,42 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
             "the local player must be the map's first human-playable side"
         );
     }
-    let mut opponents = Vec::new();
-    if let Some(setup) = &challenge {
-        for index in 0..setup.opponents.len() {
-            let key = map
-                .name_keys
-                .name_to_key(format!("player{}", index + 1).as_bytes());
-            let player = players.find_player_with_name_key(key).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("no challenge player{} slot", index + 1),
-                )
-            })?;
-            // The slot sides are not staged skirmish sides (the saved map
-            // sides are copied explicitly above), so give each AI slot the
-            // skirmish AI retail's challenge slots get.
-            players.players[player].set_player_type(PlayerType::Computer, true, false);
-            opponents.push(player);
-        }
-    }
+    // The opponents are the map's authored general sides, not game-info
+    // slots. Without a `playerIsSkirmish` mark each is an ordinary campaign
+    // computer (`Player::initFromDict`, `reference/ea-Player.cpp:824-889`).
+    let opponents: Vec<usize> = if let Some(setup) = &challenge {
+        setup
+            .opponents
+            .iter()
+            .map(|opponent| {
+                let key = map.name_keys.name_to_key(&opponent.name);
+                players.find_player_with_name_key(key).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "no challenge opponent side {:?}",
+                            String::from_utf8_lossy(&opponent.name)
+                        ),
+                    )
+                })
+            })
+            .collect::<io::Result<_>>()?
+    } else {
+        Vec::new()
+    };
     let local_player = &players.players[local];
+    let opponent_summary: Vec<_> = opponents
+        .iter()
+        .map(|&player| {
+            (
+                player,
+                String::from_utf8_lossy(&players.players[player].name).into_owned(),
+                players.players[player].player_type,
+            )
+        })
+        .collect();
     eprintln!(
-        "assembly: map {map_name}, {} players, local {local} {} (side {}, type {:?}, human-side {:?}), difficulty {:?}",
+        "assembly: map {map_name}, {} players, local {local} {} (side {}, type {:?}, human-side {:?}), opponents {opponent_summary:?}, difficulty {:?}",
         players.player_count,
         String::from_utf8_lossy(&local_player.name),
         String::from_utf8_lossy(&local_player.side),
@@ -913,26 +892,17 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
         list.objects.len()
     );
 
-    // Retail's initial network buildings: the challenge loop skips a locked
-    // general (`reference/ea-GameLogic.cpp:1935-2002`,
-    // `reference/ea-ChallengeGenerals.cpp:156-169`).
+    // Retail's initial network buildings loop only the game info's occupied
+    // slots (`reference/ea-GameLogic.cpp:1935-2002`): the challenge game info
+    // has just `player0`, so the authored opponent sides get no starting
+    // network buildings. The loop skips a locked general
+    // (`reference/ea-ChallengeGenerals.cpp:156-169`).
     if challenge.is_some() {
-        let mut start_slots =
-            vec![
-                NetworkStartSlot::from_player(&ctx, 0, local).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "player0 has no template")
-                })?,
-            ];
-        for (index, &opponent) in opponents.iter().enumerate() {
-            start_slots.push(
-                NetworkStartSlot::from_player(&ctx, index + 1, opponent).ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("player{} has no template", index + 1),
-                    )
-                })?,
-            );
-        }
+        let start_slots = [
+            NetworkStartSlot::from_player(&ctx, 0, local).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "player0 has no template")
+            })?,
+        ];
         place_challenge_network_buildings(
             &mut list,
             &mut ctx,
@@ -952,9 +922,10 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
         .map(|e| (ctx.frame, e));
 
     // The challenge relationship block runs after `newMap`
-    // (`reference/ea-GameLogic.cpp:2097-2144`). With the campaign's `GC_`
-    // sides replaced by slots, the placeholder `ThePlayer` usually stays in
-    // the saved skirmish sides, so the original's fallback applies.
+    // (`reference/ea-GameLogic.cpp:2097-2144`). The map's `ThePlayer`
+    // placeholder side is still a live player here, so its authored enemy
+    // relationships are copied to the local general; a map without it uses
+    // the original's all-but-neutral fallback.
     if challenge.is_some() && stop.is_none() {
         let the_player_key = ctx.name_keys.name_to_key(b"ThePlayer");
         let civilian_key = ctx.name_keys.name_to_key(b"PlyrCivilian");
@@ -1084,4 +1055,112 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
 #[test]
 fn a_headless_campaign_reports_its_first_stop() -> io::Result<()> {
     run_campaign(None)
+}
+
+/// The challenge slot takes its color from the multiplayer color list by a
+/// random draw, not from the slot index. Before this, a map with more
+/// non-player general sides than colors stopped with "the multiplayer
+/// settings have no color 8" although retail draws from the list
+/// (`reference/ea-GameLogic.cpp:781-792`). The expected draw is the first
+/// `RandomValue` of seed 0, `0x559a51ed`, modulo three; it also consumes the
+/// draw so the following start position advances the same generator.
+#[test]
+fn the_challenge_slot_uses_a_drawn_multiplayer_color() {
+    let mut data = GameData::default();
+    for index in 0..3u32 {
+        data.multiplayer.colors.push(MultiplayerColor {
+            color: 0xff00_0000 | index,
+            color_night: 0xff10_0000 | index,
+            ..MultiplayerColor::default()
+        });
+    }
+    let mut keys = NameKeyGenerator::new();
+    let mut random = Random::new(0);
+    let color = random_challenge_color(&data, &mut random).expect("a color");
+    assert_eq!(color, 2, "0x559a51ed % 3");
+    let slot = challenge_slot(&mut keys, &data, b"FactionAmerica", b"General", color, 0)
+        .expect("the challenge slot");
+    assert_eq!(
+        int(&slot, keys.name_to_key(b"playerColor")),
+        Some(0xff00_0002u32 as i32),
+        "the slot takes the drawn color's day value"
+    );
+    assert_eq!(
+        int(&slot, keys.name_to_key(b"playerNightColor")),
+        Some(0xff10_0002u32 as i32)
+    );
+    assert_eq!(
+        boolean(&slot, keys.name_to_key(b"playerIsHuman")),
+        Some(true)
+    );
+    assert_eq!(
+        boolean(&slot, keys.name_to_key(b"playerIsSkirmish")),
+        None,
+        "retail only marks playerIsSkirmish for a skirmish game"
+    );
+    assert_eq!(
+        boolean(&slot, keys.name_to_key(b"multiplayerIsLocal")),
+        Some(true)
+    );
+    assert_eq!(
+        ascii(&slot, keys.name_to_key(b"playerEnemies")),
+        Some(Vec::new()),
+        "the only occupied slot has no player enemies"
+    );
+    // The next draw is the start position. With no map cache entry retail
+    // falls back to MAX_SLOTS (8), and 0x274ea7f5 % 8 is 5.
+    let start = random_challenge_start_position(
+        &data,
+        "Maps\\GC_LaserGeneral\\GC_LaserGeneral.map",
+        &mut random,
+    );
+    assert_eq!(start, 5, "0x274ea7f5 % 8");
+}
+
+/// `populateRandomStartPosition` reads `numPlayers` from `TheMapCache` by the
+/// campaign's canonical map name (`reference/ea-GameLogic.cpp:812-820`). The
+/// archive entry uses `\\`, so a `/` path must still find it; a cached
+/// `numPlayers = 0` reaches `GameLogicRandomValue(0, -1)`, which returns -1
+/// without consuming a draw (`reference/ea-RandomValue.cpp:217-220`).
+#[test]
+fn the_challenge_start_position_reads_the_map_cache() {
+    let mut data = GameData::default();
+    data.load_ini(
+        b"MapCache maps_5Cgc_5Flasergeneral_5Cgc_5Flasergeneral_2Emap\n\
+          numPlayers = 1\n\
+          END\n\
+          MapCache maps_5Cgc_5Czero_5Czero_2Emap\n\
+          numPlayers = 0\n\
+          END\n",
+        LoadType::Overwrite,
+        None,
+    )
+    .expect("the synthetic MapCache");
+
+    // The first draw of seed 0 is 0x559a51ed; with one start position it
+    // still consumes the draw and returns 0.
+    let mut random = Random::new(0);
+    let start = random_challenge_start_position(
+        &data,
+        "Maps/GC_LaserGeneral/GC_LaserGeneral.map",
+        &mut random,
+    );
+    assert_eq!(start, 0, "MapCache numPlayers=1");
+    assert_ne!(
+        random.state(),
+        Random::new(0).state(),
+        "a one-wide random range still consumes a draw"
+    );
+
+    // A cached zero must not be mistaken for a missing entry: it selects the
+    // -1 that `RandomValue` returns without consuming.
+    let mut random = Random::new(0);
+    let before = random.state();
+    let start = random_challenge_start_position(&data, "Maps\\GC\\Zero\\Zero.map", &mut random);
+    assert_eq!(start, -1, "MapCache numPlayers=0");
+    assert_eq!(
+        random.state(),
+        before,
+        "the zero-width draw consumes nothing"
+    );
 }

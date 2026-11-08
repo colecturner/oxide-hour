@@ -709,8 +709,8 @@ fn live_slaves(list: &ObjectList, index: usize) -> Vec<usize> {
 /// `onDisabledEdge`: an upgraded `RadarUpgrade` (the first one) takes its
 /// radar from the controlling player, or gives it back. A producer's power
 /// stops counting, or counts again, with a power plant's upgrade (no
-/// overcharge is active yet). Not ported: the modules' own edge (only
-/// `SpyVisionUpdate`'s, which is not active yet) and a dozer's task.
+/// overcharge is active yet). Every `SpyVisionUpdate` takes its module edge
+/// too. Not ported: a dozer's task.
 fn on_disabled_edge(
     list: &mut ObjectList,
     index: usize,
@@ -752,5 +752,20 @@ fn on_disabled_edge(
         let power = thing.energy_production + if upgraded { thing.energy_bonus } else { 0 };
         let player = controlling_player(list, ctx, index);
         crate::energy::adjust_power(list, ctx, player, power, !becoming_disabled);
+    }
+    // The behavior modules' own `onDisabledEdge`; only `SpyVisionUpdate`
+    // overrides it among the ported modules.
+    for module in 0..list.objects[index].modules.len() {
+        if let Some(ModuleData::SpyVisionUpdate(d)) = module_data(list, ctx, index, module) {
+            let d = d.clone();
+            crate::module::spy_vision::on_disabled_edge(
+                list,
+                ctx,
+                index,
+                module,
+                &d,
+                becoming_disabled,
+            );
+        }
     }
 }

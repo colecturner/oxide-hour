@@ -157,6 +157,8 @@ Object SpyTower
     BonusDurationPerCaptured = 10000
     MaxDuration = 240000
   End
+  Behavior = SpyVisionUpdate ModuleTag_Spy
+  End
   Geometry = BOX
   GeometryMajorRadius = 10
   GeometryMinorRadius = 10
@@ -474,20 +476,34 @@ fn a_cash_bounty_power_with_no_target_runs_the_base_action() {
 }
 
 #[test]
-fn a_spy_vision_power_with_no_target_stops_before_consuming_itself() {
+fn a_spy_vision_power_with_no_target_activates_and_recharges() {
     with_game(|list, ctx, player| {
         ctx.frame = 100;
         let source = spawn_for(list, ctx, player, b"SpyTower", [100.0, 100.0, 0.0]);
-        let before = timer(list, source).available_on_frame;
 
-        let error = do_special_power(list, ctx, source, b"SpyPower")
-            .expect_err("SpyVisionUpdate is not ported");
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(
-            error.to_string().contains("SpyVisionUpdate"),
-            "the stop names the missing activation: {error}"
+        do_special_power(list, ctx, source, b"SpyPower").unwrap();
+
+        // ReloadTime 3000 ms recharges at 100 + 90; BaseDuration 30000 ms
+        // is 900 frames, so the module deactivates and wakes at 1000.
+        assert_eq!(timer(list, source).available_on_frame, 100 + 90);
+        let module = list.objects[source]
+            .modules
+            .iter()
+            .position(|module| matches!(module.state, ModuleState::SpyVision(_)))
+            .expect("a SpyVisionUpdate");
+        let ModuleState::SpyVision(state) = &list.objects[source].modules[module].state else {
+            panic!("a SpyVisionUpdate");
+        };
+        assert!(state.currently_active);
+        assert_eq!(state.deactivate_frame, 100 + 900);
+        assert_eq!(
+            list.objects[source].modules[module]
+                .update
+                .expect("an update module")
+                .next_call_frame(),
+            100 + 900,
+            "the activation wakes at the deactivation frame"
         );
-        assert_eq!(timer(list, source).available_on_frame, before);
     });
 }
 

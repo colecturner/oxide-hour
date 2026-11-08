@@ -1359,7 +1359,9 @@ fn position_in_range(
 }
 
 /// `outOfWeaponRangeObject` for its machine's goal: its view blocked, or out
-/// of range. A weapon's leech range is not ported.
+/// of range. A weapon with leech range active temporarily has unlimited
+/// range, so neither its blocked view nor its range matters (`AIStates.cpp`
+/// gates both checks on `!hasLeechRange()`).
 pub(super) fn out_of_weapon_range(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1373,6 +1375,10 @@ pub(super) fn out_of_weapon_range(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(false);
     };
+    let current = list.objects[object].weapon_set.current;
+    let has_leech_range = list.objects[object].weapon_set.weapons[current]
+        .as_ref()
+        .is_some_and(|weapon| weapon.has_leech_range());
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mut on_ground = is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
@@ -1389,14 +1395,14 @@ pub(super) fn out_of_weapon_range(
     let v = &list.objects[victim];
     let height = v.position[2] - ground_height(ctx.terrain, v.position[0], v.position[1]);
     let significantly_above = height > -(3.0 * 3.0) * ctx.minefield.gravity;
-    if !is_contact_weapon(weapon)
+    let view_blocked = !is_contact_weapon(weapon)
         && on_ground
         && !significantly_above
-        && is_attack_view_blocked_at(list, ctx, object, o.position, victim, v.position)?
-    {
+        && is_attack_view_blocked_at(list, ctx, object, o.position, victim, v.position)?;
+    if !has_leech_range && view_blocked {
         return Ok(true);
     }
-    Ok(!is_within_attack_range(list, ctx, object, victim, weapon)?)
+    Ok(!has_leech_range && !is_within_attack_range(list, ctx, object, victim, weapon)?)
 }
 
 /// `outOfWeaponRangePosition`: a weapon's view of the machine's goal position
@@ -1809,6 +1815,11 @@ pub(super) fn exit_attack(
         | status_bit("IS_AIMING_WEAPON")
         | status_bit("IS_ATTACKING")
         | status_bit("IGNORING_STEALTH"));
+    // `Object::clearLeechRangeModeForAllWeapons`: an aborted attack must not
+    // leave a weapon with unlimited range.
+    for weapon in o.weapon_set.weapons.iter_mut().flatten() {
+        weapon.set_leech_range_active(false);
+    }
     ai_mut(list, object, module).current_victim = INVALID_ID;
     for slot in 0..2 {
         set_turret_target(list, ctx, object, module, slot, None);

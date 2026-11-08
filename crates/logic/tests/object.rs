@@ -12895,17 +12895,18 @@ fn an_empty_internet_hack_center_updates_as_a_transport() {
 }
 
 #[test]
-fn a_floating_object_needs_water_only_when_enabled() {
+fn a_floating_object_snaps_only_when_enabled() {
     // Disabled, it only bobs, which is the drawable's; enabled away from
-    // water, it would read an unset height.
-    run_frames(b"Wreck", 3, |_, _, _| {}).unwrap();
-    assert_eq!(
-        run_frames(b"Buoy", 3, |_, _, _| {}),
-        Err((
-            1,
-            "a floating object away from water is not ported".to_owned()
-        ))
-    );
+    // water, the original reads an unset height, which the port answers
+    // with zero.
+    run_frames(b"Wreck", 3, |list, made, _| {
+        assert_eq!(list.objects[made].position[2], 0.0);
+    })
+    .unwrap();
+    run_frames(b"Buoy", 3, |list, made, _| {
+        assert_eq!(list.objects[made].position[2], 0.0);
+    })
+    .unwrap();
 }
 
 #[test]
