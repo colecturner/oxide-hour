@@ -17,9 +17,11 @@ use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{
-    EmpUpdateModuleData, GrantStealthBehaviorModuleData, ModuleData, OverchargeBehaviorModuleData,
-    WeaponBonusUpdateModuleData,
+    DynamicGeometryInfoUpdateModuleData, EmpUpdateModuleData,
+    FirestormDynamicGeometryInfoUpdateModuleData, GrantStealthBehaviorModuleData, ModuleData,
+    OverchargeBehaviorModuleData, WeaponBonusUpdateModuleData,
 };
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_data::weapon::WEAPON_BONUS_NAMES;
 use std::io;
 
@@ -310,4 +312,222 @@ pub(crate) fn update_prone(list: &mut ObjectList, object: usize, module: usize) 
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `DynamicGeometryInfoUpdate`'s instance state, also the firestorm
+/// subclass's: the starting delay, how long it has run, both ends of the
+/// transition, and the direction switch. The original's direction enum
+/// and `m_switchedDirections` are kept as the one flag its update reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DynamicGeometry {
+    pub starting_delay_countdown: u32,
+    pub time_active: u32,
+    pub started: bool,
+    pub finished: bool,
+    pub reverse_at_transition_time: bool,
+    pub switched_directions: bool,
+    pub initial_height: f32,
+    pub initial_major_radius: f32,
+    pub initial_minor_radius: f32,
+    pub final_height: f32,
+    pub final_major_radius: f32,
+    pub final_minor_radius: f32,
+    /// `FirestormDynamicGeometryInfoUpdate::m_lastDamageFrame`; unused by
+    /// the plain module.
+    pub last_damage_frame: u32,
+}
+
+impl DynamicGeometry {
+    /// `DynamicGeometryInfoUpdate::DynamicGeometryInfoUpdate`: the data is
+    /// copied into the instance, whose delay is at least one frame.
+    pub(crate) fn new(data: &DynamicGeometryInfoUpdateModuleData) -> Self {
+        Self {
+            starting_delay_countdown: data.initial_delay.max(1),
+            time_active: 0,
+            started: false,
+            finished: false,
+            reverse_at_transition_time: data.reverse_at_transition_time,
+            switched_directions: false,
+            initial_height: data.initial_height,
+            initial_major_radius: data.initial_major_radius,
+            initial_minor_radius: data.initial_minor_radius,
+            final_height: data.final_height,
+            final_major_radius: data.final_major_radius,
+            final_minor_radius: data.final_minor_radius,
+            last_damage_frame: 0,
+        }
+    }
+}
+
+/// `Object::setGeometryInfo`: the new geometry, then the partition is
+/// told by unregistering and registering the object (when it is on the
+/// partition at all), as the original does. The drawable's geometry
+/// reaction is the client's.
+fn set_geometry_info(list: &mut ObjectList, object: usize, geometry: GeometryInfo) {
+    let registered = list.partition.data.get(object).is_some_and(Option::is_some);
+    list.objects[object].geometry = geometry;
+    if registered {
+        crate::partition::unregister_object(list, object);
+        crate::partition::register_object(list, object);
+    }
+}
+
+/// `DynamicGeometryInfoUpdate::update`: the starting delay, then each
+/// frame interpolates from the initial to the final height and radii by
+/// `m_timeActive / TransitionTime`; one frame past the transition it
+/// either reverses (swapping the ends and resetting the count) or finishes.
+/// The geometry keeps the object's type and smallness throughout.
+fn update_dynamic_geometry(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &DynamicGeometryInfoUpdateModuleData,
+) -> io::Result<u32> {
+    let mut state = match &list.objects[object].modules[module].state {
+        ModuleState::DynamicGeometry(state) => state.clone(),
+        _ => unreachable!("a DynamicGeometryInfoUpdate"),
+    };
+    if state.finished {
+        return Ok(UPDATE_SLEEP_NONE);
+    }
+    if !state.started {
+        state.starting_delay_countdown -= 1;
+        if state.starting_delay_countdown > 0 {
+            list.objects[object].modules[module].state = ModuleState::DynamicGeometry(state);
+            return Ok(UPDATE_SLEEP_NONE);
+        }
+        state.started = true;
+    }
+    let ratio = state.time_active as f32 / data.transition_time as f32;
+    let new_height = state.initial_height + ratio * (state.final_height - state.initial_height);
+    let new_major = state.initial_major_radius
+        + ratio * (state.final_major_radius - state.initial_major_radius);
+    let new_minor = state.initial_minor_radius
+        + ratio * (state.final_minor_radius - state.initial_minor_radius);
+    let old = list.objects[object].geometry;
+    // `GeometryInfo::set`: a sphere's height and minor radius are its major
+    // radius, and a cylinder's minor radius is its major radius.
+    let (height, minor_radius) = match GEOMETRY_NAMES[old.geometry_type] {
+        "SPHERE" => (new_major, new_major),
+        "CYLINDER" => (new_height, new_major),
+        _ => (new_height, new_minor),
+    };
+    let geometry = GeometryInfo {
+        geometry_type: old.geometry_type,
+        is_small: old.is_small,
+        height,
+        major_radius: new_major,
+        minor_radius,
+    };
+    set_geometry_info(list, object, geometry);
+    state.time_active += 1;
+    if state.time_active > data.transition_time {
+        if state.reverse_at_transition_time {
+            state.switched_directions = true;
+            state.time_active = 0;
+            state.reverse_at_transition_time = false;
+            state.initial_height = data.final_height;
+            state.initial_major_radius = data.final_major_radius;
+            state.initial_minor_radius = data.final_minor_radius;
+            state.final_height = data.initial_height;
+            state.final_major_radius = data.initial_major_radius;
+            state.final_minor_radius = data.initial_minor_radius;
+        } else {
+            state.finished = true;
+        }
+    }
+    list.objects[object].modules[module].state = ModuleState::DynamicGeometry(state);
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `DynamicGeometryInfoUpdate::update`, dispatched for a module without
+/// the firestorm additions.
+pub(crate) fn update_geometry(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    data: &DynamicGeometryInfoUpdateModuleData,
+) -> io::Result<u32> {
+    update_dynamic_geometry(list, object, module, data)
+}
+
+/// `FirestormDynamicGeometryInfoUpdate::update`: the geometry transition,
+/// then (once the starting delay is over) its damage scan every
+/// `DelayBetweenDamageFrames` frames. The particle systems, FX list,
+/// scorch mark, drawable emission radii and academy statistic are the
+/// client's or the player's advice record, not logic, and are cited but
+/// not reproduced.
+pub(crate) fn update_firestorm(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    data: &FirestormDynamicGeometryInfoUpdateModuleData,
+) -> io::Result<u32> {
+    update_dynamic_geometry(list, object, module, &data.geometry)?;
+    let last_damage_frame = match &list.objects[object].modules[module].state {
+        ModuleState::DynamicGeometry(state) => {
+            if state.starting_delay_countdown > 0 {
+                return Ok(UPDATE_SLEEP_NONE);
+            }
+            state.last_damage_frame
+        }
+        _ => unreachable!("a FirestormDynamicGeometryInfoUpdate"),
+    };
+    if ctx.frame.wrapping_sub(last_damage_frame) as f32 >= data.delay_between_damage_frames {
+        do_firestorm_damage_scan(list, ctx, object, data)?;
+        if let ModuleState::DynamicGeometry(state) = &mut list.objects[object].modules[module].state
+        {
+            state.last_damage_frame = ctx.frame;
+        }
+    }
+    Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `FirestormDynamicGeometryInfoUpdate::doDamageScan`: every object within
+/// the firestorm's current bounding circle (`FROM_BOUNDINGSPHERE_2D`) takes
+/// `DamageAmount` flame damage with burned death from the firestorm,
+/// unless it is more than `MaxHeightForDamage` above it. The scan includes
+/// the firestorm itself, as the partition iterator does.
+fn do_firestorm_damage_scan(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    data: &FirestormDynamicGeometryInfoUpdateModuleData,
+) -> io::Result<()> {
+    let position = list.objects[object].position;
+    let bounding_circle = crate::minefield::bounding_circle_radius(&list.objects[object].geometry);
+    if bounding_circle == 0.0 {
+        return Ok(());
+    }
+    let damage_type = DAMAGE_TYPE_NAMES
+        .iter()
+        .position(|&name| name == "FLAME")
+        .expect("a damage type");
+    let death_type = DEATH_NAMES
+        .iter()
+        .position(|&name| name == "BURNED")
+        .expect("a death type");
+    let targets =
+        crate::partition::objects_in_range_of_position_2d(list, position, bounding_circle, |_| {
+            Ok(true)
+        })?;
+    for other in targets {
+        if list.objects[other].position[2] > position[2] + data.max_height_for_damage {
+            continue;
+        }
+        body::attempt_damage(
+            list,
+            ctx,
+            other,
+            &DamageInfo {
+                damage_type,
+                death_type,
+                source: Some(object),
+                amount: data.damage_amount,
+                kill: false,
+            },
+        )?;
+    }
+    Ok(())
 }

@@ -446,13 +446,13 @@ fn player_repair_named_structure_queues_the_damaged_structure() {
 }
 
 #[test]
-fn named_set_evac_left_or_right_stops_on_the_missing_garrison_state() {
+fn named_set_evac_left_or_right_sets_the_garrison_disposition() {
     let scripts = |_team: &[u8]| ScriptList {
         scripts: vec![script(
             b"Start",
             vec![then(
                 action::NAMED_SET_EVAC_LEFT_OR_RIGHT,
-                vec![name_parameter(parameter::UNIT, b"Bunker"), int_parameter(1)],
+                vec![name_parameter(parameter::UNIT, b"Bunker"), int_parameter(2)],
             )],
         )],
         groups: Vec::new(),
@@ -462,14 +462,23 @@ fn named_set_evac_left_or_right_stops_on_the_missing_garrison_state() {
         scripts,
         &[(b"Bunker", b"Bunker", [20.0, 20.0, 0.0])],
         |list, ctx, _| {
-            let error = update_objects(list, ctx).unwrap_err();
-            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-            let message = error.to_string();
-            assert!(
-                message.contains("GarrisonState::evac_disposition"),
-                "{message}"
-            );
-            assert!(message.contains("EVAC_TO_LEFT/RIGHT"), "{message}");
+            let bunker = named_object(list, b"Bunker");
+            let garrison = |list: &ObjectList| {
+                list.objects[bunker]
+                    .modules
+                    .iter()
+                    .find_map(|m| match &m.state {
+                        iron_dunes_logic::module::ModuleState::Garrison(g) => {
+                            Some(g.evac_disposition)
+                        }
+                        _ => None,
+                    })
+                    .expect("a garrison")
+            };
+            // EVAC_BURST_FROM_CENTER until the script runs.
+            assert_eq!(garrison(list), 3);
+            update_objects(list, ctx).unwrap();
+            assert_eq!(garrison(list), 2);
         },
     );
 }

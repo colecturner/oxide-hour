@@ -1,21 +1,16 @@
 //! The damage modules' `onBodyDamageStateChange` through real objects:
 //! `ActiveBody::attemptDamage`/`attemptHealing` walk every module with
 //! `DamageModuleInterface` in order (reference/ea-ActiveBody.cpp:622-631 and
-//! :859-868). `HelixContain` would pass a non-rubble state to the portable
-//! structure it carries (reference/ea-HelixContain.cpp:198-209), but
-//! `m_portableStructureID` is not modelled and `contain.rs` refuses to put a
-//! portable structure aboard, so the port stops by name rather than pick a
-//! contained object of that kind (reference/ea-HelixContain.cpp:250-265,
-//! :305-311). These tests cover that explicit stop on both the damage and
-//! healing state-change paths.
+//! :859-868). `HelixContain` passes a non-rubble state to the portable
+//! structure it carries (reference/ea-HelixContain.cpp:198-209), on both the
+//! damage and healing state-change paths.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::{
-    attempt_damage, attempt_healing, health, DamageInfo, BODY_DAMAGED, BODY_PRISTINE,
-    BODY_REALLYDAMAGED,
+    attempt_damage, attempt_healing, health, DamageInfo, BODY_DAMAGED, BODY_REALLYDAMAGED,
 };
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
@@ -165,10 +160,20 @@ fn spawn(
 }
 
 /// The state `HelixContain::addToContain` leaves for the portable structure
-/// it carries: `friend_setContainedBy`, but not a slot in the ordinary
-/// contain list (reference/ea-HelixContain.cpp:250-265).
+/// it carries: `friend_setContainedBy` and `m_portableStructureID`, but not
+/// a slot in the ordinary contain list (reference/ea-HelixContain.cpp:250-265).
 fn carry_portable_structure(list: &mut ObjectList, helix: usize, rider: usize) {
     list.objects[rider].contained_by = Some(helix);
+    let id = list.objects[rider].id;
+    let contain = list.objects[helix]
+        .modules
+        .iter_mut()
+        .find_map(|m| match &mut m.state {
+            ModuleState::Transport(contain) => Some(contain),
+            _ => None,
+        })
+        .expect("the Helix's contain");
+    contain.portable_structure_id = Some(id);
 }
 
 fn body_state(list: &ObjectList, object: usize) -> u8 {
@@ -204,54 +209,51 @@ fn normal_info(amount: f32) -> DamageInfo {
 }
 
 #[test]
-fn a_helix_portable_structure_stops_a_non_rubble_damage_state_change() {
+fn a_helix_portable_structure_follows_a_non_rubble_damage_state_change() {
     with_game(|list, ctx, human| {
         let team = ctx.players.players[human].default_team.unwrap();
         let helix = spawn(list, ctx, b"ChinaHelix", team, [100.0, 100.0, 0.0]);
         let portable = spawn(list, ctx, b"HelixGattlingCannon", team, [100.0, 100.0, 0.0]);
         carry_portable_structure(list, helix, portable);
 
-        let error = attempt_damage(list, ctx, helix, &normal_info(60.0)).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error
-            .to_string()
-            .contains("HelixContain's onBodyDamageStateChange"));
+        attempt_damage(list, ctx, helix, &normal_info(60.0)).unwrap();
 
-        // The health change and state transition precede the module walk;
-        // the callback then stops instead of guessing which portable
-        // structure the original's `m_portableStructureID` would name.
+        // `HelixContain::onBodyDamageStateChange` calls the portable's
+        // `ActiveBody::setDamageState`, which sets its health just under the
+        // state's threshold (reference/ea-HelixContain.cpp,
+        // reference/ea-ActiveBody.cpp setDamageState).
         assert_eq!(health(&list.objects[helix]), 40.0);
         assert_eq!(body_state(list, helix), BODY_DAMAGED);
-        assert_eq!(health(&list.objects[portable]), 100.0);
-        assert_eq!(body_state(list, portable), BODY_PRISTINE);
+        let expected = (100.0 * ctx.body.unit_damaged_thresh - 1.0).max(0.0);
+        assert_eq!(health(&list.objects[portable]), expected);
+        assert_eq!(body_state(list, portable), BODY_DAMAGED);
     });
 }
 
 #[test]
-fn the_healing_state_change_path_stops_at_a_helix_portable_structure() {
+fn the_healing_state_change_path_passes_the_state_to_a_helix_portable_structure() {
     with_game(|list, ctx, human| {
         let team = ctx.players.players[human].default_team.unwrap();
         let helix = spawn(list, ctx, b"ChinaHelix", team, [100.0, 100.0, 0.0]);
         let portable = spawn(list, ctx, b"HelixGattlingCannon", team, [100.0, 100.0, 0.0]);
 
-        // Damage first, before the portable structure is attached, so this
-        // setup does not itself take the state-callback stop.
+        // Damage first, before the portable structure is attached, so only
+        // the healing's state change reaches it.
         attempt_damage(list, ctx, helix, &normal_info(90.0)).unwrap();
         assert_eq!(health(&list.objects[helix]), 10.0);
         assert_eq!(body_state(list, helix), BODY_REALLYDAMAGED);
+        assert_eq!(health(&list.objects[portable]), 100.0);
         carry_portable_structure(list, helix, portable);
 
-        let error = attempt_healing(list, ctx, helix, 30.0, None).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error
-            .to_string()
-            .contains("HelixContain's onBodyDamageStateChange"));
+        attempt_healing(list, ctx, helix, 30.0, None).unwrap();
 
         // `attemptHealing` raises the health and runs the same state-change
-        // callback as damage (reference/ea-ActiveBody.cpp:859-868).
+        // callback as damage (reference/ea-ActiveBody.cpp:859-868), which
+        // lowers the pristine portable structure to the Helix's state.
         assert_eq!(health(&list.objects[helix]), 40.0);
         assert_eq!(body_state(list, helix), BODY_DAMAGED);
-        assert_eq!(health(&list.objects[portable]), 100.0);
-        assert_eq!(body_state(list, portable), BODY_PRISTINE);
+        let expected = (100.0 * ctx.body.unit_damaged_thresh - 1.0).max(0.0);
+        assert_eq!(health(&list.objects[portable]), expected);
+        assert_eq!(body_state(list, portable), BODY_DAMAGED);
     });
 }

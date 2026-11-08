@@ -415,6 +415,12 @@ fn update_module(
             }
             Ok(UPDATE_SLEEP_NONE)
         }
+        Some(ModuleData::DynamicGeometryInfoUpdate(d)) => {
+            crate::frame_updates::update_geometry(list, at.object, at.module, d)
+        }
+        Some(ModuleData::FirestormDynamicGeometryInfoUpdate(d)) => {
+            crate::frame_updates::update_firestorm(list, ctx, at.object, at.module, d)
+        }
         Some(ModuleData::DynamicShroudClearingRangeUpdate(d)) => Ok(crate::shroud_range::update(
             list, ctx, at.object, at.module, d,
         )),

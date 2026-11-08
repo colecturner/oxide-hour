@@ -377,6 +377,42 @@ fn enclosing_garrison_rider_exits_at_the_container() {
     });
 }
 
+/// `NAMED_SET_EVAC_LEFT_OR_RIGHT`'s `EVAC_TO_LEFT` (1) and `EVAC_TO_RIGHT`
+/// (2): the rider starts in a random pocket beside the building, in its
+/// local frame (orientation 0, so the building's +y is its left), and walks
+/// ten half-widths out to that side.
+#[test]
+fn garrison_evac_disposition_sends_riders_to_a_side() {
+    for (disposition, side) in [(1, 1.0f32), (2, -1.0f32)] {
+        with_game(false, |list, ctx, human, computer| {
+            let bunker_team = ctx.players.players[human].default_team.unwrap();
+            let rider_team = ctx.players.players[computer].default_team.unwrap();
+            let bunker = spawn(list, ctx, b"Bunker", bunker_team, [100.0, 100.0, 0.0]);
+            let rider = spawn(list, ctx, b"GI", rider_team, [100.0, 100.0, 0.0]);
+            enter_garrison(list, ctx, bunker, rider);
+            iron_dunes_logic::contain::set_evac_disposition(list, bunker, disposition);
+
+            let module = ai_module(list, rider);
+            ai_exit(list, ctx, rider, module).unwrap();
+            update_objects(list, ctx).unwrap();
+
+            assert_eq!(list.objects[rider].contained_by, None);
+            let geometry = list.objects[bunker].geometry;
+            let (half_length, half_width) = (geometry.major_radius, geometry.minor_radius);
+            let [x, y, _] = list.objects[rider].position;
+            assert!((x - 100.0).abs() <= half_length / 4.0, "{x}");
+            let offset = (y - 100.0) * side;
+            assert!(
+                offset >= half_width / 2.0 && offset <= half_width * 2.0,
+                "{y}"
+            );
+            let goal = machine_goal(list, rider);
+            assert!((goal[0] - 100.0).abs() <= half_length, "{goal:?}");
+            assert!((goal[1] - 100.0) * side > half_width * 2.0, "{goal:?}");
+        });
+    }
+}
+
 #[test]
 fn non_enclosing_garrison_keeps_the_station_xy_and_drops_to_ground() {
     with_game(false, |list, ctx, human, computer| {

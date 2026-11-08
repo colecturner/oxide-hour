@@ -120,9 +120,15 @@ impl Default for TransportContain {
     }
 }
 
+/// `EVAC_TO_LEFT`, `EVAC_TO_RIGHT` and `EVAC_BURST_FROM_CENTER`, as the
+/// script action passes them.
+pub const EVAC_TO_LEFT: i32 = 1;
+pub const EVAC_TO_RIGHT: i32 = 2;
+pub const EVAC_BURST_FROM_CENTER: i32 = 3;
+
 /// `GarrisonContain`: its `OpenContain` state, of which a transport's own
 /// fields go unused, and `m_originalTeam`.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GarrisonState {
     pub contain: TransportContain,
     pub door_close_countdown: u32,
@@ -133,12 +139,42 @@ pub struct GarrisonState {
     pub stations_loaded: bool,
     /// An enclosing garrison's fire points, loaded once someone is inside.
     pub points: Option<Box<GarrisonPoints>>,
+    /// `m_evacDisposition`: `EVAC_BURST_FROM_CENTER` unless a script sets
+    /// it. Any value other than left or right bursts from the center, as
+    /// the original's else branch does.
+    pub evac_disposition: i32,
+}
+
+impl Default for GarrisonState {
+    fn default() -> Self {
+        Self {
+            contain: TransportContain::default(),
+            door_close_countdown: 0,
+            original_team: None,
+            stations: Vec::new(),
+            stations_loaded: false,
+            points: None,
+            evac_disposition: EVAC_BURST_FROM_CENTER,
+        }
+    }
 }
 
 fn garrison(list: &mut ObjectList, object: usize, module: usize) -> &mut GarrisonState {
     match &mut list.objects[object].modules[module].state {
         ModuleState::Garrison(state) => state,
         _ => unreachable!("a GarrisonContain module"),
+    }
+}
+
+/// `ContainModuleInterface::setEvacDisposition`: a garrison stores the
+/// value; every other container's override does nothing.
+pub fn set_evac_disposition(list: &mut ObjectList, object: usize, disposition: i32) {
+    if let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Garrison(_)))
+    {
+        garrison(list, object, module).evac_disposition = disposition;
     }
 }
 
@@ -2386,9 +2422,9 @@ pub(crate) fn exit_object_via_door(
 /// the contain (off its garrison or station point), then starts at the
 /// building's center — moved forward or back by its major radius when the
 /// rider's locomotor cannot stand there, as for a cliff bunker — and walks
-/// to that place from there. Only `EVAC_BURST_FROM_CENTER` is reachable:
-/// the script action that selects `EVAC_TO_LEFT`/`EVAC_TO_RIGHT` is not
-/// ported, and the disposition has no other setter.
+/// to that place from there. A script may instead set the disposition to
+/// left or right: the rider then starts in a random pocket beside the
+/// building, in its local frame, and walks far out to that side.
 fn exit_garrison_via_door(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2425,17 +2461,41 @@ fn exit_garrison_via_door(
         }
     }
 
-    // The enclosing case is `EVAC_BURST_FROM_CENTER`'s position set: the
-    // center, on the ground rather than at a station point's height. A
-    // non-enclosing garrison already put its rider on the ground at its
-    // station in `onRemoving`, and this path leaves it there.
-    if enclosing {
-        let ground = ground_height(ctx.terrain, start[0], start[1]);
-        set_position(list, ctx, rider, [start[0], start[1], ground])?;
+    let disposition = garrison(list, container, module).evac_disposition;
+    let mut end;
+    if disposition == EVAC_TO_LEFT || disposition == EVAC_TO_RIGHT {
+        let scalar = if disposition == EVAC_TO_LEFT {
+            1.0
+        } else {
+            -1.0
+        };
+        let half_length = list.objects[container].geometry.major_radius;
+        let half_width = list.objects[container].geometry.minor_radius;
+        // A rectangular pocket acts as the doorway; the walk-to point is
+        // well out to the side so the riders spread out.
+        let door_x = ctx.random.real_f32(-half_length / 4.0, half_length / 4.0);
+        let door_y = ctx.random.real_f32(half_width / 2.0, half_width * 2.0) * scalar;
+        let walk_x = ctx.random.real_f32(-half_length, half_length);
+        let walk_y = half_width * 10.0 * scalar;
+        let transform = object_transform(list, container);
+        start = transform.transform_vector([door_x, door_y, 0.0]);
+        end = transform.transform_vector([walk_x, walk_y, 0.0]);
+        set_position(list, ctx, rider, start)?;
+        set_orientation(list, ctx, rider, angle)?;
+    } else {
+        // EVAC_BURST_FROM_CENTER, and any other value: an enclosing
+        // garrison puts its rider at the center, on the ground rather than
+        // at a station point's height. A non-enclosing garrison already put
+        // its rider on the ground at its station in `onRemoving`, and this
+        // path leaves it there.
+        if enclosing {
+            let ground = ground_height(ctx.terrain, start[0], start[1]);
+            set_position(list, ctx, rider, [start[0], start[1], ground])?;
+        }
+        set_orientation(list, ctx, rider, angle)?;
+        end = start;
     }
-    set_orientation(list, ctx, rider, angle)?;
     add_object_to_pathfind_map(list, ctx, rider);
-    let mut end = start;
     if let Some(ai) = ai_module(list, rider) {
         let _ = adjust_to_possible_destination(list, ctx, rider, &mut end)?;
         let id = list.objects[container].id;

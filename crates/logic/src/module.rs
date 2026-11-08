@@ -135,6 +135,9 @@ pub enum ModuleState {
     WaveGuide {
         need_disable: bool,
     },
+    /// `DynamicGeometryInfoUpdate`'s transition, also the firestorm
+    /// subclass's.
+    DynamicGeometry(crate::frame_updates::DynamicGeometry),
     Poisoned(crate::poison::PoisonedState),
     Flammable(crate::flammable::Flammable),
     MissileLauncher(crate::special_power::MissileLauncherState),
@@ -2414,6 +2417,16 @@ impl Module {
             // BoneFXUpdate.cpp: inactive, its timers unset, until its
             // first update.
             ModuleData::BoneFXUpdate(_) => ModuleState::BoneFx(Default::default()),
+            // DynamicGeometryInfoUpdate.cpp: both ends of its transition
+            // copied, no wake frame, so it starts this frame.
+            ModuleData::DynamicGeometryInfoUpdate(d) => {
+                ModuleState::DynamicGeometry(crate::frame_updates::DynamicGeometry::new(d))
+            }
+            // FirestormDynamicGeometryInfoUpdate.cpp: the same transition,
+            // plus its damage frame.
+            ModuleData::FirestormDynamicGeometryInfoUpdate(d) => ModuleState::DynamicGeometry(
+                crate::frame_updates::DynamicGeometry::new(&d.geometry),
+            ),
             // SpawnBehavior.cpp: active, its slaves' times set on its
             // first update.
             // DynamicShroudClearingRangeUpdate.cpp: its constructor captures

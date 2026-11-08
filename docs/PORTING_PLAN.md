@@ -615,9 +615,22 @@ designation on removal. The accepted `Tournament Desert` America
 the human command center destroyed at 9651 and end frame 9650 (from the
 `blockedBy` change); the China and GLA runs first attack at 7239 and 9927
 with no end, and Golden Oasis ends in victory at 8052. Making a Helix
-`PayloadTemplateName` and a carried portable structure's
-`onBodyDamageStateChange` still stop by name. The remaining limitations are
+`PayloadTemplateName` still stops by name. The remaining limitations are
 the ones listed in `COMPATIBILITY.md` and the handoff below.
+Rounds 049 and 051 port more of scripts, terrain, garrisons and geometry
+without claiming a new milestone: `WATER_CHANGE_HEIGHT` and
+`WATER_CHANGE_HEIGHT_OVER_TIME` set whole-unit water-area heights or the
+grid transform, reclassify the pathfinder map in place and damage what a
+rising table floods, with `TerrainLogic::update` stepping queued tables after
+the script engine; `LOCALDEFEAT`, `PLAYER_REPAIR_NAMED_STRUCTURE` and
+`NAMED_SET_EVAC_LEFT_OR_RIGHT` dispatch, the last storing a garrison's evac
+disposition so its riders leave from a random pocket to one side;
+`DynamicGeometryInfoUpdate` and its firestorm subclass grow, reverse and
+burn through the frame loop, clearing `MD_USA03`'s frame-735 stop; and a
+Helix's carried portable structure follows its damage state.
+`CAMERA_MOD_FREEZE_TIME` stops by name, since its logic freeze needs the
+view's camera-path timing. The remaining limitations are the ones listed in
+`COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

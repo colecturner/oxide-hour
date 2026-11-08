@@ -1706,9 +1706,7 @@ fn set_damage_state(
 
 /// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
 /// rider follows its state, short of rubble; a Helix's portable structure
-/// would too, but `m_portableStructureID` is not modelled and
-/// `contain.rs` refuses to put one aboard, so that callback stops by name
-/// if one is ever present; a garrison orders its riders out when really
+/// does too; a garrison orders its riders out when really
 /// damaged, unless it stays garrisonable until destroyed; a warehouse's
 /// dock is crippled while really damaged.
 fn on_body_damage_state_change(
@@ -1748,21 +1746,12 @@ fn on_body_damage_state_change(
                 }
             }
             b"HelixContain" => {
-                // `m_portableStructureID` is not modelled, and `contain.rs`
-                // refuses to put a portable structure in a Helix, so the
-                // original callback has nothing to tell. If one is ever
-                // present, stop by name rather than pick a rider.
-                let portable = (0..list.objects.len()).any(|rider| {
-                    list.objects[rider].contained_by == Some(object)
-                        && is_kind_of(
-                            &ctx.things.templates[list.objects[rider].template],
-                            "PORTABLE_STRUCTURE",
-                        )
-                });
-                if new_state != RUBBLE && portable {
-                    return Err(not_ported(
-                        "HelixContain's onBodyDamageStateChange is not ported",
-                    ));
+                // `HelixContain::onBodyDamageStateChange`: the portable
+                // structure it carries follows its state, short of rubble.
+                if new_state != RUBBLE {
+                    if let Some(portable) = crate::contain::helix_portable_structure(list, object) {
+                        set_damage_state(list, ctx, portable, new_state);
+                    }
                 }
             }
             b"BridgeBehavior" => {
@@ -1823,9 +1812,7 @@ mod tests {
     use iron_dunes_data::module::MODULES;
 
     /// The stock damage modules whose `onBodyDamageStateChange` does
-    /// something. All are handled in [`super::on_body_damage_state_change`];
-    /// `HelixContain` stops by name until the portable structure's identity
-    /// is modelled.
+    /// something. All are handled in [`super::on_body_damage_state_change`].
     const ON_DAMAGE_STATE_MODULES: [&[u8]; 7] = [
         b"BoneFXDamage",
         b"BridgeBehavior",

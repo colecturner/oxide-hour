@@ -3492,29 +3492,13 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::NAMED_SET_EVAC_LEFT_OR_RIGHT => {
-            // doNamedSetGarrisonEvacDisposition: no unit, or a unit whose
-            // contain is not a garrison, does nothing. A garrison needs
-            // `GarrisonContain::setEvacDisposition` (`m_evacDisposition`)
-            // and `exitObjectViaDoor`'s EVAC_TO_LEFT/RIGHT start offsets,
-            // neither of which crates/logic/src/contain.rs has yet.
-            let Some(unit) = unit_named(list, &p[0].string) else {
-                return Ok(());
-            };
-            let garrison = (0..list.objects[unit].modules.len()).any(|module| {
-                matches!(
-                    crate::upgrade::module_data(list, ctx, unit, module),
-                    Some(ModuleData::GarrisonContain(_))
-                )
-            });
-            if garrison {
-                Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "NAMED_SET_EVAC_LEFT_OR_RIGHT needs GarrisonState::evac_disposition \
-                     in crates/logic/src/contain.rs and its EVAC_TO_LEFT/RIGHT exit positions",
-                ))
-            } else {
-                Ok(())
+            // doNamedSetGarrisonEvacDisposition: a garrison stores any value
+            // (only left and right differ from bursting from the center);
+            // every other contain ignores it.
+            if let Some(unit) = unit_named(list, &p[0].string) {
+                crate::contain::set_evac_disposition(list, unit, p[1].int);
             }
+            Ok(())
         }
         action::NAMED_DAMAGE => {
             if let Some(unit) = unit_named(list, &p[0].string) {
