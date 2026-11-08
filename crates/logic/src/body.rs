@@ -1318,8 +1318,9 @@ const DISABLED_SUBDUED: usize = 10;
 
 /// `ActiveBody::onSubdualChange`: anything but a projectile is disabled
 /// while subdued, with `setDisabled`'s special-power, rider and slave
-/// side effects. A container's riders are not told to idle, nor an
-/// internet center's to hack again. A subdued missile is jammed instead.
+/// side effects. A container's riders are told to idle; an internet center
+/// whose subdual clears tells its `MONEY_HACKER` riders to hack again. A
+/// subdued missile is jammed instead.
 fn on_subdual_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1340,10 +1341,20 @@ fn on_subdual_change(
         }
         return Ok(());
     }
+    let internet_center = is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "FS_INTERNET_CENTER",
+    );
     if now_subdued {
         crate::properties::set_disabled_result(list, object, DISABLED_SUBDUED, ctx)?;
+        crate::contain::order_all_passengers_to_idle(list, ctx, object)?;
     } else {
         crate::properties::clear_disabled(list, object, DISABLED_SUBDUED, ctx);
+        if internet_center {
+            // `ActiveBody.cpp:1295-1300`: any unit inside an internet
+            // center is a hacker; order them to hack again.
+            crate::contain::order_all_passengers_to_hack_internet(list, ctx, object)?;
+        }
     }
     Ok(())
 }
@@ -1745,7 +1756,7 @@ fn transition_damage_fx(
 
 /// `ActiveBody::setDamageState` of another object: its health goes to just
 /// under the state's threshold, and it takes the state, telling no module.
-fn set_damage_state(
+pub(crate) fn set_damage_state(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

@@ -1,9 +1,8 @@
 // A jet or flying Chinook whose `aiDoCommand` passes a face command to
 // `AIUpdateInterface` enters `AI_FACE_OBJECT`/`AI_FACE_POSITION`; a command
 // already waiting is replaced. A command given during a flight leg, or to a
-// grounded craft that must take off first, still needs the face command kept
-// pending, which is not ported, so those cases return an explicit error
-// instead of silently dropping the order.
+// grounded craft that must take off first, is kept pending in the command
+// storage and replayed through `aiDoCommand` once the update is idle.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -293,11 +292,6 @@ fn face(
     )
 }
 
-fn assert_unsupported(result: io::Result<()>, what: &str) {
-    let err = result.expect_err(what);
-    assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{what}: {err}");
-}
-
 #[test]
 fn an_airborne_jet_faces_a_target_object_and_turns_in_place() {
     with_game(|list, ctx, team| {
@@ -464,20 +458,28 @@ fn a_jet_that_cannot_turn_in_place_faces_with_a_position_goal() {
 }
 
 #[test]
-fn a_landed_chinook_never_silently_ignores_a_face_order() {
+fn a_landed_chinook_keeps_a_face_order_and_takes_off() {
     with_game(|list, ctx, team| {
         let chinook = make(list, ctx, b"Airlifter", [100.0, 100.0, 0.0], team);
         settle(list, ctx);
         ai_state_mut(list, chinook).chinook = Some(ChinookFlightStatus::Landed);
-        assert_unsupported(
-            face(list, ctx, chinook, None, [100.0, 200.0, 0.0]),
-            "a landed Chinook",
+        let goal = [100.0, 200.0, 0.0];
+        face(list, ctx, chinook, None, goal).unwrap();
+        let state = ai_state(list, chinook);
+        assert_eq!(
+            state.chinook_pending,
+            Some((AiCommand::FacePosition(goal), CommandSource::Script))
         );
+        assert_eq!(state.chinook, Some(ChinookFlightStatus::TakingOff));
+        assert!(matches!(
+            machine_state(list, chinook),
+            AiStateId::ChinookFlight { landing: false, .. }
+        ));
     });
 }
 
 #[test]
-fn a_chinook_in_a_flight_leg_never_silently_ignores_a_face_order() {
+fn a_chinook_in_a_flight_leg_keeps_the_face_order_pending() {
     for status in [
         ChinookFlightStatus::TakingOff,
         ChinookFlightStatus::Landing,
@@ -486,11 +488,17 @@ fn a_chinook_in_a_flight_leg_never_silently_ignores_a_face_order() {
         with_game(|list, ctx, team| {
             let chinook = make(list, ctx, b"Airlifter", [100.0, 100.0, 0.0], team);
             frame(list, ctx);
+            let before = ai_state_mut(list, chinook).machine.clone();
             ai_state_mut(list, chinook).chinook = Some(status);
-            assert_unsupported(
-                face(list, ctx, chinook, None, [100.0, 200.0, 0.0]),
-                "a Chinook in a flight leg",
+            let goal = [100.0, 200.0, 0.0];
+            face(list, ctx, chinook, None, goal).unwrap();
+            let state = ai_state(list, chinook);
+            assert_eq!(
+                state.chinook_pending,
+                Some((AiCommand::FacePosition(goal), CommandSource::Script))
             );
+            assert_eq!(state.chinook, Some(status));
+            assert_eq!(state.machine, before);
         });
     }
 }
@@ -521,37 +529,52 @@ fn a_flying_chinook_with_a_pending_command_replaces_it_and_faces() {
 }
 
 #[test]
-fn a_jet_that_may_not_fly_never_silently_ignores_a_face_order() {
+fn a_jet_that_may_not_fly_keeps_a_face_order_and_takes_off() {
     with_game(|list, ctx, team| {
         let jet = make(list, ctx, b"TurnJet", [100.0, 100.0, 0.0], team);
         settle(list, ctx);
-        let jet_state = ai_state_mut(list, jet).jet.as_mut().expect("a jet");
-        jet_state.allow_air_loco = false;
-        assert_unsupported(
-            face(list, ctx, jet, None, [100.0, 200.0, 0.0]),
-            "a jet that may not fly",
+        ai_state_mut(list, jet)
+            .jet
+            .as_mut()
+            .expect("a jet")
+            .allow_air_loco = false;
+        let goal = [100.0, 200.0, 0.0];
+        face(list, ctx, jet, None, goal).unwrap();
+        let state = ai_state(list, jet);
+        let jet_state = state.jet.as_ref().expect("a jet");
+        assert_eq!(
+            jet_state.most_recent_command,
+            Some((AiCommand::FacePosition(goal), CommandSource::Script))
         );
+        assert!(jet_state.has_pending_command);
+        // `TAKING_OFF_AWAIT_CLEARANCE` with `NeedsRunway` default true.
+        assert!(matches!(
+            machine_state(list, jet),
+            AiStateId::AwaitingRunway { landing: false }
+        ));
     });
 }
 
 #[test]
-fn a_jet_in_a_flight_leg_never_silently_ignores_a_face_order() {
-    for (takeoff, landing, taxi) in [
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-    ] {
+fn a_jet_in_a_takeoff_or_landing_keeps_the_face_order_pending() {
+    for (takeoff, landing) in [(true, false), (false, true)] {
         with_game(|list, ctx, team| {
             let jet = make(list, ctx, b"TurnJet", [100.0, 100.0, 0.0], team);
             frame(list, ctx);
             let jet_state = ai_state_mut(list, jet).jet.as_mut().expect("a jet");
             jet_state.takeoff_in_progress = takeoff;
             jet_state.landing_in_progress = landing;
-            jet_state.taxi_in_progress = taxi;
-            assert_unsupported(
-                face(list, ctx, jet, None, [100.0, 200.0, 0.0]),
-                "a jet in a flight leg",
+            let before = ai_state(list, jet).machine.clone();
+            let goal = [100.0, 200.0, 0.0];
+            face(list, ctx, jet, None, goal).unwrap();
+            let state = ai_state(list, jet);
+            let jet_state = state.jet.as_ref().expect("a jet");
+            assert_eq!(
+                jet_state.most_recent_command,
+                Some((AiCommand::FacePosition(goal), CommandSource::Script))
             );
+            assert!(jet_state.has_pending_command);
+            assert_eq!(state.machine, before);
         });
     }
 }

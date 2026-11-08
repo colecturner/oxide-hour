@@ -1782,7 +1782,7 @@ pub(crate) fn single_logical_bone_position_on_turret(
 }
 
 /// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.
-pub(crate) fn condition_bit(name: &str) -> u128 {
+pub fn condition_bit(name: &str) -> u128 {
     let index = MODEL_CONDITION_NAMES
         .iter()
         .position(|&n| n == name)

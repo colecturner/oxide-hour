@@ -31,7 +31,6 @@ use std::io;
 
 /// `DISABLED_UNDERPOWERED`, `DISABLED_EMP`, `DISABLED_HACKED` and
 /// `DISABLED_SUBDUED`.
-const DISABLED_DEFAULT: usize = 0;
 const DISABLED_HACKED: usize = 1;
 const DISABLED_EMP: usize = 2;
 const DISABLED_UNDERPOWERED: usize = 6;
@@ -229,6 +228,9 @@ fn update_module(
         Some(ModuleData::StructureToppleUpdate(d)) => {
             crate::structure_topple::update(list, ctx, at.object, at.module, d)
         }
+        Some(ModuleData::TensileFormationUpdate(_)) => {
+            crate::tensile::update(list, ctx, at.object, at.module)
+        }
         Some(ModuleData::RailedTransportAiUpdate(d)) => {
             ai::update_railed_transport(list, ctx, at.object, at.module, d)
         }
@@ -268,13 +270,11 @@ fn update_module(
         Some(ModuleData::DeployStyleAiUpdate(d)) => {
             ai::deploy::update_deploy_style(list, ctx, at.object, at.module, d)
         }
-        // HackInternetAIUpdate.cpp: an idle hacker has no pending command
-        // (nothing gives one yet), and its machine's extra states (unpack,
-        // hack, pack) are entered only by one. Then the AI update; it must
+        // HackInternetAIUpdate.cpp: once the base machine is idle, a
+        // command kept while hacking runs; then the AI update. It must
         // not sleep.
         Some(ModuleData::HackInternetAiUpdate(_)) => {
-            ai::update(list, ctx, at.object, at.module)?;
-            Ok(UPDATE_SLEEP_NONE)
+            ai::hack::update(list, ctx, at.object, at.module)
         }
         Some(ModuleData::ChinookAiUpdate(_)) => {
             ai::chinook::update(list, ctx, at.object, at.module)
@@ -356,32 +356,25 @@ fn update_module(
             *enemy_scan_delay = delay;
             Ok(UPDATE_SLEEP_NONE)
         }
-        // SpectreGunshipUpdate.cpp: dead, it sleeps forever. No special power
-        // starts it yet, so it stays idle, every frame; its decals are the
-        // client's.
-        Some(ModuleData::SpectreGunshipUpdate(_)) => {
-            if list.objects[at.object].effectively_dead {
-                return Ok(UPDATE_SLEEP_FOREVER);
-            }
-            Ok(UPDATE_SLEEP_NONE)
+        // SpectreGunshipUpdate.cpp.
+        Some(ModuleData::SpectreGunshipUpdate(d)) => {
+            crate::spectre::gunship_update(list, ctx, at.object, at.module, d)
         }
-        // SpectreGunshipDeploymentUpdate.cpp: sold, being built or dead,
-        // it sleeps forever; otherwise it waits for its special power,
-        // every frame.
+        // SpectreGunshipDeploymentUpdate.cpp.
         Some(ModuleData::SpectreGunshipDeploymentUpdate(_)) => {
-            let o = &list.objects[at.object];
-            if o.status & (OBJECT_STATUS_SOLD | OBJECT_STATUS_UNDER_CONSTRUCTION) != 0
-                || o.effectively_dead
-            {
-                return Ok(UPDATE_SLEEP_FOREVER);
-            }
-            Ok(UPDATE_SLEEP_NONE)
+            crate::spectre::deployment_update(list, at.object)
         }
         Some(ModuleData::FireWeaponWhenDamagedBehavior(_)) => {
             crate::weapon::update_fire_when_damaged(list, ctx, at.object, at.module)
         }
         Some(ModuleData::EMPUpdate(d)) => {
             crate::frame_updates::update_emp(list, ctx, at.object, at.module, d)
+        }
+        // EMPUpdate.cpp's LeafletDropBehavior: fire its client effect once,
+        // sleep forever until `Delay` has passed, then disable enemies every
+        // frame.
+        Some(ModuleData::LeafletDropBehavior(d)) => {
+            crate::leaflet::update(list, ctx, at.object, at.module, d)
         }
         // FloatUpdate.cpp: enabled, the object snaps to the water's
         // height at its point, whatever `isUnderwater` answers; the
@@ -505,30 +498,8 @@ fn update_module(
         Some(ModuleData::AnimationSteeringUpdate(d)) => {
             update_animation_steering(list, ctx, at, d.transition_frames)
         }
-        // WaveGuideUpdate::update: a wave disables itself at its first
-        // update (it cannot in its constructor) and waits for a script to
-        // enable it. It is stock-reachable: `OCL_DamDie` creates the
-        // `WaveGuide` template from a destroyed `Dam`, and the maps with a
-        // `WaveGuide1` waypoint path give it a route. Moving it needs the
-        // original's active frame, initialized flag, splash-sound frame,
-        // cached final destination and shape points, which this port has
-        // no per-object state for yet; it also needs the terrain
-        // visual's water motion, shoreline particles and bridge
-        // replacement, which are not ported.
-        Some(ModuleData::WaveGuideUpdate(_)) => {
-            let need_disable = match &mut list.objects[at.object].modules[at.module].state {
-                ModuleState::WaveGuide { need_disable } => std::mem::take(need_disable),
-                _ => false,
-            };
-            if need_disable {
-                crate::properties::set_disabled(list, at.object, DISABLED_DEFAULT, ctx);
-            } else if list.objects[at.object].disabled_mask == 0 {
-                return Err(unsupported(
-                    "a moving wave is not ported: WaveGuideUpdate has no runtime state (active frame, initialized flag, splash-sound frame, final destination, shape points) and the terrain visual's water motion, shoreline particles and bridge replacement are missing"
-                        .to_owned(),
-                ));
-            }
-            Ok(UPDATE_SLEEP_NONE)
+        Some(ModuleData::WaveGuideUpdate(d)) => {
+            crate::wave_guide::update(list, ctx, at.object, at.module, d)
         }
         Some(ModuleData::ProductionUpdate(_)) => {
             crate::production::update(list, ctx, at.object, at.module)

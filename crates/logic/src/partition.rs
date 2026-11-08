@@ -2004,6 +2004,24 @@ pub(crate) fn objects_near_to_far_by_center_3d(
     Ok(found)
 }
 
+/// `iterateObjectsInRange` from a position, measured
+/// `FROM_BOUNDINGSPHERE_2D`, `ITER_SORTED_NEAR_TO_FAR`: the objects within
+/// range the filters allow, sorted by the squared boundary distance the
+/// search measured.
+pub(crate) fn objects_near_to_far_by_sphere(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    let mut found = objects_in_range_of_position_2d(list, pos, max_dist, allow)?;
+    found.sort_by(|&a, &b| {
+        boundary_distance_2d_to_position(list, a, pos)
+            .total_cmp(&boundary_distance_2d_to_position(list, b, pos))
+    });
+    Ok(found)
+}
+
 /// `getClosestObject` from a position, measured
 /// `FROM_BOUNDINGSPHERE_2D`.
 pub(crate) fn closest_object_to_position_2d(

@@ -21,6 +21,7 @@ pub mod evacuate;
 pub mod face;
 pub mod group;
 pub mod guard;
+pub mod hack;
 pub mod hunt;
 pub mod jet;
 pub mod locomotion;
@@ -1085,6 +1086,12 @@ fn update_state_machine(
         }
         AiStateId::Face { .. } => {
             face::update(list, ctx, object, module)?;
+            return Ok(None);
+        }
+        AiStateId::HackInternetUnpacking { .. }
+        | AiStateId::HackInternet { .. }
+        | AiStateId::HackInternetPacking { .. } => {
+            hack::update_state(list, ctx, object, module)?;
             return Ok(None);
         }
         AiStateId::Idle => {}
@@ -2191,7 +2198,7 @@ pub(crate) fn update_assault_transport(
             if contained && is_member_healthy(list, id) && !member.new_member {
                 // This contained member is healthy, so it exits to fight;
                 // new members are exempt.
-                crate::ai::deliver::ai_exit(list, ctx, id, m)?;
+                crate::ai::deliver::ai_exit_from(list, ctx, id, m, CommandSource::Ai, None)?;
             }
             if !contained {
                 if wounded {

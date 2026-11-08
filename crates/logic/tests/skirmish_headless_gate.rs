@@ -9,7 +9,10 @@
 // `IRON_DUNES_AI_FACTION` chooses the one computer slot's faction when
 // `IRON_DUNES_AI_FACTIONS` is unset. Both default to `FactionAmerica`.
 // `IRON_DUNES_AI_FACTIONS` is a comma-separated list: one computer slot per
-// entry, after the human slot, each in its own free-for-all team. The first
+// entry, after the human slot, each in its own free-for-all team. A map that
+// does not save a skirmish side for a requested AI faction makes that slot
+// human in retail (`Player::initFromDict`'s `forceHuman`), so the gate stops
+// with that reason instead of asserting the slot is a computer. The first
 // two slots keep their fixed start positions 0 and 1 (the existing gate);
 // the extra slots have no fixed position and take the farthest free one,
 // as `populateRandomStartPosition` does for a slot whose team has not been
@@ -685,13 +688,32 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         "the ReplayObserver is not an observer"
     );
     assert_eq!(players.players[player0].player_type, PlayerType::Human);
-    // The occupied computer slot is start index 1. The map's own civilian
-    // side is also a computer, so find the slot by its start index rather
-    // than taking the first skirmish AI in the list.
-    let computer = (0..players.player_count)
-        .find(|&p| players.players[p].mp_start_index == 1)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no computer slot"))?;
-    assert_eq!(players.players[computer].player_type, PlayerType::Computer);
+    // `startNewGame` names each occupied slot `player%d` by its slot index
+    // (`reference/ea-GameLogic.cpp:1335-1348`). Resolve the first computer
+    // slot by that name, not by `multiplayerStartIndex`: the map's own
+    // saved sides keep whatever start index they were authored with, and
+    // retail's `initFromDict` fallback can make the requested AI slot
+    // human when the map has no
+    // saved skirmish side with its player template's side
+    // (`reference/ea-Player.cpp:822-844`). Such a slot has no skirmish AI,
+    // so a gate run that asks for it cannot continue as a computer slot.
+    let computer_key = map.name_keys.name_to_key(b"player1");
+    let computer = players
+        .find_player_with_name_key(computer_key)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no player1"))?;
+    assert_eq!(
+        players.players[player0].mp_start_index, 0,
+        "player0 must keep the human start position"
+    );
+    if players.players[computer].player_type != PlayerType::Computer {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{map_name}: player1's requested AI faction {} has no saved skirmish side on this map, so retail's Player::initFromDict makes the slot human (reference/ea-Player.cpp:822-844); choose a faction the map defines",
+                ai_faction
+            ),
+        ));
+    }
     // Resolve every occupied slot by the `player<n>` name key
     // `startNewGame` gave it, not by the map's saved civilian sides. A
     // skirmish computer keeps its unqualified key even when its
@@ -709,11 +731,15 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
             players.players[player].mp_start_index, start_pos,
             "player{index} must keep the start position the skirmish setup assigned"
         );
-        assert_eq!(
-            players.players[player].player_type,
-            PlayerType::Computer,
-            "player{index} must be a computer slot"
-        );
+        if players.players[player].player_type != PlayerType::Computer {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{map_name}: player{index}'s requested AI faction {} has no saved skirmish side on this map, so retail's Player::initFromDict makes the slot human (reference/ea-Player.cpp:822-844); choose a faction the map defines",
+                    ai_factions[index - 1]
+                ),
+            ));
+        }
         assert_eq!(
             players.players[player].ai.as_ref().map(|ai| ai.kind),
             Some(AiKind::Skirmish),

@@ -31,7 +31,6 @@ use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
 use iron_dunes_map::script_templates::{action, condition, parameter};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
-use std::io;
 
 const BUTTON: &[u8] = b"Command_ChinaInfantryHackerInternetHack";
 
@@ -337,24 +336,33 @@ fn script(actions: Vec<ScriptAction>) -> ScriptList {
     }
 }
 
-/// The stock button on the stock hacker: `privateHackInternet` has a
-/// `HackInternetAIUpdate` module to start, whose UNPACKING, HACK_INTERNET and
-/// PACKING states are still not modelled, so the map stops by name instead of
-/// silently doing nothing.
+/// The stock button on the stock hacker: `privateHackInternet` clears the
+/// machine and keeps the source, then `HackInternetAIUpdate::hackInternet`
+/// enters UNPACKING (`reference/ea-HackInternetAIUpdate.cpp:158-170`).
+/// `UnpackingState::onEnter`
+/// (`reference/ea-HackInternetAIUpdate.cpp:285-309`) draws the variation and
+/// assigns `getUnpackTime() * variation` to an `UnsignedInt`, truncating.
+/// `UnpackTime = 7300` msec is `ceil(7300 * 30 / 1000) = 219` frames
+/// (`reference/ea-INI.cpp:1717-1721`, `reference/ea-GameCommon.h:78-86`).
+/// Making the object draws four logic numbers first: the locomotor's wander
+/// angle, wander length factor and wander direction
+/// (`crates/logic/src/locomotor.rs:59-68`) and the AI idle countdown offset
+/// (`crates/logic/src/module.rs:1731`). The fifth draw is the variation,
+/// `0.9965096`, so 219 frames truncate to 218.
 #[test]
-fn a_stock_hacker_stops_naming_its_hack_states() {
+fn a_stock_hacker_enters_unpacking_with_the_retail_timing() {
     with_game(ScriptList::default(), |list, ctx, _, team| {
         let hacker = spawn(list, ctx, b"ChinaInfantryHacker", team, [100.0, 100.0, 0.0]);
         let button = button(ctx);
-        let error = do_command_button(list, ctx, hacker, button, CommandSource::Script)
-            .expect_err("the hack state machine is not modelled");
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        let message = error.to_string();
-        assert!(message.contains("HACK_INTERNET"), "{message}");
-        assert!(message.contains("HackInternetAIUpdate"), "{message}");
-        for state in ["UNPACKING", "HACK_INTERNET", "PACKING"] {
-            assert!(message.contains(state), "{message}");
+        do_command_button(list, ctx, hacker, button, CommandSource::Script)
+            .expect("the stock hacker starts its hack");
+        match machine_state(list, hacker) {
+            AiStateId::HackInternetUnpacking { frames_remaining } => {
+                assert_eq!(frames_remaining, 218);
+            }
+            other => panic!("expected UNPACKING, got {other:?}"),
         }
+        assert_eq!(last_source(list, hacker), CommandSource::Script);
     });
 }
 
@@ -397,7 +405,7 @@ fn a_hack_button_on_an_ai_without_the_module_clears_to_idle() {
 /// `isAllowedToRespondToAiCommands` gate runs before `privateHackInternet`
 /// clears anything (`reference/ea-AIUpdate.cpp:2626-2629,4144-4149`). A
 /// player's hack on a `ForbidPlayerCommands` hacker and any hack on a dead
-/// hacker are ignored, so neither reaches the not-ported state machine.
+/// hacker are ignored, so neither reaches the hack state machine.
 #[test]
 fn a_hack_button_ignored_by_the_ai_gate_does_not_stop() {
     with_game(ScriptList::default(), |list, ctx, _, team| {

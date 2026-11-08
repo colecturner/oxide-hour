@@ -170,6 +170,19 @@ impl PathfindLayer {
         self.bridge.is_none()
     }
 
+    /// `PathfindLayer::reset`'s bridge half: the layer is free again.
+    fn reset_bridge(&mut self) {
+        self.bridge = None;
+        self.layer = LAYER_GROUND;
+        self.destroyed = false;
+        self.size = [0; 2];
+        self.origin = [0; 2];
+        self.cells.clear();
+        self.start_cell = [-1; 2];
+        self.end_cell = [-1; 2];
+        self.zone = 0;
+    }
+
     /// `init` for a bridge: false if the layer has one.
     fn init(&mut self, bridge: usize, layer: u8) -> bool {
         if self.bridge.is_some() {
@@ -247,6 +260,21 @@ impl Pathfinder {
         for layer in &mut self.layers[..LAYER_LAST] {
             if let Some(bridge) = layer.bridge.filter(|_| !layer.is_unused()) {
                 layer.allocate_cells(bridges[bridge].bounds, hi);
+            }
+        }
+    }
+
+    /// `TerrainLogic::deleteBridge`'s pathfinder side: the deleted bridge's
+    /// layer is released, and every later bridge's layer moves down with
+    /// the terrain logic's Vec (the original keeps stable `Bridge*`
+    /// pointers, so only the Vec index needs renumbering here).
+    pub(crate) fn remove_bridge(&mut self, at: usize) {
+        // The walls' slot is `LAYER_LAST` too, and `add_bridge` may use it.
+        for layer in &mut self.layers[..=LAYER_LAST] {
+            match layer.bridge {
+                Some(bridge) if bridge == at => layer.reset_bridge(),
+                Some(bridge) if bridge > at => layer.bridge = Some(bridge - 1),
+                _ => {}
             }
         }
     }

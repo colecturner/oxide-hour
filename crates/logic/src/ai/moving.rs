@@ -103,11 +103,11 @@ const AI_AGGRESSIVE: i32 = 2;
 /// the transport's, which only adds attack orders for its passengers. An
 /// assault transport's machine is the plain `AIStateMachine` too, and its
 /// base commands are admitted separately where its reset belongs.
-/// A hacker's ordinary commands are the base's: `HackInternetAIUpdate::
-/// aiDoCommand` keeps a command pending only in its `HACK_INTERNET` or
-/// `PACKING` state, and the port has neither state, nor anything that gives
-/// a hacker a pending command (`frame.rs`), so that branch is unreachable
-/// and every command reaches the base. A railed transport's AI and script
+/// A hacker's ordinary commands are the base's while it is idle:
+/// `HackInternetAIUpdate::aiDoCommand` keeps a command pending only in its
+/// `HACK_INTERNET` or `PACKING` state, which
+/// [`super::hack::intercept_pending`] handles (and which replays after the
+/// pack). A railed transport's AI and script
 /// commands are the base's, while [`railed_transport_ignores_player_command`]
 /// keeps its player commands from reaching it.
 const MOVING_AI_MODULES: [&[u8]; 13] = [
@@ -449,6 +449,12 @@ pub fn ai_move_to_position_even_if_sleeping(
         }
         return Ok(());
     }
+    // `HackInternetAIUpdate::aiDoCommand` keeps a command pending before
+    // `privateMoveToPosition`, whose own disabled check comes later: a
+    // contained hacker (`DISABLED_HELD`) still packs and replays it.
+    if super::hack::intercept_pending(list, ctx, object, module, AiCommand::MoveTo(pos), source)? {
+        return Ok(());
+    }
     if immobile || list.objects[object].disabled_mask != 0 {
         return Ok(());
     }
@@ -503,16 +509,30 @@ pub(crate) fn ai_move_to_object(
 ) -> io::Result<()> {
     reset_assault_transport_for_command(list, object, module, source);
     let o = &list.objects[object];
-    if o.effectively_dead
-        || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
-        || o.disabled_mask != 0
-    {
+    if o.effectively_dead {
         return Ok(());
     }
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    let id = list.objects[goal].id;
+    // The hack override keeps a command pending before the base
+    // `privateMoveToObject`, whose own disabled check comes later.
+    if super::hack::intercept_pending(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::MoveToObject(id),
+        source,
+    )? {
+        return Ok(());
+    }
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if locked_into_reinforcement_run(list, object, module) {
@@ -526,7 +546,6 @@ pub(crate) fn ai_move_to_object(
         state.last_command_source = source;
         return Ok(());
     }
-    let id = list.objects[goal].id;
     if intercept_command(
         list,
         ctx,
@@ -1751,7 +1770,17 @@ pub(crate) fn update_enter(
     match update_enter_move(list, ctx, object, module, goal_id)? {
         EnterStatus::Going => Ok(()),
         EnterStatus::Ended => {
-            exit_enter(list, ctx, object, module);
+            // `StateMachine::updateStateMachine` ignores the status the
+            // state returned if the state changed during its update: an
+            // Internet Center's `onContaining` started the hacker hacking
+            // and its `UNPACKING` must stand.
+            let still_entering = matches!(
+                machine(list, object, module).state,
+                AiStateId::Enter(EnterState { goal, .. }) if goal == goal_id
+            );
+            if still_entering {
+                exit_enter(list, ctx, object, module);
+            }
             Ok(())
         }
         EnterStatus::AttackGoal(goal, source) => {
@@ -1958,6 +1987,35 @@ pub(crate) fn exit_state_to_clear(
     let machine = state.machine.as_ref().expect("a machine");
     match machine.state {
         AiStateId::Idle | AiStateId::Busy => Ok(()),
+        // `StateMachine::clear` calls the current state's `onExit`; the
+        // hacker states then leave the machine in its idle state.
+        AiStateId::HackInternetUnpacking { .. } => {
+            super::hack::exit_unpacking(list, object);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
+            Ok(())
+        }
+        AiStateId::HackInternet { .. } => {
+            super::hack::exit_hack(list, object);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
+            Ok(())
+        }
+        AiStateId::HackInternetPacking { .. } => {
+            super::hack::exit_packing(list, object);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
+            Ok(())
+        }
         AiStateId::ChinookMoveToBuilding(_) => {
             super::combat_drop::exit_move_to_building(list, object, module);
             Ok(())
@@ -2059,7 +2117,13 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::Enter(_) => {
-            exit_enter(list, ctx, object, module);
+            // `StateMachine::clear` runs `AIEnterState::onExit` only: the
+            // enter ends, but the machine does not enter its idle state
+            // (which would draw an idle sleep offset before, say, a
+            // hacker's unpack variation).
+            clear_enter(state);
+            ending_move(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
         AiStateId::Dock(_) => {

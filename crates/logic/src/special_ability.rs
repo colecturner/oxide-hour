@@ -643,10 +643,12 @@ fn start_facing(
     let s = state(list, object, module);
     s.facing_initiated = true;
     let (id, pos) = (s.target, s.target_pos);
-    if let Some(target) = list.find(id) {
-        crate::ai::face::ai_face(list, ctx, object, ai, Some(target), pos, CommandSource::Ai)?;
-    } else if pos != [0.0; 3] {
-        crate::ai::face::ai_face(list, ctx, object, ai, None, pos, CommandSource::Ai)?;
+    // `SpecialAbilityUpdate::startFacing` calls `aiFaceObject`/`aiFacePosition`
+    // (ea-SpecialAbilityUpdate.cpp:1893-1921), so the order goes through the
+    // same gate and jet/Chinook pending handling as any other command.
+    let target = list.find(id);
+    if target.is_some() || pos != [0.0; 3] {
+        crate::ai::face::ai_face_command(list, ctx, object, ai, target, pos, CommandSource::Ai)?;
     }
     Ok(())
 }

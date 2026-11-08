@@ -2425,8 +2425,12 @@ port observations, not a retail trace.
    stealthed bike is marked detected, and the rider's veterancy level
    passes to the bike, the rider's (when trainable) going to 0. `InternetHackContain`
    updates as a transport, and its riders leave through its door and are
-   removed with it through the transport's paths; only a rider entering,
-   which sets it hacking, differs (its initial payload is an error).
+   removed with it through the transport's paths. A rider entering is set
+   hacking through `AIUpdateInterface::privateHackInternet` and
+   `HackInternetAIUpdate::hackInternet` with `CMD_FROM_AI`
+   (`reference/ea-InternetHackContain.cpp:85-91`,
+   `reference/ea-AIUpdate.cpp:4144-4166`); an initial payload's riders
+   follow the same path.
    `HelixContain` first moves the portable structure it carries to its
    position and orientation, then updates as a transport; it redeploys
    its riders, first in first, 8 above its position.
@@ -2450,14 +2454,26 @@ port observations, not a retail trace.
    that plan's animation and then goes idle for `TransitionIdleTime`.
    Every frame. `DeployStyleAIUpdate`, idle, has no
    path, attack or guard to deploy or pack for, so it stays ready to
-   move; then the AI update, every frame. `HackInternetAIUpdate`, idle,
-   has no pending command (nothing gives one yet), and its machine's
-   unpacking, hacking and packing states are entered only by one; then
-   the AI update, every frame. A player's move, attack move, enter, follow
-   path and waypoint path to a stock China Hacker reach the base AI dispatch
-   instead of stopping by name: the original queues a pending command only
-   in its `HACK_INTERNET` or `PACKING` state, and neither state nor a
-   pending command exists here. `DeliverPayloadAIUpdate`,
+   move; then the AI update, every frame. `HackInternetAIUpdate` runs
+   every frame and never sleeps: an idle hacker with a pending command
+   reconstitutes and dispatches it, then the base AI updates. Its
+   `UNPACKING`, `HACK_INTERNET` and `PACKING` states port the original:
+   the unpack and pack times varied by
+   `GameLogicRandomValueReal(1 - f, 1 + f)` and truncated, the pack
+   variation drawn even when a contained hacker's pack time is zero, the
+   fast cash delay inside a container, the `DISABLED_HACKED` freeze before
+   the timer decrements, and the veterancy cash table whose zero entries
+   fall through to a one-dollar default
+   (`reference/ea-HackInternetAIUpdate.cpp:73-81,106-126,129-154,158-196,242-250,285-338,374-420,450-605`).
+   A command that arrives while hacking or packing replaces the pending
+   one; while hacking it also clears the machine, records the AI command
+   source and starts the pack, and the pending command replays through
+   the AI once the pack is done. `isIdle` is false while a command waits.
+   Commands with no `AiCommand` variant (rappel, combat-drop, get-healed or
+   get-repaired, evacuate, docking) are not intercepted while hacking or
+   packing; none is reachable from a stock hacker's command set. The cash
+   audio, animation duration, floating text and control-bar restriction,
+   and save/load, are not modelled. `DeliverPayloadAIUpdate`,
    with no delivery started, has no delivery state machine but keeps its
    dive state, pre-dive as constructed, with its target and dive-start
    distance both 0 until a delivery sets them: within the start distance
@@ -2747,8 +2763,9 @@ port observations, not a retail trace.
    detected is not ported, so finding a living one is an error. Its
    pings and particle effects are the client's; it sleeps its rate.
    `SpectreGunshipDeploymentUpdate`, sold, being
-   built or dead, sleeps forever, and otherwise waits for its special
-   power every frame. `FireWeaponWhenDamagedBehavior`, without its
+   built or dead, sleeps forever, and otherwise does nothing in its own
+   update every frame; its power's intent walk (below) makes and starts
+   the gunship. `FireWeaponWhenDamagedBehavior`, without its
    upgrade, sleeps forever; otherwise the continuous weapon for the
    body's damage state (an inactive body is pristine) would fire when
    ready, an error, and it runs every frame. `FloatUpdate`, enabled, snaps
@@ -2863,7 +2880,41 @@ port observations, not a retail trace.
    drawable hiding are client effects. `EMPUpdate` is dispatched through
    the frame loop, as above.
    `NeutronMissileSlowDeathBehavior` is dispatched through its slow-death
-   update arm and its die module.
+   update arm and its die module. `LeafletDropBehavior`, every frame: its
+   first update sets its fired flag (the original also attaches the
+   client's particle system when the data names one), then, until its
+   `Delay` has passed, it
+   sleeps forever without disabling; after that it disables enemy infantry
+   and vehicles within `AffectRadius` (`FROM_BOUNDINGSPHERE_3D`) through
+   `DISABLED_EMP` until `now + DisabledDuration`, and wakes every frame.
+   Its `onDie` runs the same attack unconditionally, without a die-mux,
+   damage-type or `m_fxFired` test
+   (`reference/ea-EMPUpdate.cpp:418-438,449-477,481-487,491-531`). With
+   stock `Delay = 2500` the first update sleeps forever, so the real
+   disable comes from `onDie` when `HeightDieUpdate` kills the container;
+   the port does not wake it early. A non-positive radius disables nobody,
+   matching the community fix for the original's unset iterator
+   (`reference/community-EMPUpdate.cpp:506-507`). `TensileFormationUpdate`,
+   every frame once enabled: its constructor takes `Enabled`, sets no wake
+   frame and walls its footprint at the origin; a disabled member sleeps 30
+   frames until its body is damaged, then enables and removes the wall at
+   its current position. It links up to four members within 1000 by
+   `FROM_BOUNDINGSPHERE_3D` distance in the partition's `ITER_FASTEST`
+   order, keeping record lows with a strict comparison so equal distances
+   keep the first, and draws one logic-random orientation
+   (`reference/ea-TensileFormationUpdate.cpp:122-158,169-214`). Each update
+   adds the ground slope to its inertia, applies 0.95 friction, topples the
+   nearest shrubbery with the inertia as its speed and no bounce, blends
+   toward each link's offset at 0.93/0.07 under the lowest slide elevation,
+   and sets `POST_COLLAPSE`/`MOVING`/`FREEFALL`; every 30th life it
+   damages each member within 100 and each link, and past life 300 it
+   clears those conditions, becomes rubble, marks its footprint as rubble
+   and sleeps forever
+   (`reference/ea-TensileFormationUpdate.cpp:223-383,392-435`). Stock
+   `AvalancheChunk`/`AvalancheLeadChunk` objects are not placed by stock
+   maps, so the behaviour is effectively test-only content. The drawable
+   gate, crack sound and model conditions are the client's, and links,
+   inertia and life are not serialized.
    Any other due
    update is an error naming the module, so
    a frame either matches as far as it goes or stops.
@@ -3768,7 +3819,7 @@ Computer players short of a dozer queue one in a factory on their build list (`q
 
 Wheeled movement and turning around a locomotor's pivot are ported. Treads read an uninitialized relative angle when the goal is within a tenth of the pivot; no angle is taken there.
 
-The water grid is the client's mesh, which `TerrainLogic` asks for heights. It rests flat at its settings' height; `enableWaterGrid` finds those by the map's name, and a map no group names has no grid. A wave guide disables itself on its first update; a moving wave disturbing the mesh is not ported.
+The water grid is the client's mesh, which `TerrainLogic` asks for heights. It rests flat at its settings' height; `enableWaterGrid` finds those by the map's name, and a map no group names has no grid. `WaterRenderObjClass::update` is called once per client frame (`reference/ea-W3DTerrainVisual.cpp:355-366`), but its vertex animation runs only when the logic frame has changed (`reference/ea-W3DWater.cpp:1215-1221,1239-1245`), so the port simulates the same vertex heights in the logic once per `update_objects`. `WaveGuideUpdate` is ported: a wave guide disables itself on its first update, then, once a script re-enables it after `WaveDelay`, follows the `WaveGuide1` waypoint path from its first node (refusing a node with more than one link, or a path with no next node), computes up to 64 front points from `YSize`, `LinearWaveSpacing` and `WaveBendMagnitude` (the `Int` y step truncating as the original does), and each frame transforms them to the ground and applies the retail absolute-point dot product to set `WET`, topple and `WATER`/`FLOODED`-damage each object once, replacing a struck `KINDOF_BRIDGE` object with `WaterWaveBridge` and deleting the terrain bridge (`reference/ea-WaveGuideUpdate.cpp:117-143,156-243,248-309,313-347,353-370,550-755,758-869`). It destroys itself within 100 of the path's end. A struck bridge whose map has no `WaterWaveBridge` template stops by name; stock always defines it. Its front points also `addVelocity` to the grid: the logic-side grid keeps each vertex's height, velocity, preferred height and `IN_MOTION` bit, damping velocity by `0.93`, pushing it toward the preferred height by `3*Gravity`, and resting it when both are within one (`reference/ea-W3DWater.cpp:1217-1318,2476-2543`), so `isUnderwater` and `getWaterGridHeight` see the raised mesh water (`reference/ea-TerrainLogic.cpp:2143-2183,2222`). The mesh rendering, spray, shore, hit and bridge particles, looping and splash sounds, the drawable's `FLOODED` condition and shadow change, `m_disableRiver` and the radar refresh are the client's.
 
 Landmark bridges now make their four towers and take a pathfinding layer, wall pieces fill the walls' layer, and objects placed on the map take the layer nearest their height; every stock map's zones are now known. Removing a wall piece clears its cells and drops whoever stood on it with falling damage.
 
@@ -3838,7 +3889,7 @@ object with `DISABLED_FREEFALL` while it is above the ground, and the
 update clears it on landing
 (`reference/ea-PhysicsUpdate.cpp:1097-1104,1340-1398`).
 
-An idle SpectreGunshipUpdate runs every frame and does nothing else until its power, not yet ported, starts it.
+The spectre gunship's two modules are ported. A command center's `SpectreGunshipDeploymentUpdate` offers the power's intent to its deployment modules in INI order, gated by each module's `RequiredScience` (the Air Force tree lists the level 3, 2 and 1 modules, and the first passing science wins), makes the gunship template at the `CreateLocation` edge pushed out by the gunship orbit radius (retail never parses it, so the port uses zero), sets its producer, preferred-height position and `atan2` orientation, fires the gunship's own copy of the power, and marks both timers triggered; an old gunship is disowned, not destroyed (`reference/ea-SpectreGunshipDeploymentUpdate.cpp:130-142,145-259,267-284`, `reference/ea-SpecialPowerModule.cpp:430-451`). A gunship's `SpectreGunshipUpdate` inserts along the perigee/apogee declination arc at `OrbitInsertionSlope` (clamped 0.5–0.8) and sets the AI's satellite goal every frame; it clamps the overridable destination to `AttackAreaRadius - TargetingReticleRadius`; at `GunshipOrbitRadius` it releases its gattling, chooses the normal locomotor and sets the orbiting status with escape frame `now + OrbitTime`. While orbiting it scans every `HowitzerFiringRate` frames from the override within `TargetingReticleRadius` (and, for a non-human player, from the initial target within `AttackAreaRadius`) for the first live, unfogged, non-stealthed enemy it may attack that is more than three quarters of the orbit radius from the ship, giving the gattling `aiAttackObject` or `aiAttackPosition` with 9999 shots; once the gattling's strafe has counted past `HowitzerFollowLag` it fires the howitzer at the gattling target with two `GameLogicRandomValue(-RandomOffsetForHowitzer, RandomOffsetForHowitzer)` draws in x then y order. The gattling target advances by `StrafingIncrement` every frame it is firing (the aim point stays zero until the first modulo frame, as retail leaves it), and at the escape frame the ship heads `unitDirection3D * 99999` off the map, holds the gattling and cleans up when it leaves the bordered extent (`reference/ea-SpectreGunshipUpdate.cpp:135-156,173-186,189-283,286-318,323-350,360-709,713-733,737-757,766-832`). The decals, sounds, selection, door and afterburner drawables and smoke are the client's. Remaining differences: the strafe particle-system test treats a non-empty name as resolved because the logic crate has no particle-system store; `GunshipOrbitRadius` is retail-uninitialized and taken as zero; a locationless or waypoint use is an explicit stop naming the null `targetPos` the original dereferences; a module with no `SpecialPowerTemplate` (invalid data) returns false; a zero `HowitzerFiringRate` is an explicit stop where the original divides by zero; and neither module has save/CRC/xfer state.
 
 A computer player's alert or aggressive unit (not a mob member) turns a move into an attack move (`AIAttackMoveToState`), whether that move is the current state or the 20-second temporary `AI_MOVE_TO` a busy unit follows: it looks for a mood target every frame, retries a move ending more than eight cells short after three seconds' sleep, and goes idle within eight cells of its path's goal, and after the sleep finds a new path. A temporary move gives way to the attack move with its adjusted goal; the temporary is cleared without ending the attack state's new move, so that move keeps its path, and the attack state updates the next frame while the old temporary's move would have continued (this frame once it has ended). This follows the community tree's `AIStateMachine::clear` rather than retail's retaining and re-issuing the temporary. An attack move the unit ignores (dead, asleep, intercepted or not mobile) leaves the temporary move in place, and a move out of the way is never converted. A jet's attack move is not ported. An assault transport's attack move runs the base `AIAttackMoveToState`, resetting its own state for a command from outside the AI; an attack-object order records its target, and a deploying shot uses the designated-target assault state above.
 
@@ -4116,16 +4167,16 @@ button that requires a target and has none does nothing; without an AI the
 no-target button does nothing. On a unit with an AI, a hack button first passes
 `isAllowedToRespondToAiCommands` (dead, sleeping and
 `ForbidPlayerCommands` units ignore it); a unit with a
-`HackInternetAIUpdate` still stops the map, naming the button and that
-update's UNPACKING, HACK_INTERNET and PACKING states, while one without
-the module clears the machine, keeps the command source and wakes without
-entering `AI_IDLE` or drawing its random sleep offset, as
-`privateHackInternet` does around its failed module lookup
-(`reference/ea-AIUpdate.cpp:2626-2629,4144-4162`). Without an AI the
-button falls through and does nothing, and the at-position and at-object
-forms remain no-ops. `InternetHackContain` still does not give its riders
-the automatic `aiHackInternet` order
-(`reference/ea-InternetHackContain.cpp:88-91`). A special power
+`HackInternetAIUpdate` clears its machine, records the source and enters
+`UNPACKING` through `AIUpdateInterface::privateHackInternet`
+(`reference/ea-AIUpdate.cpp:4144-4166`), while one without the module
+clears the machine, keeps the command source and wakes without entering
+`AI_IDLE` or drawing its random sleep offset, as `privateHackInternet`
+does around its failed module lookup (`reference/ea-AIUpdate.cpp:2626-2629`).
+Without an AI the button falls through and does nothing, and the
+at-position and at-object forms remain no-ops. `InternetHackContain` gives
+its riders the automatic `aiHackInternet` order
+(`reference/ea-InternetHackContain.cpp:85-91`). A special power
 button runs its power's module (a non-script one only after
 `SpecialPowerStore::canUseSpecialPower`), and an effect that is not ported
 stops by name. A combat drop at an object works; a missing `RopeName`
@@ -4616,19 +4667,30 @@ riders as the building's model changes and the gun barrels shown at the points
 
 Scripts can turn a named unit or a team to face a named unit or a waypoint.
 A jet first finds its producer location, so one placed by a script with no
-reserved parking space may fly; it then takes the order through
-`AIUpdateInterface` when not taking off, landing or taxiing, replacing a
-command already waiting. A jet without a current locomotor still faces,
-unable to turn in place. A Chinook first forgets its airfield for healing;
-flying, it then takes the order, replacing any pending command, repair
-order or landing marker, after clearing an evacuation or head-off-map leg,
-as `ChinookAIUpdate::aiDoCommand` does. A computer player's sleeping jet or Chinook ignores the order before
-its pending command or machine changes, though the jet has still found its
-producer location and the Chinook has still forgotten its airfield. A jet
-that may not fly (parked with a reserved space), one taking off, landing or
-taxiing, and a Chinook landed, taking off, landing or combat dropping still
-stop by name, as does a face order that would have to wait for a take-off or
-flight leg.
+reserved parking space may fly, and stores the order in
+`m_mostRecentCommand` through `JetAIUpdate::aiDoCommand`: taking off or
+landing keeps it as the pending command, and a parked jet that may not fly
+keeps it and starts its take-off first
+(`reference/ea-JetAIUpdate.cpp:2402-2486`). Taxiing is not a gate; the
+original tests only `TAKEOFF_IN_PROGRESS` and `LANDING_IN_PROGRESS`
+(`reference/ea-JetAIUpdate.cpp:2415-2420`). A Chinook first forgets its
+airfield for healing, then takes the order when flying, replacing any
+pending command, repair order or landing marker, after clearing an
+evacuation or head-off-map leg; taking off, landing or combat dropping
+keeps it pending, and on the ground it keeps it and takes off
+(`reference/ea-ChinookAIUpdate.cpp:1257-1352`). Each update reconstitutes
+the pending order through the derived `aiDoCommand` when the craft is idle
+(`reference/ea-JetAIUpdate.cpp:1889-1904`,
+`reference/ea-ChinookAIUpdate.cpp:1096-1103`), so a still-grounded craft
+pends again before facing. A computer player's sleeping jet or Chinook
+ignores the order before its pending command or machine changes, though
+the jet has still found its producer location and the Chinook has still
+forgotten its airfield. A jet without a current locomotor still faces,
+unable to turn in place; a pending face target that has gone faces nothing,
+fails `AIFaceState::onEnter` and idles
+(`reference/ea-AIStates.cpp:7422-7439`, `reference/ea-StateMachine.cpp:625-660`).
+Clipping a player-sourced face position to the map's edge remains unported;
+script face positions are unaffected.
 
 A special power button that needs no target forces
 `Object::doSpecialPower` when a script pushes it; any other source first
@@ -4716,8 +4778,10 @@ is passed to the container's `friend_getRider` (an Overlord's or
 rider-change bike's first rider, a Helix's portable structure) and, after
 an `aiIdle`, to a `SPAWNS_ARE_THE_WEAPONS` object's live slaves. Clearing
 it unpauses, clears the first rider when the old frame was `FOREVER`, and
-clears the slaves. A subdued container's passengers are not ordered to
-idle, nor an internet center's to hack again.
+clears the slaves. A subdued container's passengers are ordered to idle;
+an internet center's `MONEY_HACKER` riders are told to hack again when its
+subdual clears (`reference/ea-ActiveBody.cpp:1280-1300`,
+`reference/ea-OpenContain.cpp:1405-1436`).
 
 An aircraft in the air that approaches its victim to attack it heads
 straight there on a path of two nodes (`computeAttackPath`). The target is

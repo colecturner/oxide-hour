@@ -660,6 +660,11 @@ pub fn new_object(
         vision_spied_by: [0; MAX_PLAYER_COUNT],
         vision_spied_mask: 0,
     });
+    // A module constructor's `createAWallFromMyFootprint`, before the map
+    // position is assigned: the object is still at the origin.
+    if changes.pathfind_wall {
+        crate::pathfind::wall_from_footprint(list, ctx, index, true);
+    }
     // The constructor gives the AI module its team's initial attitude and
     // attack priority.
     let attack_info = crate::script_engine::team_attack_info(list, ctx, team);
@@ -724,6 +729,14 @@ pub fn new_object(
         }
         if let ModuleData::ParticleUplinkCannonUpdate(d) = data {
             crate::special_power::on_object_created(list, index, at, d)?;
+            continue;
+        }
+        if let ModuleData::SpectreGunshipUpdate(d) = data {
+            crate::spectre::gunship_on_object_created(list, index, at, d)?;
+            continue;
+        }
+        if let ModuleData::SpectreGunshipDeploymentUpdate(d) = data {
+            crate::spectre::deployment_on_object_created(list, index, at, d)?;
             continue;
         }
         if let ModuleData::CashBountyPower(d) = data {

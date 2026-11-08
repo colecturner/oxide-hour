@@ -20,7 +20,7 @@ use crate::contain::{
     is_specific_rider_free_to_exit,
 };
 use crate::locomotor::{ALLOW_INVALID_POSITION, PRECISE_Z_POS, ULTRA_ACCURATE};
-use crate::module::{AiStateId, CommandSource, ModuleKind, ModuleState};
+use crate::module::{AiCommand, AiStateId, CommandSource, ModuleKind, ModuleState};
 use crate::object::{
     set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
@@ -739,7 +739,7 @@ fn update_delivering(
         } else {
             let item_ai = ai_module(list, item);
             if let Some(item_ai) = item_ai {
-                ai_exit(list, ctx, item, item_ai)?;
+                ai_exit_from(list, ctx, item, item_ai, CommandSource::Ai, None)?;
             }
             let d = deliver(list, object, module);
             let (variance, offset) = (d.data.drop_variance, d.data.drop_offset);
@@ -1090,16 +1090,32 @@ fn fire_visible_projectile(
 /// `aiExit`, by the AI, with `privateExit`: the rider's own container
 /// unless subdued; what it was doing stops, and it waits in `AI_EXIT`.
 /// Listening to it has no conditions yet: nothing but a delivery asks.
-pub fn ai_exit(
+pub fn ai_exit_from(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    source: CommandSource,
+    target: Option<ObjectId>,
 ) -> io::Result<()> {
     if list.objects[object].effectively_dead {
         return Ok(());
     }
-    let Some(goal) = list.objects[object].contained_by else {
+    if super::hack::intercept_pending(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::Exit { target },
+        source,
+    )? {
+        return Ok(());
+    }
+    let goal = match target {
+        Some(id) => list.find(id),
+        None => list.objects[object].contained_by,
+    };
+    let Some(goal) = goal else {
         return Ok(());
     };
     if list.objects[goal].disabled_mask & super::mood::DISABLED_SUBDUED != 0 {
@@ -1108,7 +1124,7 @@ pub fn ai_exit(
     exit_state_to_clear(list, ctx, object, module)?;
     let id: ObjectId = list.objects[goal].id;
     let state = ai_mut(list, object, module);
-    state.last_command_source = CommandSource::Ai;
+    state.last_command_source = source;
     machine(list, object, module).state = AiStateId::Exit { goal: id };
     machine(list, object, module).sleep_till = 0;
     wake_up_now(list, ctx, object, module);
@@ -1161,6 +1177,16 @@ fn free_to_exit_status(
         }
     }
     FreeToExit::Free
+}
+
+/// `aiExit` by the AI: the rider's own container and the AI source.
+pub fn ai_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    ai_exit_from(list, ctx, object, module, CommandSource::Ai, None)
 }
 
 /// `AIExitState::update`, then its way back to idle: the goal gone or not

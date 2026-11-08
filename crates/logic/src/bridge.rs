@@ -164,8 +164,26 @@ pub(crate) fn tower_on_healing(
     Ok(())
 }
 
+/// `TerrainLogic::deleteBridge`: the pathfinder's layer for the bridge is
+/// destroyed, the bridge's object (if any) is destroyed, and the bridge
+/// leaves the terrain logic's list. `at` is its index in the list.
+pub(crate) fn delete_bridge(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    at: usize,
+) -> io::Result<()> {
+    let object = list.bridges[at].object;
+    change_bridge_state(list, ctx, at, false)?;
+    if let Some(object) = object.and_then(|id| list.find(id)) {
+        crate::destroy::destroy_object(list, ctx, object)?;
+    }
+    list.pathfinder.remove_bridge(at);
+    list.bridges.remove(at);
+    Ok(())
+}
+
 /// `TerrainLogic::findBridgeAt`: from the list's head, the newest bridge.
-fn find_bridge_at(list: &ObjectList, pos: [f32; 3]) -> Option<usize> {
+pub(crate) fn find_bridge_at(list: &ObjectList, pos: [f32; 3]) -> Option<usize> {
     (0..list.bridges.len())
         .rev()
         .find(|&b| list.bridges[b].is_point_on_bridge(pos[0], pos[1]))
@@ -336,7 +354,7 @@ fn update_damage_state(
 }
 
 /// `Pathfinder::changeBridgeState`.
-fn change_bridge_state(
+pub(crate) fn change_bridge_state(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     at: usize,

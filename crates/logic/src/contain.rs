@@ -842,6 +842,23 @@ pub(crate) fn add_to_contain(
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }
     transfer_combat_bike_weapon_timer(list, ctx, container, rider, true);
+    // InternetHackContain::onContaining: a rider with a
+    // `HackInternetAIUpdate` starts hacking at once. A generic AI rider
+    // is left alone, as `findUpdateModule` finds nothing in the original.
+    if let Kind::InternetHack = kind {
+        if let Some(ai) = list.objects[rider]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        {
+            if matches!(
+                module_data(list, ctx, rider, ai),
+                Some(ModuleData::HackInternetAiUpdate(_))
+            ) {
+                crate::ai::hack::ai_hack_internet(list, ctx, rider, ai, CommandSource::Ai)?;
+            }
+        }
+    }
     // OverlordContain::onContaining: a portable structure turns on the
     // redirection, and gives the container its experience. Stealth would
     // be granted to it by a stealthed container, which none is yet.
@@ -1261,9 +1278,9 @@ fn kill_toppled(
 /// `TransportContain::update`, for a transport, an overlord (whose
 /// payload is already made) and the containers built on a transport. A
 /// helix first moves the portable structure it carries to its own
-/// position and orientation. The first update makes the initial payload
-/// (a hacker's is not ported: its riders start hacking as they enter).
-/// With a health regen,
+/// position and orientation. The first update makes the initial payload;
+/// an `InternetHackContain` rider starts hacking as it enters, so an
+/// initial payload follows the same path. With a health regen,
 /// each rider in `getContainedItemsList` (an activated overlord's first
 /// rider's contain, when it has one) below its maximum health heals
 /// `maxHealth * healthRegen / 100 * SECONDS_PER_LOGICFRAME_REAL` this
@@ -1296,12 +1313,6 @@ pub(crate) fn update_transport(
     }
     if !overlord(list, object, module).payload_created {
         if data.initial_payload.count > 0 {
-            if let Kind::InternetHack = kind {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "a hacker's initial payload is not ported",
-                ));
-            }
             create_transport_payload(list, ctx, object, module, data, kind)?;
         }
         overlord(list, object, module).payload_created = true;
@@ -1806,6 +1817,80 @@ pub(crate) fn is_specific_rider_free_to_exit(
     ))
 }
 
+/// `OpenContain::orderAllPassengersToIdle`: each rider with an AI is told
+/// to idle (`ActiveBody::onSubdualChange` when a container is subdued).
+pub fn order_all_passengers_to_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let riders = list.objects[container]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                Some(contain.contained.clone())
+            }
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for rider in riders {
+        let has_ai = list.objects[rider]
+            .modules
+            .iter()
+            .any(|m| matches!(m.state, ModuleState::Ai(_)));
+        if has_ai {
+            crate::ai_player::ai_idle_from(list, ctx, rider, CommandSource::Ai)?;
+        }
+    }
+    Ok(())
+}
+
+/// `OpenContain::orderAllPassengersToHackInternet`: an Internet Center
+/// whose subdual has cleared tells each `MONEY_HACKER` rider with a
+/// `HackInternetAIUpdate` to hack again (`ActiveBody::onSubdualChange`).
+pub fn order_all_passengers_to_hack_internet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+) -> io::Result<()> {
+    let riders = list.objects[container]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                Some(contain.contained.clone())
+            }
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for rider in riders {
+        if !is_kind_of(
+            &ctx.things.templates[list.objects[rider].template],
+            "MONEY_HACKER",
+        ) {
+            continue;
+        }
+        let Some(module) = list.objects[rider]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        else {
+            continue;
+        };
+        if !matches!(
+            module_data(list, ctx, rider, module),
+            Some(ModuleData::HackInternetAiUpdate(_))
+        ) {
+            continue;
+        }
+        crate::ai::hack::ai_hack_internet(list, ctx, rider, module, CommandSource::Ai)?;
+    }
+    Ok(())
+}
+
 /// `TransportContain::onCapture`, and `RiderChangeContain::onCapture`
 /// which extends it unchanged. A captured transport that was sniped
 /// (`DISABLED_UNMANNED`) puts everyone out at once, or the next one out
@@ -1867,7 +1952,7 @@ pub fn order_all_passengers_to_exit(
             // directly, bypassing `isExitBusy` and the door reservation.
             exit_object_via_door(list, ctx, container, rider)?;
         } else {
-            crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, CommandSource::Ai, None)?;
         }
     }
     Ok(())
@@ -3077,7 +3162,7 @@ pub(crate) fn on_collide(
             crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
         }
         if let Some(module) = ai_module(list, rider) {
-            crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, CommandSource::Ai, None)?;
         } else {
             remove_from_contain(list, ctx, container, rider)?;
         }

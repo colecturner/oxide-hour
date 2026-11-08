@@ -446,7 +446,7 @@ fn choose_set(
 }
 
 /// The current locomotor's flags, with those set and cleared.
-pub(super) fn set_locomotor_flags(
+pub(crate) fn set_locomotor_flags(
     list: &mut ObjectList,
     object: usize,
     module: usize,
@@ -656,6 +656,11 @@ pub(crate) fn intercept_command(
     if !super::deliver::is_accepting_commands(list, object, module) {
         return Ok(true);
     }
+    // `HackInternetAIUpdate::aiDoCommand`: while hacking or packing, a
+    // command waits for the pack.
+    if super::hack::intercept_pending(list, ctx, object, module, command.clone(), source)? {
+        return Ok(true);
+    }
     if ai(list, object, module).chinook.is_some() {
         return super::chinook::intercept_command(list, ctx, object, module, command, source);
     }
@@ -730,7 +735,10 @@ pub(crate) fn intercept_command(
     Ok(false)
 }
 
-/// `m_mostRecentCommand.reconstitute` and `aiDoCommand`.
+/// `m_mostRecentCommand.reconstitute` and `aiDoCommand`. The reconstituted
+/// command goes back through `JetAIUpdate::aiDoCommand`: the gate runs
+/// again, the command is stored again, and a jet that still may not fly or
+/// is taking off keeps it pending rather than running the base order.
 fn do_recent_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -741,6 +749,12 @@ fn do_recent_command(
     else {
         return Ok(());
     };
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if intercept_command(list, ctx, object, module, command.clone(), source)? {
+        return Ok(());
+    }
     do_command(list, ctx, object, module, command, source)
 }
 
@@ -754,7 +768,8 @@ pub(super) fn do_command(
     source: CommandSource,
 ) -> io::Result<()> {
     match command {
-        AiCommand::Idle => crate::ai_player::ai_idle(list, ctx, object),
+        AiCommand::Idle => crate::ai_player::ai_idle_from(list, ctx, object, source),
+        AiCommand::HackInternet => super::hack::ai_hack_internet(list, ctx, object, module, source),
         AiCommand::MoveTo(pos) => {
             ai_move_to_position_even_if_sleeping(list, ctx, object, module, pos, source)
         }
@@ -817,6 +832,12 @@ pub(super) fn do_command(
             Some(goal) => ai_enter(list, ctx, object, module, goal, source),
             None => Ok(()),
         },
+        AiCommand::Exit { target } => {
+            super::deliver::ai_exit_from(list, ctx, object, module, source, target)
+        }
+        AiCommand::AttackPosition { pos, max_shots } => {
+            super::chase::ai_attack_position(list, ctx, object, module, pos, max_shots, source)
+        }
         AiCommand::CombatDrop { target, pos } => super::combat_drop::private_combat_drop(
             list,
             ctx,
@@ -842,6 +863,12 @@ pub(super) fn do_command(
             Some(unit) => ai_move_away_from_unit(list, ctx, object, module, unit),
             None => Ok(()),
         },
+        AiCommand::FaceObject(target) => {
+            super::face::ai_face_object(list, ctx, object, module, target, source)
+        }
+        AiCommand::FacePosition(pos) => {
+            super::face::ai_face_position(list, ctx, object, module, pos, source)
+        }
     }
 }
 

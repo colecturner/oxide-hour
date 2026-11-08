@@ -1,6 +1,7 @@
 // `AIUpdateInterface::aiDoCommand` for the stock AI modules whose overrides
-// fall through to it. A `HackInternetAIUpdate` has no `HACK_INTERNET` or
-// `PACKING` state in the port, so its ordinary commands take the base path
+// fall through to it. A `HackInternetAIUpdate` keeps a command pending only
+// in its `HACK_INTERNET` or `PACKING` state, so while its machine is idle
+// its ordinary commands take the base path
 // (reference/ea-HackInternetAIUpdate.cpp:129-153). A
 // `RailedTransportAIUpdate` ignores player commands other than
 // `AICMD_EXECUTE_RAILED_TRANSPORT` and `AICMD_EVACUATE`, neither of which is
@@ -314,10 +315,10 @@ fn set_attitude(list: &mut ObjectList, object: usize, attitude: i32) {
     state.attitude = attitude;
 }
 
-/// A player's ordinary commands to a hacker with no `HACK_INTERNET` or
-/// `PACKING` state reach `AIUpdateInterface::aiDoCommand`'s base dispatch:
-/// the machine clears, the command's source is kept, and it enters the
-/// corresponding base state.
+/// A player's ordinary commands to an idle hacker reach
+/// `AIUpdateInterface::aiDoCommand`'s base dispatch: the machine clears,
+/// the command's source is kept, and it enters the corresponding base
+/// state.
 #[test]
 fn a_hackers_commands_take_the_base_path() {
     with_game(|list, ctx, team| {

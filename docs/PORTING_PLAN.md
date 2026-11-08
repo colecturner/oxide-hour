@@ -676,10 +676,25 @@ map-script outcomes. A four-player free-for-all with US, China and GLA AIs
 runs 20,000 frames with no stop on Golden Oasis, Fallen Empire and Homeland
 Alliance. The assault transport's initial payload joins as a new member only
 for a frame-0 registration, matching retail's update-heap order.
-`CAMERA_MOD_FREEZE_TIME`, a moving `WaveGuideUpdate` and a vertical bridge
-plane remain explicit stops.
-The remaining limitations are the ones listed in `COMPATIBILITY.md` and the
-handoff below.
+`CAMERA_MOD_FREEZE_TIME` and a vertical bridge plane remain explicit stops.
+Round 054 ports more of the AI, update modules, water and aircraft without
+claiming a new milestone: `HackInternetAIUpdate`'s unpacking, hacking and
+packing states with their varied durations, fast contained cash delay,
+veterancy cash fall-through and pending-command pack/replay, including the
+Internet Center's automatic hack and the idle order on subdual and re-hack
+order on recovery; `LeafletDropBehavior`'s one-shot flag, delayed
+sleep and disable attack on update and death; `TensileFormationUpdate`'s
+disabled-until-damaged links in the partition's record-low iterator order,
+slope inertia and 300-frame rubble collapse; `WaveGuideUpdate`'s
+`WaveGuide1` path, 64-point front and retail absolute-point flooding, bridge
+replacement and deletion, with the logic-side water grid now taking the
+wave's velocity and the bridge layers renumbered after a deletion;
+`SpectreGunshipDeploymentUpdate`'s intended-power walk and gunship creation
+and `SpectreGunshipUpdate`'s insertion, orbit, gattling and howitzer fire
+and departure; and jet and Chinook face orders kept pending through
+take-off, landing, a combat drop or a parked jet's and grounded Chinook's
+take-off, then replayed through the derived `aiDoCommand`. The remaining
+limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:

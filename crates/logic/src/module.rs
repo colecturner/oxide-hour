@@ -140,10 +140,8 @@ pub enum ModuleState {
         bridge: crate::object::ObjectId,
         tower_type: u8,
     },
-    /// `WaveGuideUpdate`'s `m_needDisable`.
-    WaveGuide {
-        need_disable: bool,
-    },
+    /// `WaveGuideUpdate`'s moving wave.
+    WaveGuide(Box<crate::wave_guide::WaveGuide>),
     /// `DynamicGeometryInfoUpdate`'s transition, also the firestorm
     /// subclass's.
     DynamicGeometry(crate::frame_updates::DynamicGeometry),
@@ -236,10 +234,16 @@ pub enum ModuleState {
     StructureCollapse(Box<crate::death::StructureCollapse>),
     /// `StructureToppleUpdate`'s fall.
     StructureTopple(Box<crate::structure_topple::StructureTopple>),
+    /// `TensileFormationUpdate`'s springy formation.
+    TensileFormation(Box<crate::tensile::TensileFormation>),
     /// A special power module's timer.
     SpecialPower(crate::special_power::SpecialPowerTimer),
     /// `ParticleUplinkCannonUpdate`.
     Uplink(crate::special_power::Uplink),
+    /// `SpectreGunshipUpdate`.
+    Spectre(Box<crate::spectre::Gunship>),
+    /// `SpectreGunshipDeploymentUpdate`.
+    SpectreDeployment(Box<crate::spectre::Deployment>),
     /// `PropagandaTowerBehavior`.
     PropagandaTower(crate::propaganda::PropagandaTower),
     /// `QueueProductionExitUpdate`: the frames until it is free to exit
@@ -360,6 +364,11 @@ pub enum ModuleState {
         tint_env_fade_frames: u32,
         target_scale: f32,
     },
+    /// `LeafletDropBehavior`'s `m_startFrame` and `m_fxFired`.
+    Leaflet {
+        start_frame: u32,
+        fx_fired: bool,
+    },
 }
 
 /// What module constructors change on the object being made.
@@ -377,6 +386,9 @@ pub(crate) struct ObjectChanges {
     pub effectively_dead: bool,
     /// Weapon set flags set, indexed by `WEAPON_SET_NAMES`.
     pub weapon_set_flags: u32,
+    /// A constructor made a pathfinder wall from the object's footprint
+    /// while it was still at the origin.
+    pub pathfind_wall: bool,
 }
 
 /// `WEAPONSET_MINE_CLEARING_DETAIL`.
@@ -631,6 +643,10 @@ pub struct AiState {
     pub assault_transport: Option<AssaultTransport>,
     /// `m_allowedToChase`, set on an assault transport's members.
     pub allowed_to_chase: bool,
+    /// `HackInternetAIUpdate`'s `m_pendingCommand` and
+    /// `m_hasPendingCommand`: a command that waits until the hacker has
+    /// finished packing up.
+    pub hack_pending: Option<(AiCommand, CommandSource)>,
 }
 
 /// `SupplyTruckStateMachine`'s current state: busy, its default.
@@ -772,6 +788,8 @@ impl Jet {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiCommand {
     Idle,
+    /// `AICMD_HACK_INTERNET`: a hacker enters its machine.
+    HackInternet,
     GuardTunnelNetwork(GuardMode),
     MoveTo([f32; 3]),
     MoveToObject(crate::object::ObjectId),
@@ -785,6 +803,16 @@ pub enum AiCommand {
     Hunt,
     AttackArea(usize),
     Enter(crate::object::ObjectId),
+    /// `AICMD_EXIT`, with the object to leave (`parms->m_obj`, `None` for
+    /// the rider's own container).
+    Exit {
+        target: Option<crate::object::ObjectId>,
+    },
+    /// `AICMD_ATTACK_POSITION` and its shot limit.
+    AttackPosition {
+        pos: [f32; 3],
+        max_shots: i32,
+    },
     Wander {
         waypoint: usize,
         panic: bool,
@@ -816,6 +844,12 @@ pub enum AiCommand {
         waypoint: usize,
         as_team: bool,
     },
+    /// `AICMD_FACE_OBJECT`: the target's ID, as `AICommandParmsStorage`
+    /// keeps it; a target that is gone when the command is reconstituted
+    /// faces nothing.
+    FaceObject(crate::object::ObjectId),
+    /// `AICMD_FACE_POSITION`.
+    FacePosition([f32; 3]),
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger
@@ -979,6 +1013,20 @@ pub enum AiStateId {
     Idle,
     /// `AI_BUSY`, `AIBusyState`: nothing, until told otherwise.
     Busy,
+    /// `UNPACKING`, `UnpackingState`: a hacker setting up, its frames left.
+    HackInternetUnpacking {
+        frames_remaining: u32,
+    },
+    /// `HACK_INTERNET`, `HackInternetState`: the cash cycle, its frames
+    /// until the next payout.
+    HackInternet {
+        frames_remaining: u32,
+    },
+    /// `PACKING`, `PackingState`: a hacker putting its gear away, its
+    /// frames left before the pending command runs.
+    HackInternetPacking {
+        frames_remaining: u32,
+    },
     /// `MOVE_TO_COMBAT_DROP`, `ChinookMoveToBldgState`.
     ChinookMoveToBuilding(Box<crate::ai::combat_drop::MoveToBuildingState>),
     /// `DO_COMBAT_DROP`, `ChinookCombatDropState`: its ropes.
@@ -1523,6 +1571,7 @@ impl AiState {
             chinook_waiting: false,
             assault_transport: None,
             allowed_to_chase: false,
+            hack_pending: None,
         };
         state.choose_locomotor_set(
             data,
@@ -1543,6 +1592,7 @@ impl AiState {
         // idle briefly between take-off or landing and what comes next.
         if self.chinook_pending.is_some()
             || self.chinook_pending_repair.is_some()
+            || self.hack_pending.is_some()
             || (self.chinook == Some(ChinookFlightStatus::Landed) && self.chinook_waiting)
         {
             return false;
@@ -1880,7 +1930,7 @@ impl Module {
             ModuleData::ActiveBody(d) => body(d, changes, refs),
             ModuleData::HiveStructureBody(d) => body(&d.body, changes, refs),
             ModuleData::ProductionUpdate(_) => ModuleState::Production(Box::default()),
-            ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide { need_disable: true },
+            ModuleData::WaveGuideUpdate(_) => ModuleState::WaveGuide(Box::default()),
             ModuleData::BridgeBehavior(_) => ModuleState::Bridge {
                 towers: [crate::object::INVALID_ID; 4],
                 death_frame: 0,
@@ -1917,6 +1967,13 @@ impl Module {
             }
             ModuleData::ParticleUplinkCannonUpdate(_) => {
                 ModuleState::Uplink(crate::special_power::Uplink::default())
+            }
+            // SpectreGunshipUpdate.cpp and SpectreGunshipDeploymentUpdate.cpp:
+            // their state, with the gunship's power and satellite set in
+            // onObjectCreated.
+            ModuleData::SpectreGunshipUpdate(_) => ModuleState::Spectre(Box::default()),
+            ModuleData::SpectreGunshipDeploymentUpdate(_) => {
+                ModuleState::SpectreDeployment(Box::default())
             }
             // PropagandaTowerBehavior.cpp: no scan yet, waking next frame.
             ModuleData::PropagandaTowerBehavior(_) => {
@@ -2131,6 +2188,14 @@ impl Module {
                     target_scale,
                 }
             }
+            // EMPUpdate.cpp's LeafletDropBehavior: `m_fxFired` starts false
+            // and `m_startFrame` is now plus `Delay`. Its particle system is
+            // the client's; the default wake (this frame, or frame 1 at the
+            // start) is the original's schedule.
+            ModuleData::LeafletDropBehavior(d) => ModuleState::Leaflet {
+                start_frame: now.wrapping_add(d.delay_frames),
+                fx_fired: false,
+            },
             // DeletionUpdate.cpp and LifetimeUpdate.cpp.
             ModuleData::DeletionUpdate(d) => {
                 let delay = calc_sleep_delay(d.min_frames, d.max_frames, random);
@@ -2394,6 +2459,16 @@ impl Module {
                         crate::collide::max_height_above_position(refs.geometry),
                     ),
                 ))
+            }
+            // TensileFormationUpdate.cpp: enabled or not as the INI says,
+            // and it sets no wake frame. Its constructor treats the object
+            // as an obstacle while it is still at the origin; its update
+            // removes that wall when the formation is hurt.
+            ModuleData::TensileFormationUpdate(d) => {
+                changes.pathfind_wall = true;
+                ModuleState::TensileFormation(Box::new(crate::tensile::TensileFormation::new(
+                    d.enabled,
+                )))
             }
             // FlammableUpdate.cpp: not aflame, asleep until it is.
             ModuleData::FlammableUpdate(d) => {

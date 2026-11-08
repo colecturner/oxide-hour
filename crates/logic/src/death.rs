@@ -1268,6 +1268,11 @@ pub(crate) fn on_die(
         {
             special_power_completion_on_die(list, ctx, object, module, d, info)?;
         }
+        // EMPUpdate.cpp's LeafletDropBehavior::onDie: always, with no
+        // damage-type or die-mux test.
+        if let Some(ModuleData::LeafletDropBehavior(d)) = module_data(list, ctx, object, module) {
+            crate::leaflet::on_die(list, ctx, object, d)?;
+        }
         if let Some(ModuleData::CrushDie(d)) = module_data(list, ctx, object, module) {
             crush_die(list, ctx, object, d, info)?;
         }

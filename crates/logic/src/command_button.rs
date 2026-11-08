@@ -152,21 +152,6 @@ fn can_do_special_power(
     )
 }
 
-/// Of the stock `CommandButton.ini` commands, only `HACK_INTERNET` (the
-/// `Command_ChinaInfantryHackerInternetHack` button) reaches this stop. The
-/// other commands that fall through `do_command_button`'s match are the
-/// original's own debug no-ops (`reference/ea-Object.cpp:5515-5543`), not
-/// unported work.
-fn not_ported(button: &CommandButton, at: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "command button {}{at} is not ported",
-            GUI_COMMAND_NAMES[button.command]
-        ),
-    )
-}
-
 fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
     list.objects[object]
         .modules
@@ -300,18 +285,14 @@ pub fn do_command_button(
             }
             // `privateHackInternet` clears the machine, records the source,
             // and then asks the object's `HackInternetAIUpdate` to start.
-            // Only that module can run the UNPACKING, HACK_INTERNET and
-            // PACKING states, so a stock hacker still stops by name; a unit
-            // without the module has nothing to start and only keeps the
-            // cleared machine. The original's `clear()` calls the state's
-            // `onExit` but not `AIIdleState::onEnter`, so this path must not
-            // start idle behaviour or draw its random sleep offset.
+            // `ai_hack_internet` runs the UNPACKING, HACK_INTERNET and
+            // PACKING states; a unit without the module has nothing to start
+            // and only keeps the cleared machine. The original's `clear()`
+            // calls the state's `onExit` but not `AIIdleState::onEnter`, so
+            // this path must not start idle behaviour or draw its random
+            // sleep offset.
             if has_hack_internet_module(list, ctx, object) {
-                return Err(not_ported(
-                    b,
-                    " (HackInternetAIUpdate's UNPACKING, HACK_INTERNET and PACKING \
-                     states are not modelled)",
-                ));
+                return crate::ai::hack::ai_hack_internet(list, ctx, object, ai, source);
             }
             crate::ai::moving::exit_state_to_clear(list, ctx, object, ai)?;
             let ModuleState::Ai(state) = &mut list.objects[object].modules[ai].state else {

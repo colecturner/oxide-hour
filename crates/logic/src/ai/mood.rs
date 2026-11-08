@@ -1053,7 +1053,7 @@ pub(crate) fn is_insignificant_building(
 /// undetected object is rejected unless it is a disguiser, as is a
 /// container of an enemy's whose occupants are all stealthed and
 /// undetected. A disguised one is hidden unless its look is an enemy's.
-fn allow_stealthed_and_undetected(
+pub(crate) fn allow_stealthed_and_undetected(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,

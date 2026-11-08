@@ -12,7 +12,7 @@
 //! so a command ends them (`end_chinook_leg_for_command`).
 
 use super::chinook::{begin_flight, clear_evac_markers, mark_evac, set_flight_state};
-use super::deliver::ai_exit;
+use super::deliver::ai_exit_from;
 use super::moving::{
     ai_move_to_position, clear_for_command, ending_move, enter_idle, internal_move_status,
     internal_on_enter, machine, new_move_to, wake_up_now, MoveStatus,
@@ -231,7 +231,7 @@ pub(super) fn update_move_and_evacuate(
             let riders = contained_items(list, object).map_or(Vec::new(), <[usize]>::to_vec);
             for rider in riders {
                 if let Some(module) = crate::pathfind::ai_module(list, rider) {
-                    ai_exit(list, ctx, rider, module)?;
+                    ai_exit_from(list, ctx, rider, module, CommandSource::Ai, None)?;
                 }
             }
         }

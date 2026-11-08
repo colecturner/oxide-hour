@@ -87,13 +87,19 @@ pub struct Terrain<'a> {
     /// The grid water's `setWaterHeight` height, over
     /// [`WaterGrid::height`].
     water_grid_height: Cell<Option<f32>>,
+    /// `WaterRenderObjClass`'s vertex heights and velocities.
+    grid_water: RefCell<Option<GridWater>>,
+    /// `GlobalData::m_gravity`, which the grid's spring step uses.
+    pub water_gravity: f32,
     /// `TerrainLogic::m_waterToUpdate`, in update order.
     dynamic_water: RefCell<Vec<DynamicWater>>,
 }
 
 /// The client's `WaterRenderObjClass` water grid: where it lies and how
-/// high. Its mesh rests flat at its height until a wave guide disturbs
-/// it, which is not ported.
+/// high its flat surface rests. A wave guide adds a velocity to the
+/// vertices near its front; [`Terrain`] runs the same damping and gravity
+/// step the client does, because `TerrainLogic::isUnderwater` reads the
+/// deformed vertex height for grid water.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaterGrid {
     pub origin: [f32; 2],
@@ -102,12 +108,16 @@ pub struct WaterGrid {
     pub cells: [f32; 2],
     pub cell_size: f32,
     pub height: f32,
+    /// `VertexWaterAttenuationRange`: the world-space radius
+    /// `addVelocity` affects; the original divides it by `cell_size`
+    /// into `m_gridChangeMaxRange`.
+    pub attenuation_range: f32,
 }
 
 impl WaterGrid {
-    /// `getWaterGridHeight` (`worldToGridSpace`): the height, if the point
-    /// is on the grid.
-    fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+    /// `WaterRenderObjClass::worldToGridSpace`: the grid-space point, if
+    /// it lies on the surface.
+    fn grid_space(&self, x: f32, y: f32) -> Option<[f32; 2]> {
         let oo_cell_size = 1.0 / self.cell_size;
         let (dx, dy) = (x - self.origin[0], y - self.origin[1]);
         let grid_x = oo_cell_size * (dx * self.direction_x[0] + dy * self.direction_x[1]);
@@ -116,7 +126,41 @@ impl WaterGrid {
             && grid_x <= self.cells[0] - 1.0
             && grid_y >= 0.0
             && grid_y <= self.cells[1] - 1.0)
-            .then_some(self.height)
+            .then_some([grid_x, grid_y])
+    }
+}
+
+/// `WaterRenderObjClass`'s `m_meshData`: one vertex of height, velocity
+/// and preferred height relative to [`WaterGrid::height`], plus its
+/// `IN_MOTION` flag. The original keeps a one-vertex border, so the
+/// arrays are `(cells + 1 + 2)` on a side.
+#[derive(Debug, Clone, PartialEq)]
+struct GridWater {
+    cells: [usize; 2],
+    height: Vec<f32>,
+    velocity: Vec<f32>,
+    preferred: Vec<f32>,
+    motion: Vec<bool>,
+    /// `m_meshInMotion`.
+    in_motion: bool,
+}
+
+impl GridWater {
+    fn new(cells: [usize; 2]) -> Self {
+        let count = (cells[0] + 3) * (cells[1] + 3);
+        Self {
+            cells,
+            height: vec![0.0; count],
+            velocity: vec![0.0; count],
+            preferred: vec![0.0; count],
+            motion: vec![false; count],
+            in_motion: false,
+        }
+    }
+
+    /// The original's `(y + 1) * (m_gridCellsX + 1 + 2) + x + 1`.
+    fn at(&self, x: i32, y: i32) -> usize {
+        (y + 1) as usize * (self.cells[0] + 3) + (x + 1) as usize
     }
 }
 
@@ -526,6 +570,8 @@ impl<'a> Terrain<'a> {
             lowered: RefCell::new(BTreeMap::new()),
             water_levels: RefCell::new(BTreeMap::new()),
             water_grid_height: Cell::new(None),
+            grid_water: RefCell::new(None),
+            water_gravity: -1.0,
             dynamic_water: RefCell::new(Vec::new()),
         }
     }
@@ -556,7 +602,10 @@ impl<'a> Terrain<'a> {
             cells: [water.x_grid_cells as f32, water.y_grid_cells as f32],
             cell_size: water.grid_size,
             height: water.z_position,
+            attenuation_range: water.attenuation_range,
         });
+        self.grid_water = RefCell::new(None);
+        self.water_gravity = global.gravity;
     }
 
     /// `W3DBridgeBuffer::loadBridges` for a new game: each map object
@@ -914,11 +963,7 @@ impl<'a> Terrain<'a> {
                 water_z = Some(z);
             }
         }
-        let grid_height = self.grid_height();
-        if let Some(mesh_z) = self
-            .water_grid
-            .and_then(|grid| grid.height_at(x, y).map(|_| grid_height))
-        {
+        if let Some(mesh_z) = self.grid_water_height(x, y) {
             if mesh_z >= water_z.unwrap_or(0.0) {
                 water_z = Some(mesh_z);
             }
@@ -941,6 +986,97 @@ impl<'a> Terrain<'a> {
         self.water_grid_height
             .get()
             .unwrap_or_else(|| self.water_grid.map_or(0.0, |grid| grid.height))
+    }
+
+    /// `W3DTerrainVisual::getWaterGridHeight`: the deformed vertex at the
+    /// point (`REAL_TO_INT` truncates its grid coordinates), if it lies
+    /// on the grid's surface.
+    fn grid_water_height(&self, x: f32, y: f32) -> Option<f32> {
+        let grid = self.water_grid?;
+        let [grid_x, grid_y] = grid.grid_space(x, y)?;
+        let base = self.grid_height();
+        let water = self.grid_water.borrow();
+        match water.as_ref() {
+            Some(water) => Some(base + water.height[water.at(grid_x as i32, grid_y as i32)]),
+            None => Some(base),
+        }
+    }
+
+    /// `WaterRenderObjClass::addVelocity`: each vertex within
+    /// `m_gridChangeMaxRange` of the point takes the preferred height and
+    /// gains the velocity; the grid is then in motion.
+    pub(crate) fn add_water_velocity(
+        &self,
+        x: f32,
+        y: f32,
+        z_velocity: f32,
+        preferred_height: f32,
+    ) {
+        let Some(grid) = self.water_grid else {
+            return;
+        };
+        let Some([grid_x, grid_y]) = grid.grid_space(x, y) else {
+            return;
+        };
+        let cells = [grid.cells[0] as usize, grid.cells[1] as usize];
+        let range = grid.attenuation_range / grid.cell_size;
+        let mut water = self.grid_water.borrow_mut();
+        if water.as_ref().is_none_or(|water| water.cells != cells) {
+            *water = Some(GridWater::new(cells));
+        }
+        let water = water.as_mut().expect("the grid water was just set");
+        let min_x = (grid_x - range).floor().max(0.0) as i32;
+        let max_x = (grid_x + range).ceil().min(grid.cells[0]) as i32;
+        let min_y = (grid_y - range).floor().max(0.0) as i32;
+        let max_y = (grid_y + range).ceil().min(grid.cells[1]) as i32;
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let at = water.at(x, y);
+                water.preferred[at] = preferred_height;
+                water.velocity[at] += z_velocity;
+                water.motion[at] = true;
+            }
+        }
+        water.in_motion = true;
+    }
+
+    /// `WaterRenderObjClass::update`'s vertex animation, one logic frame:
+    /// damp the velocity, push it toward the preferred height by three
+    /// times gravity, move the height, and rest the vertex once both are
+    /// within one.
+    fn update_grid_water(&self) {
+        let mut water = self.grid_water.borrow_mut();
+        let Some(water) = water.as_mut() else {
+            return;
+        };
+        if !water.in_motion {
+            return;
+        }
+        const WATER_DAMPENING: f32 = 0.93;
+        const PREFERRED_HEIGHT_FUDGE: f32 = 1.0;
+        const AT_REST_VELOCITY_FUDGE: f32 = 1.0;
+        water.in_motion = false;
+        for i in 0..water.height.len() {
+            if !water.motion[i] {
+                continue;
+            }
+            water.velocity[i] *= WATER_DAMPENING;
+            if water.height[i] < water.preferred[i] {
+                water.velocity[i] -= self.water_gravity * 3.0;
+            } else {
+                water.velocity[i] += self.water_gravity * 3.0;
+            }
+            water.height[i] += water.velocity[i];
+            if (water.height[i] - water.preferred[i]).abs() < PREFERRED_HEIGHT_FUDGE
+                && water.velocity[i].abs() < AT_REST_VELOCITY_FUDGE
+            {
+                water.motion[i] = false;
+                water.height[i] = water.preferred[i];
+                water.velocity[i] = 0.0;
+            } else {
+                water.in_motion = true;
+            }
+        }
     }
 
     /// `getWaterHandleByName`: the grid by its name, else the named water
@@ -1139,6 +1275,9 @@ pub(crate) fn set_water_height(
 
 /// `TerrainLogic::update`'s water tables, which the frame loop runs after
 /// the script engine and before the object updates, as the original does.
+/// The grid's vertex step runs once per `update_objects`; the client's
+/// `WaterRenderObjClass::update` gates it on a changed logic frame, so the
+/// two agree as long as `update_objects` runs once per frame.
 pub(crate) fn update_water(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1147,6 +1286,7 @@ pub(crate) fn update_water(
         let Some(terrain) = ctx.terrain else {
             return Ok(());
         };
+        terrain.update_grid_water();
         terrain.dynamic_water.borrow().len()
     };
     for i in (0..count).rev() {
@@ -1304,12 +1444,13 @@ mod tests {
             cells: [11.0, 6.0],
             cell_size: 10.0,
             height: 7.0,
+            attenuation_range: 20.0,
         };
-        assert_eq!(grid.height_at(100.0, 100.0), Some(7.0));
-        assert_eq!(grid.height_at(50.0, 200.0), Some(7.0));
-        assert_eq!(grid.height_at(100.0, 201.0), None);
-        assert_eq!(grid.height_at(49.0, 100.0), None);
-        assert_eq!(grid.height_at(101.0, 100.0), None);
-        assert_eq!(grid.height_at(100.0, 99.0), None);
+        assert_eq!(grid.grid_space(100.0, 100.0), Some([0.0, 0.0]));
+        assert_eq!(grid.grid_space(50.0, 200.0), Some([10.0, 5.0]));
+        assert_eq!(grid.grid_space(100.0, 201.0), None);
+        assert_eq!(grid.grid_space(49.0, 100.0), None);
+        assert_eq!(grid.grid_space(101.0, 100.0), None);
+        assert_eq!(grid.grid_space(100.0, 99.0), None);
     }
 }

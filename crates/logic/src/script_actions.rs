@@ -329,11 +329,15 @@ fn exit_contained(
     if list.objects[goal].disabled_mask & (1 << DISABLED_SUBDUED) != 0 {
         return Ok(());
     }
-    crate::ai::deliver::ai_exit(list, ctx, unit, module)?;
-    let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
-        return Ok(());
-    };
-    state.last_command_source = CommandSource::Script;
+    let container = list.objects[goal].id;
+    crate::ai::deliver::ai_exit_from(
+        list,
+        ctx,
+        unit,
+        module,
+        CommandSource::Script,
+        Some(container),
+    )?;
     Ok(())
 }
 
@@ -584,7 +588,14 @@ fn evacuate_by_script(
         let Some(module) = ai_module_of(list, rider) else {
             continue;
         };
-        crate::ai::deliver::ai_exit(list, ctx, rider, module)?;
+        crate::ai::deliver::ai_exit_from(
+            list,
+            ctx,
+            rider,
+            module,
+            CommandSource::Script,
+            Some(goal),
+        )?;
         let ModuleState::Ai(ai) = &mut list.objects[rider].modules[module].state else {
             continue;
         };

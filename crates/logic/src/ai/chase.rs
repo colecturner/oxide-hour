@@ -24,7 +24,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::{surface, NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
-    AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, MoveToState,
+    AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, MoveToState,
     FAST_AS_POSSIBLE,
 };
 use crate::object::{set_position, NewObjectContext, ObjectList, INVALID_ID};
@@ -1521,6 +1521,16 @@ pub fn ai_attack_position(
     source: CommandSource,
 ) -> io::Result<()> {
     if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if super::hack::intercept_pending(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::AttackPosition { pos, max_shots },
+        source,
+    )? {
         return Ok(());
     }
     let mut max_shots = max_shots;

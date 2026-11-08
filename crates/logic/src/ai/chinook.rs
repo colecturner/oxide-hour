@@ -799,7 +799,19 @@ pub(crate) fn update(
                         destination,
                         and_exit,
                     )?;
-                } else {
+                } else if super::face::allowed_to_respond(list, ctx, object, module, source)
+                    && !super::jet::intercept_command(
+                        list,
+                        ctx,
+                        object,
+                        module,
+                        command.clone(),
+                        source,
+                    )?
+                {
+                    // The reconstituted command goes back through
+                    // `ChinookAIUpdate::aiDoCommand`; on the ground it pends
+                    // again and takes off rather than running the base order.
                     do_command(list, ctx, object, module, command, source)?;
                 }
             } else if let Some((depot, source)) =

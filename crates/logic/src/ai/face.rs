@@ -8,25 +8,54 @@
 use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
 use super::{ai, ai_mut, template};
 use crate::game_logic::is_kind_of;
-use crate::module::{AiStateId, ChinookFlightStatus, CommandSource, LocomotorGoalType};
-use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
+use crate::module::{AiCommand, AiStateId, CommandSource, LocomotorGoalType};
+use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::physics::relative_angle_2d;
 use crate::upgrade::module_data;
 use iron_dunes_data::module::ModuleData;
 use std::io;
 
+/// `isAllowedToRespondToAiCommands`, as `DeliverPayloadAIUpdate` extends it:
+/// the dead, a unit that no longer accepts commands, a computer player's
+/// sleeping unit, and a unit that forbids player commands ignore one.
+pub(super) fn allowed_to_respond(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> bool {
+    if list.objects[object].effectively_dead {
+        return false;
+    }
+    if !super::deliver::is_accepting_commands(list, object, module) {
+        return false;
+    }
+    if super::moving::is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == super::AI_SLEEP
+    {
+        return false;
+    }
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
+    {
+        return false;
+    }
+    true
+}
+
 /// `aiFaceObject` and `aiFacePosition` through `aiDoCommand`: the dead, a
 /// computer player's sleeping units, and a unit that has stopped accepting
 /// commands ignore it. A jet's `JetAIUpdate::aiDoCommand` first finds its
 /// producer location (so a script-placed jet with no reserved space may fly),
-/// then takes the order when not taking off, landing or taxiing, replacing a
-/// command already waiting. A flying Chinook's `ChinookAIUpdate::aiDoCommand`
-/// first forgets its airfield for healing, then takes the order, replacing any
-/// pending command. A flying Chinook's evacuation or head-off-map leg is
-/// cleared first, as that command path does. A command given during a flight
-/// leg, a parked jet that would take off first, and a landed Chinook that
-/// would take off first still need the face command kept for later, which has
-/// no `AiCommand` representation yet and is not ported.
+/// then keeps the order in `m_mostRecentCommand`; taking off or landing it
+/// pends it, a parked jet that may not fly takes off first, and otherwise it
+/// passes through. A Chinook's `ChinookAIUpdate::aiDoCommand`
+/// first forgets its airfield for healing, then keeps the order: taking off,
+/// landing or dropping it pends it, and a Chinook on the ground takes off
+/// first. Either keeps the face command for its update to reconstitute.
 pub fn ai_face_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -47,85 +76,20 @@ pub fn ai_face_command(
     if ai(list, object, module).chinook.is_some() {
         super::chinook::set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
     }
-    if list.objects[object].effectively_dead {
+    if !allowed_to_respond(list, ctx, object, module, source) {
         return Ok(());
     }
-    if !super::deliver::is_accepting_commands(list, object, module) {
-        return Ok(());
-    }
-    if super::moving::is_computer_controlled(list, ctx, object)
-        && ai(list, object, module).attitude == super::AI_SLEEP
-    {
-        return Ok(());
-    }
-    if source == CommandSource::Player
-        && module_data(list, ctx, object, module)
-            .and_then(ModuleData::ai_update)
-            .is_some_and(|data| data.forbid_player_commands)
-    {
-        return Ok(());
-    }
-    let (jet, chinook) = {
-        let state = ai(list, object, module);
-        (
-            state.jet.as_ref().map(|jet| {
-                (
-                    jet.allow_air_loco,
-                    jet.takeoff_in_progress,
-                    jet.landing_in_progress,
-                    jet.taxi_in_progress,
-                )
-            }),
-            state.chinook,
-        )
+    let command = match target {
+        Some(target) => AiCommand::FaceObject(list.objects[target].id),
+        None => AiCommand::FacePosition(pos),
     };
-    if let Some((allow_air_loco, takeoff, landing, taxi)) = jet {
-        if takeoff || landing || taxi {
-            return Err(super::unsupported(
-                "a jet taking off, landing or taxiing told to face something is not ported",
-            ));
-        }
-        if !allow_air_loco {
-            return Err(super::unsupported(
-                "a jet that may not fly told to face something is not ported",
-            ));
-        }
-        // `JetAIUpdate::aiDoCommand` replaces a command waiting outside a
-        // flight leg: it clears `HAS_PENDING_COMMAND` and lets the base
-        // update take this one. `m_mostRecentCommand` would hold the face
-        // command itself, which `AiCommand` cannot yet represent.
-        ai_mut(list, object, module)
-            .jet
-            .as_mut()
-            .expect("a jet")
-            .has_pending_command = false;
-    } else if let Some(status) = chinook {
-        if status != ChinookFlightStatus::Flying {
-            return Err(super::unsupported(match status {
-                ChinookFlightStatus::Landed => {
-                    "a landed Chinook told to face something is not ported"
-                }
-                ChinookFlightStatus::TakingOff => {
-                    "a Chinook taking off told to face something is not ported"
-                }
-                ChinookFlightStatus::Landing => {
-                    "a Chinook landing told to face something is not ported"
-                }
-                ChinookFlightStatus::DoingCombatDrop => {
-                    "a Chinook doing a combat drop told to face something is not ported"
-                }
-                ChinookFlightStatus::Flying => unreachable!(),
-            }));
-        }
-        // A flying Chinook passes the command through `ChinookAIUpdate` to
-        // `SupplyTruckAIUpdate`, which replaces any pending command and
-        // clears the machine. Its evacuation and head-off-map legs do not
-        // lock it, unlike the other transports' states of those kinds.
-        let state = ai_mut(list, object, module);
-        state.chinook_pending = None;
-        state.chinook_pending_repair = None;
-        state.chinook_to_land = false;
-        super::evacuate::end_chinook_leg_for_command(list, object, module);
+    if super::hack::intercept_pending(list, ctx, object, module, command.clone(), source)? {
+        return Ok(());
+    }
+    if (ai(list, object, module).jet.is_some() || ai(list, object, module).chinook.is_some())
+        && super::jet::intercept_command(list, ctx, object, module, command, source)?
+    {
+        return Ok(());
     }
     ai_face(list, ctx, object, module, target, pos, source)
 }
@@ -142,17 +106,70 @@ pub(crate) fn ai_face(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    let goal = match target {
+        Some(t) => FaceGoal::Object(list.objects[t].id),
+        None => FaceGoal::Position(pos),
+    };
+    ai_face_inner(list, ctx, object, module, goal, source)
+}
+
+/// `AICMD_FACE_OBJECT` past the command gate: the target is looked up by ID
+/// as `AICommandParmsStorage::reconstitute` does, so a target that has gone
+/// leaves nothing to face and `AIFaceState::onEnter` fails to idle.
+pub(super) fn ai_face_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    target: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    // `AICommandParmsStorage::reconstitute` resolves the ID, so a target
+    // that has gone is the null object `privateFaceObject` is given.
+    let target = if list.find(target).is_some() {
+        target
+    } else {
+        INVALID_ID
+    };
+    ai_face_inner(list, ctx, object, module, FaceGoal::Object(target), source)
+}
+
+/// `AICMD_FACE_POSITION` past the command gate.
+pub(super) fn ai_face_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    ai_face_inner(list, ctx, object, module, FaceGoal::Position(pos), source)
+}
+
+/// What `privateFaceObject` or `privateFacePosition` sets as the goal.
+#[derive(Clone, Copy)]
+enum FaceGoal {
+    Object(ObjectId),
+    Position([f32; 3]),
+}
+
+fn ai_face_inner(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: FaceGoal,
+    source: CommandSource,
+) -> io::Result<()> {
     let o = &list.objects[object];
     if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;
-    let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
     let m = machine(list, object, module);
-    if target.is_some() {
-        m.goal_object = id;
-    } else {
-        m.goal_position = pos;
+    match goal {
+        FaceGoal::Object(id) => m.goal_object = id,
+        FaceGoal::Position(pos) => m.goal_position = pos,
     }
     let state = ai_mut(list, object, module);
     state.blocked_frames = 0;
@@ -164,13 +181,18 @@ pub(crate) fn ai_face(
     let can_turn_in_place = state
         .current_locomotor
         .is_some_and(|l| template(ctx, &state.locomotor_set.locomotors[l]).min_speed == 0.0);
-    if target.is_some() && list.find(id).is_none() {
-        enter_idle(list, ctx, object, module);
-        return Ok(());
+    let of_object = matches!(goal, FaceGoal::Object(_));
+    if let FaceGoal::Object(id) = goal {
+        if list.find(id).is_none() {
+            // `AIFaceState::onEnter` fails with a null goal object, and the
+            // failure transition enters `AI_IDLE`.
+            enter_idle(list, ctx, object, module);
+            return Ok(());
+        }
     }
     let m = machine(list, object, module);
     m.state = AiStateId::Face {
-        object: target.is_some(),
+        object: of_object,
         can_turn_in_place,
     };
     // `StateMachine::internalSetState`: anytime the state changes, stop

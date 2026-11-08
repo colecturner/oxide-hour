@@ -481,7 +481,7 @@ fn find_ocl(
 
 /// `TerrainLogic::findFarthestEdgePoint`: the extent corner diagonally
 /// farthest from the point, at the ground's height.
-fn find_farthest_edge_point(
+pub(crate) fn find_farthest_edge_point(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     farthest_from: [f32; 3],
@@ -923,38 +923,74 @@ fn power_is_paused(list: &ObjectList, object: usize, power: &[u8]) -> bool {
 }
 
 /// `SpecialPowerModule::initiateIntentToDoSpecialPower`'s walk of the
-/// behavior modules, as far as `MissileLauncherBuildingUpdate` takes part:
-/// the first update module whose `SpecialPowerTemplate` matches the power
-/// switches its door to wait for closing and stops the walk, as the
-/// original stops after the first successful intent. The update module's
-/// science test always passes (its `ExtraRequiredScience` is invalid), so
-/// the template match is the whole gate.
+/// behavior modules: every `SpecialPowerUpdateInterface` module whose
+/// science test passes is offered the intent, and the walk stops at the
+/// first success, as the original's break does (`SpectreGunshipUpdate`,
+/// `SpectreGunshipDeploymentUpdate` and `MissileLauncherBuildingUpdate` are
+/// the ported ones). The location is the caller's, and a module that reads
+/// a null one is an explicit stop.
 fn initiate_intent_to_do_special_power(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     power: &[u8],
-) {
+    target_pos: Option<[f32; 3]>,
+    command_options: u32,
+) -> io::Result<()> {
     let now = ctx.frame;
+    let player = controlling_player(list, ctx, object);
     for module in 0..list.objects[object].modules.len() {
-        let Some(ModuleData::MissileLauncherBuildingUpdate(d)) =
-            module_data(list, ctx, object, module)
-        else {
+        let Some(data) = module_data(list, ctx, object, module) else {
             continue;
         };
-        if d.special_power.as_deref() != Some(power) {
-            continue;
+        let handled = match data {
+            ModuleData::MissileLauncherBuildingUpdate(d) => {
+                if d.special_power.as_deref() != Some(power) {
+                    false
+                } else {
+                    let ModuleState::MissileLauncher(state) =
+                        &mut list.objects[object].modules[module].state
+                    else {
+                        unreachable!("a MissileLauncherBuildingUpdate");
+                    };
+                    // `DOOR_WAITING_TO_CLOSE` times out from
+                    // `DoorWaitOpenTime` alone; `switchToState` reads the
+                    // ready frame only for the opening and closing states,
+                    // so this placeholder is never read.
+                    switch_door(state, DoorState::WaitingToClose, d, 0, now);
+                    true
+                }
+            }
+            ModuleData::SpectreGunshipDeploymentUpdate(d) => {
+                crate::spectre::passes_science_test(ctx, player, d.extra_required_science)
+                    && crate::spectre::deployment_initiate_intent(
+                        list,
+                        ctx,
+                        object,
+                        module,
+                        d,
+                        power,
+                        target_pos,
+                        command_options,
+                    )?
+            }
+            ModuleData::SpectreGunshipUpdate(d) => crate::spectre::gunship_initiate_intent(
+                list,
+                ctx,
+                object,
+                module,
+                d,
+                power,
+                target_pos,
+                command_options,
+            )?,
+            _ => false,
+        };
+        if handled {
+            return Ok(());
         }
-        let ModuleState::MissileLauncher(state) = &mut list.objects[object].modules[module].state
-        else {
-            unreachable!("a MissileLauncherBuildingUpdate");
-        };
-        // `DOOR_WAITING_TO_CLOSE` times out from `DoorWaitOpenTime` alone;
-        // `switchToState` reads the ready frame only for the opening and
-        // closing states, so this placeholder is never read.
-        switch_door(state, DoorState::WaitingToClose, d, 0, now);
-        break;
     }
+    Ok(())
 }
 
 /// `SpecialPowerModule::doSpecialPower`'s common action: while the timer is
@@ -1168,7 +1204,7 @@ pub fn do_special_power_at_location_with_options(
                 | ModuleData::DefectorSpecialPower(_)
         )
     {
-        initiate_intent_to_do_special_power(list, ctx, object, power);
+        initiate_intent_to_do_special_power(list, ctx, object, power, Some(pos), options)?;
     }
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
         if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
@@ -1278,7 +1314,7 @@ pub fn do_special_power_using_waypoints_with_options(
     if list.objects[object].disabled_mask != 0 || power_is_paused(list, object, power) {
         return Ok(());
     }
-    initiate_intent_to_do_special_power(list, ctx, object, power);
+    initiate_intent_to_do_special_power(list, ctx, object, power, None, options)?;
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
         if crate::particle_uplink::initiate_intent(
             list,
@@ -2001,9 +2037,11 @@ fn do_special_power_on(
         return Ok(());
     };
     // `SpecialPowerModule::doSpecialPower` and its at-object form tell
-    // their update modules of the intent before they trigger.
+    // their update modules of the intent before they trigger; both pass a
+    // null `targetPos`, the at-object form's object being a separate
+    // argument the spectre update does not read.
     if !power_is_paused(list, object, power) {
-        initiate_intent_to_do_special_power(list, ctx, object, power);
+        initiate_intent_to_do_special_power(list, ctx, object, power, None, options)?;
     }
     if let Some((uplink, uplink_data)) = find_uplink_module(list, ctx, object, power) {
         // `SpecialPowerModule::doSpecialPower` returns while its timer is
