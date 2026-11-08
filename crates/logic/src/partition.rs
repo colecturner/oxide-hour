@@ -1873,9 +1873,19 @@ pub(crate) fn closest_object_to_position_by_sphere(
     Ok(found.last().copied())
 }
 
+/// The `ITER_FASTEST` order of the objects a search finds:
+/// `SimpleObjectIterator::insert` prepends each one (`:73-86`) and
+/// `first()` reads from that head (`ObjectIter.h:127-131`), so the
+/// iterator yields the search's discovery order reversed.
+fn iterator_order(found: Vec<usize>) -> Vec<usize> {
+    let mut found = found;
+    found.reverse();
+    found
+}
+
 /// `iterateObjectsInRange` from an object: the objects within range the
-/// filters allow, in the order the search finds them (the callers here
-/// do not depend on the iterator's sort).
+/// filters allow, in `ITER_FASTEST` order: the reverse of the order the
+/// search finds them.
 pub(crate) fn objects_in_range(
     list: &ObjectList,
     object: usize,
@@ -1883,7 +1893,9 @@ pub(crate) fn objects_in_range(
     dc: DistanceCalc,
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
-    closest_objects(list, object, max_dist, dc, true, allow)
+    Ok(iterator_order(closest_objects(
+        list, object, max_dist, dc, true, allow,
+    )?))
 }
 
 /// `getClosestObject` from an object, measured `FROM_CENTER_2D`.
@@ -1909,15 +1921,14 @@ pub(crate) fn closest_object_center_3d(
 }
 
 /// `iterateObjectsInRange` from a position, measured `FROM_CENTER_2D`:
-/// the objects within range the filters allow, in the order the search
-/// finds them (`ITER_FASTEST`).
+/// the objects within range the filters allow, in `ITER_FASTEST` order.
 pub(crate) fn objects_in_range_of_position(
     list: &ObjectList,
     pos: [f32; 3],
     max_dist: f32,
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
-    closest_objects_from(
+    Ok(iterator_order(closest_objects_from(
         list,
         None,
         pos,
@@ -1925,18 +1936,18 @@ pub(crate) fn objects_in_range_of_position(
         DistanceCalc::Center2d,
         true,
         allow,
-    )
+    )?))
 }
 
 /// `iterateObjectsInRange` from a position, measured
-/// `FROM_BOUNDINGSPHERE_2D`, in the order the search finds them.
+/// `FROM_BOUNDINGSPHERE_2D`, in `ITER_FASTEST` order.
 pub(crate) fn objects_in_range_of_position_2d(
     list: &ObjectList,
     pos: [f32; 3],
     max_dist: f32,
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
-    closest_objects_from(
+    Ok(iterator_order(closest_objects_from(
         list,
         None,
         pos,
@@ -1944,12 +1955,32 @@ pub(crate) fn objects_in_range_of_position_2d(
         DistanceCalc::BoundingSphere2d,
         true,
         allow,
-    )
+    )?))
 }
 
 /// `iterateObjectsInRange` from a position, `FROM_CENTER_2D`,
-/// `ITER_SORTED_NEAR_TO_FAR`.
+/// `ITER_SORTED_NEAR_TO_FAR`: the search's `ITER_FASTEST` order sorted by
+/// distance with the original's stable mergesort (`SimpleObjectIterator.cpp
+/// :153-232`, `<=` at `:201`), so equal distances keep the reversed
+/// discovery order.
 pub(crate) fn objects_near_to_far_by_center(
+    list: &ObjectList,
+    pos: [f32; 3],
+    max_dist: f32,
+    allow: impl FnMut(usize) -> io::Result<bool>,
+) -> io::Result<Vec<usize>> {
+    let mut found = objects_in_range_of_position(list, pos, max_dist, allow)?;
+    let dist_sqr = |object: usize| {
+        let o = list.objects[object].position;
+        (o[0] - pos[0]).powi(2) + (o[1] - pos[1]).powi(2)
+    };
+    found.sort_by(|&a, &b| dist_sqr(a).total_cmp(&dist_sqr(b)));
+    Ok(found)
+}
+
+/// `iterateObjectsInRange` from a position, `FROM_CENTER_3D`,
+/// `ITER_SORTED_NEAR_TO_FAR`, with the original's stable ties.
+pub(crate) fn objects_near_to_far_by_center_3d(
     list: &ObjectList,
     pos: [f32; 3],
     max_dist: f32,
@@ -1960,13 +1991,14 @@ pub(crate) fn objects_near_to_far_by_center(
         None,
         pos,
         max_dist,
-        DistanceCalc::Center2d,
+        DistanceCalc::Center3d,
         true,
         allow,
     )?;
+    found.reverse();
     let dist_sqr = |object: usize| {
         let o = list.objects[object].position;
-        (o[0] - pos[0]).powi(2) + (o[1] - pos[1]).powi(2)
+        (o[0] - pos[0]).powi(2) + (o[1] - pos[1]).powi(2) + (o[2] - pos[2]).powi(2)
     };
     found.sort_by(|&a, &b| dist_sqr(a).total_cmp(&dist_sqr(b)));
     Ok(found)
@@ -1993,14 +2025,14 @@ pub(crate) fn closest_object_to_position_2d(
 }
 
 /// `iterateObjectsInRange` from a position, measured
-/// `FROM_BOUNDINGSPHERE_3D`, in the order the search finds them.
+/// `FROM_BOUNDINGSPHERE_3D`, in `ITER_FASTEST` order.
 pub(crate) fn objects_in_range_of_position_3d(
     list: &ObjectList,
     pos: [f32; 3],
     max_dist: f32,
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Vec<usize>> {
-    closest_objects_from(
+    Ok(iterator_order(closest_objects_from(
         list,
         None,
         pos,
@@ -2008,5 +2040,5 @@ pub(crate) fn objects_in_range_of_position_3d(
         DistanceCalc::BoundingSphere3d,
         true,
         allow,
-    )
+    )?))
 }

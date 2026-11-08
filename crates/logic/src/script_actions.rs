@@ -647,8 +647,10 @@ fn can_player_garrison(
         && crate::contain::contain_count(list, ctx, target) == 0
 }
 
-/// `iterateObjectsInRange` to `REALLY_FAR` from the unit's center, nearest
-/// first, of what is on or off the map as it is, and passes the filter.
+/// `iterateObjectsInRange` to `REALLY_FAR` from the unit's center,
+/// `FROM_CENTER_3D`, `ITER_SORTED_NEAR_TO_FAR`
+/// (`ScriptActions.cpp:3418,3552`), of what is on or off the map as it is,
+/// and passes the filter.
 fn buildings_near(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -658,7 +660,7 @@ fn buildings_near(
     const REALLY_FAR: f32 = 100000.0 * 10.0;
     let off_map = list.objects[unit].off_map;
     let position = list.objects[unit].position;
-    crate::partition::objects_in_range_of_position_3d(list, position, REALLY_FAR, |other| {
+    crate::partition::objects_near_to_far_by_center_3d(list, position, REALLY_FAR, |other| {
         Ok(other != unit && filter(list, ctx, other) && list.objects[other].off_map == off_map)
     })
 }

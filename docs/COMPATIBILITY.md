@@ -2895,7 +2895,16 @@ port observations, not a retail trace.
    the original. Objects off the grid start with no cell and never look.
    A new game reveals the whole map to the replay observer before any
    object is made. Possible collisions, each pair once, are found for
-   every object that is not immobile. The objects' cached shroudedness
+   every object that is not immobile. Range searches find objects as the
+   `FASTER_GCO` `getClosestObjects` does (ascending cell radius, the
+   `m_radiusVec` offsets, each cell's newest object first, one visit per
+   object) and return them in `ITER_FASTEST` order, the reverse of that
+   discovery, because `SimpleObjectIterator::insert` prepends; the sorted
+   modes sort that list with the original's stable merge sort, so equal
+   distances keep the reversed order, and the script's nearest-building
+   garrison searches sort near to far from the unit's 3D center
+   (`ScriptActions.cpp:3418,3552`). The closest-object queries keep their
+   separate record-low path. The objects' cached shroudedness
    and the display's shroud are not kept. `PartitionCell::crc` adds each
    cell's 16 shroud levels (current then active, each a `Short`) as one
    64-byte block, then its x and y as separate two-byte transfers;

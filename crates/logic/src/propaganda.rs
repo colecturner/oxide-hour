@@ -28,7 +28,9 @@ const WEAPONBONUSCONDITION_ENTHUSIASTIC: u32 = 1 << 8;
 const WEAPONBONUSCONDITION_SUBLIMINAL: u32 = 1 << 15;
 
 /// `PropagandaTowerBehavior`'s state: its last scan's frame and the
-/// objects it found (`m_insideList`, the last found first).
+/// objects it found (`m_insideList`). `doScan` prepends each object the
+/// iterator yields (the iterator is newest-first), so the list ends up in
+/// discovery order, the order its removal loops walk it in.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PropagandaTower {
     pub last_scan_frame: u32,
@@ -144,6 +146,8 @@ fn do_scan(
         .filter(|&other| other != object || data.affects_self)
         .map(|other| list.objects[other].id)
         .collect();
+    // The iterator is discovery order reversed; the original prepends each
+    // object it yields, which reverses that back to discovery order.
     new_inside.reverse();
     let old_inside = std::mem::take(&mut tower(list, object, module).inside);
     for id in old_inside {

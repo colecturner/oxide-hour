@@ -76,7 +76,7 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_NONE);
     }
     // scanClosestTarget: the closest heal pad whose centre is in range,
-    // the first found of those as close.
+    // the first the iterator yields of those as close.
     let pos = list.objects[object].position;
     let mut best: Option<(usize, f32)> = None;
     for other in objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))? {
@@ -292,7 +292,7 @@ fn center_distance_2d(list: &ObjectList, a: usize, b: usize) -> f32 {
 /// and not hidden by stealth; the closest of the primary ones in firing
 /// range, else of the secondary ones, else the closest out of range
 /// (its velocity prediction measures the same distance again). The
-/// first found wins a tie.
+/// first the iterator yields wins a tie.
 fn scan_closest_target(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
