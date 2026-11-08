@@ -2,7 +2,7 @@
 """Run a batch of DeepSeek workers from <batch>/tasks.json (usage: python3 tools/deepseek_batch.py .deepseek/batches/<name> [task ...]) in parallel.
 Each task: {name, write(bool), prompt, cwd?(repo-relative checkout), timeout?, session?}
 Results: <batch>/<name>.done.json and <batch>/submissions.json."""
-import concurrent.futures, json, pathlib, subprocess, sys, time
+import concurrent.futures, json, os, pathlib, subprocess, sys, time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = pathlib.Path(sys.argv[1]).resolve()
 COMMON = ('Work only on Iron Dunes. Read AGENTS.md. Preserve all existing dirty work. No commits, pushes, '
@@ -21,7 +21,8 @@ def run(t):
     cmd += ['--timeout', str(t.get('timeout', 1800)), '-']
     start = time.time()
     with (OUT/f"{t['name']}.jsonl").open('w') as so, (OUT/f"{t['name']}.stderr").open('w') as se:
-        p = subprocess.run(cmd, cwd=cwd, input=COMMON + t['prompt'], text=True, stdout=so, stderr=se)
+        env = dict(os.environ); env.setdefault('CARGO_BUILD_JOBS', os.environ.get('DS_CARGO_JOBS', '4'))
+        p = subprocess.run(cmd, cwd=cwd, input=COMMON + t['prompt'], text=True, stdout=so, stderr=se, env=env)
     ev = []
     for line in (OUT/f"{t['name']}.jsonl").read_text().splitlines():
         try:
@@ -35,7 +36,7 @@ def run(t):
 tasks = json.loads((OUT/'tasks.json').read_text())
 only = set(sys.argv[2:])
 if only: tasks = [t for t in tasks if t['name'] in only]
-with concurrent.futures.ThreadPoolExecutor(max_workers=18) as pool:
+with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '18'))) as pool:
     results = list(pool.map(run, tasks))
 prev = OUT/'submissions.json'
 old = {r['task']: r for r in json.loads(prev.read_text())} if prev.exists() else {}
