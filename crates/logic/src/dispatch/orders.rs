@@ -634,7 +634,7 @@ pub fn handle(
         MSG_SET_MINE_CLEARING_DETAIL => {
             if let Some(id) = *group {
                 let order = members(list, id);
-                group_set_mine_clearing_detail(list, &order, true);
+                group_set_mine_clearing_detail(list, ctx, &order, true);
             }
         }
         _ => return Ok(false),

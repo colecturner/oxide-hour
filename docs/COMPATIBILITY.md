@@ -5589,6 +5589,24 @@ validation are not ported.
     remaining differences are `getTransformMatrix()` bits on 195 objects
     (static map objects included), one construction health, the random
     seed, and the partition, player-list and AI sections downstream of them.
+16. Per-draw RNG parity: the oracle built with `DEBUG_RANDOM_LOGIC` logs
+    every logic draw with its caller, `replay --rng-log` writes the port's
+    draws in the same format and `tools/rng_trace_diff.py` aligns them.
+    Fixes from it: `AIStateMachine`'s constructor makes three
+    `AIAttackMoveStateMachine` sub-machines (`AI_ATTACK_MOVE_TO` and both
+    `AI_ATTACKFOLLOW_WAYPOINT_PATH_*`), each entering `AI_IDLE` and drawing
+    its own idle offset before the main machine's
+    (`reference/ea-AIStates.cpp:690-696,1328,3518-3519,4373-4374`);
+    `MSG_SET_RALLY_POINT` builds a temporary `LocomotorSet` with a
+    `BasicHumanLocomotor` (three constructor draws) before its path check;
+    and `Object::setWeaponSetFlag`/`clearWeaponSetFlag` reload the weapon
+    set immediately, so a dozer building or repairing frees its
+    mine-clearing weapon (`reference/ea-Object.cpp:3054-3073`,
+    `reference/ea-DozerAIUpdate.cpp:779,786`). All 10 corpus replays now
+    match retail draw for draw and in `RandomSeed` through frame 100;
+    `!Golden Replay #1` matches every object field there, leaving the
+    partition (shroud) section, and the other replays also differ in
+    moving-unit transforms.
 
 ## Evidence and limitations
 

@@ -612,6 +612,29 @@ fn set_rally_point_without_an_exit_interface_is_a_no_op() {
 }
 
 #[test]
+fn set_rally_point_constructs_the_basic_human_locomotor() {
+    with_game(|list, ctx| {
+        let tank = create(list, ctx, b"Tank", HUMAN);
+        let before = ctx.random.state();
+        let group = group_with(list, &[]);
+        let mut msg = GameMessage::new(MSG_SET_RALLY_POINT, HUMAN as i32);
+        msg.append_object_id_argument(list.objects[tank].id)
+            .append_location_argument([0.0, 0.0, 0.0]);
+        assert!(send(list, ctx, &msg, group));
+
+        // `doSetRallyPoint` builds a temporary `LocomotorSet`, adds
+        // `BasicHumanLocomotor`, and only then tests the path
+        // (`GameLogicDispatch.cpp:137-154`). `Locomotor`'s constructor draws
+        // angle, offset increment and the offset-increasing flag.
+        let mut expected = Random::from_state(before);
+        expected.real_f32(-std::f32::consts::PI / 6.0, std::f32::consts::PI / 6.0);
+        expected.real_f32(0.8, 1.2);
+        expected.inclusive_i32(0, 1);
+        assert_eq!(ctx.random.state(), expected.state());
+    });
+}
+
+#[test]
 fn set_rally_point_stores_per_exit_interface() {
     with_game(|list, ctx| {
         let factory = create(list, ctx, b"Factory", HUMAN);

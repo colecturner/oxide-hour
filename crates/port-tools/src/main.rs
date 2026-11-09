@@ -14,7 +14,7 @@ Usage:
   iron-dunes-tools vfs-read <game dir> <name> [base game dir]
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
-  iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--until <frame>]
+  iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -22,7 +22,8 @@ vfs-find reports which loose file or archive entry the original would open.
 ini-crc recomputes the INI CRC the engine uses to compare game data.
 object-coverage reports how much of the Object directory the port parses.
 replay --crc-dump writes DebugFrame_%06d.txt for each CRC frame in the
-community build's frame:index text format.";
+community build's frame:index text format. replay --rng-log writes every
+game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -125,6 +126,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok()
                 .and_then(|value| value.parse().ok());
             let mut crc_dump = None;
+            let mut rng_log = None;
             let mut index = 2;
             while index < args.len() {
                 match args[index].to_str() {
@@ -132,6 +134,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         index += 1;
                         let dir = args.get(index).ok_or("--crc-dump needs a directory")?;
                         crc_dump = Some(std::path::PathBuf::from(dir));
+                    }
+                    Some("--rng-log") => {
+                        index += 1;
+                        let file = args.get(index).ok_or("--rng-log needs a file")?;
+                        rng_log = Some(std::path::PathBuf::from(file));
                     }
                     Some("--until") => {
                         index += 1;
@@ -150,6 +157,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 frames,
                 user_data_root,
                 crc_dump,
+                rng_log,
             };
             let summary = iron_dunes_tools::replay::run_replay(
                 &paths,

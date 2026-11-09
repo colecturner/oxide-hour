@@ -46,8 +46,8 @@ use crate::module::{
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
-    set_position, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, LAYER_WALL,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    set_position, set_weapon_set_flag, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND,
+    LAYER_WALL, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{closest_object, objects_in_range_of_position_2d};
 use crate::pathfind::{
@@ -1880,7 +1880,7 @@ pub(crate) fn update_dozer(
         return Ok(UPDATE_SLEEP_NONE);
     }
     if !dozer::has_current_task(list, object, module) {
-        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     }
     dozer::update_primary(
         list,
@@ -1924,7 +1924,7 @@ pub(crate) fn update_worker(
     }
     if ai(list, object, module).worker_as_supply_truck {
         supply::update_machine(list, ctx, object, module)?;
-        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     } else {
         dozer::update_primary(
             list,

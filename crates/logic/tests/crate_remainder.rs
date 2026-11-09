@@ -303,6 +303,14 @@ fn with_game<F>(f: F)
 where
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
 {
+    with_game_seed(1, f);
+}
+
+/// [`with_game`] with a chosen logic random seed.
+fn with_game_seed<F>(seed: u32, f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
+{
     let Game {
         mut data,
         mut players,
@@ -326,7 +334,7 @@ where
     let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
-    let mut random = Random::new(1);
+    let mut random = Random::new(seed);
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut ctx = NewObjectContext {
         things: &data.things,
@@ -430,7 +438,7 @@ fn collect_crate(
 
 #[test]
 fn a_salvage_crate_upgrades_a_weapon_salvager_then_promotes_or_pays_it() {
-    with_game(|list, ctx, human, _computer| {
+    with_game_seed(9_000_000, |list, ctx, human, _computer| {
         let science = ctx.name_keys.name_to_key(b"SCIENCE_GLA");
         ctx.players.players[human].sciences.push(science);
         let human_team = team(ctx, human);
@@ -441,6 +449,17 @@ fn a_salvage_crate_upgrades_a_weapon_salvager_then_promotes_or_pays_it() {
             Some(human_team),
             [100.0, 100.0, 0.0],
         );
+        // The salvager's AI machine draws four idle offsets when its state
+        // machine is constructed: three attack-move sub-machines, then its
+        // own (`reference/ea-AIStates.cpp:690-696`, `:1328`, `:3518-3519`,
+        // `:4373-4374`). The first two crates upgrade the weapon without
+        // drawing (WeaponChance = 100%), so this seed's next draw is the
+        // third crate's 25% level chance: 0.0246, below the chance.
+        let mut expected = Random::new(9_000_000);
+        for _ in 0..4 {
+            expected.inclusive_i32(0, 60);
+        }
+        assert_eq!(ctx.random.state(), expected.state());
         let one = set_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_ONE");
         let two = set_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_TWO");
 
@@ -459,7 +478,8 @@ fn a_salvage_crate_upgrades_a_weapon_salvager_then_promotes_or_pays_it() {
         let crate_object = spawn(list, ctx, b"SalvageCrate", None, [104.0, 100.0, 0.0]);
         let money_after = collect_crate(list, ctx, crate_object);
         let level_after = list.objects[salvager].veterancy_level;
-        // The fixed seed's 25% draw promotes it and leaves the money alone.
+        // With the draws above, the fixed seed's 25% chance promotes it and
+        // leaves the money alone.
         assert_eq!(level_after, level_before + 1);
         assert_eq!(money_after, money_before);
 

@@ -475,17 +475,20 @@ fn a_delayed_delivery_disables_the_transport_from_the_creation_frame() {
         let team = ctx.players.players[1].default_team.unwrap();
         spawn(list, ctx, b"DelayedSite", [100.0, 100.0, 0.0], team);
         // Before the delayed start: the OCL timer starts twice, and the
-        // transport's AI module consumes one draw entering its idle state
-        // in `onObjectCreated`. Each consumes one random word; mirror them
-        // with unit-range draws, then the delayed start's
+        // transport's AI module draws four idle offsets entering its state
+        // machine in `onObjectCreated` (three attack-move sub-machines, then
+        // its own; `reference/ea-AIStates.cpp:690-696`, `:1328`,
+        // `:3518-3519`, `:4373-4374`). Each consumes one random word; mirror
+        // them with six unit-range draws, then the delayed start's
         // `GameLogicRandomValue(0, DelayDeliveryMax)`.
         *ctx.random = Random::new(5);
         let mut expected = Random::new(5);
-        expected.inclusive_i32(1, 1);
-        expected.inclusive_i32(1, 1);
-        expected.inclusive_i32(1, 1);
+        for _ in 0..6 {
+            expected.inclusive_i32(1, 1);
+        }
         let delay = expected.inclusive_i32(0, 30) as u32;
         let transport = run_until_found(list, ctx, b"DelayedTransport");
+        assert_eq!(ctx.random.state(), expected.state());
         let created_frame = ctx.frame - 1;
         let o = &list.objects[transport];
         assert_eq!(

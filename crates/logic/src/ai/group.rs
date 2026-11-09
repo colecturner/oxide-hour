@@ -13,8 +13,8 @@ use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiStateId, CommandSource, GuardMode, GuardTarget, ModuleKind, ModuleState};
 use crate::object::{
-    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
-    NO_FORMATION_ID,
+    clear_weapon_set_flag, layer_for_destination, set_weapon_set_flag, NewObjectContext, ObjectId,
+    ObjectList, INVALID_ID, LAYER_GROUND, NO_FORMATION_ID,
 };
 use crate::partition::active_extent_hi;
 use crate::pathfind::destination::{adjust_destination, adjust_destination_for_group};
@@ -1581,14 +1581,28 @@ pub fn group_is_idle(list: &ObjectList, group: &[usize]) -> bool {
 }
 
 /// `AIGroup::setMineClearingDetail`: `Object::setWeaponSetFlag` (or its
-/// clear) on every member, without the template-set test `setWeaponSetFlag`
-/// does elsewhere: the flag is what `findWeaponTemplateSet` then selects on.
-pub fn group_set_mine_clearing_detail(list: &mut ObjectList, group: &[usize], set: bool) {
+/// clear) on every member, which reloads the weapon set the flag selects.
+pub fn group_set_mine_clearing_detail(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    group: &[usize],
+    set: bool,
+) {
     for &member in group {
         if set {
-            list.objects[member].weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+            set_weapon_set_flag(
+                list,
+                ctx,
+                member,
+                crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
+            );
         } else {
-            list.objects[member].weapon_set_flags &= !crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+            clear_weapon_set_flag(
+                list,
+                ctx,
+                member,
+                crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
+            );
         }
     }
 }

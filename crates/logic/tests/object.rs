@@ -3493,14 +3493,32 @@ fn ai_modules_make_turrets_and_the_normal_locomotors() {
         let increasing = expected.inclusive_i32(0, 1) != 0;
         draws.push((angle, increment, increasing));
     }
-    // Then onObjectCreated enters the idle state, which draws its sleep
-    // offset; the statue and the wanderer draw only that.
-    let offsets = [0; 3].map(|_| expected.inclusive_i32(0, 60) as u16);
+    // Then each AIStateMachine's construction defines the attack-move and
+    // attack-follow waypoint states, whose own machines draw three idle
+    // offsets, before the main machine enters the idle state and draws a
+    // fourth (`reference/ea-AIStates.cpp:690-696`, `:1328`,
+    // `:3518-3519`, `:4373-4374`); the statue and the wanderer draw only
+    // those.
+    let offsets = [0; 3].map(|_| {
+        let attack_move = expected.inclusive_i32(0, 60) as u16;
+        let follow_team = expected.inclusive_i32(0, 60) as u16;
+        let follow_individuals = expected.inclusive_i32(0, 60) as u16;
+        let idle = expected.inclusive_i32(0, 60) as u16;
+        (attack_move, follow_team, follow_individuals, idle)
+    });
     assert_eq!(random, expected);
-    for (&object, &offset) in made.iter().zip(&offsets) {
+    for (&object, &(attack_move, follow_team, follow_individuals, idle)) in
+        made.iter().zip(&offsets)
+    {
         let state = ai(&list.objects[object], 4);
         let machine = state.machine.as_ref().unwrap();
-        assert_eq!(machine.idle_initial_sleep_offset, offset);
+        assert_eq!(machine.attack_move_idle_sleep_offset, attack_move);
+        assert_eq!(machine.attack_follow_team_idle_sleep_offset, follow_team);
+        assert_eq!(
+            machine.attack_follow_individuals_idle_sleep_offset,
+            follow_individuals
+        );
+        assert_eq!(machine.idle_initial_sleep_offset, idle);
         assert!(machine.idle_inited && state.randomly_offset_mood_check);
     }
 
@@ -3805,7 +3823,8 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         art: None,
     };
     let index = new_object(&mut list, &mut ctx, template, None, 0).unwrap();
-    // The normal (hover) locomotor, the idle offset, then the taxiing
+    // The normal (hover) locomotor, then the AI machine's four idle offsets
+    // (the three attack-move sub-machines', then its own), then the taxiing
     // (feet) locomotor.
     let pi = std::f32::consts::PI;
     let locomotor = |expected: &mut Random| {
@@ -3814,6 +3833,9 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
         expected.inclusive_i32(0, 1);
     };
     locomotor(&mut expected);
+    let attack_move = expected.inclusive_i32(0, 60) as u16;
+    let follow_team = expected.inclusive_i32(0, 60) as u16;
+    let follow_individuals = expected.inclusive_i32(0, 60) as u16;
     let offset = expected.inclusive_i32(0, 60) as u16;
     locomotor(&mut expected);
     assert_eq!(random, expected);
@@ -3824,10 +3846,14 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
     // GROUND only: the hover surfaces were cleared with the normal set.
     assert_eq!(state.locomotor_set.valid_surfaces, 0b1);
     assert_eq!(state.locomotor_set.locomotors[0].donut_timer, 78);
+    let machine = state.machine.as_ref().unwrap();
+    assert_eq!(machine.attack_move_idle_sleep_offset, attack_move);
+    assert_eq!(machine.attack_follow_team_idle_sleep_offset, follow_team);
     assert_eq!(
-        state.machine.as_ref().unwrap().idle_initial_sleep_offset,
-        offset
+        machine.attack_follow_individuals_idle_sleep_offset,
+        follow_individuals
     );
+    assert_eq!(machine.idle_initial_sleep_offset, offset);
     assert_eq!(state.next_mood_check_time, 13);
 }
 
@@ -4636,18 +4662,31 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
         assert_eq!(list.objects[other].contained_by, None);
     }
 
-    // The payload's AI modules draw before the carrier's own.
+    // Each AI machine's construction draws the three attack-move
+    // sub-machines' idle offsets and its own; the payload's AI modules draw
+    // before the carrier's own.
+    let machine_offsets = |o: usize| {
+        list.objects[o].modules.iter().find_map(|m| match &m.state {
+            ModuleState::Ai(ai) => ai.machine.as_ref().map(|m| {
+                (
+                    m.attack_move_idle_sleep_offset,
+                    m.attack_follow_team_idle_sleep_offset,
+                    m.attack_follow_individuals_idle_sleep_offset,
+                    m.idle_initial_sleep_offset,
+                )
+            }),
+            _ => None,
+        })
+    };
+    let offsets: Vec<_> = [1, 3, 0].iter().map(|&o| machine_offsets(o)).collect();
     let mut expected = Random::new(1);
     let draws: Vec<_> = (0..3)
-        .map(|_| expected.inclusive_i32(0, 60) as u16)
-        .collect();
-    let offsets: Vec<_> = [1, 3, 0]
-        .iter()
-        .map(|&o| {
-            list.objects[o].modules.iter().find_map(|m| match &m.state {
-                ModuleState::Ai(ai) => ai.machine.as_ref().map(|m| m.idle_initial_sleep_offset),
-                _ => None,
-            })
+        .map(|_| {
+            let attack_move = expected.inclusive_i32(0, 60) as u16;
+            let follow_team = expected.inclusive_i32(0, 60) as u16;
+            let follow_individuals = expected.inclusive_i32(0, 60) as u16;
+            let idle = expected.inclusive_i32(0, 60) as u16;
+            (attack_move, follow_team, follow_individuals, idle)
         })
         .collect();
     assert_eq!(offsets, draws.into_iter().map(Some).collect::<Vec<_>>());

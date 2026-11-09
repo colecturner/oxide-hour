@@ -64,6 +64,18 @@ pub struct ReplayOptions {
     /// Write the community build's CRC debug text for each CRC frame to
     /// this directory as `DebugFrame_%06d.txt`.
     pub crc_dump: Option<PathBuf>,
+    /// Write every game-logic random draw to this file in the community
+    /// build's `DEBUG_RANDOM_LOGIC` format, including pre-frame-0 setup.
+    pub rng_log: Option<PathBuf>,
+}
+
+/// Flushes and removes the thread-local random log on every exit path.
+struct RngLogGuard;
+
+impl Drop for RngLogGuard {
+    fn drop(&mut self) {
+        iron_dunes_core::random::take_logic_rng_log();
+    }
 }
 
 /// One interval's expected-versus-computed comparison.
@@ -269,6 +281,16 @@ pub fn run_replay(
 ) -> io::Result<ReplaySummary> {
     let bytes = std::fs::read(replay_path)?;
     let replay = parse_replay_strict(&bytes)?;
+    // The sink covers the whole run, including `startNewGame`'s pre-frame-0
+    // draws. Retail's `getFrame()` is 0 until the first update.
+    let _rng_log_guard = if let Some(path) = &options.rng_log {
+        let file = std::fs::File::create(path)?;
+        iron_dunes_core::random::install_logic_rng_log(file);
+        iron_dunes_core::random::set_logic_rng_frame(0);
+        Some(RngLogGuard)
+    } else {
+        None
+    };
     let mut game_info: GameInfo = replay
         .header
         .game_info
@@ -538,6 +560,7 @@ pub fn run_replay(
     let mut frozen_attempts = 0u32;
 
     for _ in 0..frames {
+        iron_dunes_core::random::set_logic_rng_frame(ctx.frame);
         // Frame 0's CRC is computed so it can be reported, then discarded:
         // retail's `startNewGame` runs inside frame 0 after that frame's CRC
         // point has passed with no game (the first interval the recorder
@@ -700,6 +723,7 @@ mod tests {
                 frames: None,
                 user_data_root: Some(root),
                 crc_dump: None,
+                rng_log: None,
             },
         )
         .expect("run the Kana replay");

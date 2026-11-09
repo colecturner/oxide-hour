@@ -27,8 +27,8 @@ use crate::module::{
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
-    NewObjectContext, ObjectId, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
-    OBJECT_STATUS_UNDER_CONSTRUCTION,
+    clear_weapon_set_flag, set_weapon_set_flag, NewObjectContext, ObjectId, ObjectList,
+    CONSTRUCTION_COMPLETE, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{
     boundary_distance_2d_from, closest_object_by_center, handle_partition_cell_maintenance,
@@ -354,23 +354,29 @@ fn primary_idle(
 ) -> io::Result<()> {
     let now = ctx.frame;
     let player = controlling_player(list, ctx, object) as i32;
-    let o = &mut list.objects[object];
-    let ModuleState::Ai(ai) = &mut o.modules[module].state else {
-        unreachable!("an AI module");
+    let newly_marked = {
+        let o = &mut list.objects[object];
+        let ModuleState::Ai(ai) = &mut o.modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let ai_idle = ai.is_idle();
+        let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
+        let newly_marked = ai_idle && !idle.is_marked_as_idle;
+        if newly_marked {
+            idle.idle_player_number = player;
+            idle.is_marked_as_idle = true;
+        }
+        if idle.is_marked_as_idle && !ai_idle {
+            idle.idle_player_number = -1;
+            idle.is_marked_as_idle = false;
+        }
+        if !ai_idle {
+            idle.idle_too_long_timestamp = now;
+        }
+        newly_marked
     };
-    let ai_idle = ai.is_idle();
-    let idle = ai.dozer.as_mut().expect("a dozer's primary machine");
-    if ai_idle && !idle.is_marked_as_idle {
-        idle.idle_player_number = player;
-        idle.is_marked_as_idle = true;
-        o.weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
-    }
-    if idle.is_marked_as_idle && !ai_idle {
-        idle.idle_player_number = -1;
-        idle.is_marked_as_idle = false;
-    }
-    if !ai_idle {
-        idle.idle_too_long_timestamp = now;
+    if newly_marked {
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     }
     let no_task = {
         let idle = dozer(list, object, module);
@@ -391,7 +397,7 @@ fn primary_idle(
             private_repair(list, ctx, object, target)?;
             return Ok(());
         }
-        list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
         if let Some(mine) = find_mine(list, ctx, object, range)? {
             ai_attack_object_with_max_shots(
                 list,
@@ -522,7 +528,7 @@ fn enter_primary_idle(
     d.goal = INVALID_ID;
     d.idle_too_long_timestamp = now;
     d.is_marked_as_idle = false;
-    list.objects[object].weapon_set_flags |= WEAPONSET_MINE_CLEARING_DETAIL;
+    set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     check_idle_transitions(list, object, module);
 }
 
@@ -836,10 +842,11 @@ fn do_build_action(
         list.objects[goal].builder = id;
         if list.objects[goal].construction_percent >= 100.0 {
             finish_structure(list, ctx, object, module, goal, player)?;
+            set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
             return Ok(true);
         }
     }
-    list.objects[object].weapon_set_flags &= !WEAPONSET_MINE_CLEARING_DETAIL;
+    clear_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     Ok(false)
 }
 
@@ -859,6 +866,7 @@ fn do_repair_action(
     let max = max_health(&list.objects[goal]);
     if health == max {
         task_complete_repair(list, object, module);
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
         return Ok(true);
     }
     let amount = max * repair_rate / LOGICFRAMES_PER_SECOND;
@@ -866,9 +874,10 @@ fn do_repair_action(
     // the next.
     if !attempt_healing_from_sole_benefactor(list, ctx, goal, amount, object, 2)? {
         task_complete_repair(list, object, module);
+        set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
         return Ok(true);
     }
-    list.objects[object].weapon_set_flags &= !WEAPONSET_MINE_CLEARING_DETAIL;
+    clear_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     Ok(false)
 }
 

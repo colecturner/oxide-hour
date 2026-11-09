@@ -344,21 +344,35 @@ fn script(actions: Vec<ScriptAction>) -> ScriptList {
 /// assigns `getUnpackTime() * variation` to an `UnsignedInt`, truncating.
 /// `UnpackTime = 7300` msec is `ceil(7300 * 30 / 1000) = 219` frames
 /// (`reference/ea-INI.cpp:1717-1721`, `reference/ea-GameCommon.h:78-86`).
-/// Making the object draws four logic numbers first: the locomotor's wander
-/// angle, wander length factor and wander direction
-/// (`crates/logic/src/locomotor.rs:59-68`) and the AI idle countdown offset
-/// (`crates/logic/src/module.rs:1731`). The fifth draw is the variation,
-/// `0.9965096`, so 219 frames truncate to 218.
+/// Making the object draws the locomotor's wander angle, wander length
+/// factor and wander direction (`crates/logic/src/locomotor.rs:59-68`),
+/// then the AI machine's four idle countdown offsets: three for the
+/// attack-move sub-machines and one for the machine itself
+/// (`crates/logic/src/module.rs:1745-1774`, `reference/ea-AIStates.cpp:690-696`,
+/// `:1328`, `:3518-3519`, `:4373-4374`). The eighth draw is the variation;
+/// with seed 1 it is `0.8963189`, so 219 frames truncate to 196.
 #[test]
 fn a_stock_hacker_enters_unpacking_with_the_retail_timing() {
     with_game(ScriptList::default(), |list, ctx, _, team| {
+        let mut expected = Random::new(1);
+        let pi = std::f32::consts::PI;
+        expected.real_f32(-pi / 6.0, pi / 6.0);
+        expected.real_f32(0.8, 1.2);
+        expected.inclusive_i32(0, 1);
+        for _ in 0..4 {
+            expected.inclusive_i32(0, 60);
+        }
+        let variation = expected.real_f32(0.5, 1.5);
+        let expected_frames = (219.0 * variation) as u32;
+
         let hacker = spawn(list, ctx, b"ChinaInfantryHacker", team, [100.0, 100.0, 0.0]);
         let button = button(ctx);
         do_command_button(list, ctx, hacker, button, CommandSource::Script)
             .expect("the stock hacker starts its hack");
+        assert_eq!(ctx.random.state(), expected.state());
         match machine_state(list, hacker) {
             AiStateId::HackInternetUnpacking { frames_remaining } => {
-                assert_eq!(frames_remaining, 218);
+                assert_eq!(frames_remaining, expected_frames);
             }
             other => panic!("expected UNPACKING, got {other:?}"),
         }

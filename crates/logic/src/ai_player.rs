@@ -23,8 +23,8 @@ use crate::module::{
     CommandSource, DozerBuildTask, DozerRepairTask, ModuleState, IDLE_COUNTDOWN_DELAY,
 };
 use crate::object::{
-    new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
-    OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, set_orientation, set_position, set_weapon_set_flag, NewObjectContext, ObjectId,
+    ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{self, handle_partition_cell_maintenance, HUGE_DIST};
 use crate::pathfind::destination::{
@@ -1909,7 +1909,12 @@ pub(crate) fn new_build_task(
     }
     idle.is_marked_as_idle = false;
     idle.idle_too_long_timestamp = now;
-    o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+    set_weapon_set_flag(
+        list,
+        ctx,
+        dozer,
+        crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
+    );
     crate::ai::dozer::check_idle_transitions(list, dozer, module);
     Ok(())
 }
@@ -1971,7 +1976,12 @@ pub(crate) fn new_repair_task(
     }
     idle.is_marked_as_idle = false;
     idle.idle_too_long_timestamp = now;
-    o.weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+    set_weapon_set_flag(
+        list,
+        ctx,
+        dozer,
+        crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
+    );
     crate::ai::dozer::check_idle_transitions(list, dozer, module);
     Ok(())
 }

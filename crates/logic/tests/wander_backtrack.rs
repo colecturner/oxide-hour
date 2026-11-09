@@ -211,7 +211,11 @@ fn wandering_follows_a_reciprocal_path_back_and_forth_without_ending() {
 #[test]
 fn a_junction_can_choose_the_link_back_to_the_waypoint_just_left() {
     // From wp1, whose links are the back-link to wp0 and the way to wp2,
-    // the compiled game chooses either, uniformly.
+    // the compiled game chooses either, uniformly. Start the wander at the
+    // junction itself: the constructor draws its locomotor's three values
+    // and its AI machine's four idle offsets (`reference/ea-AIStates.cpp:
+    // 690-696`, `:1328`, `:3518-3519`, `:4373-4374`), so even seeds take
+    // the back-link and odd seeds the forward one.
     let waypoints = [
         waypoint(1, [160.0, 200.0, 0.0], vec![1, 2]),
         waypoint(2, [220.0, 200.0, 0.0], vec![0, 2]),
@@ -220,33 +224,15 @@ fn a_junction_can_choose_the_link_back_to_the_waypoint_just_left() {
     let mut from_wp1 = Vec::new();
     for seed in 0..16 {
         with_game(seed, &waypoints, |list, ctx| {
-            // A first unit's creation draws four times; a second one puts
-            // the junction's first choice past the generator's fixed low
-            // bits, so the seeds explore both links.
-            let team = ctx.players.players[0].default_team;
-            let thing = ctx.things.find_index(b"Walker").expect("a Walker");
-            let bystander = new_object(list, ctx, thing, team, 0).unwrap();
-            set_position(list, ctx, bystander, [500.0, 100.0, 0.0]).unwrap();
-            let unit = wandering_unit(list, ctx, [100.0, 200.0, 0.0], 0);
-            let mut current = 0;
-            let mut passed_wp0 = false;
+            let unit = wandering_unit(list, ctx, [100.0, 200.0, 0.0], 1);
             for _ in 0..1200 {
                 update_objects(list, ctx).unwrap();
-                // A terminal waypoint (wp2) ends the state, which ends this
-                // seed's path before it could pass wp1.
                 let Some((at, _)) = wander_state(list, unit) else {
                     break;
                 };
-                if at != current {
-                    if current == 0 && at == 1 {
-                        passed_wp0 = true;
-                    } else if passed_wp0 && current == 1 {
-                        from_wp1.push((at, seed));
-                    }
-                    current = at;
-                    if passed_wp0 && current != 1 {
-                        break;
-                    }
+                if at != 1 {
+                    from_wp1.push((at, seed));
+                    break;
                 }
             }
         });

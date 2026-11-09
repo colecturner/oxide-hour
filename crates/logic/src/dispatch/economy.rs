@@ -264,14 +264,15 @@ pub fn handle(
             let Some(destination) = location(msg, 1) else {
                 return Ok(true);
             };
-            // `doSetRallyPoint`: the BasicHumanLocomotor's surfaces must
-            // join the object's position to the chosen point.
+            // `doSetRallyPoint`: it builds a temporary `LocomotorSet`, adds
+            // `BasicHumanLocomotor` to it, and asks whether that locomotor's
+            // surfaces join the object to the chosen point
+            // (`GameLogicDispatch.cpp:137-154`). Constructing the locomotor
+            // draws its three logic random values, as retail does.
             let key = ctx.name_keys.name_to_key(b"BasicHumanLocomotor");
-            let surfaces = ctx
-                .locomotors
-                .templates
-                .get(&key)
-                .map_or(0, |locomotor| locomotor.surfaces);
+            let mut locomotor_set = crate::locomotor::LocomotorSet::default();
+            locomotor_set.add(key, ctx.locomotors, ctx.frame, ctx.random);
+            let surfaces = locomotor_set.valid_surfaces;
             let from = list.objects[object].position;
             if !crate::pathfind::destination::client_safe_quick_does_path_exist(
                 list,

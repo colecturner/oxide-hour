@@ -966,6 +966,18 @@ pub struct AiMachine {
     /// `AIIdleState`'s `m_initialSleepOffset` and `m_inited`.
     pub idle_initial_sleep_offset: u16,
     pub idle_inited: bool,
+    /// `AI_ATTACK_MOVE_TO`'s `AIAttackMoveStateMachine` idle state's
+    /// `m_initialSleepOffset`, drawn when `AIStateMachine`'s constructor
+    /// defines that state. Retail reads it through the sub-machine's
+    /// `AIIdleState::doInitIdleState`/update sleep; the port does not model
+    /// that sub-machine's idle updates yet.
+    pub attack_move_idle_sleep_offset: u16,
+    /// `AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM`'s
+    /// `AIAttackMoveStateMachine` idle state's `m_initialSleepOffset`.
+    pub attack_follow_team_idle_sleep_offset: u16,
+    /// `AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`'s
+    /// `AIAttackMoveStateMachine` idle state's `m_initialSleepOffset`.
+    pub attack_follow_individuals_idle_sleep_offset: u16,
     /// `StateMachine::m_sleepTill`, 0 when awake.
     pub sleep_till: u32,
     /// The current state.
@@ -1449,7 +1461,7 @@ pub(crate) const LOCOMOTORSET_SUPERSONIC: usize = 6;
 pub(crate) const LOCOMOTORSET_TAXIING: usize = 5;
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds.
-pub(crate) const IDLE_COUNTDOWN_DELAY: i32 = 60;
+pub const IDLE_COUNTDOWN_DELAY: i32 = 60;
 
 impl Turret {
     /// `TurretAI::TurretAI`: its state machine starts idle, and entering
@@ -1731,10 +1743,28 @@ impl Module {
         };
         let ai = data.ai_update().expect("AI module data");
         if state.machine.is_none() {
+            // `AIStateMachine`'s constructor defines `AI_ATTACK_MOVE_TO` and
+            // the two `AI_ATTACKFOLLOW_WAYPOINT_PATH_*` states before the
+            // machine is initialized, in that order. Each of their state
+            // constructors makes an `AIAttackMoveStateMachine` and calls
+            // `initDefaultState`, whose default `AI_IDLE` state draws its own
+            // `m_initialSleepOffset` (`reference/ea-AIStates.cpp:690-696`,
+            // `:3518-3519`, `:4373-4374`, `:1328`). Keep the three offsets in
+            // the order the sub-machines are constructed; the main machine
+            // then enters its own idle state for the fourth draw.
+            let attack_move_idle_sleep_offset =
+                random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+            let attack_follow_team_idle_sleep_offset =
+                random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+            let attack_follow_individuals_idle_sleep_offset =
+                random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
             let offset = random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
             state.machine = Some(AiMachine {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
+                attack_move_idle_sleep_offset,
+                attack_follow_team_idle_sleep_offset,
+                attack_follow_individuals_idle_sleep_offset,
                 sleep_till: 0,
                 state: AiStateId::Idle,
                 goal_position: [0.0; 3],
