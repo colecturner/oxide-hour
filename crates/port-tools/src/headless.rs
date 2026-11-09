@@ -29,7 +29,7 @@ use iron_dunes_logic::game_logic::{
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
+use iron_dunes_logic::partition::{self, PartitionManager};
 use iron_dunes_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
@@ -403,6 +403,40 @@ fn player_with_name(
     })
 }
 
+/// One occupied game slot for `startNewGame`'s shroud pass: the player the
+/// slot created and whether the slot's template is the observer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StartupShroudSlot {
+    player: usize,
+    observer_template: bool,
+}
+
+/// `GameLogic::startNewGame`'s initial shroud
+/// (`reference/ea-GameLogic.cpp:1727-1756`): `ReplayObserver` is revealed
+/// permanently, then every occupied slot is revealed permanently for an
+/// observer template or, when `UseShroud` is off, once for an ordinary
+/// player, which leaves the map fogged rather than shrouded.
+///
+/// A skirmish start sets `TheGameInfo` to `TheSkirmishGameInfo`
+/// (`reference/ea-GameLogic.cpp:1198-1203`), so it takes the same `game`
+/// slot loop as a replay; `isShroudInMultiplayer` is not conditional on a
+/// network session.
+fn reveal_start_new_game_shroud(
+    partition: &mut PartitionManager,
+    observer: usize,
+    slots: &[StartupShroudSlot],
+    shroud_in_multiplayer: bool,
+) {
+    partition.reveal_map_for_player_permanently(observer);
+    for slot in slots {
+        if slot.observer_template {
+            partition.reveal_map_for_player_permanently(slot.player);
+        } else if !shroud_in_multiplayer {
+            partition.reveal_map_for_player(slot.player);
+        }
+    }
+}
+
 /// Assemble a two-slot America skirmish on a stock map and run its first
 /// frames. `on_frame` is called with the live object list, the object
 /// context and `ctx.frame` immediately before that frame's
@@ -569,7 +603,27 @@ where
     let mut list = ObjectList::default();
     list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
     list.partition.init(&data.global_data, Some(&terrain));
-    list.partition.reveal_map_for_player_permanently(observer);
+    // `startNewGame`'s shroud, after the pathfinder's new map and before the
+    // map objects load (`reference/ea-GameLogic.cpp:1727-1756`). A skirmish
+    // start is a `GameInfo` game (`:1198-1203`), so it takes the same slot
+    // loop as a replay. Both occupied skirmish slots are ordinary America
+    // players, not the observer template, so with `UseShroud = No` each gets
+    // the one-time reveal that leaves the map fogged.
+    reveal_start_new_game_shroud(
+        &mut list.partition,
+        observer,
+        &[
+            StartupShroudSlot {
+                player: player0,
+                observer_template: false,
+            },
+            StartupShroudSlot {
+                player: computer,
+                observer_template: false,
+            },
+        ],
+        data.multiplayer.shroud_in_multiplayer,
+    );
     list.scripts = Some(scripts);
     let options_for_placement = PlacementOptions {
         use_trees: data.global_data.use_trees,
@@ -657,4 +711,102 @@ where
         frames_run,
         stop,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iron_dunes_data::global_data::GlobalData;
+    use iron_dunes_logic::partition::CellShroudStatus;
+    use iron_dunes_logic::player::MAX_PLAYER_COUNT;
+
+    /// `GlobalData::default`'s zero cell size is clamped to one, and the unit
+    /// extent's ceiling makes a 2x2 grid.
+    fn manager() -> PartitionManager {
+        let mut manager = PartitionManager::default();
+        manager.init(&GlobalData::default(), None);
+        manager
+    }
+
+    fn statuses(manager: &PartitionManager, player: usize) -> Vec<CellShroudStatus> {
+        manager
+            .cells
+            .iter()
+            .map(|cell| cell.shroud_status(player))
+            .collect()
+    }
+
+    fn ordinary(player: usize) -> StartupShroudSlot {
+        StartupShroudSlot {
+            player,
+            observer_template: false,
+        }
+    }
+
+    #[test]
+    fn skirmish_shroud_on_reveals_only_the_observer() {
+        let mut manager = manager();
+        reveal_start_new_game_shroud(&mut manager, 0, &[ordinary(1), ordinary(2)], true);
+        assert_eq!(manager.cell_count, [2, 2]);
+        assert!(statuses(&manager, 0)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Clear));
+        for player in 1..=3 {
+            assert!(
+                statuses(&manager, player)
+                    .iter()
+                    .all(|&status| status == CellShroudStatus::Shrouded),
+                "player {player} was revealed with shroud on"
+            );
+        }
+    }
+
+    #[test]
+    fn skirmish_shroud_off_fogs_every_occupied_ordinary_slot() {
+        let mut manager = manager();
+        reveal_start_new_game_shroud(&mut manager, 0, &[ordinary(1), ordinary(2)], false);
+        assert!(statuses(&manager, 0)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Clear));
+        for player in 1..=2 {
+            assert!(
+                statuses(&manager, player)
+                    .iter()
+                    .all(|&status| status == CellShroudStatus::Fogged),
+                "player {player} did not get the one-time reveal"
+            );
+        }
+        // A player with no slot keeps the passive shroud.
+        assert!(statuses(&manager, 3)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Shrouded));
+    }
+
+    #[test]
+    fn an_occupied_observer_slot_is_revealed_permanently_even_with_shroud_on() {
+        let mut manager = manager();
+        reveal_start_new_game_shroud(
+            &mut manager,
+            0,
+            &[
+                StartupShroudSlot {
+                    player: 1,
+                    observer_template: true,
+                },
+                ordinary(2),
+            ],
+            true,
+        );
+        assert!(statuses(&manager, 1)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Clear));
+        // A permanent reveal leaves the looker in place; undo fogged the map.
+        manager.undo_reveal_map_for_player_permanently(1, MAX_PLAYER_COUNT);
+        assert!(statuses(&manager, 1)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Fogged));
+        assert!(statuses(&manager, 2)
+            .iter()
+            .all(|&status| status == CellShroudStatus::Shrouded));
+    }
 }
