@@ -6121,6 +6121,17 @@ validation are not ported.
     keeps the position kind separately from an empty object target; in
     `366648` technical 266 no longer fires at its move goal at frames 3175,
     3181 and 3187, and its next shot is the oracle's 3191.
+76. `tryToRotateVector3D` builds its rotation from the x87 `FSIN`/`FCOS`
+    results still on the stack (`ea-Locomotor.cpp` 115-173; oracle build
+    `0x607eb9`-`0x607f96`): under the 24-bit precision control each
+    product and sum rounds to `Real`, but the 64-bit trigonometric values
+    enter the first multiplies unrounded (`x*x + (1-x*x)*cos`,
+    `(1-cos)*y*x`, `z*sin`). Its dot product adds the z and y products
+    before x, and `Matrix3D::Rotate_Vector` adds the z and x products before
+    y (`0x607d2a`-`0x607d3e`, `0x8b7150`). The port follows that sequence;
+    in `05-01-50` missiles 517 and 518 match the oracle's frame-3399 and
+    frame-3400 transform bits, and the replay matches its recorded CRCs
+    through frame 5100.
 
 ## Evidence and limitations
 

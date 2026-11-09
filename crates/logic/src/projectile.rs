@@ -171,7 +171,10 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 /// `Vector3::Normalize`: a zero vector stays as it is.
 pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    // The retail build's `Length2` evaluates z² + y² before adding x²;
+    // the x87 stack order is visible in the normalized result
+    // (`reference/ea-vector3.h:469-472`).
+    let len2 = v[2] * v[2] + v[1] * v[1] + v[0] * v[0];
     if len2 == 0.0 {
         return v;
     }
@@ -877,4 +880,35 @@ pub(crate) fn update_height_die(
     let result = height_die_update(list, ctx, object, data, &mut state);
     list.objects[object].modules[module].state = ModuleState::HeightDie(state);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 05-01-50 object 517's launch transform at frame 3396. The oracle
+    /// prints the 3x4 `Matrix3D`; the x axis is the normalized launch
+    /// direction and the last column the position.
+    #[test]
+    fn missile_launch_transform_matches_retail_frame_3396() {
+        let pos = [
+            f32::from_bits(0x44CB_C0DB),
+            f32::from_bits(0x44E5_D3C4),
+            f32::from_bits(0x4172_A548),
+        ];
+        let dir = [
+            f32::from_bits(0xBF15_76C9),
+            f32::from_bits(0xBF4F_D672),
+            0.0,
+        ];
+        let matrix = build_transform_matrix(pos, dir);
+        assert_eq!(
+            matrix.0.map(|row| row.map(f32::to_bits)),
+            [
+                [0xBF15_76C9, 0x3F4F_D674, 0x0000_0000, 0x44CB_C0DB],
+                [0xBF4F_D672, 0xBF15_76CA, 0x0000_0000, 0x44E5_D3C4],
+                [0x0000_0000, 0x0000_0000, 0x3F7F_FFFE, 0x4172_A548],
+            ]
+        );
+    }
 }

@@ -7,6 +7,7 @@
 //! (`Locomotor::locoUpdate_moveTowardsPosition`): it turns the object
 //! and pushes it with motive forces, which physics then integrates.
 use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template};
+use crate::art::mul_x87_f32;
 use crate::art::Matrix3D;
 use crate::body::damage_state;
 use crate::game_logic::is_kind_of;
@@ -828,7 +829,9 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
     }
     let cur_dir = normalize(cur);
     let goal_dir = normalize(goal);
-    let cosine = cur_dir[0] * goal_dir[0] + cur_dir[1] * goal_dir[1] + cur_dir[2] * goal_dir[2];
+    // `Vector3::Dot_Product` adds the z and y products before x
+    // (`0x607d2a-0x607d3e`).
+    let cosine = (cur_dir[2] * goal_dir[2] + cur_dir[1] * goal_dir[1]) + cur_dir[0] * goal_dir[0];
     let between = iron_dunes_core::fast_math::x87_acos(cosine.clamp(-1.0, 1.0));
     if between.abs() <= max_angle {
         return (between, goal_dir);
@@ -839,25 +842,31 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
         cur_dir[2] * goal_dir[0] - cur_dir[0] * goal_dir[2],
         cur_dir[0] * goal_dir[1] - cur_dir[1] * goal_dir[0],
     ]);
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(max_angle);
+    // `0x607eb9`: `FSIN` and `FCOS` leave 64-bit significands on the x87
+    // stack, while the unit's 24-bit precision control rounds each
+    // arithmetic result to `Real`.  `1 - cos` is one rounded subtraction,
+    // but every product with sine or cosine uses the unrounded
+    // trigonometric result before it is rounded to `Real`.
+    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(max_angle);
+    let sin = sin.round_to_x87();
+    let cos = cos.round_to_x87();
+    let one_minus_cos = iron_dunes_core::fast_math::X87Dd::ONE.sub(cos);
+    let d = iron_dunes_core::fast_math::x87_round_to_f32(one_minus_cos.hi, one_minus_cos.lo);
+    let xy = d * y * x;
+    let zs = mul_x87_f32(z, sin);
+    let zx = d * z * x;
+    let ys = mul_x87_f32(y, sin);
+    let yz = d * z * y;
+    let xs = mul_x87_f32(x, sin);
     let rows = [
-        [
-            x * x + c * (1.0 - x * x),
-            x * y * (1.0 - c) - z * s,
-            z * x * (1.0 - c) + y * s,
-        ],
-        [
-            x * y * (1.0 - c) + z * s,
-            y * y + c * (1.0 - y * y),
-            y * z * (1.0 - c) - x * s,
-        ],
-        [
-            z * x * (1.0 - c) - y * s,
-            y * z * (1.0 - c) + x * s,
-            z * z + c * (1.0 - z * z),
-        ],
+        [x * x + mul_x87_f32(1.0 - x * x, cos), xy - zs, zx + ys],
+        [xy + zs, y * y + mul_x87_f32(1.0 - y * y, cos), yz - xs],
+        [zx - ys, yz + xs, z * z + mul_x87_f32(1.0 - z * z, cos)],
     ];
-    let actual = rows.map(|r| r[0] * cur_dir[0] + r[1] * cur_dir[1] + r[2] * cur_dir[2]);
+    // `Matrix3D::Rotate_Vector` (0x8b7150) adds the z and x products
+    // before the y product: `(R02*vz + R00*vx) + R01*vy`. The association
+    // is visible in 05-01-50's missile 517 transform at frame 3399.
+    let actual = rows.map(|r| (r[2] * cur_dir[2] + r[0] * cur_dir[0]) + r[1] * cur_dir[1]);
     (max_angle, actual)
 }
 
@@ -1735,6 +1744,43 @@ mod tests {
         assert!(
             valid_movement_terrain_on_layer(&list, 2, ground, middle),
             "the deck cell is clear for the unit standing on the bridge"
+        );
+    }
+
+    /// 05-01-50 object 517 at frame 3398: the missile's forward direction
+    /// and braking goal turn by the template's 10-degree rate.  The x87
+    /// matrix build keeps the 64-bit `FSIN`/`FCOS` results on the stack;
+    /// `buildTransformMatrix` then rounds each operation, and the oracle
+    /// prints the resulting transform at frame 3399.
+    #[test]
+    fn missile_turn_matches_retail_frame_3399() {
+        let forward = [
+            f32::from_bits(0xBF15_76C9),
+            f32::from_bits(0xBF4F_D672),
+            0.0,
+        ];
+        let goal = [
+            f32::from_bits(0xC191_8A40),
+            f32::from_bits(0xC1AF_60C0),
+            f32::from_bits(0xC104_210F),
+        ];
+        let angle = f32::from_bits(0x3E32_B8C2);
+        let (_, actual) = try_to_rotate_vector_3d(angle, forward, goal);
+        assert_eq!(
+            actual.map(f32::to_bits),
+            [0xBF1B_921D, 0xBF46_A7D6, 0xBE2C_F57E]
+        );
+        let matrix = build_transform_matrix(
+            [0x44CA_7269, 0x44E4_1848, 0x4154_F1F0].map(f32::from_bits),
+            actual,
+        );
+        assert_eq!(
+            matrix.0.map(|row| row.map(f32::to_bits)),
+            [
+                [0xBF1B_921D, 0x3F49_8D2D, 0xBDD5_472E, 0x44CA_7269],
+                [0xBF46_A7D6, 0xBF1D_D6AB, 0xBE08_2C22, 0x44E4_1848],
+                [0xBE2C_F57E, 0x0000_0000, 0x3F7C_5264, 0x4154_F1F0],
+            ]
         );
     }
 }

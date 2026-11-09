@@ -50,7 +50,7 @@ fn sin_x87_cos_f32(angle: f32) -> (iron_dunes_core::fast_math::X87Dd, f32) {
     )
 }
 
-fn mul_x87_f32(value: f32, extended: iron_dunes_core::fast_math::X87Dd) -> f32 {
+pub(crate) fn mul_x87_f32(value: f32, extended: iron_dunes_core::fast_math::X87Dd) -> f32 {
     let product = iron_dunes_core::fast_math::X87Dd::from_f64(f64::from(value)).mul(extended);
     iron_dunes_core::fast_math::x87_round_to_f32(product.hi, product.lo)
 }
