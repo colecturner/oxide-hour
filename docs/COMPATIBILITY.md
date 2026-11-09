@@ -6164,6 +6164,15 @@ validation are not ported.
     transition to `AI_IDLE`. In `05-01-50` the extra draw for object 495 at
     frame 5229 changed object 511's wander goal at 5237; without it the
     random stream matches the oracle through frame 5250.
+81. `AIUpdateInterface::computePath` and `computeQuickPath` begin with
+    `destroyPath` (`ea-AIUpdate.cpp` 1645, 1675-1680), which clears the
+    path, `m_waitingForPath` and the locomotor goal (`:2025-2036`); the move
+    state sets a new goal only once it stops waiting (`ea-AIStates.cpp`
+    1876-1877). In `15-07-24`, object 234's queued request builds a quick
+    path while its Enter state still waits, so retail leaves it without a
+    locomotor goal from frame 1742 to 1787. The port cleared only the path
+    and kept moving on the old goal; with `destroy_path` the replay matches
+    its recorded CRCs through frame 2200.
 
 ## Evidence and limitations
 

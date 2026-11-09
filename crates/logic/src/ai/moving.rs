@@ -3643,7 +3643,7 @@ pub(super) fn compute_path(
     destination: [f32; 3],
 ) -> io::Result<()> {
     if !ai(list, object, module).is_blocked_and_stuck {
-        ai_mut(list, object, module).path = None;
+        destroy_path(ai_mut(list, object, module));
     }
     let state = ai(list, object, module);
     let surfaces = state.locomotor_set.valid_surfaces;
@@ -3795,7 +3795,7 @@ fn compute_quick_path(
             }
         }
     }
-    ai_mut(list, object, module).path = None;
+    destroy_path(ai_mut(list, object, module));
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "PROJECTILE") {
