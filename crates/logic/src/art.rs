@@ -174,7 +174,7 @@ impl Matrix3D {
 
     /// `Get_Z_Rotation`: a double `atan2`, rounded to single precision.
     pub fn z_rotation(&self) -> f32 {
-        f64::from(self.0[1][0]).atan2(f64::from(self.0[0][0])) as f32
+        iron_dunes_core::fast_math::x87_atan2(self.0[1][0], self.0[0][0])
     }
 }
 
@@ -380,7 +380,7 @@ fn filter_table(index: usize) -> f32 {
         let ratio = (index - TABLE.len()) as f32 / 240.0;
         // `DEG_TO_RAD(90.0f * ratio)` computes in double.
         let radians = f64::from(90.0f32 * ratio) * f64::from(std::f32::consts::PI) / 180.0;
-        1.0 - (radians as f32).sin()
+        1.0 - iron_dunes_core::fast_math::x87_sin(radians as f32)
     }
 }
 
@@ -620,7 +620,7 @@ fn fast_acos_table() -> &'static [f32; 1024] {
         let mut table = [0.0; 1024];
         for (a, cell) in table.iter_mut().enumerate() {
             let cv = (a as i32 - 512) as f32 * (1.0f32 / 512.0);
-            *cell = f64::from(cv).acos() as f32;
+            *cell = iron_dunes_core::fast_math::x87_acos(cv);
         }
         table
     })
@@ -633,7 +633,7 @@ fn fast_sin_table() -> &'static [f32; 1024] {
         let mut table = [0.0; 1024];
         for (a, cell) in table.iter_mut().enumerate() {
             let cv = a as f32 * 2.0f32 * std::f32::consts::PI / 1024.0;
-            *cell = f64::from(cv).sin() as f32;
+            *cell = iron_dunes_core::fast_math::x87_sin(cv);
         }
         table
     })
@@ -654,7 +654,7 @@ pub fn fast_sin(val: f32) -> f32 {
 /// `WWMath::Fast_Acos`: `Acos` near the ends, else the table lookup.
 pub fn fast_acos(val: f32) -> f32 {
     if val.abs() > 0.975 {
-        return f64::from(val).acos() as f32;
+        return iron_dunes_core::fast_math::x87_acos(val);
     }
     let val = val * 512.0f32;
     let idx0 = float_to_int_floor(val);
@@ -1960,8 +1960,7 @@ pub(crate) fn find_best_info(
 /// value on the Kana replay's angles (`test
 /// x87_sin_cos_matches_the_reference_angles`).
 pub fn sin_cos_x87(angle: f32) -> (f32, f32) {
-    let angle = f64::from(angle);
-    (angle.sin() as f32, angle.cos() as f32)
+    iron_dunes_core::fast_math::x87_sin_cos(angle)
 }
 
 /// `Thing::setOrientation`'s rotation: z up, x along the angle (`u`),

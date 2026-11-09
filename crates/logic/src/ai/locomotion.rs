@@ -132,17 +132,18 @@ fn calc_slow_down_dist(cur_speed: f32, desired_speed: f32, max_braking: f32) -> 
     dist * 1.05
 }
 
-/// `atan2` on floats, through the double precision library function.
+/// x87 `FPATAN`: the correctly rounded 64-bit-significand result, then one
+/// rounding to `Real`.
 pub(super) fn atan2(y: f32, x: f32) -> f32 {
-    f64::from(y).atan2(f64::from(x)) as f32
+    iron_dunes_core::fast_math::x87_atan2(y, x)
 }
 
-/// The CRT `atan2` value before it is rounded to `Real`. VC6 keeps the
-/// double return in an x87 register, so an immediately following inlined
-/// `stdAngleDiff(desiredAngle, angle)` subtracts the `Real` angle from this
-/// value and rounds once, rather than rounding the angle first.
+/// The extended `FPATAN` value rounded to `f64`, for callers that compare
+/// against the oracle's raw bits.  The true x87 value carries 64
+/// significand bits; this `f64` keeps 53 and is only a diagnostic view.
 pub fn atan2_raw(y: f32, x: f32) -> f64 {
-    f64::from(y).atan2(f64::from(x))
+    let value = iron_dunes_core::fast_math::x87_atan2_dd(y, x);
+    value.hi + value.lo
 }
 
 /// `atan2(y, x) - angle` rounded once to `Real` for the ordinary case, as
@@ -152,49 +153,7 @@ pub fn atan2_raw(y: f32, x: f32) -> f64 {
 /// is one below the tie-to-even `30268B24`), which the f64 value cannot
 /// supply.
 pub fn atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
-    let a = atan2_raw(y, x);
-    let b = f64::from(angle);
-    let d = a - b;
-    // Error-free subtraction: a - b == d + err exactly.
-    let err = (a - d) - b;
-    round_sum_to_f32(d, err)
-}
-
-fn round_sum_to_f32(hi: f64, lo: f64) -> f32 {
-    let candidate = hi as f32;
-    let candidate64 = f64::from(candidate);
-    let low = (hi - candidate64) + lo;
-    if low == 0.0 {
-        return candidate;
-    }
-    let next = if low > 0.0 {
-        if candidate == 0.0 {
-            f32::from_bits(1)
-        } else if candidate > 0.0 {
-            f32::from_bits(candidate.to_bits() + 1)
-        } else {
-            f32::from_bits(candidate.to_bits() - 1)
-        }
-    } else if candidate == 0.0 {
-        f32::from_bits(0x8000_0001)
-    } else if candidate > 0.0 {
-        f32::from_bits(candidate.to_bits() - 1)
-    } else {
-        f32::from_bits(candidate.to_bits() + 1)
-    };
-    let distance = (f64::from(next) - candidate64).abs();
-    if low.abs() >= distance * 0.5 {
-        // Exact half: round to even like the other `Real` stores. (The
-        // x87 `fpatan` residual selects the neighbour; this reproduces it
-        // except at the rare exact-midpoint case.)
-        if low.abs() == distance * 0.5 && candidate.to_bits() & 1 == 0 {
-            candidate
-        } else {
-            next
-        }
-    } else {
-        candidate
-    }
+    iron_dunes_core::fast_math::x87_atan2_diff(y, x, angle)
 }
 
 /// The object's physics, which a locomotor needs.
@@ -429,13 +388,13 @@ fn rotate_obj_around_loco_pivot(
         if dx.abs() < 0.1 && dy.abs() < 0.1 {
             return Ok((TURN_NONE, 0.0));
         }
-        // `Real desiredAngle = atan2(dy, dx);` keeps the CRT's double
-        // return in an x87 register; the inlined `stdAngleDiff` then
-        // subtracts the `Real` orientation from that unrounded value and
-        // rounds the difference once to `Real` (x87 precision control is
-        // 24 bits: reference/ea-GameLogic.cpp:215-217). The oracle's
-        // frame-90 amount 3C508469 is this single-rounded difference.
-        let desired = atan2_raw(dy, dx) as f32;
+        // `Real desiredAngle = atan2(dy, dx);` stores the 64-bit `FPATAN`
+        // result to `Real`; the inlined `stdAngleDiff` then subtracts the
+        // `Real` orientation from that unrounded value and rounds the
+        // difference once to `Real` (x87 precision control is 24 bits:
+        // reference/ea-GameLogic.cpp:215-217). The oracle's frame-90
+        // amount 3C508469 is this single-rounded difference.
+        let desired = atan2(dy, dx);
         let mut amount = normalize_angle(atan2_diff(dy, dx, o.orientation))?;
         let rel_angle = amount;
         let turn = if amount > max_turn_rate {
@@ -495,13 +454,13 @@ fn rotate_obj_around_loco_pivot(
         return Ok((turn, rel_angle));
     }
     let angle = o.orientation;
-    // The non-pivot branch has the same codegen: the CRT's double
-    // `atan2` return stays in x87, and the inline `stdAngleDiff` rounds
+    // The non-pivot branch has the same codegen: the extended `FPATAN`
+    // value is stored once to `Real`, and the inline `stdAngleDiff` rounds
     // the difference once (the oracle's frame-100 object-198 amount is
     // B820B380, not the two-step B8208000).
     let dy = goal[1] - o.position[1];
     let dx = goal[0] - o.position[0];
-    let desired = atan2_raw(dy, dx) as f32;
+    let desired = atan2(dy, dx);
     let mut amount = normalize_angle(atan2_diff(dy, dx, angle))?;
     let rel_angle = amount;
     let turn = if amount > max_turn_rate {
@@ -538,12 +497,13 @@ fn rotate_obj_around_loco_pivot(
 /// oracle's logged `cos`/`sin` are the stored `Real` values, so using
 /// them here reproduces neither the desired point nor the transform.
 pub fn towards_angle_desired(goal_angle: f32, pos: [f32; 2]) -> [f32; 2] {
-    let angle = f64::from(goal_angle);
-    let (sin, cos) = (angle.sin(), angle.cos());
-    [
-        pos[0] + (cos * 1000.0) as f32,
-        pos[1] + (sin * 1000.0) as f32,
-    ]
+    use iron_dunes_core::fast_math::{x87_round_to_f32, X87Dd};
+    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(goal_angle);
+    let scaled = |value: X87Dd| {
+        let product = value.round_to_x87().mul(X87Dd::from_f64(1000.0));
+        x87_round_to_f32(product.hi, product.lo)
+    };
+    [pos[0] + scaled(cos), pos[1] + scaled(sin)]
 }
 
 /// `Locomotor::locoUpdate_moveTowardsAngle`: with no physics, nothing. With
@@ -861,7 +821,7 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
     let cur_dir = normalize(cur);
     let goal_dir = normalize(goal);
     let cosine = cur_dir[0] * goal_dir[0] + cur_dir[1] * goal_dir[1] + cur_dir[2] * goal_dir[2];
-    let between = f64::from(cosine.clamp(-1.0, 1.0)).acos() as f32;
+    let between = iron_dunes_core::fast_math::x87_acos(cosine.clamp(-1.0, 1.0));
     if between.abs() <= max_angle {
         return (between, goal_dir);
     }
@@ -871,7 +831,7 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
         cur_dir[2] * goal_dir[0] - cur_dir[0] * goal_dir[2],
         cur_dir[0] * goal_dir[1] - cur_dir[1] * goal_dir[0],
     ]);
-    let (s, c) = max_angle.sin_cos();
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(max_angle);
     let rows = [
         [
             x * x + c * (1.0 - x * x),
@@ -1542,8 +1502,8 @@ pub(crate) fn circle_over_position(
     }
     angle += aim_dir;
     let desired = [
-        maintain[0] + (f64::from(angle).cos() as f32) * turn_radius,
-        maintain[1] + (f64::from(angle).sin() as f32) * turn_radius,
+        maintain[0] + (iron_dunes_core::fast_math::x87_cos(angle)) * turn_radius,
+        maintain[1] + (iron_dunes_core::fast_math::x87_sin(angle)) * turn_radius,
         maintain[2],
     ];
     let min_speed = loco.min_speed;
@@ -1654,7 +1614,7 @@ fn move_towards_position_treads(
         rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, goal, turn_rate)?;
     physics_mut(list, object, p).turning = rotating;
     let quarter_pi = PI / 4.0;
-    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    let mut angle_coeff = rel_angle.abs() * (1.0 / quarter_pi);
     if angle_coeff > 1.0 {
         angle_coeff = 1.0;
     }

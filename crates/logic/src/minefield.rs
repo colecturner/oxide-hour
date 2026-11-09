@@ -973,8 +973,8 @@ fn place_mines_around_circle(
     let angle_lim = (2.0 * PI) - angle_inc * 0.5;
     let mut angle = 0.0f32;
     while angle < angle_lim {
-        let x = pos[0] + radius * angle.cos();
-        let y = pos[1] + radius * angle.sin();
+        let x = pos[0] + radius * iron_dunes_core::fast_math::x87_cos(angle);
+        let y = pos[1] + radius * iron_dunes_core::fast_math::x87_sin(angle);
         let mut pt = [x, y, ground_height(ctx.terrain, x, y)];
         // offsetBySmallRandomAmount.
         pt[0] += ctx.random.real_f32(-mine_jitter, mine_jitter);

@@ -1132,8 +1132,8 @@ fn helicopter_offset(pos: [f32; 3], index: i32) -> [f32; 3] {
         }
     }
     [
-        pos[0] + angle.sin() * radius,
-        pos[1] + angle.cos() * radius,
+        pos[0] + iron_dunes_core::fast_math::x87_sin(angle) * radius,
+        pos[1] + iron_dunes_core::fast_math::x87_cos(angle) * radius,
         pos[2],
     ]
 }

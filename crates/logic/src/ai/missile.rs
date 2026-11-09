@@ -762,7 +762,10 @@ fn normalize_vector(v: [f32; 3]) -> [f32; 3] {
 
 /// `Matrix3D::Set(const Vector3&, float)`: a rotation about a unit axis.
 fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
-    let (s, c) = (angle.sin(), angle.cos());
+    let (s, c) = (
+        iron_dunes_core::fast_math::x87_sin(angle),
+        iron_dunes_core::fast_math::x87_cos(angle),
+    );
     let [x, y, z] = axis;
     Matrix3D([
         [
@@ -798,7 +801,10 @@ fn rotate_vector(m: &Matrix3D, v: [f32; 3]) -> [f32; 3] {
 
 /// `Matrix3D::Rotate_X`: post-multiply the rotation by an X rotation.
 fn rotate_x(m: &mut Matrix3D, theta: f32) {
-    let (s, c) = (theta.sin(), theta.cos());
+    let (s, c) = (
+        iron_dunes_core::fast_math::x87_sin(theta),
+        iron_dunes_core::fast_math::x87_cos(theta),
+    );
     for row in &mut m.0 {
         let (t1, t2) = (row[1], row[2]);
         row[1] = c * t1 + s * t2;
@@ -820,7 +826,7 @@ fn calc_transform(list: &ObjectList, object: usize, pos: [f32; 3], max_turn_rate
 
     let mut c = obj_dir[0] * other_dir[0] + obj_dir[1] * other_dir[1] + obj_dir[2] * other_dir[2];
     c = c.clamp(-1.0, 1.0);
-    let mut angle = c.acos();
+    let mut angle = iron_dunes_core::fast_math::x87_acos(c);
     let new_dir = if angle.abs() < max_turn_rate {
         other_dir
     } else {

@@ -154,8 +154,8 @@ fn is_location_clear_of_objects(
     let mut my_exit = pos;
     if check_my_exit {
         let offset = own.major_radius + my_exit_width / 2.0;
-        my_exit[0] += angle.cos() * offset;
-        my_exit[1] += angle.sin() * offset;
+        my_exit[0] += iron_dunes_core::fast_math::x87_cos(angle) * offset;
+        my_exit[1] += iron_dunes_core::fast_math::x87_sin(angle) * offset;
     }
     let collide = |a: ([f32; 3], GeometryInfo, f32), b: ([f32; 3], GeometryInfo, f32)| {
         geom_collides_with_geom(
@@ -195,8 +195,8 @@ fn is_location_clear_of_objects(
         let mut his_exit = o.position;
         if check_his_exit {
             let offset = o.geometry.major_radius + his_exit_width / 2.0;
-            his_exit[0] += o.orientation.cos() * offset;
-            his_exit[1] += o.orientation.sin() * offset;
+            his_exit[0] += iron_dunes_core::fast_math::x87_cos(o.orientation) * offset;
+            his_exit[1] += iron_dunes_core::fast_math::x87_sin(o.orientation) * offset;
         }
         let him = (o.position, his_bounds, o.orientation);
         if collide(him, (pos, my_bounds, angle)) {
@@ -236,7 +236,10 @@ fn iterate_footprint(
     } else {
         (geometry.minor_radius, geometry.major_radius)
     };
-    let (c, s) = (angle.cos(), angle.sin());
+    let (c, s) = (
+        iron_dunes_core::fast_math::x87_cos(angle),
+        iron_dunes_core::fast_math::x87_sin(angle),
+    );
     let mut y = -half_height;
     while y < half_height + resolution {
         if y > half_height {
@@ -436,8 +439,8 @@ pub fn adopt_skirmish_build_list(
         .is_some_and(|plan| is_kind_of(&ctx.things.templates[plan], "COMMANDCENTER"));
     if first_is_command_center {
         let build_pos = build_pos.expect("the first entry is a command center");
-        let s = angle.sin();
-        let c = angle.cos();
+        let s = iron_dunes_core::fast_math::x87_sin(angle);
+        let c = iron_dunes_core::fast_math::x87_cos(angle);
         for info in &mut build_list {
             let mut cur = info.location;
             cur[0] -= build_pos[0];
@@ -662,8 +665,8 @@ fn try_position(
         ..
     } = options;
     let (x, y) = (
-        dist * angle.cos() + center[0],
-        dist * angle.sin() + center[1],
+        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
+        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     if (pos[2] - center[2]).abs() > max_z_delta {

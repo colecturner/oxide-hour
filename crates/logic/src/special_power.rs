@@ -520,8 +520,8 @@ fn try_passable_position(
     angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
-        dist * angle.cos() + center[0],
-        dist * angle.sin() + center[1],
+        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
+        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     if (pos[2] - center[2]).abs() > 1e10 {
@@ -646,9 +646,15 @@ fn create_deliver_payload_at_owner(
         dx /= length;
         dy /= length;
         let radians = 90.0_f32 * std::f32::consts::PI / 180.0;
-        let (s, c) = (radians.sin(), radians.cos());
+        let (s, c) = (
+            iron_dunes_core::fast_math::x87_sin(radians),
+            iron_dunes_core::fast_math::x87_cos(radians),
+        );
         ccw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
-        let (s, c) = ((-radians).sin(), (-radians).cos());
+        let (s, c) = (
+            iron_dunes_core::fast_math::x87_sin(-radians),
+            iron_dunes_core::fast_math::x87_cos(-radians),
+        );
         cw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
     }
     for index in 0..nugget.formation_size {
@@ -667,13 +673,16 @@ fn create_deliver_payload_at_owner(
         if nugget.error_radius > 1.0 && index > 0 {
             let radius = ctx.random.real_f32(0.0, nugget.error_radius);
             let angle = ctx.random.real_f32(0.0, TAU);
-            target[0] += radius * angle.cos();
-            target[1] += radius * angle.sin();
+            target[0] += radius * iron_dunes_core::fast_math::x87_cos(angle);
+            target[1] += radius * iron_dunes_core::fast_math::x87_sin(angle);
         }
-        let orient = (move_to[1] - start[1]).atan2(move_to[0] - start[0]);
+        let orient =
+            iron_dunes_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
         if nugget.data.dist_to_target > 0.0 {
-            start[0] -= orient.cos() * nugget.data.dist_to_target * 1.5;
-            start[1] -= orient.sin() * nugget.data.dist_to_target * 1.5;
+            start[0] -=
+                iron_dunes_core::fast_math::x87_cos(orient) * nugget.data.dist_to_target * 1.5;
+            start[1] -=
+                iron_dunes_core::fast_math::x87_sin(orient) * nugget.data.dist_to_target * 1.5;
         }
         // `createOwner` false: `transport = primaryObj`, with none of the
         // new transport's position, orientation, producer or script status.

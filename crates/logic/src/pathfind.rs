@@ -602,7 +602,10 @@ impl Pathfinder {
         insert: bool,
     ) {
         let half_y = PATHFIND_CELL_SIZE_F / 10.0;
-        let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(obstacle.angle),
+            iron_dunes_core::fast_math::x87_sin(obstacle.angle),
+        );
         let [x, y, _] = obstacle.position;
         let top_left = [x - x_offset * c - half_y * s, y + half_y * c - x_offset * s];
         let (touched, changed) =
@@ -635,7 +638,10 @@ impl Pathfinder {
         is_fence: bool,
         insert: bool,
     ) -> (Vec<(i32, i32)>, bool) {
-        let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(obstacle.angle),
+            iron_dunes_core::fast_math::x87_sin(obstacle.angle),
+        );
         let step = PATHFIND_CELL_SIZE_F * 0.5;
         let (ydx, ydy, xdx, xdy) = (s * step, -c * step, c * step, s * step);
         let steps_x = real_to_int_ceil(2.0 * half_x / step);
@@ -684,7 +690,10 @@ impl Pathfinder {
         let touched = match obstacle.geometry_type {
             "BOX" => {
                 let (half_x, half_y) = (obstacle.major_radius, obstacle.minor_radius);
-                let (c, s) = (obstacle.angle.cos(), obstacle.angle.sin());
+                let (c, s) = (
+                    iron_dunes_core::fast_math::x87_cos(obstacle.angle),
+                    iron_dunes_core::fast_math::x87_sin(obstacle.angle),
+                );
                 let top_left = [
                     pos[0] - half_x * c - half_y * s,
                     pos[1] + half_y * c - half_x * s,

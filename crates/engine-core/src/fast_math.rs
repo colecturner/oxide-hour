@@ -111,3 +111,374 @@ mod tests {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Deterministic x87 transcendental helpers.
+//
+// The retail engine runs with the x87 unit's precision control at 24 bits,
+// but FPUATAN/FSIN/FCOS/FPTAN still produce 64-bit-significand results.
+// These helpers evaluate the real functions with double-double arithmetic
+// (about 106 bits), round the result to an x87 extended 64-bit significand,
+// and finally round to `f32` exactly once.  They use only basic IEEE f64
+// operations, so their results do not depend on the host libm.
+
+/// A double-double value: `hi + lo`, with `|lo|` below half an ulp of `hi`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct X87Dd {
+    pub hi: f64,
+    pub lo: f64,
+}
+
+// The arithmetic is deliberately explicit in the double-double algorithms;
+// the operator traits would hide where an intermediate is rounded.
+#[allow(clippy::should_implement_trait)]
+impl X87Dd {
+    pub const ZERO: Self = Self { hi: 0.0, lo: 0.0 };
+    pub const ONE: Self = Self { hi: 1.0, lo: 0.0 };
+
+    pub fn new(hi: f64, lo: f64) -> Self {
+        Self { hi, lo }
+    }
+
+    pub fn from_f64(value: f64) -> Self {
+        Self { hi: value, lo: 0.0 }
+    }
+
+    pub fn neg(self) -> Self {
+        Self {
+            hi: -self.hi,
+            lo: -self.lo,
+        }
+    }
+
+    pub fn add(self, other: Self) -> Self {
+        let (s1, mut s2) = two_sum(self.hi, other.hi);
+        let (t1, t2) = two_sum(self.lo, other.lo);
+        s2 += t1;
+        let (s1, s2) = quick_two_sum(s1, s2);
+        let (hi, lo) = quick_two_sum(s1, s2 + t2);
+        Self { hi, lo }
+    }
+
+    pub fn sub(self, other: Self) -> Self {
+        self.add(other.neg())
+    }
+
+    pub fn mul(self, other: Self) -> Self {
+        let (p, e) = two_prod(self.hi, other.hi);
+        let e = e + self.hi * other.lo + self.lo * other.hi;
+        let (hi, lo) = quick_two_sum(p, e);
+        Self { hi, lo }
+    }
+
+    pub fn div(self, other: Self) -> Self {
+        let q1 = self.hi / other.hi;
+        let mut r = self.sub(other.mul(Self::from_f64(q1)));
+        let q2 = r.hi / other.hi;
+        r = r.sub(other.mul(Self::from_f64(q2)));
+        let q3 = r.hi / other.hi;
+        Self::from_f64(q1)
+            .add(Self::from_f64(q2))
+            .add(Self::from_f64(q3))
+    }
+
+    pub fn abs(self) -> Self {
+        if self.hi < 0.0 || (self.hi == 0.0 && self.lo < 0.0) {
+            self.neg()
+        } else {
+            self
+        }
+    }
+
+    /// Round to an x87 extended 64-bit significand.  The result keeps its
+    /// leading 64 bits in the double-double pair; the low part holds the
+    /// residue below the f64 mantissa (at most 11 significant bits).
+    pub fn round_to_x87(self) -> Self {
+        if !self.hi.is_finite() || self.hi == 0.0 {
+            return self;
+        }
+        let bits = self.hi.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as i32;
+        if exponent == 0 || exponent == 0x7ff {
+            return self;
+        }
+        // Number of f64 mantissa bits below the leading 1: 52.  The x87
+        // extended significand has 64 bits, so the next 11 bits matter.
+        let low = self.lo;
+        if low == 0.0 {
+            return self;
+        }
+        let ulp = if exponent > 52 {
+            f64::from_bits(((exponent - 52) as u64) << 52)
+        } else {
+            // A normal f64 with exponent field `e` has ulp `2^(-1074+e-1)`,
+            // whose bit pattern is the subnormal integer `1 << (e - 1)`.
+            f64::from_bits(1u64 << (exponent - 1))
+        };
+        let scaled = low / ulp * 2048.0;
+        let rounded = scaled.round_ties_even();
+        if rounded == 0.0 {
+            return Self::new(self.hi, 0.0);
+        }
+        let residue = (rounded - scaled) * ulp / 2048.0;
+        let (hi, lo) = quick_two_sum(self.hi, low + residue);
+        Self { hi, lo }
+    }
+}
+
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let bb = s - a;
+    let e = (a - (s - bb)) + (b - bb);
+    (s, e)
+}
+
+fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let e = b - (s - a);
+    (s, e)
+}
+
+fn split(a: f64) -> (f64, f64) {
+    let c = 134_217_729.0 * a;
+    let hi = c - (c - a);
+    (hi, a - hi)
+}
+
+fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    let (ah, al) = split(a);
+    let (bh, bl) = split(b);
+    let e = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+    (p, e)
+}
+
+/// Round `hi + lo` once to `f32`, ties to even.
+pub fn x87_round_to_f32(hi: f64, lo: f64) -> f32 {
+    if !hi.is_finite() || hi == 0.0 {
+        return hi as f32;
+    }
+    let candidate = hi as f32;
+    if !candidate.is_finite() || candidate == 0.0 {
+        return candidate;
+    }
+    let candidate64 = f64::from(candidate);
+    let low = (hi - candidate64) + lo;
+    if low == 0.0 {
+        return candidate;
+    }
+    let next = if low > 0.0 {
+        if candidate > 0.0 {
+            f32::from_bits(candidate.to_bits() + 1)
+        } else {
+            f32::from_bits(candidate.to_bits() - 1)
+        }
+    } else if candidate > 0.0 {
+        f32::from_bits(candidate.to_bits() - 1)
+    } else {
+        f32::from_bits(candidate.to_bits() + 1)
+    };
+    let distance = (f64::from(next) - candidate64).abs();
+    if low.abs() >= distance * 0.5 {
+        if low.abs() == distance * 0.5 && candidate.to_bits() & 1 == 0 {
+            candidate
+        } else {
+            next
+        }
+    } else {
+        candidate
+    }
+}
+
+/// x87 `FPATAN` for `f32` operands: the correctly rounded extended
+/// 64-bit result, then one round to `f32`.
+pub fn x87_atan2(y: f32, x: f32) -> f32 {
+    let value = x87_atan2_dd(y, x).round_to_x87();
+    x87_round_to_f32(value.hi, value.lo)
+}
+
+/// `atan2(y, x) - angle` as the x87 `FSUB` sees it: the extended atan2
+/// minus the `f32` angle, rounded once to `f32`.
+pub fn x87_atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
+    // `FPATAN` rounds to its 64-bit significand first; precision control
+    // then makes the following `FSUB` round the exact difference directly
+    // to `Real` (24 bits).
+    let atan = x87_atan2_dd(y, x).round_to_x87();
+    let diff = atan.sub(X87Dd::from_f64(f64::from(angle)));
+    x87_round_to_f32(diff.hi, diff.lo)
+}
+
+/// The extended atan2 value, `X87Dd`.
+pub fn x87_atan2_dd(y: f32, x: f32) -> X87Dd {
+    let y = f64::from(y);
+    let x = f64::from(x);
+    if y.is_nan() || x.is_nan() {
+        return X87Dd::new(f64::NAN, 0.0);
+    }
+    // IEEE-754 signed-zero cases: the sign of the zero angle is observable
+    // (a negative zero multiplied by a positive scalar gives -0), and
+    // `atan2(+/-0, -0)` is `+/-pi`.
+    if y == 0.0 {
+        if x >= 0.0 && !x.is_sign_negative() {
+            return X87Dd::from_f64(y);
+        }
+        return if y.is_sign_negative() {
+            X87_PI.neg()
+        } else {
+            X87_PI
+        };
+    }
+    if x == 0.0 {
+        return if y > 0.0 { X87_PI_2 } else { X87_PI_2.neg() };
+    }
+    let ay = X87Dd::from_f64(y.abs());
+    let ax = X87Dd::from_f64(x.abs());
+    let value = atan_positive_ratio(ay, ax);
+    if x > 0.0 {
+        if y < 0.0 {
+            value.neg()
+        } else {
+            value
+        }
+    } else if y > 0.0 {
+        X87_PI.sub(value)
+    } else {
+        value.sub(X87_PI)
+    }
+}
+
+fn atan_positive_ratio(y: X87Dd, x: X87Dd) -> X87Dd {
+    if x.hi == 0.0 {
+        return X87_PI_2;
+    }
+    let t = y.div(x);
+    atan_positive(t)
+}
+
+fn atan_positive(t: X87Dd) -> X87Dd {
+    if t.hi > 1.0 {
+        return X87_PI_2.sub(atan_positive(X87Dd::ONE.div(t)));
+    }
+    if t.hi > 0.414_213_562_373_095_03 {
+        let z = t.sub(X87Dd::ONE).div(t.add(X87Dd::ONE));
+        return X87_PI_4.add(atan_series(z));
+    }
+    atan_series(t)
+}
+
+fn atan_series(z: X87Dd) -> X87Dd {
+    let z2 = z.mul(z);
+    let mut term = z;
+    let mut sum = z;
+    for k in 1..=72 {
+        term = term.mul(z2);
+        let denominator = X87Dd::from_f64((2 * k + 1) as f64);
+        let add = term.div(denominator);
+        sum = if k & 1 == 1 {
+            sum.sub(add)
+        } else {
+            sum.add(add)
+        };
+    }
+    sum
+}
+
+/// x87 `FSIN`/`FCOS`: correctly rounded extended 64-bit results, then one
+/// round to `f32` each.
+pub fn x87_sin(angle: f32) -> f32 {
+    let (sin, _) = sin_cos_dd(angle);
+    x87_round_to_f32(sin.hi, sin.lo)
+}
+
+pub fn x87_cos(angle: f32) -> f32 {
+    let (_, cos) = sin_cos_dd(angle);
+    x87_round_to_f32(cos.hi, cos.lo)
+}
+
+pub fn x87_sin_cos(angle: f32) -> (f32, f32) {
+    let (sin, cos) = sin_cos_dd(angle);
+    (
+        x87_round_to_f32(sin.hi, sin.lo),
+        x87_round_to_f32(cos.hi, cos.lo),
+    )
+}
+
+pub fn x87_sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
+    sin_cos_dd(angle)
+}
+
+fn sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
+    let x = f64::from(angle);
+    // `FSIN`/`FCOS` at a signed zero keep the sign of the argument; the
+    // quadrant reduction below would add `-0` to `+0` and lose it.
+    if x == 0.0 {
+        return (X87Dd::new(x, 0.0), X87Dd::ONE);
+    }
+    let n = (x / std::f64::consts::FRAC_PI_2).round_ties_even() as i64;
+    let r = X87Dd::from_f64(x).sub(X87Dd::from_f64(n as f64).mul(X87_PI_2));
+    let (sin, cos) = sin_cos_small(r);
+    match n.rem_euclid(4) {
+        0 => (sin, cos),
+        1 => (cos, sin.neg()),
+        2 => (sin.neg(), cos.neg()),
+        _ => (cos.neg(), sin),
+    }
+}
+
+fn sin_cos_small(r: X87Dd) -> (X87Dd, X87Dd) {
+    // Preserve the sign of a zero reduced argument: `FSIN(-0)` is `-0`,
+    // while the series below would add it to a positive term and lose it.
+    if r.hi == 0.0 && r.lo == 0.0 {
+        return (r, X87Dd::ONE);
+    }
+    let r2 = r.mul(r);
+    let mut term = r;
+    let mut sin = r;
+    for k in 1..=30 {
+        let denom = X87Dd::from_f64(((2 * k) * (2 * k + 1)) as f64);
+        term = term.mul(r2).div(denom).neg();
+        sin = sin.add(term);
+    }
+    let mut term = X87Dd::ONE;
+    let mut cos = X87Dd::ONE;
+    for k in 1..=30 {
+        let denom = X87Dd::from_f64(((2 * k - 1) * (2 * k)) as f64);
+        term = term.mul(r2).div(denom).neg();
+        cos = cos.add(term);
+    }
+    (sin, cos)
+}
+
+pub fn x87_tan(angle: f32) -> f32 {
+    let (sin, cos) = sin_cos_dd(angle);
+    x87_round_to_f32(sin.div(cos).hi, sin.div(cos).lo)
+}
+
+pub fn x87_acos(value: f32) -> f32 {
+    let c = value.clamp(-1.0, 1.0);
+    let root = ((1.0 + c) * (1.0 - c)).sqrt();
+    x87_atan2(root, c)
+}
+
+pub fn x87_asin(value: f32) -> f32 {
+    let c = value.clamp(-1.0, 1.0);
+    let root = ((1.0 + c) * (1.0 - c)).sqrt();
+    x87_atan2(c, root)
+}
+
+pub fn x87_hypot(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
+const X87_PI: X87Dd = X87Dd {
+    hi: std::f64::consts::PI,
+    lo: 1.224_646_799_147_353_2e-16,
+};
+const X87_PI_2: X87Dd = X87Dd {
+    hi: std::f64::consts::FRAC_PI_2,
+    lo: 6.123_233_995_736_766e-17,
+};
+const X87_PI_4: X87Dd = X87Dd {
+    hi: std::f64::consts::FRAC_PI_4,
+    lo: 3.061_616_997_868_383e-17,
+};

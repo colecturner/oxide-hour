@@ -594,7 +594,7 @@ impl<'a> Terrain<'a> {
         }) else {
             return;
         };
-        let (s, c) = water.angle.sin_cos();
+        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(water.angle);
         self.water_grid = Some(WaterGrid {
             origin: [water.x_position, water.y_position],
             direction_x: [c, s],
@@ -851,7 +851,10 @@ impl<'a> Terrain<'a> {
         let is_box = GEOMETRY_NAMES[geometry.geometry_type] == "BOX";
         let (min, max, inside): ([f32; 2], [f32; 2], InShape) = if is_box {
             let (hx, hy) = (geometry.major_radius, geometry.minor_radius);
-            let (c, s) = (angle.cos(), angle.sin());
+            let (c, s) = (
+                iron_dunes_core::fast_math::x87_cos(angle),
+                iron_dunes_core::fast_math::x87_sin(angle),
+            );
             let corners = [
                 [pos[0] - hx * c - hy * s, pos[1] + hy * c - hx * s, 0.0],
                 [pos[0] + hx * c - hy * s, pos[1] + hy * c + hx * s, 0.0],
@@ -1432,7 +1435,7 @@ pub fn to_angle(v: [f32; 2]) -> f32 {
 /// at `0x3F5CBD0F` the `1 - c*c` form rounds one ULP away from the retail
 /// result, while the CRT's `(1 + c) * (1 - c)` matches it.
 fn acosf(c: f32) -> f32 {
-    ((1.0 + c) * (1.0 - c)).sqrt().atan2(c)
+    iron_dunes_core::fast_math::x87_atan2(((1.0 + c) * (1.0 - c)).sqrt(), c)
 }
 
 /// The normal `getGroundHeight` reports, up without terrain.

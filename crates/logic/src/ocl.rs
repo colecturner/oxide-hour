@@ -381,8 +381,8 @@ fn try_formation_position(
     angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
-        dist * angle.cos() + center[0],
-        dist * angle.sin() + center[1],
+        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
+        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
     );
     let mut pos = [x, y, 99999.0];
     let layer = highest_layer_for_destination(list, ctx, pos)?;
@@ -500,9 +500,15 @@ fn create_deliver_payload(
         dx /= length;
         dy /= length;
         let radians = 90.0_f32 * std::f32::consts::PI / 180.0;
-        let (s, c) = (radians.sin(), radians.cos());
+        let (s, c) = (
+            iron_dunes_core::fast_math::x87_sin(radians),
+            iron_dunes_core::fast_math::x87_cos(radians),
+        );
         ccw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
-        let (s, c) = ((-radians).sin(), (-radians).cos());
+        let (s, c) = (
+            iron_dunes_core::fast_math::x87_sin(-radians),
+            iron_dunes_core::fast_math::x87_cos(-radians),
+        );
         cw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
     }
     let mut first_transport = None;
@@ -523,13 +529,16 @@ fn create_deliver_payload(
         if nugget.error_radius > 1.0 && index > 0 {
             let radius = ctx.random.real_f32(0.0, nugget.error_radius);
             let angle = ctx.random.real_f32(0.0, TAU);
-            target[0] += radius * angle.cos();
-            target[1] += radius * angle.sin();
+            target[0] += radius * iron_dunes_core::fast_math::x87_cos(angle);
+            target[1] += radius * iron_dunes_core::fast_math::x87_sin(angle);
         }
-        let orient = (move_to[1] - start[1]).atan2(move_to[0] - start[0]);
+        let orient =
+            iron_dunes_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
         if nugget.data.dist_to_target > 0.0 {
-            start[0] -= orient.cos() * nugget.data.dist_to_target * 1.5;
-            start[1] -= orient.sin() * nugget.data.dist_to_target * 1.5;
+            start[0] -=
+                iron_dunes_core::fast_math::x87_cos(orient) * nugget.data.dist_to_target * 1.5;
+            start[1] -=
+                iron_dunes_core::fast_math::x87_sin(orient) * nugget.data.dist_to_target * 1.5;
         }
         let Some(template) = ctx.things.find_index(&nugget.transport_name) else {
             return Ok(None);
@@ -691,13 +700,13 @@ fn calc_random_force(
     let mut m = Matrix3D::IDENTITY;
     m.scale(mag);
     // Rotate_Z( angle ) and Rotate_Y( -pitch ).
-    let (s, c) = angle.sin_cos();
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
     for row in &mut m.0 {
         let (t1, t2) = (row[0], row[1]);
         row[0] = c * t1 + s * t2;
         row[1] = -s * t1 + c * t2;
     }
-    let (s, c) = (-pitch).sin_cos();
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(-pitch);
     for row in &mut m.0 {
         let (t1, t2) = (row[0], row[2]);
         row[0] = c * t1 - s * t2;
@@ -1010,7 +1019,7 @@ fn do_stuff_to_obj(
             ];
             apply_force(list, ctx, object, p, force);
             if nugget.orient_in_force_direction {
-                orientation = f64::from(force[1]).atan2(f64::from(force[0])) as f32;
+                orientation = iron_dunes_core::fast_math::x87_atan2(force[1], force[0]);
             }
         }
     }
@@ -1068,7 +1077,7 @@ fn do_stuff_to_obj(
             };
             apply_force(list, ctx, object, p, force);
             if nugget.orient_in_force_direction {
-                orientation = f64::from(force[1]).atan2(f64::from(force[0])) as f32;
+                orientation = iron_dunes_core::fast_math::x87_atan2(force[1], force[0]);
             }
             // PhysicsBehavior::setAngles( orientation, 0, 0 ).
             let mut m = Matrix3D::IDENTITY;

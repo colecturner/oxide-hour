@@ -215,8 +215,8 @@ pub fn build_ai_base_defense_structure(
         if angle > PI / 3.0 {
             break;
         }
-        let s = angle.sin();
-        let c = angle.cos();
+        let s = iron_dunes_core::fast_math::x87_sin(angle);
+        let c = iron_dunes_core::fast_math::x87_cos(angle);
         let build_pos = [
             base_center[0] + offset[0] * c - offset[1] * s,
             base_center[1] + offset[1] * c + offset[0] * s,

@@ -174,9 +174,9 @@ fn calc_random_force(
     let angle = ctx.random.real_f32(-PI, PI);
     let pitch = ctx.random.real_f32(min_pitch, max_pitch);
     let mag = ctx.random.real_f32(min_mag, max_mag);
-    let (s, c) = angle.sin_cos();
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
     let (x, y) = (c * mag, s * mag);
-    let (s, c) = (-pitch).sin_cos();
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(-pitch);
     [c * x, c * y, -s * mag]
 }
 
@@ -243,7 +243,12 @@ fn begin_slow_death(
             p.extra_bounciness = -1.0;
             p.extra_friction = -3.0 * (1.0 / 30.0);
             p.flags |= ALLOW_BOUNCE;
-            set_orientation(list, ctx, object, force[1].atan2(force[0]))?;
+            set_orientation(
+                list,
+                ctx,
+                object,
+                iron_dunes_core::fast_math::x87_atan2(force[1], force[0]),
+            )?;
             flags |= FLUNG_INTO_AIR;
         }
         wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
@@ -689,8 +694,8 @@ pub(crate) fn update_helicopter(
             h.last_self_spin_update_frame = now;
         }
         let force = [
-            h.forward_angle.cos() * h.forward_speed,
-            h.forward_angle.sin() * h.forward_speed,
+            iron_dunes_core::fast_math::x87_cos(h.forward_angle) * h.forward_speed,
+            iron_dunes_core::fast_math::x87_sin(h.forward_angle) * h.forward_speed,
             0.0,
         ];
         crate::physics::apply_motive_force_of(list, ctx, object, force);

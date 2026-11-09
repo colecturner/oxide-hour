@@ -1500,8 +1500,8 @@ fn fire_template(
         }
         scatter = ctx.random.real_f32(0.0, scatter);
         let angle = ctx.random.real_f32(0.0, 2.0 * PI);
-        destination[0] += scatter * angle.cos();
-        destination[1] += scatter * angle.sin();
+        destination[0] += scatter * iron_dunes_core::fast_math::x87_cos(angle);
+        destination[1] += scatter * iron_dunes_core::fast_math::x87_sin(angle);
         destination[2] =
             crate::ai::layer_height(list, ctx, destination[0], destination[1], target_layer)?;
     }
@@ -1961,7 +1961,7 @@ fn radius_damage_allows(
             + source_vector[2] * damage_vector[2];
         // The original skips on `dot < cos`; a NaN comparison is false and
         // so does not skip.
-        let cos = template.radius_damage_angle.cos();
+        let cos = iron_dunes_core::fast_math::x87_cos(template.radius_damage_angle);
         return dot
             .partial_cmp(&cos)
             .is_none_or(|order| order != std::cmp::Ordering::Less);

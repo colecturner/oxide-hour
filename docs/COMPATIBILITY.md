@@ -5772,6 +5772,18 @@ validation are not ported.
     construction are evaluated again once it completes. With it the GLA
     tech-building scripts fire on time and `00-41-30` matches its recorded
     CRCs through frame 1000.
+34. Retail's VC6 build computes trig with the x87 `FPATAN`, `FSIN`,
+    `FCOS` and `FSQRT` instructions, and the 24-bit precision control
+    rounds only `FADD`, `FSUB`, `FMUL`, `FDIV` and `FSQRT`; the
+    transcendental instructions keep their 64-bit significand until the
+    result is stored as a float. The port's logic no longer calls the host
+    libm: `engine-core` `fast_math` provides deterministic `x87_atan2`,
+    `x87_sin`, `x87_cos`, `x87_sin_cos`, `x87_acos` and `x87_hypot`, evaluated
+    in double-double arithmetic and rounded to the x87 64-bit significand,
+    so the results no
+    longer depend on the host (a bridge angle in `w61_transform_crc` used
+    to differ by one ULP on Linux CI). `00-31-22` now matches its recorded
+    CRCs through frame 1300.
 
 ## Evidence and limitations
 

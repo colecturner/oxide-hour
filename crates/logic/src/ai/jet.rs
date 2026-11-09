@@ -1665,8 +1665,14 @@ fn update_heli_flight(
 
 /// `intersectInfiniteLine2D`.
 fn intersect_infinite_line_2d(a: [f32; 3], ao: f32, c: [f32; 3], co: f32) -> Option<[f32; 2]> {
-    let (bx, by) = (a[0] + ao.cos(), a[1] + ao.sin());
-    let (dx, dy) = (c[0] + co.cos(), c[1] + co.sin());
+    let (bx, by) = (
+        a[0] + iron_dunes_core::fast_math::x87_cos(ao),
+        a[1] + iron_dunes_core::fast_math::x87_sin(ao),
+    );
+    let (dx, dy) = (
+        c[0] + iron_dunes_core::fast_math::x87_cos(co),
+        c[1] + iron_dunes_core::fast_math::x87_sin(co),
+    );
     let denom = (bx - a[0]) * (dy - c[1]) - (by - a[1]) * (dx - c[0]);
     if denom == 0.0 {
         return None;

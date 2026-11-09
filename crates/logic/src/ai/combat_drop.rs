@@ -806,8 +806,8 @@ fn land_on_building(
         .random
         .real_f32(std::f32::consts::PI, 2.0 * std::f32::consts::PI);
     let bldg_pos = list.objects[bldg].position;
-    let x = bldg_pos[0] + offset * angle.cos();
-    let y = bldg_pos[1] + offset * angle.sin();
+    let x = bldg_pos[0] + offset * iron_dunes_core::fast_math::x87_cos(angle);
+    let y = bldg_pos[1] + offset * iron_dunes_core::fast_math::x87_sin(angle);
     let start = [x, y, ground_height(ctx.terrain, x, y)];
     crate::object::set_position(list, ctx, object, start)?;
     crate::object::set_orientation(list, ctx, object, exit_angle)?;

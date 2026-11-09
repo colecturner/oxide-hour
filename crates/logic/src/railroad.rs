@@ -716,7 +716,7 @@ fn update_position_track_distance(
     let delta = [car_position[0] - turn[0], car_position[1] - turn[1]];
     let dx = puller.tow_hitch_position[0] - turn[0];
     let dy = puller.tow_hitch_position[1] - turn[1];
-    let desired_angle = f64::from(dy).atan2(f64::from(dx)) as f32;
+    let desired_angle = iron_dunes_core::fast_math::x87_atan2(dy, dx);
     let transform = object_transform(list, object);
     let rel_angle = normalize_angle(desired_angle - transform.z_rotation())?;
     let mut tmp = Matrix3D::IDENTITY;

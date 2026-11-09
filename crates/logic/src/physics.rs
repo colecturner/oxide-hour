@@ -396,7 +396,7 @@ pub(crate) fn relative_angle_2d(o: &Object, pos: [f32; 3]) -> f32 {
     let inv = 1.0 / dist;
     v = [v[0] * inv, v[1] * inv];
     let c = (dir[0] * v[0] + dir[1] * v[1]).clamp(-1.0, 1.0);
-    let value = c.acos();
+    let value = iron_dunes_core::fast_math::x87_acos(c);
     if dir[0] * v[1] - dir[1] * v[0] < 0.0 {
         -value
     } else {
@@ -1598,7 +1598,7 @@ pub(crate) fn update(
                 if offset != 0.0 {
                     let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
                     let xy = (x[0] * x[0] + x[1] * x[1]).sqrt();
-                    let pitch_angle = f64::from(x[2]).atan2(f64::from(xy)) as f32;
+                    let pitch_angle = iron_dunes_core::fast_math::x87_atan2(x[2], xy);
                     use std::f32::consts::FRAC_PI_2;
                     let remaining = if offset > 0.0 {
                         FRAC_PI_2 - pitch_angle
@@ -1634,7 +1634,7 @@ pub(crate) fn update(
                 apply_ypr_damping(p, 0.7);
                 bounce_force = mass * desired_accel_z;
                 if vz < 0.0 {
-                    let yaw = f64::from(rotation[1][0]).atan2(f64::from(rotation[0][0])) as f32;
+                    let yaw = iron_dunes_core::fast_math::x87_atan2(rotation[1][0], rotation[0][0]);
                     let roll = if rotation[2][2] > 0.0 {
                         0.0
                     } else {
@@ -1730,14 +1730,14 @@ pub(crate) fn update(
         // `handleBounce`'s stunned destruction test, which still saw the
         // upside-down matrix.
         let (c, s) = (rotation[0][0], rotation[1][0]);
-        let yaw = (f64::from(s).atan2(f64::from(c))) as f32;
+        let yaw = iron_dunes_core::fast_math::x87_atan2(s, c);
         rotation = set_angles_yaw_roll(yaw, 0.0);
     }
     if !held {
         // setTransformMatrix with the rotation it had.
         let (c, s) = (rotation[0][0], rotation[1][0]);
         list.objects[object].rotation = Some(rotation);
-        let angle = (f64::from(s).atan2(f64::from(c))) as f32;
+        let angle = iron_dunes_core::fast_math::x87_atan2(s, c);
         set_transform(list, ctx, object, new_pos, angle)?;
     }
     if landed {

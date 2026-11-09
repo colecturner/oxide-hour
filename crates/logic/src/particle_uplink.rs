@@ -483,7 +483,7 @@ fn swath_position(
     };
     let radians = factor * std::f32::consts::TAU - std::f32::consts::PI;
     let cx_distance = factor * data.swath_of_death_distance - data.swath_of_death_distance * 0.5;
-    let cx_height = radians.sin() * data.swath_of_death_amplitude;
+    let cx_height = iron_dunes_core::fast_math::x87_sin(radians) * data.swath_of_death_amplitude;
 
     let building_to_initial = [
         initial[0] - building[0],
@@ -504,13 +504,13 @@ fn swath_position(
     let cartesian = normalize2(current);
     let dot = (building_to_target[0] * cartesian[0] + building_to_target[1] * cartesian[1])
         .clamp(-0.99999, 0.99999);
-    let mut angle = dot.acos();
+    let mut angle = iron_dunes_core::fast_math::x87_acos(dot);
     if building_to_target[1] >= 0.0 {
         angle = -angle;
     }
     // `Matrix3D::Scale` then `Rotate_Z(-angle)`, read through `Get_X_Vector`.
-    current[0] = building[0] + target_distance * (-angle).cos();
-    current[1] = building[1] + target_distance * (-angle).sin();
+    current[0] = building[0] + target_distance * iron_dunes_core::fast_math::x87_cos(-angle);
+    current[1] = building[1] + target_distance * iron_dunes_core::fast_math::x87_sin(-angle);
     current
 }
 

@@ -331,7 +331,10 @@ pub(crate) fn deployment_initiate_intent(
         creation[2] = preferred_height(list, gunship)?;
         set_position(list, ctx, gunship, creation)?;
 
-        let orientation = (initial[1] - creation[1]).atan2(initial[0] - creation[0]);
+        let orientation = iron_dunes_core::fast_math::x87_atan2(
+            initial[1] - creation[1],
+            initial[0] - creation[0],
+        );
         set_orientation(list, ctx, gunship, orientation)?;
 
         deployment_mut(list, object, module).gunship_id = list.objects[gunship].id;

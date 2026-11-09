@@ -1064,8 +1064,8 @@ fn move_objects_for_construction(
             let varied_radius = ctx.random.real_f32(0.5, 1.5) * radius;
             let dir = ctx.random.real_f32(-PI, PI);
             let destination = [
-                location[0] + dir.cos() * varied_radius,
-                location[1] + dir.sin() * varied_radius,
+                location[0] + iron_dunes_core::fast_math::x87_cos(dir) * varied_radius,
+                location[1] + iron_dunes_core::fast_math::x87_sin(dir) * varied_radius,
                 location[2],
             ];
             ai_move_to_position_even_if_sleeping(

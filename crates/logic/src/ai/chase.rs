@@ -945,7 +945,7 @@ fn compute_approach_target(
         }
         let [x, y, z] = s.position;
         if z - ground_height(ctx.terrain, x, y) > 0.0 {
-            let angle = f64::from(-dir[1]).atan2(f64::from(-dir[0])) as f32;
+            let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
             if rel > two_pi {
@@ -1042,7 +1042,7 @@ fn compute_approach_target_at(
         }
         let [x, y, z] = s.position;
         if z - ground_height(ctx.terrain, x, y) > 0.0 {
-            let angle = f64::from(-dir[1]).atan2(f64::from(-dir[0])) as f32;
+            let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
             if rel > two_pi {

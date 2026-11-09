@@ -453,7 +453,10 @@ fn handle_objects_on_bridge_on_die(
     let info = &list.bridges[bridge].info;
     let polygon = [info.from_left, info.from_right, info.to_right, info.to_left];
     let low_z = polygon.iter().fold(polygon[0][2], |low, p| low.min(p[2]));
-    let radius = (info.to_left[0] - bridge_pos[0]).hypot(info.to_left[1] - bridge_pos[1]);
+    let radius = iron_dunes_core::fast_math::x87_hypot(
+        info.to_left[0] - bridge_pos[0],
+        info.to_left[1] - bridge_pos[1],
+    );
     // `iterateObjectsInRange` with `FROM_CENTER_2D` and `ITER_FASTEST`.
     let found =
         crate::partition::objects_in_range_of_position(list, bridge_pos, radius, |_| Ok(true))?;

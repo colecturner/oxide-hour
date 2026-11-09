@@ -788,8 +788,8 @@ fn scatter_to_nearby_position(
     let center = list.objects[container].position;
     let dist = ctx.random.real_f32(min_radius, max_radius);
     let (x, y) = (
-        dist * angle.cos() + center[0],
-        dist * angle.sin() + center[1],
+        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
+        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
     );
     let layer = list.objects[container].layer;
     let z = crate::ai::layer_height(list, ctx, x, y, layer)?;

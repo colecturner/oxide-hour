@@ -757,7 +757,7 @@ fn turret_aim_update(
             let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
             let length = (x * x + y * y + z * z).sqrt();
             let actual = if length > 0.0 {
-                (z / length).asin()
+                iron_dunes_core::fast_math::x87_asin(z / length)
             } else {
                 0.0
             };
@@ -831,7 +831,7 @@ fn turret_aim_position_update(
             let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
             let length = (x * x + y * y + z * z).sqrt();
             let actual = if length > 0.0 {
-                (z / length).asin()
+                iron_dunes_core::fast_math::x87_asin(z / length)
             } else {
                 0.0
             };

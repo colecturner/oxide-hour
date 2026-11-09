@@ -606,7 +606,10 @@ impl PartitionManager {
     /// `doRectFill`: a grid of points at half the cell size over the
     /// rotated box.
     fn rect_fill(&mut self, object: usize, center: [f32; 2], half: [f32; 2], angle: f32) {
-        let (c, s) = (angle.cos(), angle.sin());
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(angle),
+            iron_dunes_core::fast_math::x87_sin(angle),
+        );
         let step = self.cell_size * 0.5;
         let (ydx, ydy) = (s * step, -c * step);
         let (xdx, xdy) = (c * step, s * step);

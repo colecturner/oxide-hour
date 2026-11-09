@@ -285,8 +285,8 @@ pub(crate) fn reserve_space(
     let mut info = calc_pp_info(list, data, object, module, id);
     if let Some(info) = &mut info {
         if offset != 0.0 {
-            info.parking_space[0] += offset * orientation.cos();
-            info.parking_space[1] += offset * orientation.sin();
+            info.parking_space[0] += offset * iron_dunes_core::fast_math::x87_cos(orientation);
+            info.parking_space[1] += offset * iron_dunes_core::fast_math::x87_sin(orientation);
         }
     }
     Ok(info)

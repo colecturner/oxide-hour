@@ -133,12 +133,12 @@ pub(crate) fn topple_object(
     }
     let angular_velocity = speed * d.initial_velocity_percent;
     let cur_angle_x = normalize_angle(list.objects[object].orientation)?;
-    let mut topple_angle = normalize_angle(f64::from(dir[1]).atan2(f64::from(dir[0])) as f32)?;
+    let mut topple_angle = normalize_angle(iron_dunes_core::fast_math::x87_atan2(dir[1], dir[0]))?;
     if d.topple_left_or_right_only {
         topple_angle =
             angle_closest_to(cur_angle_x + PI / 2.0, cur_angle_x - PI / 2.0, topple_angle)?;
-        dir[0] = topple_angle.cos();
-        dir[1] = topple_angle.sin();
+        dir[0] = iron_dunes_core::fast_math::x87_cos(topple_angle);
+        dir[1] = iron_dunes_core::fast_math::x87_sin(topple_angle);
         remove_object_from_pathfind_map(list, ctx, object)?;
     }
     let desired_angle_x = angle_closest_to(

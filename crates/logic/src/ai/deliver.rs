@@ -659,7 +659,8 @@ fn state_update(
             }
             set_position(list, ctx, object, enter)?;
             let move_to = deliver(list, object, module).move_to;
-            let angle = (move_to[1] - enter[1]).atan2(move_to[0] - enter[0]);
+            let angle =
+                iron_dunes_core::fast_math::x87_atan2(move_to[1] - enter[1], move_to[0] - enter[0]);
             set_orientation(list, ctx, object, angle)?;
             reset_dynamic_physics(list, ctx, object);
             Ok(Status::Success)

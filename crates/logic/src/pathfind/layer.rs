@@ -77,7 +77,10 @@ impl WallPiece {
         if GEOMETRY_NAMES[self.geometry.geometry_type] != "BOX" {
             return [[x - major, y - major], [x + major, y + major]];
         }
-        let (c, s) = (self.orientation.cos(), self.orientation.sin());
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(self.orientation),
+            iron_dunes_core::fast_math::x87_sin(self.orientation),
+        );
         let (exc, eyc, exs, eys) = (major * c, minor * c, major * s, minor * s);
         let corners = [
             [x - exc - eys, y + eyc - exs],
@@ -104,7 +107,10 @@ impl WallPiece {
         } else {
             self.geometry.minor_radius
         };
-        let (c, s) = ((-self.orientation).cos(), (-self.orientation).sin());
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(-self.orientation),
+            iron_dunes_core::fast_math::x87_sin(-self.orientation),
+        );
         let (ptx, pty) = (x - self.position[0], y - self.position[1]);
         (ptx * c - pty * s).abs() <= major && (ptx * s + pty * c).abs() <= minor
     }

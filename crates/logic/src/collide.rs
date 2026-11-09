@@ -112,7 +112,10 @@ fn diff_2d(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
 
 /// `rectToFourPoints`: the box's corners.
 fn rect_to_four_points(a: &CollideInfo) -> [[f32; 2]; 4] {
-    let (c, s) = (a.angle.cos(), a.angle.sin());
+    let (c, s) = (
+        iron_dunes_core::fast_math::x87_cos(a.angle),
+        iron_dunes_core::fast_math::x87_sin(a.angle),
+    );
     let exc = a.geom.major_radius * c;
     let eyc = a.geom.minor_radius * c;
     let exs = a.geom.major_radius * s;
@@ -140,7 +143,10 @@ fn test_rotated_points_against_rect(
     } else {
         a.geom.minor_radius
     };
-    let (c, s) = ((-a.angle).cos(), (-a.angle).sin());
+    let (c, s) = (
+        iron_dunes_core::fast_math::x87_cos(-a.angle),
+        iron_dunes_core::fast_math::x87_sin(-a.angle),
+    );
     for pt in pts {
         let x = pt[0] - a.position[0];
         let y = pt[1] - a.position[1];

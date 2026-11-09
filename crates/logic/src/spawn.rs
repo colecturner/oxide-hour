@@ -817,11 +817,11 @@ fn exit_garrison_contain(
         if let Some(surfaces) = current_locomotor_surfaces(list, ctx, made, ai) {
             if !valid_movement_terrain(list, surfaces, start) {
                 let offset = list.objects[object].geometry.major_radius;
-                start[0] -= offset * angle.cos();
-                start[1] -= offset * angle.sin();
+                start[0] -= offset * iron_dunes_core::fast_math::x87_cos(angle);
+                start[1] -= offset * iron_dunes_core::fast_math::x87_sin(angle);
                 if !valid_movement_terrain(list, surfaces, start) {
-                    start[0] += 2.0 * offset * angle.cos();
-                    start[1] += 2.0 * offset * angle.sin();
+                    start[0] += 2.0 * offset * iron_dunes_core::fast_math::x87_cos(angle);
+                    start[1] += 2.0 * offset * iron_dunes_core::fast_math::x87_sin(angle);
                     if !valid_movement_terrain(list, surfaces, start) {
                         start = list.objects[object].position;
                     }
@@ -1432,8 +1432,8 @@ pub(crate) fn enslave(
                     };
                     *slaver = slaver_id;
                     *guard_point_offset = [0.0; 3];
-                    guard_point_offset[0] += range * direction.cos();
-                    guard_point_offset[1] += range * direction.sin();
+                    guard_point_offset[0] += range * iron_dunes_core::fast_math::x87_cos(direction);
+                    guard_point_offset[1] += range * iron_dunes_core::fast_math::x87_sin(direction);
                     o.status |= OBJECT_STATUS_UNSELECTABLE;
                 }
                 // `startSlavedEffects`: a stealthed slaver grants the
@@ -1730,8 +1730,8 @@ fn move_to_new_repair_spot(
     }
     let direction = random_direction(ctx);
     let mut spot = list.objects[master].position;
-    spot[0] += data.repair_range as f32 * direction.cos();
-    spot[1] += data.repair_range as f32 * direction.sin();
+    spot[0] += data.repair_range as f32 * iron_dunes_core::fast_math::x87_cos(direction);
+    spot[1] += data.repair_range as f32 * iron_dunes_core::fast_math::x87_sin(direction);
     spot[2] = ground_height(ctx.terrain, spot[0], spot[1]);
     spot[2] += ctx
         .random
@@ -1854,8 +1854,8 @@ fn do_guard_logic(
     if data.guard_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            data.guard_max_range as f32 * direction.cos(),
-            data.guard_max_range as f32 * direction.sin(),
+            data.guard_max_range as f32 * iron_dunes_core::fast_math::x87_cos(direction),
+            data.guard_max_range as f32 * iron_dunes_core::fast_math::x87_sin(direction),
             0.0,
         ];
         pinned[0] += offset[0];
@@ -1912,8 +1912,8 @@ fn do_attack_logic(
     if data.attack_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            data.attack_wander_range as f32 * direction.cos(),
-            data.attack_wander_range as f32 * direction.sin(),
+            data.attack_wander_range as f32 * iron_dunes_core::fast_math::x87_cos(direction),
+            data.attack_wander_range as f32 * iron_dunes_core::fast_math::x87_sin(direction),
             0.0,
         ];
         attack_position[0] += offset[0];
@@ -1973,8 +1973,8 @@ fn do_scout_logic(
     if data.scout_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            data.scout_wander_range as f32 * direction.cos(),
-            data.scout_wander_range as f32 * direction.sin(),
+            data.scout_wander_range as f32 * iron_dunes_core::fast_math::x87_cos(direction),
+            data.scout_wander_range as f32 * iron_dunes_core::fast_math::x87_sin(direction),
             0.0,
         ];
         scout_position[0] += offset[0];

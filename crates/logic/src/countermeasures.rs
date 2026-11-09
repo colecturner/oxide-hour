@@ -218,7 +218,7 @@ fn launch_volley(
         } else {
             (dir[0], dir[1])
         };
-        let (s, c) = angle.sin_cos();
+        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
         let (x, y) = (x * c - y * s, x * s + y * c);
         let physics = physics_module(list, ctx, object).expect("an aircraft's physics");
         let mut velocity = crate::physics::velocity_magnitude(list, object, physics);

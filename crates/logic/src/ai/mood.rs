@@ -882,7 +882,7 @@ pub(super) fn is_within_target_pitch(
     } else {
         (v.geometry.height, 0.0)
     };
-    let atan2 = |y: f32, x: f32| f64::from(y).atan2(f64::from(x)) as f32;
+    let atan2 = |y: f32, x: f32| iron_dunes_core::fast_math::x87_atan2(y, x);
     let max_pitch = atan2(v.position[2] + above - z, dxy);
     let min_pitch = atan2(v.position[2] - below - z, dxy);
     let (lo, hi) = (weapon.min_target_pitch, weapon.max_target_pitch);
