@@ -2759,9 +2759,15 @@ pub(crate) fn update_follow_waypoint_path(
         );
         if moved_on {
             let entered = std::mem::replace(&mut machine(list, object, module).state, old);
-            let result = update_internal_move_to(list, ctx, object, module);
+            // `AIFollowWaypointPathState::update` changes the machine's state
+            // through `aiAttackFollowWaypointPathAsTeam` but keeps running the
+            // old state's update; the state machine later ignores its return
+            // code because the current state changed.  Part of that continued
+            // work is the skirmish group check below, which creates a fresh
+            // team group on this frame.
+            let status = internal_move_status(list, ctx, object, module)?;
+            skirmish_group_check(list, ctx, object, as_group, goal, status);
             machine(list, object, module).state = entered;
-            result?;
             return Ok(UPDATE_SLEEP_NONE);
         }
     }
@@ -2804,36 +2810,8 @@ pub(crate) fn update_follow_waypoint_path(
         }
         current = next;
     }
-    let mut status = internal_move_status(list, ctx, object, module)?;
-    if as_group {
-        // A skirmish AI's team may bail out early, close enough as a group.
-        let player = controlling_player(list, ctx, object);
-        let skirmish = ctx.players.players[player]
-            .ai
-            .as_ref()
-            .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish);
-        if skirmish {
-            // `AIFollowWaypointPathState::update` creates a fresh team group
-            // each update and never destroys it
-            // (`reference/.../AIStates.cpp:4166-4186`); `AIGroup::add`'s
-            // `enterGroup` moves each member out of its previous group, so
-            // that group empties and dies while this one stays. It also uses
-            // `getCount`, the separately kept member size.
-            let group = list.create_team_ai_group(ctx, team);
-            let members = list.ai_group_members(group);
-            let center = super::group::group_center(list, &members);
-            let count = list.ai_groups.group(group).map_or(0, |g| g.count());
-            let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
-                unreachable!("a follow waypoint path state");
-            };
-            let goal = state.move_to.goal_position;
-            let (dx, dy) = (center[0] - goal[0], center[1] - goal[1]);
-            let close = count as f32 * ctx.ai_data.skirmish_group_fudge_value;
-            if f64::from(dx * dx + dy * dy).sqrt() as f32 <= close {
-                status = MoveStatus::Arrived;
-            }
-        }
-    }
+    let status = internal_move_status(list, ctx, object, module)?;
+    let status = skirmish_group_check(list, ctx, object, as_group, goal, status);
     if status == MoveStatus::Continue {
         return Ok(UPDATE_SLEEP_NONE);
     }
@@ -2857,6 +2835,43 @@ pub(crate) fn update_follow_waypoint_path(
     }
     set_next_goal(list, ctx, object, module, next, Some(current), group_offset)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIFollowWaypointPathState::update`'s temporary skirmish team `AIGroup`:
+/// one fresh group per update, never destroyed.  `AIGroup::add` moves each
+/// member out of its previous group, so that group empties and dies while
+/// this one stays; `getCount`, the separately kept member size, bounds how
+/// close the team's center must be to the state's goal to finish early
+/// (`reference/.../AIStates.cpp:4166-4186`).
+fn skirmish_group_check(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    as_group: bool,
+    goal: [f32; 3],
+    mut status: MoveStatus,
+) -> MoveStatus {
+    if !as_group {
+        return status;
+    }
+    let player = controlling_player(list, ctx, object);
+    let skirmish = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish);
+    if skirmish {
+        let team = list.objects[object].team;
+        let group = list.create_team_ai_group(ctx, team);
+        let members = list.ai_group_members(group);
+        let center = super::group::group_center(list, &members);
+        let count = list.ai_groups.group(group).map_or(0, |g| g.count());
+        let (dx, dy) = (center[0] - goal[0], center[1] - goal[1]);
+        let close = count as f32 * ctx.ai_data.skirmish_group_fudge_value;
+        if f64::from(dx * dx + dy * dy).sqrt() as f32 <= close {
+            status = MoveStatus::Arrived;
+        }
+    }
+    status
 }
 
 /// `computeGoal(false)` for a next waypoint and what follows it in the state's

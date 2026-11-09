@@ -1137,6 +1137,16 @@ pub(crate) fn bounding_sphere_radius(geometry: &GeometryInfo) -> f32 {
     }
 }
 
+/// `sqr(delta.z) + sqr(delta.y) + sqr(delta.x)` as the retail build
+/// evaluates the 3D distance squared. The vc6 code loads `z`, then `y`,
+/// squares and adds them, then squares and adds `x` (`0x5a6e6c`-`0x5a6e8c`);
+/// the last addition's grouping decides the low bit. In `12-11-35` the
+/// debris 237/234 pair at frame 3186 has `dist` `3F9B18A4` in retail and
+/// `3F9B18A5` with the written `x*x + y*y + z*z` order.
+fn collision_distance_sqr_3d(delta: [f32; 3]) -> f32 {
+    delta[2] * delta[2] + delta[1] * delta[1] + delta[0] * delta[0]
+}
+
 /// The rest of `PhysicsBehavior::onCollide`: the force of the collision.
 fn collide_force(
     list: &mut ObjectList,
@@ -1168,7 +1178,7 @@ fn collide_force(
         (
             bounding_sphere_radius(&o.geometry),
             bounding_sphere_radius(&them.geometry),
-            delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2],
+            collision_distance_sqr_3d(delta),
         )
     } else {
         delta[2] = 0.0;
@@ -2013,6 +2023,35 @@ mod tests {
                 [0xBF39_B882, 0x3C07_FB60, 0xBF30_2E02],
                 [0xBF2F_6BAF, 0xBDD1_5134, 0x3F38_9AE2],
             ]
+        );
+    }
+
+    /// `12-11-35`'s debris 237 against debris 234 at frame 3186: the
+    /// retail `delta` and both one-unit sphere radii. The vc6 code adds
+    /// `z² + y²` before `x²` (`0x5a6e6c`-`0x5a6e8c`); the written order
+    /// gives `distSqr 3FBBEDB4` instead of `3FBBEDB3`, `dist 3F9B18A5`
+    /// instead of `3F9B18A4`, and moves the accumulated z force by one
+    /// ulp, eventually putting object 237's frame-3200 z at `42BE41BC`
+    /// instead of the recorded `42BE41BD`.
+    #[test]
+    fn collision_distance_squared_adds_z_then_y_then_x() {
+        let delta = [
+            f32::from_bits(0x3F4A_D800),
+            f32::from_bits(0x3F63_D000),
+            f32::from_bits(0x3E61_6600),
+        ];
+        let dist_sqr = collision_distance_sqr_3d(delta);
+        assert_eq!(dist_sqr.to_bits(), 0x3FBB_EDB3);
+        let dist = dist_sqr.sqrt();
+        assert_eq!(dist.to_bits(), 0x3F9B_18A4);
+        let overlap = (1.0f32 + 1.0) - dist;
+        assert_eq!(overlap.to_bits(), 0x3F49_CEB8);
+        let factor = -overlap.min(5.0);
+        assert_eq!(factor.to_bits(), 0xBF49_CEB8);
+        let force = delta.map(|d| factor * d / dist);
+        assert_eq!(
+            force.map(f32::to_bits),
+            [0xBF03_F7BB, 0xBF14_3649, 0xBE12_A439]
         );
     }
 }

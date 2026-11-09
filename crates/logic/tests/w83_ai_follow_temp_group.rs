@@ -12,7 +12,7 @@ use iron_dunes_logic::ai_player::{new_map, AiPlayer};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::CommandSource;
+use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList, PlayerType};
@@ -150,6 +150,59 @@ where
     pathfind::new_map(&mut list, &ctx);
     new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, team);
+}
+
+fn set_attitude(list: &mut ObjectList, unit: usize, attitude: i32) {
+    let module = pathfind::ai_module(list, unit).expect("an AI module");
+    let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
+        panic!("an AI module");
+    };
+    state.attitude = attitude;
+}
+
+fn attack_follow_state(list: &ObjectList, unit: usize) -> bool {
+    let module = pathfind::ai_module(list, unit).expect("an AI module");
+    let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+        panic!("an AI module");
+    };
+    matches!(
+        state.machine.as_ref().map(|machine| &machine.state),
+        Some(AiStateId::FollowWaypointPath(follow)) if follow.attack_follow
+    )
+}
+
+#[test]
+fn an_attack_move_transition_still_creates_the_skirmish_team_group() {
+    let rallies = vec![
+        waypoint(1, b"Rally", 300.0, 200.0),
+        waypoint(2, b"Next", 500.0, 200.0),
+    ];
+    with_game(rallies, |list, ctx, team| {
+        let thing = ctx.things.find_index(b"Rifleman").unwrap();
+        let unit = new_object(list, ctx, thing, Some(team), 0).unwrap();
+        set_position(list, ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+        let module = pathfind::ai_module(list, unit).expect("an AI module");
+        ai_follow_waypoint_path_as_team(list, ctx, unit, module, 0, CommandSource::Ai).unwrap();
+        // `AIFollowWaypointPathState::update` issues an attack-follow command
+        // when the mood matrix says so, then keeps running the old state's
+        // update, including the skirmish group check below
+        // (`reference/.../AIStates.cpp:4123-4186`).
+        set_attitude(list, unit, 2);
+        let start_id = list.ai_groups.next_group_id();
+        let mut transitioned = false;
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+            if attack_follow_state(list, unit) {
+                transitioned = true;
+                break;
+            }
+        }
+        assert!(transitioned, "the attack-follow state was not entered");
+        assert!(
+            list.ai_groups.next_group_id() > start_id,
+            "the skirmish group check did not run on the transition update"
+        );
+    });
 }
 
 #[test]

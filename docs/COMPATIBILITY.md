@@ -6132,6 +6132,20 @@ validation are not ported.
     in `05-01-50` missiles 517 and 518 match the oracle's frame-3399 and
     frame-3400 transform bits, and the replay matches its recorded CRCs
     through frame 5100.
+77. `AIFollowWaypointPathState::update` issues
+    `aiAttackFollowWaypointPathAsTeam` for an attack-move follower and does
+    not return; it falls through to the skirmish group check
+    (`ea-AIStates.cpp` 4120-4135, 4166-4186), which can create a temporary
+    AIGroup. The port runs that check in the attack-move branch too; in
+    `00-41-30` this creates team 14's AIGroup 4879 at frame 3480.
+78. `PhysicsBehavior::onCollide` computes the 3-D distance squared as
+    `sqr(delta.z) + sqr(delta.y) + sqr(delta.x)`, although the source writes
+    the x term first (`ea-PhysicsUpdate.cpp` 1308). The oracle build loads
+    and squares z and y, adds them, then adds the square of x
+    (`0x5a6e62`-`0x5a6e8c`), and the final grouping decides the low bit. In
+    `12-11-35`, debris 237 against 234 at frame 3186 gets the retail
+    distance `3F9B18A4`, and the replay matches its recorded CRCs through
+    frame 4000.
 
 ## Evidence and limitations
 
