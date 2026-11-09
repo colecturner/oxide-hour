@@ -5638,6 +5638,14 @@ validation are not ported.
     `IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the logic CRC on every
     frame; patching a replay copy's `C=` interval to 1 makes the oracle build
     log per-frame object CRCs to compare against it.
+20. `Locomotor::rotateObjAroundLocoPivot`'s pivot branch computes
+    `stdAngleDiff(atan2(dy, dx), angle)` inline under the game's 24-bit x87
+    precision control (`reference/ea-GameLogic.cpp:203-218`), so the
+    unrounded `atan2` result is subtracted and rounded once
+    (`reference/ea-Locomotor.cpp:2137-2223`, `reference/ea-GameCommon.h:489-493`).
+    With it the wheeled dozers' pivot turns match the oracle's raw-bit log;
+    Kana matches its recorded CRCs at frames 100 and 200, and
+    `!Golden Replay #1` from 100 to 600.
 
 ## Evidence and limitations
 

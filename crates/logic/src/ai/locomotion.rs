@@ -137,6 +137,14 @@ pub(super) fn atan2(y: f32, x: f32) -> f32 {
     f64::from(y).atan2(f64::from(x)) as f32
 }
 
+/// The CRT `atan2` value before it is rounded to `Real`. VC6 keeps the
+/// double return in an x87 register, so an immediately following inlined
+/// `stdAngleDiff(desiredAngle, angle)` subtracts the `Real` angle from this
+/// value and rounds once, rather than rounding the angle first.
+pub fn atan2_raw(y: f32, x: f32) -> f64 {
+    f64::from(y).atan2(f64::from(x))
+}
+
 /// The object's physics, which a locomotor needs.
 fn physics(list: &ObjectList, object: usize, p: usize) -> &Physics {
     match &list.objects[object].modules[p].state {
@@ -323,6 +331,21 @@ fn fix_invalid_position(
     true
 }
 
+/// One `pivot` CRCDEBUG matrix line (`-LogObjectCRCs` oracle): the 12
+/// `Real` words row by row, ` | ` between rows.
+fn pivot_matrix_line(label: &str, m: &Matrix3D) -> String {
+    let rows: Vec<String> =
+        m.0.iter()
+            .map(|row| {
+                row.iter()
+                    .map(|value| format!("{:08X}", value.to_bits()))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+    format!("pivot {label} {}", rows.join(" | "))
+}
+
 /// `Locomotor::rotateObjAroundLocoPivot` without a pivot offset (or
 /// braking): the object turns toward the goal by at most the turn rate;
 /// the angle it had to turn comes back with the turn. A pivot offset turns it around a point ahead of it, which is not
@@ -341,7 +364,8 @@ fn rotate_obj_around_loco_pivot(
     }
     let o = &list.objects[object];
     if offset != 0.0 {
-        let turn_point_offset = offset * bounding_circle_radius(&o.geometry);
+        let radius = bounding_circle_radius(&o.geometry);
+        let turn_point_offset = offset * radius;
         let dir = unit_direction_2d(o);
         let turn_pos = [
             o.position[0] + dir[0] * turn_point_offset,
@@ -353,7 +377,15 @@ fn rotate_obj_around_loco_pivot(
         if dx.abs() < 0.1 && dy.abs() < 0.1 {
             return Ok((TURN_NONE, 0.0));
         }
-        let mut amount = normalize_angle(atan2(dy, dx) - o.orientation)?;
+        // `Real desiredAngle = atan2(dy, dx);` keeps the CRT's double
+        // return in an x87 register; the inlined `stdAngleDiff` then
+        // subtracts the `Real` orientation from that unrounded value and
+        // rounds the difference once to `Real` (x87 precision control is
+        // 24 bits: reference/ea-GameLogic.cpp:215-217). The oracle's
+        // frame-90 amount 3C508469 is this single-rounded difference.
+        let desired_raw = atan2_raw(dy, dx);
+        let desired = desired_raw as f32;
+        let mut amount = normalize_angle((desired_raw - f64::from(o.orientation)) as f32)?;
         let rel_angle = amount;
         let turn = if amount > max_turn_rate {
             amount = max_turn_rate;
@@ -378,7 +410,37 @@ fn rotate_obj_around_loco_pivot(
             [r[2][0], r[2][1], r[2][2], p[2]],
         ]);
         let m = Matrix3D::multiply(&tmp, &transform);
+        crate::logic_crc::with_crc_debug(|debug| {
+            if let Some(debug) = debug {
+                debug.log(format!(
+                    "pivot obj {} angle {:08X} dir {:08X} {:08X} radius {:08X} tpo {:08X} turnPos {:08X} {:08X} dxdy {:08X} {:08X} desired {:08X} amount {:08X}",
+                    o.id,
+                    o.orientation.to_bits(),
+                    dir[0].to_bits(),
+                    dir[1].to_bits(),
+                    radius.to_bits(),
+                    turn_point_offset.to_bits(),
+                    turn_pos[0].to_bits(),
+                    turn_pos[1].to_bits(),
+                    dx.to_bits(),
+                    dy.to_bits(),
+                    desired.to_bits(),
+                    amount.to_bits(),
+                ));
+                debug.log(pivot_matrix_line("tmp", &tmp));
+                debug.log(pivot_matrix_line("in", &transform));
+                debug.log(pivot_matrix_line("out", &m));
+            }
+        });
         set_transform_matrix(list, ctx, object, &m)?;
+        crate::logic_crc::with_crc_debug(|debug| {
+            if let Some(debug) = debug {
+                debug.log(format!(
+                    "pivot after orientation {:08X}",
+                    list.objects[object].orientation.to_bits()
+                ));
+            }
+        });
         return Ok((turn, rel_angle));
     }
     let angle = o.orientation;
