@@ -6060,9 +6060,10 @@ validation are not ported.
     is written `a.X*b.X + a.Y*b.Y + a.Z*b.Z` (`ea-vector3.h` 293-298), but
     only adding `Y*b.Y + Z*b.Z` before `X*b.X` reproduces the oracle: the
     written order puts Kana's object 332 two ulps high at frame 2900
-    (`416A8D6F` against `416A8D6D`). The order is inferred from the oracle
-    and not yet confirmed in the disassembly. Kana then matches every
-    recorded CRC of its oracle trace, through frame 3000.
+    (`416A8D6F` against `416A8D6D`). The retail build computes
+    `(N.Y*P1.Y + N.Z*P1.Z) + N.X*P1.X` on the x87 stack with no stores
+    (`0x4e9850`-`0x4e986a`), so the port adds in that order. Kana then
+    matches every recorded CRC of its oracle trace, through frame 3000.
 
 ## Evidence and limitations
 
