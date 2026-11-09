@@ -5734,6 +5734,11 @@ validation are not ported.
     two `AIIdleState::onEnter` draws per frame. With it Kana, `00-03-45` and
     `18-13-02` match their recorded CRCs through frame 500 and `15-07-24`
     through 600.
+29. `INI::scanPercentToReal` is written `value / 100.0f`, but the retail
+    binary multiplies by the `Real` constant `0.01f`: the oracle logs
+    `HealthBonus_Veteran = 120%` as `0x3F999999` (`120 * 0.01f`), where a true
+    division gives `0x3F99999A`. The port's scanner multiplies, and the INI
+    fixture generator compiles that one expression as the multiply.
 
 ## Evidence and limitations
 
