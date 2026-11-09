@@ -1667,6 +1667,14 @@ pub(crate) fn ai_idle_from(
         return Ok(());
     }
     crate::ai::moving::exit_state_to_clear(list, ctx, object, module)?;
+    // `privateIdle` calls `clear()` and then `setState(AI_IDLE)`; the port's
+    // `exit_state_to_clear` leaves a current Busy state alone, so set it
+    // here (`reference/ea-AIUpdate.cpp:3091-3098`).
+    if let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state {
+        if let Some(machine) = state.machine.as_mut() {
+            machine.state = crate::module::AiStateId::Idle;
+        }
+    }
     let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AI module");
     };
@@ -2813,6 +2821,32 @@ End
                     .unwrap()
                     .next_call_frame()
                     <= ctx.frame.wrapping_add(1)
+            );
+        });
+    }
+
+    #[test]
+    fn an_idle_command_clears_a_busy_state() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let template = ctx.things.find_index(b"IdleRanger").unwrap();
+            let ranger = new_object(list, ctx, template, team, 0).unwrap();
+            let module = ai_module(list, ranger).unwrap();
+            let ModuleState::Ai(state) = &mut list.objects[ranger].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            state.machine.as_mut().unwrap().state = crate::module::AiStateId::Busy;
+
+            ai_idle_from(list, ctx, ranger, CommandSource::Ai).unwrap();
+
+            let ModuleState::Ai(state) = &list.objects[ranger].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            // `privateIdle` always sets AI_IDLE (`reference/ea-AIUpdate.cpp:3091-3098`);
+            // `exit_state_to_clear` alone leaves a current Busy state alone.
+            assert_eq!(
+                state.machine.as_ref().unwrap().state,
+                crate::module::AiStateId::Idle
             );
         });
     }

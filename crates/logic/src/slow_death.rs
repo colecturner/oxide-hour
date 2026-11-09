@@ -141,24 +141,45 @@ fn state_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut SlowDe
     }
 }
 
+/// `WWMATH_EPSILON` (`reference/ea-wwmath.h:54`), the divisor floor of
+/// `WWMath::Div_Safe` under deterministic math.
+const WWMATH_EPSILON: f32 = 0.0001;
+
+/// `WWMath::Div_Safe` (`reference/community-wwmath.h:1059-1066`): under
+/// deterministic math the divisor is floored to `WWMATH_EPSILON`, so a
+/// zero-health object's `0/0` overkill is `0`, not NaN.
+fn div_safe(dividend: f32, divisor: f32) -> f32 {
+    dividend / divisor.max(WWMATH_EPSILON)
+}
+
+/// The `getProbabilityModifier` arithmetic: the overkill percentage of
+/// the object's maximum health, times the per-percent bonus, added to the
+/// module's probability and clamped to at least 1.
+fn modified_probability(
+    probability: i32,
+    overkill_damage: i32,
+    max_health: f32,
+    bonus: f32,
+) -> i32 {
+    let percent = div_safe(overkill_damage as f32, max_health);
+    let modifier = (percent * bonus) as i32;
+    probability.wrapping_add(modifier).max(1)
+}
+
 /// `getProbabilityModifier`: a more spectacular death for more overkill,
-/// at least 1. The float to integer conversion of no maximum health's NaN
-/// is the x87's, the lowest integer.
+/// at least 1.
 fn probability_modifier(
     list: &ObjectList,
     object: usize,
     data: &SlowDeathBehaviorModuleData,
     out: DamageOut,
 ) -> i32 {
-    let overkill_damage = (out.dealt - out.clipped) as i32;
-    let percent = overkill_damage as f32 / body::max_health(&list.objects[object]);
-    let modifier = percent * data.modifier_bonus_per_overkill_percent;
-    let modifier = if modifier.is_nan() {
-        i32::MIN
-    } else {
-        modifier as i32
-    };
-    data.probability_modifier.wrapping_add(modifier).max(1)
+    modified_probability(
+        data.probability_modifier,
+        (out.dealt - out.clipped) as i32,
+        body::max_health(&list.objects[object]),
+        data.modifier_bonus_per_overkill_percent,
+    )
 }
 
 /// `calcRandomForce`: a random direction, pitch and size, as a scaled
@@ -1069,4 +1090,22 @@ pub(crate) fn update_battle_bus(
             .penalty_death_frame = now + d.empty_hulk_destruction_delay;
     }
     Ok(EMPTY_HULK_CHECK_DELAY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Golden's frame-1624 GenericDebris death: the object has no maximum
+    /// health, and `WWMath::Div_Safe` makes the overkill percentage zero
+    /// instead of NaN, so the default modifier of 10 is used.
+    #[test]
+    fn zero_max_health_keeps_the_default_probability() {
+        assert_eq!(div_safe(0.0, 0.0), 0.0);
+        assert_eq!(div_safe(0.0, -1.0), 0.0);
+        assert_eq!(div_safe(2.0, 0.0), 20_000.0);
+        assert_eq!(modified_probability(10, 0, 0.0, 0.0), 10);
+        assert_eq!(modified_probability(1, 0, 0.0, 0.0), 1);
+        assert_eq!(modified_probability(10, 200, 100.0, 1.0), 12);
+    }
 }

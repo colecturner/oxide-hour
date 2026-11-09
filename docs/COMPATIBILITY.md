@@ -5895,6 +5895,22 @@ validation are not ported.
     first zero-force ground contact clears `ALLOW_BOUNCE`. Golden's debris
     matches the oracle bit for bit from frame 1594 to 1686, and Golden
     matches its recorded CRCs through frame 1900.
+50. `SlowDeathBehavior::getProbabilityModifier` divides the overkill damage
+    by the maximum health. The EA source divides plainly
+    (`ea-SlowDeathBehavior.cpp` 186), which gives NaN for a zero-health
+    object such as debris, and the conversion to `Int` would then pull the
+    modifier down to 1. The community source uses `WWMath::Div_Safe`
+    (`community-SlowDeathBehavior.cpp` 176-186, `community-wwmath.h`
+    1059-1066), which floors the divisor at `WWMATH_EPSILON`, so the overkill
+    is zero and the module keeps its default `ProbabilityModifier` of 10.
+    The recorded games follow the safe division: Golden's frame-1624 death
+    roll and Kana's at frame 2685 are `1..10`.
+51. `AIUpdateInterface::privateIdle` clears the machine and then sets
+    `AI_IDLE` (`ea-AIUpdate.cpp` 3091-3098), so an idle command also ends
+    `AI_BUSY`. A unit left busy woke every frame and changed the order of
+    equal-priority entries in the sleepy-update heap. With the fix the
+    port's heap matches the oracle's entry for entry at frames 3165 and 3166
+    of `05-01-50`.
 
 ## Evidence and limitations
 
