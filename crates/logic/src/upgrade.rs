@@ -335,6 +335,30 @@ fn upgrade_implementation(
     }
     let player = controlling_player(list, ctx, object);
     match data {
+        ModuleData::ReplaceObjectUpgrade(d) => {
+            let Some(replacement) = ctx.things.find_index(&d.replace_object_name) else {
+                return Ok(());
+            };
+            let matrix = crate::art::object_transform(list, object);
+            let team = list.objects[object].team;
+            crate::pathfind::remove_object_from_pathfind_map(list, ctx, object)?;
+            crate::destroy::destroy_object(list, ctx, object)?;
+            let made = crate::object::new_object(list, ctx, replacement, Some(team), 0)?;
+            crate::object::set_transform_matrix(list, ctx, made, &matrix)?;
+            crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
+            on_build_complete(list, made, ctx)?;
+            // `Player::onStructureConstructionComplete(me, replacement,
+            // FALSE)` (`reference/ea-Player.cpp` 1668-1689): the script
+            // engine's object count changes, the footprint is made anew, the
+            // structure's power counts and the AI is told. Scores are not
+            // ported.
+            let player = controlling_player(list, ctx, made);
+            list.frame_object_count_changed = ctx.frame;
+            crate::pathfind::remove_object_from_pathfind_map(list, ctx, made)?;
+            crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
+            crate::energy::adjust_power_for_player(list, ctx, made, player, true);
+            crate::ai_player::on_structure_produced(list, ctx, player, made)?;
+        }
         ModuleData::ExperienceScalarUpgrade(d) => {
             list.objects[object].experience_scalar += d.add_xp_scalar;
         }

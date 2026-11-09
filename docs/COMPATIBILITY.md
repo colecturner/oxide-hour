@@ -6020,6 +6020,15 @@ validation are not ported.
     In `00-31-22` dozer 874 is building at frame 2597 when a unit's path
     asks it to move aside; it stays put, and the replay then matches its
     recorded CRCs through the end of the oracle trace at frame 3369.
+64. `ReplaceObjectUpgrade::upgradeImplementation` removes the object from
+    the pathfinder and destroys it, makes the `ReplaceObject` template on the
+    same team at the same transform, adds its footprint, runs its create
+    modules' `onBuildComplete` and calls
+    `onStructureConstructionComplete(me, replacement, FALSE)`
+    (`ea-ReplaceObjectUpgrade.cpp` 70-108, `ea-Player.cpp` 1668-1689). The
+    replacement's power therefore counts twice, once on joining its team and
+    again on completion, as in retail. In `366648` the GLA fake arms dealer
+    (object 234) becomes a real one (object 256) at frame 2060.
 
 ## Evidence and limitations
 
