@@ -794,8 +794,11 @@ fn enter_follow_path(
         enter_idle(list, ctx, object, module);
         return Ok(());
     }
-    let state = follow_path_on_enter(list, ctx, object, module, exit_production, true)?;
-    machine(list, object, module).state = AiStateId::FollowPath(state);
+    let adjusts = machine(list, object, module).follow_path_adjusts;
+    let state = follow_path_on_enter(list, ctx, object, module, exit_production, adjusts)?;
+    let machine = machine(list, object, module);
+    machine.follow_path_adjusts = state.move_to.adjusts_destination;
+    machine.state = AiStateId::FollowPath(state);
     Ok(())
 }
 
@@ -953,6 +956,15 @@ pub(super) fn follow_path_status(
     state.goal_position = goal;
     state.adjusts_destination = adjusts;
     state.waiting_for_path = true;
+    // The machine's `AIFollowPathState` object is made once, so the flag
+    // it leaves here is the one the next follow path inherits. A jet's
+    // wrapped follow path is a different state object and does not touch it.
+    if matches!(
+        &machine(list, object, module).state,
+        AiStateId::FollowPath(_)
+    ) {
+        machine(list, object, module).follow_path_adjusts = adjusts;
+    }
     request_path(list, ctx, object, module, goal, adjusts)?;
     Ok(MoveStatus::Continue)
 }
@@ -4083,7 +4095,15 @@ pub(crate) fn ai_busy(
     exit_state_to_clear(list, ctx, object, module)?;
     let state = ai_mut(list, object, module);
     state.last_command_source = source;
-    state.machine.as_mut().expect("a machine").state = AiStateId::Busy;
+    {
+        let machine = state.machine.as_mut().expect("a machine");
+        // `StateMachine::internalSetState` stops any state-machine sleep.
+        machine.sleep_till = 0;
+        machine.state = AiStateId::Busy;
+    }
+    // `AIStateMachine::setState` -> `friend_notifyStateMachineChanged`
+    // -> `wakeUpNow`.
+    wake_up_now(list, ctx, object, module);
     Ok(())
 }
 

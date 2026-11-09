@@ -5954,6 +5954,22 @@ validation are not ported.
     (`ea-StealthUpdate.cpp` 584-587, 731-737). In `15-07-24` a camouflaged
     supply stash's new worker wakes at frame 1487 as in retail, and the
     sleepy-update heap matches the oracle's at frames 1480-1490.
+57. A retail state machine builds each state object once, so a state's
+    members persist between entries. `AIFollowPathState` keeps
+    `AIInternalMoveToState::m_adjustDestinations`, and entering a follow
+    path does not reset it: a follow path entered after a multi-point one
+    inherits the `false` that the earlier one left and does not snap its
+    first waypoint to a cell (`ea-AIStates.cpp` 3253-3311 and 3332-3400).
+    The oracle's `computePointOnPath` for the tunnel defenders in
+    `00-03-45` matches the port at frames 1999-2002.
+58. `AIUpdateInterface::privateBusy` changes state through
+    `setState(AI_BUSY)` (`ea-AIUpdate.cpp` 4026-4031). `internalSetState`
+    clears the machine's `m_sleepTill` (`ea-StateMachine.cpp` 568), and
+    `AIStateMachine::setState` wakes the AI update (`ea-AIStates.cpp`
+    1050-1059, `ea-AIUpdate.cpp` 980-1002). A unit that is ordered busy
+    while idling therefore runs on the next frame instead of sleeping to its
+    mood check; in Golden this keeps object 311's update in the heap
+    position the oracle shows at frame 3672.
 
 ## Evidence and limitations
 

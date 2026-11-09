@@ -474,6 +474,54 @@ fn an_immobile_units_moves_fail_to_idle() {
     });
 }
 
+/// `AIFollowPathState::onEnter` does not set `m_adjustDestinations` true:
+/// the state object is made once per machine, so a follow path entered after
+/// a multi-point one inherits the false it left, and the new first waypoint
+/// is not snapped to a cell. This is the 00-03-45 frame-2000 lane point.
+#[test]
+fn a_follow_path_reentry_keeps_the_previous_adjusts_flag() {
+    with_game(Vec::new(), |list, ctx, team| {
+        let unit = spawn(list, ctx, b"Rifleman", team, [100.0, 100.0, 0.0]);
+        let module = ai_module(list, unit);
+        ai_follow_path(
+            list,
+            ctx,
+            unit,
+            module,
+            vec![[200.0, 100.0, 0.0], [300.0, 100.0, 0.0]],
+            INVALID_ID,
+            CommandSource::Player,
+            false,
+        )
+        .expect("the first follow path starts");
+        let AiStateId::FollowPath(state) = state_of(list, unit) else {
+            panic!("not a follow path: {:?}", state_of(list, unit));
+        };
+        assert!(!state.move_to.adjusts_destination);
+        assert!(!machine(list, unit).follow_path_adjusts);
+
+        // The second path starts at a non-cell point. The reused state
+        // object still has `m_adjustDestinations == false`, so the first
+        // waypoint stays exactly as the column gave it.
+        ai_follow_path(
+            list,
+            ctx,
+            unit,
+            module,
+            vec![[106.3, 107.7, 0.0], [300.0, 100.0, 0.0]],
+            INVALID_ID,
+            CommandSource::Player,
+            false,
+        )
+        .expect("the second follow path starts");
+        let AiStateId::FollowPath(state) = state_of(list, unit) else {
+            panic!("not a follow path: {:?}", state_of(list, unit));
+        };
+        assert!(!state.move_to.adjusts_destination);
+        assert_eq!(state.move_to.goal_position, [106.3, 107.7, 0.0]);
+    });
+}
+
 /// `AssaultTransportAIUpdate` does not override `aiAttackMoveToPosition`,
 /// `aiFollowPath` or `aiFollowWaypointPath`; its override only resets its
 /// own members and then lets the base dispatch run. The port admits the

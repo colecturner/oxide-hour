@@ -971,6 +971,12 @@ pub struct AiMachine {
     /// `AIIdleState`'s `m_initialSleepOffset` and `m_inited`.
     pub idle_initial_sleep_offset: u16,
     pub idle_inited: bool,
+    /// `AIInternalMoveToState::m_adjustDestinations` of the machine's
+    /// `AIFollowPathState` object. Retail makes that state once and reuses
+    /// it, so entering a new follow path inherits whether the previous one
+    /// could still adjust its destination. `AIInternalMoveToState`'s
+    /// constructor starts it true.
+    pub follow_path_adjusts: bool,
     /// `AI_ATTACK_MOVE_TO`'s `AIAttackMoveStateMachine` idle state's
     /// `m_initialSleepOffset`, drawn when `AIStateMachine`'s constructor
     /// defines that state. Retail reads it through the sub-machine's
@@ -1823,6 +1829,7 @@ impl Module {
             state.machine = Some(AiMachine {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
+                follow_path_adjusts: true,
                 attack_move_idle_sleep_offset,
                 attack_follow_team_idle_sleep_offset,
                 attack_follow_individuals_idle_sleep_offset,
