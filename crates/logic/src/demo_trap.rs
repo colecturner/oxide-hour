@@ -7,7 +7,6 @@ use crate::module::ModuleState;
 use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
-use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use iron_dunes_data::module::DemoTrapUpdateModuleData;
 use std::io;
@@ -199,7 +198,17 @@ pub(crate) fn update(
             }
             continue;
         }
-        if oz - ground_height(ctx.terrain, ox, oy) > 0.0 {
+        if oz
+            - crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                ox,
+                oy,
+                them.layer,
+            )?
+            > 0.0
+        {
             continue;
         }
         shall_detonate = true;

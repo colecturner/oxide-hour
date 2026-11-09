@@ -514,7 +514,19 @@ fn crate_is_valid_to_execute(
         return false;
     }
     let me = &list.objects[object];
-    let above = me.position[2] - ground_height(ctx.terrain, me.position[0], me.position[1]) > 0.0;
+    // `CrateCollide::isValidToExecute` uses `isAboveTerrain`, which
+    // resolves the object's layer. Fall back to the ground only for the
+    // degenerate vertical bridge plane that the port refuses.
+    let terrain = crate::ai::clipped_layer_height(
+        &list.bridges,
+        &list.pathfinder,
+        ctx,
+        me.position[0],
+        me.position[1],
+        me.layer,
+    )
+    .unwrap_or_else(|_| ground_height(ctx.terrain, me.position[0], me.position[1]));
+    let above = me.position[2] - terrain > 0.0;
     if above && !building {
         return false;
     }

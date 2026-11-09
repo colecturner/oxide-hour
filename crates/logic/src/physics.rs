@@ -23,7 +23,6 @@ use crate::pathfind::ai_module;
 use crate::pathfind::destination::{
     adjust_to_possible_destination, can_crush, can_crush_or_squish,
 };
-use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
 use iron_dunes_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd};
@@ -348,8 +347,10 @@ pub fn is_doing_ground_movement(
     let held = o.disabled_mask & DISABLED_HELD != 0;
     // Airborne and allowed to fall, it is probably in midair by accident.
     let [x, y, z] = o.position;
-    let falling = z - ground_height(ctx.terrain, x, y) > 0.0
-        && physics(list, ctx, object).is_some_and(|p| p.flags & ALLOW_TO_FALL != 0);
+    let falling =
+        z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, o.layer)?
+            > 0.0
+            && physics(list, ctx, object).is_some_and(|p| p.flags & ALLOW_TO_FALL != 0);
     if ai.current_locomotor_known {
         let current = ai
             .current_locomotor
@@ -1153,8 +1154,16 @@ fn collide_force(
         them_center[1] - us_center[1],
         them_center[2] - us_center[2],
     ];
-    let above_terrain =
-        o.position[2] - ground_height(ctx.terrain, o.position[0], o.position[1]) > 0.0;
+    let above_terrain = o.position[2]
+        - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            o.position[0],
+            o.position[1],
+            o.layer,
+        )?
+        > 0.0;
     let (us_radius, them_radius, dist_sqr) = if above_terrain {
         (
             bounding_sphere_radius(&o.geometry),

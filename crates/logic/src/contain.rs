@@ -3230,6 +3230,13 @@ fn add_to_tunnel(
             change_team_on_all_connected_caves(list, ctx, container, team, true)?;
         }
     }
+    // `TunnelContain::onContaining`: `OpenContain::addToContain` calls it
+    // after taking the rider out of the world and before `onContainedBy`
+    // records the container, so this look is made while the rider is still
+    // outdoors. `onContainedBy` then queues that look's undo along with the
+    // old one (`reference/ea-TunnelContain.cpp:201-213`,
+    // `reference/ea-OpenContain.cpp:340-365`).
+    handle_partition_cell_maintenance(list, ctx, rider);
     on_contained_by(list, ctx, container, rider, true);
     Ok(())
 }

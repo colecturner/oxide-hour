@@ -12,7 +12,6 @@ use crate::object::{
 };
 use crate::parking_place::{bone_position_and_angle, PpInfo};
 use crate::pathfind::ai_module;
-use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::module::{FlightDeckBehaviorModuleData, ModuleData};
@@ -710,7 +709,9 @@ fn kill_all_parked_units(
             continue;
         }
         let [x, y, z] = list.objects[jet].position;
-        if z - ground_height(ctx.terrain, x, y) > 0.0
+        let layer = list.objects[jet].layer;
+        if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, layer)?
+            > 0.0
             && !crate::ai::jet::is_takeoff_or_landing_in_progress(list, jet)
         {
             continue;

@@ -242,7 +242,15 @@ fn begin_slow_death(
         if let Some(physics) = physics_module(list, ctx, object) {
             const MIN_ALTITUDE: f32 = 1.0;
             let mut pos = list.objects[object].position;
-            if pos[2] - ground_height(ctx.terrain, pos[0], pos[1]) < MIN_ALTITUDE {
+            let terrain = crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                pos[0],
+                pos[1],
+                list.objects[object].layer,
+            )?;
+            if pos[2] - terrain < MIN_ALTITUDE {
                 pos[2] += MIN_ALTITUDE;
                 set_position(list, ctx, object, pos)?;
             }
@@ -335,9 +343,16 @@ pub(crate) fn update(
     d: &SlowDeathBehaviorModuleData,
 ) -> io::Result<u32> {
     let now = ctx.frame;
-    let above_terrain = |list: &ObjectList, ctx: &NewObjectContext<'_>| {
+    let above_terrain = |list: &ObjectList, ctx: &NewObjectContext<'_>| -> io::Result<bool> {
         let [x, y, z] = list.objects[object].position;
-        z - ground_height(ctx.terrain, x, y) > 0.0
+        Ok(z - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            x,
+            y,
+            list.objects[object].layer,
+        )? > 0.0)
     };
     let state = *state_mut(list, object, module);
     if state.flags & FLUNG_INTO_AIR != 0 && state.flags & BOUNCED == 0 {
@@ -345,7 +360,7 @@ pub(crate) fn update(
         state.sink_frame += 1;
         state.midpoint_frame += 1;
         state.destruction_frame += 1;
-        if !above_terrain(list, ctx) {
+        if !above_terrain(list, ctx)? {
             state_mut(list, object, module).flags |= BOUNCED;
         }
         let tree = physics_module(list, ctx, object)
@@ -359,7 +374,7 @@ pub(crate) fn update(
             let mut pos = list.objects[object].position;
             pos[2] -= d.sink_rate * 50.0;
             set_position(list, ctx, object, pos)?;
-            if !above_terrain(list, ctx) {
+            if !above_terrain(list, ctx)? {
                 destroy_object(list, ctx, object)?;
             }
         }

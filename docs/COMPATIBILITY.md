@@ -6075,6 +6075,23 @@ validation are not ported.
     evidence came from the or16 build with per-frame object CRCs
     (`-SaveDebugCRCPerFrame` with `-LogObjectCRCs`) and the mismatch pause
     skipped.
+70. `OpenContain::addToContain` takes a rider out of the world and calls
+    `onContaining` before `rider->onContainedBy` (`ea-OpenContain.cpp`
+    340-365). `TunnelContain::onContaining` disables the rider as held and
+    calls its `handlePartitionCellMaintenance` while the rider still counts
+    as outdoors (`ea-TunnelContain.cpp` 195-213), so a fresh look is made;
+    `onContainedBy` then queues that look's undo along with the old one. In
+    `18-13-02` tunnel defender 351 enters tunnel 300 at frame 2501, and the
+    partition then matches the oracle's 88 row checksums on every frame; the
+    replay matches its recorded CRCs through frame 2900.
+71. `Object::calculateHeightAboveTerrain` overrides `Thing`'s with the
+    object's layer height (`ea-Object.cpp` 2775-2782), and
+    `isAboveTerrain` and `isSignificantlyAboveTerrain` reach it
+    (`ea-Thing.cpp` 287-337). The port uses the clipped layer height for
+    those checks in physics collisions, the attack approach, crate pickup,
+    demo traps, slow death and parked aircraft as well as in the places of
+    finding 67; the call sites that retail writes with `getGroundHeight`
+    keep the ground.
 
 ## Evidence and limitations
 

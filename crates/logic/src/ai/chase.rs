@@ -85,7 +85,20 @@ pub(crate) fn is_significantly_above_terrain(
     object: usize,
 ) -> bool {
     let [x, y, z] = list.objects[object].position;
-    z - ground_height(ctx.terrain, x, y) > -(3.0 * 3.0) * ctx.minefield.gravity
+    // `Object::calculateHeightAboveTerrain` resolves the object's layer.
+    // A vertical bridge plane leaves retail's intersection fraction
+    // uninitialized; the port's clipped bridge height stops there, and
+    // this predicate falls back to the ground in that degenerate case.
+    let layer = crate::ai::clipped_layer_height(
+        &list.bridges,
+        &list.pathfinder,
+        ctx,
+        x,
+        y,
+        list.objects[object].layer,
+    )
+    .unwrap_or_else(|_| ground_height(ctx.terrain, x, y));
+    z - layer > -(3.0 * 3.0) * ctx.minefield.gravity
 }
 
 /// `Object::isMobile`.
@@ -958,7 +971,9 @@ fn compute_approach_target(
             dir = [dir[0] / length, dir[1] / length];
         }
         let [x, y, z] = s.position;
-        if z - ground_height(ctx.terrain, x, y) > 0.0 {
+        if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, s.layer)?
+            > 0.0
+        {
             let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
@@ -1055,7 +1070,9 @@ fn compute_approach_target_at(
             dir = [dir[0] / length, dir[1] / length];
         }
         let [x, y, z] = s.position;
-        if z - ground_height(ctx.terrain, x, y) > 0.0 {
+        if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, s.layer)?
+            > 0.0
+        {
             let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
@@ -1307,7 +1324,18 @@ pub(super) fn compute_attack_path(
         let height = super::layer_height(list, ctx, x, y, crate::object::LAYER_GROUND)?;
         let local = [x, y, height];
         let [ox, oy, oz] = list.objects[object].position;
-        if oz - ground_height(ctx.terrain, ox, oy) > 0.0 && !land_bound {
+        if oz
+            - crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                ox,
+                oy,
+                list.objects[object].layer,
+            )?
+            > 0.0
+            && !land_bound
+        {
             // An airborne object does not pathfind: it builds a straight
             // path to a place in range of the position.
             let approach = compute_approach_target_at(list, ctx, object, module, local, weapon)?;
@@ -1406,7 +1434,18 @@ pub(super) fn compute_attack_path(
     let height = super::layer_height(list, ctx, x, y, v.layer)?;
     let local = [x, y, height];
     let [ox, oy, oz] = list.objects[object].position;
-    if oz - ground_height(ctx.terrain, ox, oy) > 0.0 && !land_bound {
+    if oz
+        - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            ox,
+            oy,
+            list.objects[object].layer,
+        )?
+        > 0.0
+        && !land_bound
+    {
         let approach = compute_approach_target(list, ctx, object, module, victim, weapon)?;
         // A straight path already there, to here, stays.
         if let Some(path) = &ai(list, object, module).path {
