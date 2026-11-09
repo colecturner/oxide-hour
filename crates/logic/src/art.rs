@@ -122,7 +122,7 @@ impl Matrix3D {
     /// pre-multiplied by a rotation about the axis (single precision
     /// `cosf` and `sinf`); the translation stays.
     pub fn pre_rotate_x(&mut self, theta: f32) {
-        let (c, s) = (theta.cos(), theta.sin());
+        let (s, c) = sin_cos_x87(theta);
         for j in 0..3 {
             let (a, b) = (self.0[1][j], self.0[2][j]);
             self.0[1][j] = c * a - s * b;
@@ -132,7 +132,7 @@ impl Matrix3D {
 
     /// `Matrix3D::Pre_Rotate_Y`, the translation rotated with the rest.
     pub fn pre_rotate_y_all(&mut self, theta: f32) {
-        let (c, s) = (theta.cos(), theta.sin());
+        let (s, c) = sin_cos_x87(theta);
         for j in 0..4 {
             let (a, b) = (self.0[0][j], self.0[2][j]);
             self.0[0][j] = c * a + s * b;
@@ -142,7 +142,7 @@ impl Matrix3D {
 
     /// `Matrix3D::Pre_Rotate_Z`, the translation rotated with the rest.
     pub fn pre_rotate_z_all(&mut self, theta: f32) {
-        let (c, s) = (theta.cos(), theta.sin());
+        let (s, c) = sin_cos_x87(theta);
         for j in 0..4 {
             let (a, b) = (self.0[0][j], self.0[1][j]);
             self.0[0][j] = c * a - s * b;
@@ -151,7 +151,7 @@ impl Matrix3D {
     }
 
     pub fn pre_rotate_y(&mut self, theta: f32) {
-        let (c, s) = (theta.cos(), theta.sin());
+        let (s, c) = sin_cos_x87(theta);
         for j in 0..3 {
             let (a, b) = (self.0[0][j], self.0[2][j]);
             self.0[0][j] = c * a + s * b;
@@ -160,7 +160,7 @@ impl Matrix3D {
     }
 
     pub fn pre_rotate_z(&mut self, theta: f32) {
-        let (c, s) = (theta.cos(), theta.sin());
+        let (s, c) = sin_cos_x87(theta);
         for j in 0..3 {
             let (a, b) = (self.0[0][j], self.0[1][j]);
             self.0[0][j] = c * a - s * b;
@@ -1953,21 +1953,29 @@ pub(crate) fn find_best_info(
     best
 }
 
+/// `Cos` and `Sin` of the retail build: the x87 `fcos`/`fsin`
+/// instructions (`reference/ea-wwmath.h:345-380`), which compute at the
+/// unit's extended precision and round once to `Real` on store. The
+/// double-precision result rounded to single precision matches every x87
+/// value on the Kana replay's angles (`test
+/// x87_sin_cos_matches_the_reference_angles`).
+pub fn sin_cos_x87(angle: f32) -> (f32, f32) {
+    let angle = f64::from(angle);
+    (angle.sin() as f32, angle.cos() as f32)
+}
+
 /// `Thing::setOrientation`'s rotation: z up, x along the angle (`u`),
 /// `y = z x u` and `x = y x z` by `Coord3D::crossProduct`.
-pub(crate) fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
-    let cross = |a: [f32; 3], b: [f32; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let z = [0.0, 0.0, 1.0];
-    let u = [angle.cos(), angle.sin(), 0.0];
-    let y = cross(z, u);
-    let x = cross(y, z);
-    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+///
+/// The compiler folds the cross products with the literal `z = (0,0,1)`
+/// and `u.z = 0` operands, so the two z rows reduce to signed zeros rather
+/// than the generic formula's: `y.x` is the unary negation of `Sin` (so
+/// `-0.0` at a zero angle), and both `y.z` and `x.z` are `+0.0`
+/// (`reference/ea-Thing.cpp:222-235`, whose `m_transform.Set` stores
+/// `x.x,y.x,z.x` then `x.y,y.y,z.y` then `x.z,y.z,z.z`).
+pub fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
+    let (sin, cos) = sin_cos_x87(angle);
+    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
 }
 
 /// The object's transform: its rotation (`setOrientation`'s unless set

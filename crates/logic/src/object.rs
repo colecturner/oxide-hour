@@ -1253,7 +1253,8 @@ fn align_on_terrain(
         }
         height += 2.5;
     }
-    let mut x = [angle.cos(), angle.sin(), 0.0];
+    let (sin, cos) = crate::art::sin_cos_x87(angle);
+    let mut x = [cos, sin, 0.0];
     if z[2] != 0.0 {
         x[2] = -(x[0] * z[0] + x[1] * z[1]) / z[2];
         x = normalize(x);

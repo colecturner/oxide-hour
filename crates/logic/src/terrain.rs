@@ -1405,19 +1405,32 @@ fn bridge_info(
     }))
 }
 
-/// `Coord2D::toAngle`: the angle from the x axis, by the arc cosine of
-/// the normalized x, 0 for a zero vector.
-pub(crate) fn to_angle(v: [f32; 2]) -> f32 {
-    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+/// `Coord2D::toAngle`: Zero Hour does not define `RTS_GENERALS`, so it
+/// takes the plain path of `reference/checkouts/community/Core/Libraries/
+/// Source/Lib/Include/Lib/Coord2D.h:180-190`: divide by the length, clamp
+/// and take the arc cosine, with the sign from the perpendicular. The
+/// length's square root is the double one rounded once to `Real`, and
+/// `ACos` is `acosf`, which the trace build's C runtime evaluates as
+/// `atan2(sqrt(1 - c*c), c)` in single precision (the Kana trace's third
+/// bridge needs the one lower result that gives).
+pub fn to_angle(v: [f32; 2]) -> f32 {
+    let len = (f64::from(v[0] * v[0] + v[1] * v[1])).sqrt() as f32;
     if len == 0.0 {
         return 0.0;
     }
     let c = (v[0] / len).clamp(-1.0, 1.0);
+    let value = acosf(c);
     if v[1] < 0.0 {
-        -c.acos()
+        -value
     } else {
-        c.acos()
+        value
     }
+}
+
+/// The C runtime's single-precision arc cosine: `atan2(sqrt(1 - c*c), c)`
+/// with every intermediate rounded to `Real`.
+fn acosf(c: f32) -> f32 {
+    (1.0 - c * c).sqrt().atan2(c)
 }
 
 /// The normal `getGroundHeight` reports, up without terrain.

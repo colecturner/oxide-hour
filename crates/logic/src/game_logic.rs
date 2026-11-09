@@ -649,11 +649,27 @@ fn add_landmark_bridge_to_logic(
     let o = &list.objects[created];
     let [x, y, z] = o.position;
     let (half_x, half_y) = (o.geometry.major_radius, o.geometry.minor_radius);
-    let (c, s) = (o.orientation.cos(), o.orientation.sin());
-    let from_left = [x - half_x * c - half_y * s, y + half_y * c - half_x * s, z];
-    let to_left = [x + half_x * c - half_y * s, y + half_y * c + half_x * s, z];
-    let from_right = [x - half_x * c + half_y * s, y - half_y * c - half_x * s, z];
-    let to_right = [x + half_x * c + half_y * s, y - half_y * c + half_x * s, z];
+    let (sin, cos) = crate::art::sin_cos_x87(o.orientation);
+    let from_left = [
+        x - half_x * cos - half_y * sin,
+        y + half_y * cos - half_x * sin,
+        z,
+    ];
+    let to_left = [
+        x + half_x * cos - half_y * sin,
+        y + half_y * cos + half_x * sin,
+        z,
+    ];
+    let from_right = [
+        x - half_x * cos + half_y * sin,
+        y - half_y * cos - half_x * sin,
+        z,
+    ];
+    let to_right = [
+        x + half_x * cos + half_y * sin,
+        y - half_y * cos + half_x * sin,
+        z,
+    ];
     let middle = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
     let info = BridgeInfo {
         from: middle(from_left, from_right),

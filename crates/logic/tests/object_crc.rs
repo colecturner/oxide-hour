@@ -177,20 +177,13 @@ fn xfer_ascii(crc: &mut XferCrc, value: &[u8]) {
     crc.xfer(value);
 }
 
-/// The same rotation `Thing::setOrientation` builds, for expected values.
+/// The same rotation `Thing::setOrientation` builds, for expected values:
+/// the cross products fold to the x87 `Sin`/`Cos` and their signed zeros.
 fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
-    let cross = |a: [f32; 3], b: [f32; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let z = [0.0, 0.0, 1.0];
-    let u = [angle.cos(), angle.sin(), 0.0];
-    let y = cross(z, u);
-    let x = cross(y, z);
-    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+    let angle = f64::from(angle);
+    let sin = angle.sin() as f32;
+    let cos = angle.cos() as f32;
+    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
 }
 
 fn transform_bytes(o: &Object) -> [u8; 48] {
