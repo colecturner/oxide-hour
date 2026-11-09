@@ -868,6 +868,12 @@ fn evaluate_and_progress_all_sequential_scripts(
                 .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish)
         });
         engine(list).current_player = skirmish;
+        // `updateSequentialScripts` creates a group for a team before the
+        // idle check, whether or not the instruction is ready
+        // (`reference/.../ScriptEngine.cpp:7933-7938`).
+        if let Some(team) = team {
+            list.create_team_ai_group(ctx, team);
+        }
         let ai_idle = obj.and_then(|o| object_ai_is_idle(list, o));
         let mut advanced = false;
         // A team's group exists even when empty; an object needs its AI.
@@ -932,6 +938,12 @@ fn evaluate_and_progress_all_sequential_scripts(
                     if engine(list).sequential_scripts[at].dont_advance_instruction {
                         at += 1;
                         continue;
+                    }
+                    // After executing an action the original rebuilds a team
+                    // group for the readiness test
+                    // (`reference/.../ScriptEngine.cpp:8019-8022`).
+                    if let Some(team) = team {
+                        list.create_team_ai_group(ctx, team);
                     }
                     let team_idle = team.is_some_and(|t| team_is_idle(list, ctx, t));
                     if obj.and_then(|o| object_ai_is_idle(list, o)) == Some(true) || team_idle {
@@ -1597,7 +1609,10 @@ pub(crate) fn execute_actions(
                 let Some(team) = team_named(list, ctx, &a.parameters[0].string) else {
                     continue;
                 };
-                let group = crate::ai::group::team_group(list, ctx, team);
+                // `doTeamCaptureNearestUnownedFactionUnit` creates a group and
+                // keeps it (`reference/.../ScriptActions.cpp:5863-5870`).
+                let group_id = list.create_team_ai_group(ctx, team);
+                let group = list.ai_group_members(group_id);
                 let center = crate::ai::group::group_center(list, &group);
                 let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
                 let Some(goal) =

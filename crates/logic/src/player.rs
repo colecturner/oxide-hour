@@ -8,6 +8,7 @@
 //! game sets is kept, with each player's rank and sciences; objects,
 //! AI, scores and the user interface are not ported yet.
 use crate::ai_player::AiPlayer;
+use crate::battle_plan::Plan;
 use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED};
 use crate::team::{TeamFactory, TeamTemplateInfo};
@@ -143,6 +144,138 @@ pub struct NewGameContext<'a> {
     pub waypoints: &'a [Waypoint],
 }
 
+/// `BattlePlanBonuses`: the army bonuses an active strategy-center battle
+/// plan grants its player (`reference/ea-BattlePlanUpdate.h:109-122`).
+/// `Player::m_battlePlanBonuses` is allocated the first time a plan
+/// activates and is never freed while the player exists; removing the last
+/// plan only resets the fields, which is why `Player::crc` hashes an
+/// allocated, neutral object afterwards.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BattlePlanBonuses {
+    pub armor_scalar: f32,
+    pub sight_range_scalar: f32,
+    pub bombardment: i32,
+    pub hold_the_line: i32,
+    pub search_and_destroy: i32,
+    /// `KindOfMaskType`: bits indexed by [`KIND_OF_NAMES`].
+    pub valid_kind_of: u128,
+    pub invalid_kind_of: u128,
+}
+
+impl Default for BattlePlanBonuses {
+    /// `BattlePlanUpdate`'s constructor: no change, with default
+    /// (empty) kind masks.
+    fn default() -> Self {
+        Self {
+            armor_scalar: 1.0,
+            sight_range_scalar: 1.0,
+            bombardment: 0,
+            hold_the_line: 0,
+            search_and_destroy: 0,
+            valid_kind_of: 0,
+            invalid_kind_of: 0,
+        }
+    }
+}
+
+/// `ALL_PLANS`: a weapon-bonus flag removal large enough to be negative
+/// under any stacking.
+const ALL_PLANS: i32 = 1_000_000;
+
+/// `WEAPONBONUSCONDITION_BATTLEPLAN_*`, by their indices in
+/// [`iron_dunes_data::weapon::WEAPON_BONUS_NAMES`].
+const BATTLEPLAN_BOMBARDMENT: u32 = 1 << 12;
+const BATTLEPLAN_HOLDTHELINE: u32 = 1 << 13;
+const BATTLEPLAN_SEARCHANDDESTROY: u32 = 1 << 14;
+
+/// `Object::setWeaponBonusCondition` / `clearWeaponBonusCondition`: the
+/// bit, and, when it actually changed, the weapon set rescans its reload
+/// timers through `WeaponSet::weaponSetOnWeaponBonusChange`.
+fn set_weapon_bonus_condition(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    bit: u32,
+    set: bool,
+) -> io::Result<()> {
+    let old = list.objects[object].weapon_bonus_condition;
+    if set {
+        list.objects[object].weapon_bonus_condition |= bit;
+    } else {
+        list.objects[object].weapon_bonus_condition &= !bit;
+    }
+    if old != list.objects[object].weapon_bonus_condition {
+        crate::weapon::weapon_set_on_weapon_bonus_change(list, ctx, object)?;
+    }
+    Ok(())
+}
+
+/// `localApplyBattlePlanBonusesToObject` (`reference/ea-Player.cpp:3518-3594`):
+/// validate `object` or, for a projectile, its producer; apply the armor
+/// and sight scalars only to non-projectiles; then set or clear the three
+/// battle-plan weapon conditions on the object itself, in their order,
+/// each rescanning the weapon set as retail does. Returns whether the
+/// shroud clearing range changed.
+fn apply_battle_plan_bonuses_to_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    bonus: &BattlePlanBonuses,
+) -> io::Result<bool> {
+    let is_projectile = crate::game_logic::is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PROJECTILE",
+    );
+    let validated = if is_projectile {
+        let producer = list.objects[object].producer;
+        list.find(producer)
+    } else {
+        Some(object)
+    };
+    let Some(validated) = validated else {
+        return Ok(false);
+    };
+    let kind_of = ctx.things.templates[list.objects[validated].template].kind_of;
+    if kind_of & bonus.valid_kind_of == 0 || kind_of & bonus.invalid_kind_of != 0 {
+        return Ok(false);
+    }
+
+    let mut relook = false;
+    if !is_projectile {
+        if bonus.armor_scalar != 1.0 {
+            crate::body::apply_damage_scalar(&mut list.objects[object], bonus.armor_scalar);
+        }
+        if bonus.sight_range_scalar != 1.0 {
+            let o = &mut list.objects[object];
+            o.vision_range *= bonus.sight_range_scalar;
+            o.shroud_clearing_range *= bonus.sight_range_scalar;
+            relook = true;
+        }
+    }
+    set_weapon_bonus_condition(
+        list,
+        ctx,
+        object,
+        BATTLEPLAN_BOMBARDMENT,
+        bonus.bombardment > 0,
+    )?;
+    set_weapon_bonus_condition(
+        list,
+        ctx,
+        object,
+        BATTLEPLAN_HOLDTHELINE,
+        bonus.hold_the_line > 0,
+    )?;
+    set_weapon_bonus_condition(
+        list,
+        ctx,
+        object,
+        BATTLEPLAN_SEARCHANDDESTROY,
+        bonus.search_and_destroy > 0,
+    )?;
+    Ok(relook)
+}
+
 /// `Player`, the parts a new game sets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Player {
@@ -209,6 +342,15 @@ pub struct Player {
     pub cash_bounty_percent: f32,
     pub level_down: i32,
     pub science_purchase_points: i32,
+    /// `m_bombardBattlePlans`, `m_holdTheLineBattlePlans` and
+    /// `m_searchAndDestroyBattlePlans`: how many of the player's strategy
+    /// centers have each plan active.
+    pub bombard_battle_plans: i32,
+    pub hold_the_line_battle_plans: i32,
+    pub search_and_destroy_battle_plans: i32,
+    /// `m_battlePlanBonuses`: `None` until a plan first activates, then
+    /// allocated until the player is destroyed.
+    pub battle_plan_bonuses: Option<BattlePlanBonuses>,
     /// `m_sciences`, in the order they were gained.
     pub sciences: Vec<ScienceType>,
     /// `m_specialPowerReadyTimerList`: the name of each special power
@@ -323,6 +465,10 @@ impl Player {
             cash_bounty_percent: 0.0,
             level_down: 0,
             science_purchase_points: 0,
+            bombard_battle_plans: 0,
+            hold_the_line_battle_plans: 0,
+            search_and_destroy_battle_plans: 0,
+            battle_plan_bonuses: None,
             sciences: Vec::new(),
             special_power_ready_timers: Vec::new(),
             upgrades: Vec::new(),
@@ -368,6 +514,35 @@ impl Player {
             if changes[at].ref_count == 0 {
                 changes.remove(at);
             }
+        }
+    }
+
+    /// `getNumBattlePlansActive`.
+    pub fn num_battle_plans_active(&self) -> i32 {
+        self.bombard_battle_plans
+            + self.hold_the_line_battle_plans
+            + self.search_and_destroy_battle_plans
+    }
+
+    /// The player's objects in `Player::iterateObjects` order:
+    /// `m_playerTeamPrototypes` order, each prototype's instances newest
+    /// first, each team's `m_objects` newest first.
+    pub(crate) fn objects_in_iteration_order(&self, teams: &TeamFactory) -> Vec<usize> {
+        self.team_members(teams).collect()
+    }
+
+    /// `Player::applyBattlePlanBonusesForPlayerObjects`'s accumulation
+    /// half, without the object walk.
+    fn accumulate_battle_plan_bonuses(&mut self, bonus: &BattlePlanBonuses) {
+        if let Some(existing) = self.battle_plan_bonuses.as_mut() {
+            existing.armor_scalar *= bonus.armor_scalar;
+            existing.sight_range_scalar *= bonus.sight_range_scalar;
+            existing.bombardment = (existing.bombardment + bonus.bombardment).max(0);
+            existing.hold_the_line = (existing.hold_the_line + bonus.hold_the_line).max(0);
+            existing.search_and_destroy =
+                (existing.search_and_destroy + bonus.search_and_destroy).max(0);
+        } else {
+            self.battle_plan_bonuses = Some(*bonus);
         }
     }
 
@@ -822,6 +997,133 @@ impl Player {
         ctx.players.players[player].money = 0;
         Ok(())
     }
+}
+
+/// `Player::changeBattlePlan` (`reference/ea-Player.cpp:3423-3501`): the
+/// first center to activate a plan adds its bonus and the last to leave
+/// removes it. `bonus` is in-out, as in the original: on removal its
+/// scalars are inverted and its positive weapon-bonus flags become `-1`
+/// before it is applied. Returns the objects whose shroud clearing range
+/// changed, for the partition relook the caller performs.
+pub fn change_battle_plan(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    plan: Plan,
+    delta: i32,
+    bonus: &mut BattlePlanBonuses,
+) -> io::Result<Vec<usize>> {
+    let (add_bonus, remove_bonus) = {
+        let p = &mut ctx.players.players[player];
+        let mut add = false;
+        let mut remove = false;
+        match plan {
+            Plan::Bombardment => {
+                p.bombard_battle_plans += delta;
+                if p.bombard_battle_plans == 1 && delta == 1 {
+                    add = true;
+                } else if p.bombard_battle_plans == 0 && delta == -1 {
+                    remove = true;
+                }
+            }
+            Plan::HoldTheLine => {
+                p.hold_the_line_battle_plans += delta;
+                if p.hold_the_line_battle_plans == 1 && delta == 1 {
+                    add = true;
+                } else if p.hold_the_line_battle_plans == 0 && delta == -1 {
+                    remove = true;
+                }
+            }
+            Plan::SearchAndDestroy => {
+                p.search_and_destroy_battle_plans += delta;
+                if p.search_and_destroy_battle_plans == 1 && delta == 1 {
+                    add = true;
+                } else if p.search_and_destroy_battle_plans == 0 && delta == -1 {
+                    remove = true;
+                }
+            }
+        }
+        (add, remove)
+    };
+    if add_bonus {
+        apply_battle_plan_bonuses_for_player_objects(list, ctx, player, bonus)
+    } else if remove_bonus {
+        bonus.armor_scalar = 1.0 / bonus.armor_scalar.max(0.01);
+        bonus.sight_range_scalar = 1.0 / bonus.sight_range_scalar.max(0.01);
+        if bonus.bombardment > 0 {
+            bonus.bombardment = -1;
+        }
+        if bonus.hold_the_line > 0 {
+            bonus.hold_the_line = -1;
+        }
+        if bonus.search_and_destroy > 0 {
+            bonus.search_and_destroy = -1;
+        }
+        apply_battle_plan_bonuses_for_player_objects(list, ctx, player, bonus)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// `Player::applyBattlePlanBonusesForPlayerObjects`
+/// (`reference/ea-Player.cpp:3625-3661`): allocate or accumulate the
+/// player's bonus object, then walk every object in the player's teams in
+/// the original's order. Returns the objects whose shroud clearing range
+/// changed.
+fn apply_battle_plan_bonuses_for_player_objects(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    bonus: &BattlePlanBonuses,
+) -> io::Result<Vec<usize>> {
+    ctx.players.players[player].accumulate_battle_plan_bonuses(bonus);
+    let objects = ctx.players.players[player].objects_in_iteration_order(ctx.teams);
+    let mut relook = Vec::new();
+    for object in objects {
+        if apply_battle_plan_bonuses_to_object(list, ctx, object, bonus)? {
+            relook.push(object);
+        }
+    }
+    Ok(relook)
+}
+
+/// `Player::applyBattlePlanBonusesForObject`
+/// (`reference/ea-Player.cpp:3597-3602`): the player's current bonus to
+/// one new or converted object. Returns whether the shroud clearing range
+/// changed.
+pub fn apply_battle_plan_bonuses_for_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    object: usize,
+) -> io::Result<bool> {
+    let bonus = ctx.players.players[player].battle_plan_bonuses;
+    match bonus {
+        Some(bonus) => apply_battle_plan_bonuses_to_object(list, ctx, object, &bonus),
+        None => Ok(false),
+    }
+}
+
+/// `Player::removeBattlePlanBonusesForObject`
+/// (`reference/ea-Player.cpp:3605-3622`): an object leaving the team loses
+/// the bonuses, with the scalars inverted and every weapon flag forced off.
+/// Returns whether the shroud clearing range changed.
+pub fn remove_battle_plan_bonuses_for_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    object: usize,
+) -> io::Result<bool> {
+    let Some(current) = ctx.players.players[player].battle_plan_bonuses else {
+        return Ok(false);
+    };
+    let mut bonus = current;
+    bonus.armor_scalar = 1.0 / bonus.armor_scalar.max(0.01);
+    bonus.sight_range_scalar = 1.0 / bonus.sight_range_scalar.max(0.01);
+    bonus.bombardment = -ALL_PLANS;
+    bonus.search_and_destroy = -ALL_PLANS;
+    bonus.hold_the_line = -ALL_PLANS;
+    apply_battle_plan_bonuses_to_object(list, ctx, object, &bonus)
 }
 
 /// [`Player::has_any_buildings`] for a player index and context.

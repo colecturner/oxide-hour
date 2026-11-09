@@ -25,6 +25,86 @@ fn lower(path: &[u8]) -> Vec<u8> {
     path[..end].to_ascii_lowercase()
 }
 
+/// `PORTABLE_SAVE`, `PORTABLE_MAPS` and `PORTABLE_USER_MAPS` from
+/// `SaveGame/GameState.cpp:866-868`.
+pub const PORTABLE_SAVE: &[u8] = b"Save\\";
+pub const PORTABLE_MAPS: &[u8] = b"Maps\\";
+pub const PORTABLE_USER_MAPS: &[u8] = b"UserData\\Maps\\";
+
+/// `MapCache::getUserMapDir()`'s logical name. The physical directory is
+/// [`FileSystem::set_user_data_root`] + `Maps`; keeping the Windows name
+/// makes cache keys independent of where the user data is mounted.
+pub const USER_MAP_DIR: &[u8] = b"UserData\\Maps";
+
+fn starts_with_no_case(text: &[u8], prefix: &[u8]) -> bool {
+    text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// `GameState::getMapLeafAndDirName`: the last two `\`-separated components,
+/// or the whole name when there are fewer than two separators.
+fn map_leaf_and_dir_name(input: &[u8]) -> Vec<u8> {
+    let Some(last) = input.iter().rposition(|&b| b == b'\\') else {
+        return input.to_vec();
+    };
+    match input[..last].iter().rposition(|&b| b == b'\\') {
+        Some(previous) => input[previous + 1..].to_vec(),
+        None => input.to_vec(),
+    }
+}
+
+/// `GameState::portableMapPathToRealMapPath`. Returns `None` for a `Save\`
+/// portable path: the save directory is not ported. Unknown prefixes come
+/// back lowercased, as the original's crash fallback does.
+pub fn portable_map_path_to_real_map_path(input: &[u8], user_map_dir: &[u8]) -> Option<Vec<u8>> {
+    let end = input.iter().position(|&b| b == 0).unwrap_or(input.len());
+    let input = &input[..end];
+    let mut real = if starts_with_no_case(input, PORTABLE_SAVE) {
+        return None;
+    } else if starts_with_no_case(input, PORTABLE_MAPS) {
+        let mut path = b"Maps\\".to_vec();
+        path.extend_from_slice(&map_leaf_and_dir_name(input));
+        path
+    } else if starts_with_no_case(input, PORTABLE_USER_MAPS) {
+        let mut path = user_map_dir.to_vec();
+        path.push(b'\\');
+        path.extend_from_slice(&map_leaf_and_dir_name(input));
+        path
+    } else {
+        input.to_vec()
+    };
+    real.make_ascii_lowercase();
+    Some(real)
+}
+
+/// The portable map path `ParseAsciiStringToGameInfo` builds from a replay's
+/// `M=` value (`GameInfo.cpp:1067-1083`): the first two characters are the
+/// contents mask, then every `\`/`/`-separated token but the last is
+/// followed by `\`, and the last token names both the directory and the
+/// `.map` file (plus the extension).
+pub fn replay_value_to_portable_map_path(value: &[u8]) -> Option<Vec<u8>> {
+    let end = value.iter().position(|&b| b == 0).unwrap_or(value.len());
+    let value = &value[..end];
+    if value.len() < 3 {
+        return None;
+    }
+    let mut tokens = value[2..]
+        .split(|&b| is_separator(b))
+        .filter(|token| !token.is_empty());
+    let first = tokens.next()?;
+    let mut map = Vec::new();
+    let mut last = first;
+    for token in tokens {
+        map.extend_from_slice(last);
+        map.push(b'\\');
+        last = token;
+    }
+    map.extend_from_slice(last);
+    map.push(b'\\');
+    map.extend_from_slice(last);
+    map.extend_from_slice(b".map");
+    Some(map)
+}
+
 /// `AsciiString::nextToken(&token, "\\/")`. An already empty input returns
 /// false and leaves `token` unchanged; input holding only separators is
 /// consumed and clears `token`. Both behaviors are observable in lookups.
@@ -427,6 +507,9 @@ struct Mounted {
 /// Nothing here writes to an installation.
 pub struct FileSystem {
     game_dir: PathBuf,
+    /// Opt-in user data root. `<root>\Maps` is `getUserMapDir()`; retail
+    /// does not let it shadow the game directory or its archives.
+    user_data_root: Option<PathBuf>,
     mounted: Vec<Mounted>,
     tree: ArchiveTree,
     skipped: Vec<(PathBuf, io::Error)>,
@@ -444,6 +527,7 @@ impl FileSystem {
     pub fn open(game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<Self> {
         let mut system = Self {
             game_dir: game_dir.to_path_buf(),
+            user_data_root: None,
             mounted: Vec::new(),
             tree: ArchiveTree::default(),
             skipped: Vec::new(),
@@ -511,6 +595,79 @@ impl FileSystem {
         &self.skipped
     }
 
+    /// Make `<UserData>\Maps` resolvable. Opt-in: without this call the
+    /// virtual file system is unchanged. Nothing is created or written.
+    pub fn set_user_data_root(&mut self, root: impl Into<PathBuf>) {
+        self.user_data_root = Some(root.into());
+    }
+
+    pub fn clear_user_data_root(&mut self) {
+        self.user_data_root = None;
+    }
+
+    /// The physical `getUserMapDir()`, `<root>\Maps`.
+    pub fn user_map_dir(&self) -> Option<PathBuf> {
+        self.user_data_root.as_ref().map(|root| root.join("Maps"))
+    }
+
+    /// Resolve a real (already portable-mapped) path. A `UserData\Maps\...`
+    /// name is looked up only under the user data root, like an absolute
+    /// Windows path; everything else keeps the game directory then archive
+    /// order.
+    pub fn resolve(&self, name: &[u8]) -> io::Result<Option<Source>> {
+        if let Some(root) = &self.user_data_root {
+            let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            let name = &name[..end];
+            if starts_with_no_case(name, USER_MAP_DIR)
+                && name
+                    .get(USER_MAP_DIR.len())
+                    .is_some_and(|&b| is_separator(b))
+            {
+                let rest = &name[USER_MAP_DIR.len() + 1..];
+                return Ok(find_loose(&root.join("Maps"), rest)?.map(Source::Loose));
+            }
+        }
+        if let Some(path) = find_loose(&self.game_dir, name)? {
+            return Ok(Some(Source::Loose(path)));
+        }
+        // The merged tree names an archive; that archive's own tree then picks
+        // the entry, and may not find one.
+        Ok(self.tree.lookup(name).and_then(|archive| {
+            let entry = self.mounted[archive].index.lookup(name)?;
+            Some(Source::Archive { archive, entry })
+        }))
+    }
+
+    /// `portableMapPathToRealMapPath` then [`FileSystem::resolve`].
+    pub fn resolve_portable_map(&self, portable: &[u8]) -> io::Result<Option<Source>> {
+        let Some(real) = portable_map_path_to_real_map_path(portable, USER_MAP_DIR) else {
+            return Ok(None);
+        };
+        self.resolve(&real)
+    }
+
+    /// Resolve a replay's `M=` value through `ParseAsciiStringToGameInfo` and
+    /// `portableMapPathToRealMapPath`.
+    pub fn resolve_replay_map(&self, value: &[u8]) -> io::Result<Option<Source>> {
+        let Some(portable) = replay_value_to_portable_map_path(value) else {
+            return Ok(None);
+        };
+        self.resolve_portable_map(&portable)
+    }
+
+    /// Copy a replay map's stored bytes.
+    pub fn copy_replay_map(
+        &mut self,
+        value: &[u8],
+        output: &mut impl Write,
+    ) -> io::Result<Option<u64>> {
+        let Some(portable) = replay_value_to_portable_map_path(value) else {
+            return Ok(None);
+        };
+        let real = portable_map_path_to_real_map_path(&portable, USER_MAP_DIR).unwrap_or_default();
+        self.copy(&real, output)
+    }
+
     pub fn archive_entry(&self, archive: usize, entry: usize) -> Option<&Entry> {
         self.mounted.get(archive)?.archive.entries().get(entry)
     }
@@ -525,18 +682,6 @@ impl FileSystem {
             mounted.index.list_directory(directory, pattern, &mut list);
         }
         Ok(list.0.into_values().collect())
-    }
-
-    pub fn resolve(&self, name: &[u8]) -> io::Result<Option<Source>> {
-        if let Some(path) = find_loose(&self.game_dir, name)? {
-            return Ok(Some(Source::Loose(path)));
-        }
-        // The merged tree names an archive; that archive's own tree then picks
-        // the entry, and may not find one.
-        Ok(self.tree.lookup(name).and_then(|archive| {
-            let entry = self.mounted[archive].index.lookup(name)?;
-            Some(Source::Archive { archive, entry })
-        }))
     }
 
     /// Copy the resolved file's stored bytes; returns `None` if not found.

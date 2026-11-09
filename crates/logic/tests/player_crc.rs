@@ -1,8 +1,9 @@
 //! `PlayerList::crc` and `Player::crc`: the player part of retail 1.04's
 //! light CRC (`reference/ea-PlayerList.cpp:443-449`,
 //! `reference/ea-Player.cpp:3971-3992`). The digest covers the player count,
-//! each in-use player's battle-plan presence byte, skill points and science
-//! purchase points, and nothing else.
+//! each in-use player's battle-plan presence byte and, when allocated, the
+//! plan bonuses' scalars, weapon flags and kind masks, then skill points and
+//! science purchase points, and nothing else.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::GameData;

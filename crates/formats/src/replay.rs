@@ -26,6 +26,7 @@
 //! [`std::io::ErrorKind::InvalidData`] instead. It also returns an error for
 //! a truncated record where the original would leave a partially filled
 //! value. Valid retail files are unaffected.
+use crate::game_info::GameInfo;
 use std::io;
 
 /// `MAX_SLOTS` from `GameNetwork/NetworkDefs.h`: `MAX_PLAYER` is 7 and slots
@@ -89,9 +90,13 @@ pub struct ReplayHeader {
     pub version_number: u32,
     pub exe_crc: u32,
     pub ini_crc: u32,
-    /// The slot-list `AsciiString`, without its terminating NUL. The original
-    /// also parses this into `GameInfo`; that parser is not ported here.
+    /// The slot-list `AsciiString`, without its terminating NUL.
     pub game_options: Vec<u8>,
+    /// `ParseAsciiStringToGameInfo` over `game_options` with the stock
+    /// multiplayer/template limits. Retail's `readReplayHeader` rejects the
+    /// whole file when this parser fails; this reader keeps the failure as
+    /// `None` so the raw header can still be inspected.
+    pub game_info: Option<GameInfo>,
     /// `atoi(readAsciiString())`, validated against `MAX_SLOTS`.
     pub local_player_index: i32,
     pub difficulty: i32,
@@ -414,6 +419,7 @@ fn read_header(reader: &mut Reader<'_>) -> io::Result<ReplayHeader> {
     let ini_crc = reader.u32("INI CRC")?;
 
     let game_options = read_ascii_string(reader, "game-options string")?;
+    let game_info = crate::game_info::parse_ascii_string_to_game_info(&game_options);
     let local_player_text = read_ascii_string(reader, "local player index")?;
     let local_player_index = c_atoi(&local_player_text);
     if !(-1..MAX_SLOTS as i32).contains(&local_player_index) {
@@ -443,6 +449,7 @@ fn read_header(reader: &mut Reader<'_>) -> io::Result<ReplayHeader> {
         exe_crc,
         ini_crc,
         game_options,
+        game_info,
         local_player_index,
         difficulty,
         original_game_mode,
@@ -535,4 +542,20 @@ pub fn parse_replay(data: &[u8]) -> io::Result<ReplayFile> {
         commands.push(read_command(&mut reader)?);
     }
     Ok(ReplayFile { header, commands })
+}
+
+/// [`parse_replay`], followed by the validity check retail's
+/// `RecorderClass::readReplayHeader` applies: `ParseAsciiStringToGameInfo`
+/// must accept the game-options string (`Recorder.cpp:870-878`).
+///
+/// Use this for playback. [`parse_replay`] stays permissive so a header with
+/// an unrecognised setup string can still be inspected.
+pub fn parse_replay_strict(data: &[u8]) -> io::Result<ReplayFile> {
+    let file = parse_replay(data)?;
+    if file.header.game_info.is_none() {
+        return Err(invalid(
+            "game-options string is not a valid ParseAsciiStringToGameInfo setup",
+        ));
+    }
+    Ok(file)
 }

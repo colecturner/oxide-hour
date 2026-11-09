@@ -61,9 +61,8 @@ pub fn crc_object(o: &Object, weapons: &WeaponStore, crc: &mut XferCrc) {
 
     crc.xfer(&body::health(o).to_bits().to_le_bytes());
     crc.xfer(&o.weapon_bonus_condition.to_le_bytes());
-    // The port does not model BodyModule::m_damageScalar, which retail
-    // starts at 1.0 (reference/ea-BodyModule.h:280-305).
-    crc.xfer(&1.0f32.to_bits().to_le_bytes());
+    // BodyModule::getDamageScalar (reference/ea-BodyModule.h:280-305).
+    crc.xfer(&body::damage_scalar(o).to_bits().to_le_bytes());
 
     for slot in 0..WEAPONSLOT_COUNT {
         if let Some(weapon) = &o.weapon_set.weapons[slot] {

@@ -4,6 +4,7 @@
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides, and the objects it makes from the map's objects.
 pub mod ai;
+pub mod ai_crc;
 pub mod ai_player;
 pub mod ai_team;
 pub mod art;
@@ -36,6 +37,8 @@ pub mod heal;
 pub mod horde;
 mod leaflet;
 pub mod locomotor;
+pub mod logic_crc;
+pub mod map_ini;
 pub mod minefield;
 pub mod module;
 pub mod network_start;
@@ -58,6 +61,7 @@ pub mod properties;
 pub mod railroad;
 pub mod rebuild_hole;
 pub mod reinforce;
+pub mod replay_slots;
 pub mod script_actions;
 pub mod script_conditions;
 pub mod script_engine;

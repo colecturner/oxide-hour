@@ -2,6 +2,7 @@
 pub mod big;
 pub mod chunk;
 pub mod compression;
+pub mod game_info;
 pub mod ini;
 pub mod replay;
 pub mod save_game;

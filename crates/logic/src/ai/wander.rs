@@ -386,9 +386,18 @@ pub fn ai_follow_waypoint_path_exact(
     let mut offset = [0.0; 2];
     if as_team {
         let team = list.objects[object].team;
-        let group = super::group::team_group(list, ctx, team);
-        speed = super::group::group_speed(list, ctx, &group);
-        let center = super::group::group_center(list, &group);
+        // `AIFollowWaypointPathExactState::onEnter` reads `ai->getGroup()`
+        // (`reference/.../AIStates.cpp:4300-4312`); no group leaves
+        // FAST_AS_POSSIBLE and a zero offset. The no-group fallback keeps
+        // direct callers' existing team-wide behaviour.
+        let members = match list.ai_group_of_object(object) {
+            Some(group) => {
+                speed = list.recompute_ai_group_speed(ctx, group).unwrap_or(speed);
+                list.ai_group_members(group)
+            }
+            None => super::group::team_group(list, ctx, team),
+        };
+        let center = super::group::group_center(list, &members);
         let position = list.objects[object].position;
         offset = [position[0] - center[0], position[1] - center[1]];
     }

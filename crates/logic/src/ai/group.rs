@@ -13,7 +13,7 @@ use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{
-    layer_for_destination, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND,
+    layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
 };
 use crate::partition::active_extent_hi;
 use crate::pathfind::destination::{adjust_destination, adjust_destination_for_group};
@@ -24,6 +24,7 @@ use crate::physics::is_doing_ground_movement;
 use crate::player::PlayerType;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::locomotor::LOCO_MOVES_MIDDLE;
+use std::collections::HashMap;
 use std::io;
 
 /// `DISABLED_HELD`.
@@ -41,6 +42,349 @@ fn ai_at(list: &ObjectList, object: usize) -> Option<usize> {
         .modules
         .iter()
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+}
+
+/// `AIGroup`: the persistent state `AIGroup::crc` hashes. Groups live in
+/// [`AiGroups`]; `members` keeps the `m_memberList` order. Adding an object
+/// pushes first and then removes its older occurrence, so the list ends with
+/// one entry per object even though the push is visible to `enterGroup`.
+/// `member_list_size` is the separately maintained `m_memberListSize`, not
+/// `members.len()`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiGroup {
+    id: u32,
+    members: Vec<ObjectId>,
+    member_list_size: u32,
+    speed: f32,
+    dirty: bool,
+}
+
+impl AiGroup {
+    fn new(id: u32) -> Self {
+        // `AIGroup::AIGroup`: zero speed, clean, empty.
+        Self {
+            id,
+            members: Vec::new(),
+            member_list_size: 0,
+            speed: 0.0,
+            dirty: false,
+        }
+    }
+
+    /// `AIGroup::getID`.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// `m_memberList` in order, as `AIGroup::crc` walks it.
+    pub fn members(&self) -> &[ObjectId] {
+        &self.members
+    }
+
+    /// `m_memberListSize`, which `AIGroup::crc` transfers instead of the list
+    /// length.
+    pub fn member_list_size(&self) -> u32 {
+        self.member_list_size
+    }
+
+    /// `m_speed` as of the last `recompute`.
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    /// `m_dirty`.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// `AIGroup::isEmpty`: the list, not the separately kept size.
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
+    /// `AIGroup::recompute`'s result: the stored speed and the cleared dirty
+    /// bit (`reference/.../AIGroup.cpp:404-458`).
+    pub(crate) fn set_speed(&mut self, speed: f32) {
+        self.speed = speed;
+        self.dirty = false;
+    }
+
+    /// `AIGroup::getCount`.
+    pub fn count(&self) -> u32 {
+        self.member_list_size
+    }
+}
+
+/// `AI`'s group registry: `m_groupList` in creation order, `m_nextGroupID`,
+/// and each object's single `Object::m_group` membership. `AI::reset` clears
+/// the list and rewinds the id counter, so the first group of a game has id 1
+/// (`AI.h:294`, `AI.cpp:322,336-348,447-474`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AiGroups {
+    groups: Vec<AiGroup>,
+    next_group_id: u32,
+    /// `Object::m_group`, by object id. An object is in at most one group, as
+    /// `Object::enterGroup` calls `leaveGroup` first
+    /// (`reference/ea-Object.cpp:6306-6335`).
+    membership: HashMap<ObjectId, u32>,
+}
+
+impl AiGroups {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `AI::reset`: drop every group and rewind `m_nextGroupID` to 0, so the
+    /// next `createGroup` hands out 1 (`reference/ea-AI.cpp:336-348`).
+    pub fn reset(&mut self) {
+        self.groups.clear();
+        self.next_group_id = 0;
+        self.membership.clear();
+    }
+
+    /// `AI::m_nextGroupID` as it stands.
+    pub fn next_group_id(&self) -> u32 {
+        self.next_group_id
+    }
+
+    /// `AI::createGroup`: allocate `++m_nextGroupID` and append the group to
+    /// the list (`reference/ea-AI.cpp:447-459`). The returned id is the
+    /// group's `m_id`; it is never reused within a game.
+    pub fn create_group(&mut self) -> u32 {
+        self.next_group_id = self.next_group_id.wrapping_add(1);
+        let id = self.next_group_id;
+        self.groups.push(AiGroup::new(id));
+        id
+    }
+
+    /// The live groups in `m_groupList` order.
+    pub fn list(&self) -> &[AiGroup] {
+        &self.groups
+    }
+
+    pub fn len(&self) -> usize {
+        self.groups.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    pub fn group(&self, id: u32) -> Option<&AiGroup> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    pub fn group_mut(&mut self, id: u32) -> Option<&mut AiGroup> {
+        self.groups.iter_mut().find(|group| group.id == id)
+    }
+
+    /// `Object::m_group` as the group's id.
+    pub fn group_of_object(&self, object: ObjectId) -> Option<u32> {
+        self.membership.get(&object).copied()
+    }
+
+    /// `Object::leaveGroup`: remove the object from whichever group holds it,
+    /// destroying that group if it empties
+    /// (`reference/ea-Object.cpp:6320-6335`).
+    pub fn leave_group(&mut self, object: ObjectId) -> bool {
+        match self.group_of_object(object) {
+            Some(group) => self.remove_from(group, object),
+            None => false,
+        }
+    }
+
+    fn position(&self, id: u32) -> Option<usize> {
+        self.groups.iter().position(|group| group.id == id)
+    }
+
+    /// `AI::destroyGroup`: erase from `m_groupList` and destroy
+    /// (`reference/ea-AI.cpp:462-478`). `AIGroup::~AIGroup` tells each member
+    /// to `leaveGroup`, so every membership pointing at this group is dropped
+    /// (`AIGroup.cpp:91-115`).
+    pub fn destroy_group(&mut self, id: u32) -> bool {
+        let Some(at) = self.position(id) else {
+            return false;
+        };
+        let group = self.groups.remove(at);
+        for member in group.members {
+            if self.membership.get(&member) == Some(&id) {
+                self.membership.remove(&member);
+            }
+        }
+        true
+    }
+
+    /// `AIGroup::add`'s validity test: an object with an AI, a structure, or
+    /// one that is always selectable (`AIGroup.cpp:170-204`). Everything else
+    /// is silently refused.
+    pub fn add_object(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        group: u32,
+        object: usize,
+    ) -> bool {
+        let Some(o) = list.objects.get(object) else {
+            return false;
+        };
+        let thing = &ctx.things.templates[o.template];
+        if ai_at(list, object).is_none()
+            && !is_kind_of(thing, "STRUCTURE")
+            && !is_kind_of(thing, "ALWAYS_SELECTABLE")
+        {
+            return false;
+        }
+        let id = o.id;
+        self.add_member(group, id)
+    }
+
+    /// `AIGroup::add` after its validity test: push, `++m_memberListSize`,
+    /// mark dirty, then `obj->enterGroup(this)`, which removes the object
+    /// from its previous group (possibly destroying it when it empties) and
+    /// points `Object::m_group` here (`AIGroup.cpp:170-204`,
+    /// `Object.cpp:6310-6335`).
+    pub fn add_member(&mut self, group: u32, object: ObjectId) -> bool {
+        let Some(at) = self.position(group) else {
+            return false;
+        };
+        self.groups[at].members.push(object);
+        self.groups[at].member_list_size = self.groups[at].member_list_size.wrapping_add(1);
+        self.groups[at].dirty = true;
+        // `enterGroup` keeps at most one membership. Insert the new one
+        // first so removing from a different group cannot clear it.
+        if let Some(previous) = self.membership.insert(object, group) {
+            self.remove_from(previous, object);
+            if previous == group {
+                // The removal above erased the older occurrence and cleared
+                // the membership marker; the occurrence just pushed remains.
+                if self.position(group).is_some() {
+                    self.membership.insert(object, group);
+                }
+            }
+        }
+        true
+    }
+
+    /// `AIGroup::remove`: erase the first occurrence, `--m_memberListSize`,
+    /// detach the object and destroy the group if its list is now empty
+    /// (`AIGroup.cpp:206-231`). The group must still exist and contain the
+    /// object; the return is whether removal happened.
+    pub fn remove_member(&mut self, group: u32, object: ObjectId) -> bool {
+        self.remove_from(group, object)
+    }
+
+    /// Remove a member and report whether the group was destroyed, matching
+    /// `AIGroup::remove`'s return value.
+    pub fn remove_object(&mut self, list: &ObjectList, group: u32, object: usize) -> bool {
+        match list.objects.get(object) {
+            Some(o) => {
+                let id = o.id;
+                let destroyed = self.is_last_member(group, id);
+                self.remove_member(group, id);
+                destroyed
+            }
+            None => false,
+        }
+    }
+
+    fn is_last_member(&self, group: u32, object: ObjectId) -> bool {
+        self.group(group)
+            .is_some_and(|g| g.members.len() == 1 && g.members.first().copied() == Some(object))
+    }
+
+    fn remove_from(&mut self, group: u32, object: ObjectId) -> bool {
+        let Some(at) = self.position(group) else {
+            return false;
+        };
+        let Some(member) = self.groups[at].members.iter().position(|&m| m == object) else {
+            return false;
+        };
+        self.groups[at].members.remove(member);
+        self.groups[at].member_list_size = self.groups[at].member_list_size.wrapping_sub(1);
+        self.groups[at].dirty = true;
+        // `obj->leaveGroup()` points `Object::m_group` at nothing only when it
+        // pointed at this group.
+        if self.membership.get(&object) == Some(&group) {
+            self.membership.remove(&object);
+        }
+        if self.groups[at].members.is_empty() {
+            // The empty group has no users left; destroy it.
+            self.destroy_group(group);
+        }
+        true
+    }
+
+    /// `Object::enterGroup`, reachable on its own: put `object` in `group`,
+    /// removing it from whatever group it was in first
+    /// (`reference/ea-Object.cpp:6310-6318`).
+    pub fn enter_group(&mut self, group: u32, object: ObjectId) -> bool {
+        if self.position(group).is_none() {
+            return false;
+        }
+        if let Some(previous) = self.membership.insert(object, group) {
+            if previous != group {
+                self.remove_from(previous, object);
+            }
+        }
+        true
+    }
+
+    /// `AIGroup::recompute`'s speed half plus `AIGroup::getSpeed`: when dirty,
+    /// take the slowest movable member's locomotor speed through
+    /// [`group_speed`], then clear the dirty bit (`AIGroup.cpp:140-150,
+    /// 404-458`).
+    pub fn get_speed(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        group: u32,
+    ) -> Option<f32> {
+        let at = self.position(group)?;
+        if self.groups[at].dirty {
+            let members: Vec<usize> = self.groups[at]
+                .members
+                .iter()
+                .filter_map(|&id| list.find(id))
+                .collect();
+            self.groups[at].speed = group_speed(list, ctx, &members);
+            self.groups[at].dirty = false;
+        }
+        Some(self.groups[at].speed)
+    }
+
+    /// `AIGroup::recomputeGroupSpeed`: mark the stored speed stale.
+    pub fn mark_dirty(&mut self, group: u32) -> bool {
+        match self.group_mut(group) {
+            Some(g) => {
+                g.dirty = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `Team::getTeamAsAIGroup`: create a group and add every member of the
+    /// team's list in its order (`reference/ea-Team.cpp:1433-1445`,
+    /// `reference/ea-AI.cpp:447-459`). The caller owns the returned group.
+    pub fn create_team_group(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        team: usize,
+    ) -> u32 {
+        let group = self.create_group();
+        for member in team_group(list, ctx, team) {
+            self.add_object(list, ctx, group, member);
+        }
+        group
+    }
+
+    /// The live member object indexes, in `m_memberList` order.
+    pub fn member_indices(&self, list: &ObjectList, group: u32) -> Vec<usize> {
+        self.group(group).map_or_else(Vec::new, |g| {
+            g.members.iter().filter_map(|&id| list.find(id)).collect()
+        })
+    }
 }
 
 /// `AIGroup::add` of the members of a team: those with an AI, structures and

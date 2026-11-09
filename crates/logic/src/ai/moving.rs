@@ -2414,9 +2414,18 @@ fn enter_follow_waypoint_path(
     if as_group {
         let team = list.objects[object].team;
         ctx.teams.teams[team].current_waypoint = Some(waypoint);
-        let group = super::group::team_group(list, ctx, team);
-        speed = super::group::group_speed(list, ctx, &group);
-        let center = super::group::group_center(list, &group);
+        // `AIFollowWaypointPathState::onEnter` reads `ai->getGroup()`
+        // (`reference/.../AIStates.cpp:4052-4066`); a unit not in a group
+        // keeps FAST_AS_POSSIBLE and no offset. Direct callers that did not
+        // create a group keep the old team-wide fallback.
+        let members = match list.ai_group_of_object(object) {
+            Some(group) => {
+                speed = list.recompute_ai_group_speed(ctx, group).unwrap_or(speed);
+                list.ai_group_members(group)
+            }
+            None => super::group::team_group(list, ctx, team),
+        };
+        let center = super::group::group_center(list, &members);
         let position = list.objects[object].position;
         group_offset = [position[0] - center[0], position[1] - center[1]];
     }
@@ -2648,14 +2657,19 @@ pub(crate) fn update_follow_waypoint_path(
             .as_ref()
             .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish);
         if skirmish {
-            let group = super::group::team_group(list, ctx, team);
-            let center = super::group::group_center(list, &group);
+            // `AIInternalMoveToState::update` creates a fresh team group each
+            // update and never destroys it (`reference/.../AIStates.cpp:4172-4186`);
+            // it also uses `getCount`, the separately kept member size.
+            let group = list.create_team_ai_group(ctx, team);
+            let members = list.ai_group_members(group);
+            let center = super::group::group_center(list, &members);
+            let count = list.ai_groups.group(group).map_or(0, |g| g.count());
             let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
                 unreachable!("a follow waypoint path state");
             };
             let goal = state.move_to.goal_position;
             let (dx, dy) = (center[0] - goal[0], center[1] - goal[1]);
-            let close = group.len() as f32 * ctx.ai_data.skirmish_group_fudge_value;
+            let close = count as f32 * ctx.ai_data.skirmish_group_fudge_value;
             if f64::from(dx * dx + dy * dy).sqrt() as f32 <= close {
                 status = MoveStatus::Arrived;
             }

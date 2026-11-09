@@ -603,7 +603,10 @@ fn skirmish_build_list(ini: &mut Ini<'_>, parse: &mut P<'_>) -> IniResult<()> {
 }
 
 /// `AI::parseAiDataDefinition`: the block has no name and reads into the
-/// one `TAiData`. Map overrides are not ported.
+/// one `TAiData`. This is the `INI_LOAD_OVERWRITE` path; an
+/// `INI_LOAD_CREATE_OVERRIDES` block goes through
+/// [`parse_override_definition`], which `AI::newOverride` models as a copy
+/// linked ahead of the current head.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     data: &mut AiData,
@@ -613,6 +616,32 @@ pub fn parse_definition(
     if ini.load_type() == LoadType::CreateOverrides {
         return Err(ini.error(IniErrorKind::NotPorted, "AI data overrides"));
     }
+    parse_fields(ini, data, sciences, name_keys)
+}
+
+/// `AI::newOverride` followed by `AI::parseAiDataDefinition`'s block parse
+/// for `INI_LOAD_CREATE_OVERRIDES`: the new link is a copy of the current
+/// head (its side info and build lists included), parsed over, and the
+/// caller links it ahead of `previous_head`, as `m_aiData->m_next = cur`
+/// does (`reference/ea-AI.cpp:383-410`). The block's own values override
+/// the copied ones; fields it omits keep the copied value.
+pub fn parse_override_definition(
+    ini: &mut Ini<'_>,
+    previous_head: &AiData,
+    sciences: &ScienceStore,
+    name_keys: &mut NameKeyGenerator,
+) -> IniResult<AiData> {
+    let mut head = previous_head.clone();
+    parse_fields(ini, &mut head, sciences, name_keys)?;
+    Ok(head)
+}
+
+fn parse_fields(
+    ini: &mut Ini<'_>,
+    data: &mut AiData,
+    sciences: &ScienceStore,
+    name_keys: &mut NameKeyGenerator,
+) -> IniResult<()> {
     let mut parse = Parse {
         target: data,
         sciences,

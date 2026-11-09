@@ -139,8 +139,15 @@ pub struct Pathfinder {
     /// queue that finds paths sets from the terrain's extent; zero until
     /// then.
     pub logical_extent: [[i32; 2]; 2],
-    /// `m_queuedPathfindRequests`, from head to tail.
+    /// `m_queuedPathfindRequests`, from head to tail: the live requests
+    /// occupy ring slots `queue_head`, `queue_head + 1`, ... modulo 512. A
+    /// slot taken from the head is cleared to `INVALID_ID`, so every other
+    /// slot is invalid.
     pub queue: Vec<ObjectId>,
+    /// `m_queuePRHead`: the ring slot of the first live request. Taken
+    /// requests leave it, so the value counts dequeues modulo 512 and is
+    /// snapshotted even when the queue is empty.
+    pub queue_head: i32,
     /// A search's `m_openList` and `m_closedList` heads, and whether it
     /// is tunneling out of cells the unit cannot stand on.
     pub open_list: Option<usize>,
@@ -167,7 +174,7 @@ pub struct Pathfinder {
 }
 
 /// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
-const PATHFIND_QUEUE_LEN: usize = 512;
+pub const PATHFIND_QUEUE_LEN: usize = 512;
 
 /// `MAX_WALL_PIECES`.
 const MAX_WALL_PIECES: usize = 128;
@@ -785,14 +792,14 @@ impl Pathfinder {
     /// `XferCRC`.
     ///
     /// The original's fixed arrays are flattened here. Its queue is a ring
-    /// with head and tail slot indexes; the port's [`Self::queue`] is a FIFO
-    /// that removes from the front. The 512-entry request array is therefore
-    /// written from front to back, zero-padded, with head 0 and tail its
-    /// length. That agrees with retail while no request has been taken from
-    /// the queue (the head is still 0); after a dequeue the port has discarded
-    /// the ring's stale slots and head, so the digest is deterministic but not
-    /// retail-identical. The queue never holds 512 entries through
-    /// [`queue_for_path`].
+    /// of [`PATHFIND_QUEUE_LEN`] slots with `m_queuePRHead` and
+    /// `m_queuePRTail` indexes; [`Self::queue`] is the same ring's live
+    /// requests from head to tail and [`Self::queue_head`] is the head. A
+    /// taken request's slot is cleared to `INVALID_ID`, so writing the live
+    /// requests at `queue_head`, `queue_head + 1`, ... modulo 512 and every
+    /// other slot as invalid reproduces retail's array after any dequeue.
+    /// The tail follows from the head and length. The queue never holds 512
+    /// entries through [`queue_for_path`].
     ///
     /// The wall loop keeps retail 1.04's quirk: `&m_wallPieces[MAX_WALL_PIECES]`
     /// aliases `m_numWallPieces`, so the original adds the count 128 times,
@@ -809,12 +816,17 @@ impl Pathfinder {
         crc.xfer(&[u8::from(self.is_tunneling)]);
         crc.xfer(&0i32.to_le_bytes());
         crc.xfer(&self.ignore_obstacle.to_le_bytes());
-        for at in 0..PATHFIND_QUEUE_LEN {
-            let id = self.queue.get(at).copied().unwrap_or(INVALID_ID);
+        // Retail hashes the whole 512-slot ring, including the cleared slots
+        // before the head and after the tail.
+        let ring_len = PATHFIND_QUEUE_LEN as i32;
+        let head = self.queue_head.rem_euclid(ring_len);
+        for slot in 0..PATHFIND_QUEUE_LEN {
+            let offset = (slot as i32 - head).rem_euclid(ring_len) as usize;
+            let id = self.queue.get(offset).copied().unwrap_or(INVALID_ID);
             crc.xfer(&id.to_le_bytes());
         }
-        crc.xfer(&0i32.to_le_bytes());
-        crc.xfer(&(self.queue.len() as i32).to_le_bytes());
+        crc.xfer(&head.to_le_bytes());
+        crc.xfer(&((head + self.queue.len() as i32) % ring_len).to_le_bytes());
         let wall_pieces = self.wall_pieces.len() as i32;
         crc.xfer(&wall_pieces.to_le_bytes());
         // Retail reads `m_wallPieces[MAX_WALL_PIECES]`, which is
@@ -1051,10 +1063,10 @@ pub fn process_pathfind_queue(
         hi.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1),
     ];
     pathfinder.cumulative_cells_allocated = 0;
-    while list.pathfinder.cumulative_cells_allocated < search::PATHFIND_CELLS_PER_FRAME
-        && !list.pathfinder.queue.is_empty()
-    {
-        let id = list.pathfinder.queue.remove(0);
+    while list.pathfinder.cumulative_cells_allocated < search::PATHFIND_CELLS_PER_FRAME {
+        let Some(id) = list.pathfinder.take_request() else {
+            break;
+        };
         if let Some(object) = list.find(id) {
             if let Some(module) = ai_module(list, object) {
                 crate::ai::moving::do_pathfind(list, ctx, object, module)?;
@@ -1062,6 +1074,19 @@ pub fn process_pathfind_queue(
         }
     }
     Ok(())
+}
+
+impl Pathfinder {
+    /// `Pathfinder::processPathfindQueue`'s take from the queue's head:
+    /// return the head request, clear its ring slot (which the flattened
+    /// [`Self::queue`] does by dropping its front) and advance the head.
+    /// Returns `None` when the head has met the tail.
+    pub fn take_request(&mut self) -> Option<ObjectId> {
+        let id = self.queue.first().copied()?;
+        self.queue.remove(0);
+        self.queue_head = (self.queue_head + 1).rem_euclid(PATHFIND_QUEUE_LEN as i32);
+        Some(id)
+    }
 }
 
 /// `TerrainLogic::getMaximumPathfindExtent`'s high corner: the terrain's

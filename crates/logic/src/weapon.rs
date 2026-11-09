@@ -293,6 +293,73 @@ fn compute_bonus_with(
     Ok(bonus)
 }
 
+/// `WeaponSet::weaponSetOnWeaponBonusChange` (`reference/ea-WeaponSet.cpp:417-427`):
+/// every weapon slot's `Weapon::onWeaponBonusChange`
+/// (`reference/ea-Weapon.cpp:1959-1998`). A clip that is reloading gets the
+/// new rate-of-fire bonus's clip delay; one between shots gets the new
+/// per-shot delay, including the original's random draw when the template's
+/// min and max differ. The clock restarts at this frame. With a shared
+/// reload time, the updated frame and reloading status go to every slot.
+pub(crate) fn weapon_set_on_weapon_bonus_change(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let now = ctx.frame;
+    let shared = {
+        let o = &list.objects[object];
+        o.weapon_set.set.is_some_and(|set| {
+            ctx.things.templates[o.template].weapon_sets[set].share_weapon_reload_time
+        })
+    };
+    for slot in 0..3 {
+        let Some(key) = list.objects[object].weapon_set.weapons[slot]
+            .as_ref()
+            .map(|weapon| weapon.template)
+        else {
+            continue;
+        };
+        let template = ctx.weapons.get(key).expect("a weapon's template");
+        let bonus = compute_bonus(list, ctx, object, template)?;
+        let status = list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon")
+            .get_status(now);
+        let (clip_reload_time, min_delay, max_delay) = (
+            template.clip_reload_time,
+            template.min_delay_between_shots,
+            template.max_delay_between_shots,
+        );
+        let delay = match status {
+            WeaponStatus::ReloadingClip => {
+                (clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32
+            }
+            WeaponStatus::BetweenFiringShots => {
+                let delay = if min_delay == max_delay {
+                    min_delay
+                } else {
+                    ctx.random.inclusive_i32(min_delay, max_delay)
+                };
+                (delay as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32
+            }
+            _ => continue,
+        };
+        let weapon = list.objects[object].weapon_set.weapons[slot]
+            .as_mut()
+            .expect("a weapon");
+        weapon.when_last_reload_started = now;
+        weapon.when_we_can_fire_again = now.wrapping_add(delay);
+        if shared {
+            let frame = weapon.when_we_can_fire_again;
+            for weapon in list.objects[object].weapon_set.weapons.iter_mut().flatten() {
+                weapon.status = WeaponStatus::ReloadingClip;
+                weapon.when_we_can_fire_again = frame;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `FireWeaponUpdate::update`, every frame: after its first delay, a
 /// ready weapon on a finished object fires where the object is, unless the
 /// object's real weapons fired too recently. (They do not fire yet, so
@@ -1488,12 +1555,11 @@ fn notify_special_power_completion(
 /// team, made by it, launched by the module with a
 /// `ProjectileUpdateInterface`, or, with none, put at the destination.
 /// `original` is the victim a missile's countermeasures would look at, and
-/// the stream's, with `victim_pos`. Battle plans are not ported: the original
-/// asks `Player::getNumBattlePlansActive` and applies
-/// `Player::applyBattlePlanBonusesForObject` to the new projectile
-/// (`reference/ea-Weapon.cpp:1107-1113`), setting its
-/// `WEAPONBONUSCONDITION_BATTLEPLAN_*` conditions from the producer's kinds.
-/// `Player` keeps no `m_battlePlanBonuses` here, so nothing can be applied.
+/// the stream's, with `victim_pos`. With a battle plan active, the original
+/// applies `Player::applyBattlePlanBonusesForObject` to the new projectile
+/// (`reference/ea-Weapon.cpp:1107-1113`): the producer's kinds validate it,
+/// and the projectile gets the `WEAPONBONUSCONDITION_BATTLEPLAN_*`
+/// conditions.
 #[allow(clippy::too_many_arguments)]
 fn launch_projectile(
     list: &mut ObjectList,
@@ -1511,6 +1577,9 @@ fn launch_projectile(
     let team = ctx.players.players[player].default_team;
     let projectile = new_object(list, ctx, plan, team, 0)?;
     list.objects[projectile].producer = list.objects[source].id;
+    if ctx.players.players[player].num_battle_plans_active() > 0 {
+        crate::player::apply_battle_plan_bonuses_for_object(list, ctx, player, projectile)?;
+    }
     // `findSpecialPowerCompletionDie` on the firer then the projectile: the
     // firer's die notes its power now and its projectile's die is left
     // creatorless; without a firer die, the projectile's die takes the firer

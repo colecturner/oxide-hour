@@ -288,6 +288,35 @@ fn step(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
     update_objects(list, ctx).unwrap();
 }
 
+/// Steps until an active Bombardment center starts packing. Retail's
+/// `BattlePlanUpdate::update` first idles the center and recenters an
+/// off-center turret (the active turret idle-scans), keeping the status
+/// active until the turret is in its natural position
+/// (`reference/ea-BattlePlanUpdate.cpp:364-392`). Returns the frame of the
+/// update that started packing.
+fn step_until_bombardment_packs(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: usize,
+    module: usize,
+) -> u32 {
+    for _ in 0..600 {
+        let frame = ctx.frame;
+        step(list, ctx);
+        let plan = plan_state(list, center, module);
+        if plan.status == TransitionStatus::Packing {
+            assert!(!plan.centering_turret);
+            return frame;
+        }
+        assert_eq!(plan.status, TransitionStatus::Active);
+        assert!(
+            plan.centering_turret,
+            "an off-center turret recenters first"
+        );
+    }
+    panic!("the bombardment turret never recentered");
+}
+
 fn button(ctx: &NewObjectContext<'_>, name: &[u8]) -> usize {
     ctx.commands.find_button(name).expect("a command button")
 }
@@ -296,7 +325,7 @@ fn button(ctx: &NewObjectContext<'_>, name: &[u8]) -> usize {
 fn a_battle_plan_unpacks_activates_and_packs_before_the_next_plan() {
     with_game(|list, ctx, player| {
         let team = ctx.players.players[player].default_team.unwrap();
-        let center = spawn(list, ctx, b"StrategyCenter", team);
+        let center = spawn(list, ctx, b"StrategyCenterWithTurret", team);
         let module = plan_module(list, center);
 
         // OPTION_ONE selects Bombardment at once, but the update only runs
@@ -348,8 +377,7 @@ fn a_battle_plan_unpacks_activates_and_packs_before_the_next_plan() {
         // animation time, then idles for TransitionIdleTime.
         let hold = button(ctx, b"Command_HoldTheLine");
         do_command_button(list, ctx, center, hold, CommandSource::Script).unwrap();
-        let pack_frame = ctx.frame;
-        step(list, ctx);
+        let pack_frame = step_until_bombardment_packs(list, ctx, center, module);
         let plan = plan_state(list, center, module);
         assert_eq!(plan.status, TransitionStatus::Packing);
         assert_eq!(plan.current_plan, Some(Plan::Bombardment));
@@ -425,8 +453,8 @@ fn an_invalid_battle_plan_transition_machine_does_nothing() {
 fn destroying_a_strategy_center_with_an_active_or_packing_plan_is_clean() {
     with_game(|list, ctx, player| {
         let team = ctx.players.players[player].default_team.unwrap();
-        let active = spawn(list, ctx, b"StrategyCenter", team);
-        let packing = spawn(list, ctx, b"StrategyCenter", team);
+        let active = spawn(list, ctx, b"StrategyCenterWithTurret", team);
+        let packing = spawn(list, ctx, b"StrategyCenterWithTurret", team);
         let bombardment = button(ctx, b"Command_Bombardment");
         let hold = button(ctx, b"Command_HoldTheLine");
         do_command_button(list, ctx, active, bombardment, CommandSource::Script).unwrap();
@@ -445,14 +473,16 @@ fn destroying_a_strategy_center_with_an_active_or_packing_plan_is_clean() {
         // Only the second center is told to switch, so it is packing
         // while the first is active.
         do_command_button(list, ctx, packing, hold, CommandSource::Script).unwrap();
-        step(list, ctx);
+        let packing_module = plan_module(list, packing);
+        step_until_bombardment_packs(list, ctx, packing, packing_module);
         assert_eq!(
-            plan_state(list, packing, plan_module(list, packing)).status,
+            plan_state(list, packing, packing_module).status,
             TransitionStatus::Packing
         );
 
-        // BattlePlanUpdate::onDelete has no vision object or bonus to take
-        // back in this port, so neither status stops the destruction.
+        // BattlePlanUpdate::onDelete takes back the active plan's bonus; it
+        // has no vision object in 1.04, so neither status stops the
+        // destruction.
         destroy_object(list, ctx, active).unwrap();
         destroy_object(list, ctx, packing).unwrap();
         assert_ne!(list.objects[active].status & OBJECT_STATUS_DESTROYED, 0);

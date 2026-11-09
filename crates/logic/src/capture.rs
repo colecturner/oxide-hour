@@ -229,11 +229,11 @@ pub fn set_team(
     }
     let old_owner = controlling_player(list, ctx, object);
     ctx.teams.teams[old_team].members.retain(|&o| o != object);
-    becoming_team_member(list, ctx, object, old_owner, false);
+    becoming_team_member(list, ctx, object, old_owner, false)?;
     list.objects[object].team = team;
     let new_owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
     ctx.teams.teams[team].members.insert(0, object);
-    becoming_team_member(list, ctx, object, new_owner, true);
+    becoming_team_member(list, ctx, object, new_owner, true)?;
     // The attitude and attack priority of its new team.
     let attack_info = crate::script_engine::team_attack_info(list, ctx, team);
     let attitude = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
@@ -265,7 +265,7 @@ fn becoming_team_member(
     object: usize,
     player: usize,
     joining: bool,
-) {
+) -> io::Result<()> {
     if list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
         adjust_power_for_player(list, ctx, object, player, joining);
     }
@@ -276,6 +276,20 @@ fn becoming_team_member(
             }
         }
     }
+    // `Player::becomingTeamMember`'s battle-plan branch, after the modules
+    // are ready: the player gaining the object applies its current bonus,
+    // and the player losing it removes them.
+    if ctx.players.players[player].num_battle_plans_active() > 0 {
+        let changed = if joining {
+            crate::player::apply_battle_plan_bonuses_for_object(list, ctx, player, object)?
+        } else {
+            crate::player::remove_battle_plan_bonuses_for_object(list, ctx, player, object)?
+        };
+        if changed && list.objects[object].position != [0.0; 3] {
+            crate::partition::handle_partition_cell_maintenance(list, ctx, object);
+        }
+    }
+    Ok(())
 }
 
 /// `OpenContain::removeAllContained`: remove the first rider until none is

@@ -125,6 +125,11 @@ pub fn destroy_object(
             Some(ModuleData::DozerAiUpdate(_) | ModuleData::WorkerAiUpdate(_)) => {
                 crate::ai::dozer::cancel_build_task(list, ctx, object)?;
             }
+            // `BattlePlanUpdate::onDelete`: remove a plan still affecting
+            // the army from its controlling player and every object.
+            Some(ModuleData::BattlePlanUpdate(_)) => {
+                crate::battle_plan::on_delete(list, ctx, object);
+            }
             _ => {}
         }
     }
@@ -217,6 +222,9 @@ pub fn process_destroy_list(
             }
         }
         crate::script_engine::notify_of_object_destruction(list, object);
+        // `Object::~Object`: `if (m_group) m_group->remove(this);`
+        // (`reference/ea-Object.cpp:650-651`), while the id is still valid.
+        list.leave_ai_group(object);
         let o = &mut list.objects[object];
         o.id = INVALID_ID;
         o.modules.clear();

@@ -5,6 +5,7 @@
 // See LICENSE.md.
 //! Logic objects: what `ThingFactory::newObject` makes, with as much of
 //! their modules as is ported.
+use crate::ai::group::AiGroups;
 use crate::body::{self, set_max_height_above_position, BodyGlobals};
 use crate::contain::create_payload;
 use crate::game_logic::is_kind_of;
@@ -271,6 +272,10 @@ pub struct ObjectList {
     /// assistant updates from the object list rather than from the global
     /// data the original reads.
     pub sell_percentage: f32,
+    /// `TheAI`'s `m_groupList` and `m_nextGroupID`: the persistent
+    /// `AIGroup`s whose members, sizes, speeds and ids the logic CRC
+    /// hashes. A fresh list is `AI::reset`'s empty registry.
+    pub ai_groups: AiGroups,
 }
 
 impl Default for ObjectList {
@@ -305,6 +310,7 @@ impl Default for ObjectList {
             objects_to_destroy: Vec::new(),
             sell_list: Vec::new(),
             sell_percentage: 1.0,
+            ai_groups: AiGroups::new(),
         }
     }
 }
@@ -336,6 +342,59 @@ impl ObjectList {
     /// The objects in the order the original's list holds them.
     pub fn iter_list(&self) -> impl Iterator<Item = &Object> {
         self.objects.iter().rev().filter(|o| o.id != INVALID_ID)
+    }
+
+    /// `TheAI->createGroup()` followed by `team->getTeamAsAIGroup(group)`:
+    /// a new group whose members are the team's list order, each moved out
+    /// of its previous group as `AIGroup::add`'s `enterGroup` does
+    /// (`reference/ea-AI.cpp:447-459`, `reference/ea-Team.cpp:1433-1445`).
+    pub fn create_team_ai_group(&mut self, ctx: &NewObjectContext<'_>, team: usize) -> u32 {
+        let members = crate::ai::group::team_group(self, ctx, team);
+        let group = self.ai_groups.create_group();
+        for member in members {
+            let id = self.objects[member].id;
+            self.ai_groups.add_member(group, id);
+        }
+        group
+    }
+
+    /// `Object::m_group`'s id for an object index, if it is in a group.
+    pub fn ai_group_of_object(&self, object: usize) -> Option<u32> {
+        self.ai_groups.group_of_object(self.objects[object].id)
+    }
+
+    /// A registry group's live member indexes in `m_memberList` order.
+    pub fn ai_group_members(&self, group: u32) -> Vec<usize> {
+        let Some(group) = self.ai_groups.group(group) else {
+            return Vec::new();
+        };
+        group
+            .members()
+            .iter()
+            .filter_map(|&id| self.find(id))
+            .collect()
+    }
+
+    /// `AIGroup::getSpeed`: recompute the stored speed when `m_dirty` and
+    /// clear the dirty bit (`AIGroup.cpp:140-150,404-458`).
+    pub fn recompute_ai_group_speed(
+        &mut self,
+        ctx: &NewObjectContext<'_>,
+        group: u32,
+    ) -> Option<f32> {
+        let members = self.ai_group_members(group);
+        let speed = crate::ai::group::group_speed(self, ctx, &members);
+        let group = self.ai_groups.group_mut(group)?;
+        group.set_speed(speed);
+        Some(speed)
+    }
+
+    /// `Object::~Object`'s `if (m_group) m_group->remove(this);`
+    /// (`reference/ea-Object.cpp:650-651`), which destroys the group when it
+    /// loses its last member.
+    pub fn leave_ai_group(&mut self, object: usize) {
+        let id = self.objects[object].id;
+        self.ai_groups.leave_group(id);
     }
 }
 
@@ -817,6 +876,12 @@ pub fn new_object(
     }
     partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;
+    // `Object::initObject`: a controller with active battle plans applies
+    // them to the new object (`reference/ea-Object.cpp:540-553`).
+    let controller = controlling_player(list, ctx, index);
+    if ctx.players.players[controller].num_battle_plans_active() > 0 {
+        crate::player::apply_battle_plan_bonuses_for_object(list, ctx, controller, index)?;
+    }
     Ok(index)
 }
 

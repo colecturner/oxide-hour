@@ -87,6 +87,10 @@ pub struct ActiveBody {
     pub immortal: bool,
     /// `UndeadBody`'s `m_isSecondLife`.
     pub is_second_life: bool,
+    /// `BodyModule::m_damageScalar` (`reference/ea-BodyModule.h:280-305`):
+    /// damage taken is multiplied by this after armor, except unresistable
+    /// damage. A battle plan's armor bonus multiplies it.
+    pub damage_scalar: f32,
     /// The frames it was last damaged and healed, `0xffffffff` before.
     pub last_damage_timestamp: u32,
     pub last_healing_timestamp: u32,
@@ -171,6 +175,7 @@ impl ActiveBody {
             armor_set_flags: 0,
             immortal,
             is_second_life: false,
+            damage_scalar: 1.0,
             last_damage_timestamp: 0xffff_ffff,
             last_healing_timestamp: 0xffff_ffff,
             last_damage_source: crate::object::INVALID_ID,
@@ -240,6 +245,22 @@ pub fn max_health(object: &Object) -> f32 {
     match object.body.map(|m| &object.modules[m].state) {
         Some(ModuleState::ActiveBody(body)) => body.max_health,
         _ => 0.0,
+    }
+}
+
+/// `BodyModule::getDamageScalar`, 1 without an active body. It is part of
+/// `Object::crc` (`reference/ea-Object.cpp:3904-4016`).
+pub fn damage_scalar(object: &Object) -> f32 {
+    match object.body.map(|m| &object.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => body.damage_scalar,
+        _ => 1.0,
+    }
+}
+
+/// `BodyModule::applyDamageScalar`: multiply the damage taken.
+pub fn apply_damage_scalar(object: &mut Object, scalar: f32) {
+    if let Some(ModuleState::ActiveBody(body)) = object.body.map(|m| &mut object.modules[m].state) {
+        body.damage_scalar *= scalar;
     }
 }
 
@@ -1162,7 +1183,7 @@ fn attempt_damage_out(
     if name == b"HighlanderBody" && type_name != "UNRESISTABLE" {
         amount = amount.min(state.current_health - 1.0);
     }
-    let amount = adjust_damage(
+    let mut amount = adjust_damage(
         thing,
         ctx.armors,
         state.armor_set_flags,
@@ -1222,6 +1243,13 @@ fn attempt_damage_out(
     let ModuleState::ActiveBody(state) = &o.modules[module].state else {
         unreachable!("an active body");
     };
+    // `ActiveBody::attemptDamage`'s `allowModifier`: damage that no special
+    // case or subdual consumed is scaled by the body's damage scalar (the
+    // strategy center's defensive plan), except `DAMAGE_UNRESISTABLE`
+    // (`reference/ea-ActiveBody.cpp:374-520`).
+    if !already_handled && type_name != "UNRESISTABLE" {
+        amount *= state.damage_scalar;
+    }
     let mut out = crate::slow_death::DamageOut::default();
     if amount > 0.0 || info.kill {
         let amount = if info.kill {

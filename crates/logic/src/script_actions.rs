@@ -1515,6 +1515,7 @@ pub(crate) fn execute_action(
             let team = team_named(list, ctx, &p[0].string);
             let goal = unit_named(list, &p[1].string);
             if let (Some(team), Some(goal)) = (team, goal) {
+                list.create_team_ai_group(ctx, team);
                 group_enter(list, ctx, team, goal)?;
             }
             Ok(())
@@ -1538,6 +1539,7 @@ pub(crate) fn execute_action(
         }
         action::TEAM_EXIT_ALL => {
             if let Some(team) = team_named(list, ctx, &p[0].string) {
+                list.create_team_ai_group(ctx, team);
                 group_evacuate(list, ctx, team)?;
             }
             Ok(())
@@ -1637,6 +1639,7 @@ pub(crate) fn execute_action(
             if let (Some(team), Some(building)) = (team, building) {
                 let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
                 if may_garrison(list, ctx, building, player) {
+                    list.create_team_ai_group(ctx, team);
                     group_enter(list, ctx, team, building)?;
                 }
             }
@@ -1862,6 +1865,10 @@ pub(crate) fn execute_action(
             let Some(warehouse) = warehouse else {
                 return Ok(());
             };
+            // `AIPlayer::guardSupplyCenter` creates a group right after the
+            // warehouse is found and keeps it
+            // (`reference/.../AIPlayer.cpp:903-910`).
+            list.create_team_ai_group(ctx, team);
             let Some(enemy) = skirmish_enemy_player(list, ctx) else {
                 return Ok(());
             };
@@ -1912,6 +1919,7 @@ pub(crate) fn execute_action(
             };
             let team = team_named(list, ctx, &p[0].string);
             if let (Some(team), Some(target)) = (team, target) {
+                list.create_team_ai_group(ctx, team);
                 for member in crate::ai::group::team_group(list, ctx, team) {
                     if let Some(module) = ai_module_of(list, member) {
                         crate::ai::guard::ai_guard(
@@ -1947,6 +1955,7 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             for member in crate::ai::group::team_group(list, ctx, team) {
                 if let Some(module) = ai_module_of(list, member) {
                     crate::ai::hunt::ai_hunt(list, ctx, member, module, CommandSource::Script)?;
@@ -2024,6 +2033,7 @@ pub(crate) fn execute_action(
             let team = team_named(list, ctx, &p[0].string);
             let area = crate::script_conditions::trigger_named(list, ctx, &p[1].string);
             if let (Some(team), Some(area)) = (team, area) {
+                list.create_team_ai_group(ctx, team);
                 for member in crate::ai::group::team_group(list, ctx, team) {
                     if let Some(module) = ai_module_of(list, member) {
                         crate::ai::hunt::ai_attack_area(
@@ -2353,6 +2363,9 @@ pub(crate) fn execute_action(
             let Some(script) = find_script_by_name(list, &p[1].string) else {
                 return Ok(());
             };
+            // `doTeamStartSequentialScript` creates a group and idles it
+            // (`reference/.../ScriptActions.cpp:4783-4790`).
+            list.create_team_ai_group(ctx, team);
             for member in ctx.teams.teams[team].members.clone() {
                 crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
             }
@@ -2453,6 +2466,8 @@ pub(crate) fn execute_action(
             // `doTeamIdleForFramecount`; `doTeamGuardForFramecount` exists but
             // is not dispatched.
             if let Some(team) = team_named(list, ctx, &p[0].string) {
+                // `doTeamIdleForFramecount` creates a group before idling.
+                list.create_team_ai_group(ctx, team);
                 for member in ctx.teams.teams[team].members.clone() {
                     crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
                 }
@@ -2467,17 +2482,24 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::MOVE_TEAM_TO => {
-            let team = team_named(list, ctx, &p[0].string);
-            if let (Some(team), Some(destination)) = (team, waypoint_location(ctx, &p[1].string)) {
-                let group = crate::ai::group::team_group(list, ctx, team);
-                crate::ai::group::group_move_to_position(
-                    list,
-                    ctx,
-                    &group,
-                    destination,
-                    CommandSource::Script,
-                )?;
-            }
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
+                return Ok(());
+            };
+            // `doMoveToWaypoint` creates the group before looking up the
+            // waypoint and keeps it (`reference/.../ScriptActions.cpp:417-438`).
+            let group = list.create_team_ai_group(ctx, team);
+            let Some(destination) = waypoint_location(ctx, &p[1].string) else {
+                return Ok(());
+            };
+            let members = list.ai_group_members(group);
+            crate::ai::group::group_move_to_position(
+                list,
+                ctx,
+                &members,
+                destination,
+                CommandSource::Script,
+            )?;
+            list.recompute_ai_group_speed(ctx, group);
             Ok(())
         }
         action::NAMED_SET_UNMANNED_STATUS => {
@@ -2508,6 +2530,8 @@ pub(crate) fn execute_action(
         }
         action::TEAM_SET_ATTITUDE => {
             if let Some(team) = team_named(list, ctx, &p[0].string) {
+                // `updateTeamSetAttitude` creates a group before setting it.
+                list.create_team_ai_group(ctx, team);
                 for member in ctx.teams.teams[team].members.clone() {
                     set_attitude(list, member, p[1].int);
                 }
@@ -2539,6 +2563,9 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            // `doTeamStop` creates a group and idles it
+            // (`reference/.../ScriptActions.cpp:4568-4576`).
+            list.create_team_ai_group(ctx, team);
             for member in ctx.teams.teams[team].members.clone() {
                 crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
             }
@@ -2585,6 +2612,7 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             let members = ctx.teams.teams[team].members.clone();
             if members.is_empty() {
                 return Ok(());
@@ -2626,6 +2654,7 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             let Some(way) = skirmish_approach_waypoint(list, ctx, team, &p[1].string) else {
                 return Ok(());
             };
@@ -2672,6 +2701,9 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            // The original creates the group before the waypoint lookup
+            // (`reference/.../ScriptActions.cpp:1750-1768`).
+            let group = list.create_team_ai_group(ctx, team);
             let Some(way) = skirmish_approach_waypoint(list, ctx, team, &p[1].string) else {
                 return Ok(());
             };
@@ -2680,14 +2712,15 @@ pub(crate) fn execute_action(
                 .expect("a waypoint came from the terrain")
                 .waypoints[way]
                 .location;
-            let group = crate::ai::group::team_group(list, ctx, team);
+            let members = list.ai_group_members(group);
             crate::ai::group::group_move_to_position(
                 list,
                 ctx,
-                &group,
+                &members,
                 location,
                 CommandSource::Script,
             )?;
+            list.recompute_ai_group_speed(ctx, group);
             Ok(())
         }
         action::SKIRMISH_BUILD_BUILDING => {
@@ -2832,6 +2865,7 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             let members = ctx.teams.teams[team].members.clone();
             if members.is_empty() {
                 return Ok(());
@@ -2947,6 +2981,7 @@ pub(crate) fn execute_action(
             let Some(button) = ctx.commands.find_button(&p[1].string) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             for member in crate::ai::group::team_group(list, ctx, team) {
                 crate::command_button::do_command_button(
                     list,
@@ -2988,6 +3023,7 @@ pub(crate) fn execute_action(
             ) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             for member in crate::ai::group::team_group(list, ctx, team) {
                 crate::command_button::do_command_button_at_object(
                     list,
@@ -3008,6 +3044,7 @@ pub(crate) fn execute_action(
             ) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, team);
             for member in crate::ai::group::team_group(list, ctx, team) {
                 crate::command_button::do_command_button_at_position(
                     list,
@@ -3049,13 +3086,17 @@ pub(crate) fn execute_action(
             // doTeamUseCommandButtonOnNearestObjectType: the team's group,
             // its button source object for the filters, and one target for
             // every member, carrying the button or not.
-            let (Some(team), Some(button)) = (
-                team_named(list, ctx, &p[0].string),
-                ctx.commands.find_button(&p[1].string),
-            ) else {
+            let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
-            let group = crate::ai::group::team_group(list, ctx, team);
+            // The original creates the group before finding the button and
+            // returns with it still alive when the button is missing
+            // (`reference/.../ScriptActions.cpp:5733-5739`).
+            let group_id = list.create_team_ai_group(ctx, team);
+            let Some(button) = ctx.commands.find_button(&p[1].string) else {
+                return Ok(());
+            };
+            let group = list.ai_group_members(group_id);
             if group.is_empty() {
                 return Ok(());
             }
@@ -3106,11 +3147,12 @@ pub(crate) fn execute_action(
             ) else {
                 return Ok(());
             };
-            let group = crate::ai::group::team_group(list, ctx, team);
+            let group = list.create_team_ai_group(ctx, team);
+            let members = list.ai_group_members(group);
             crate::ai::group::group_attack_object(
                 list,
                 ctx,
-                &group,
+                &members,
                 victim,
                 NO_MAX_SHOTS_LIMIT,
                 CommandSource::Script,
@@ -3123,6 +3165,7 @@ pub(crate) fn execute_action(
             ) else {
                 return Ok(());
             };
+            list.create_team_ai_group(ctx, attackers);
             for member in crate::ai::group::team_group(list, ctx, attackers) {
                 if let Some(module) = ai_module_of(list, member) {
                     crate::ai::hunt::ai_attack_team(

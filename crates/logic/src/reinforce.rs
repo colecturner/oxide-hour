@@ -8,7 +8,7 @@
 
 use crate::ai::deliver::deliver_payload;
 use crate::ai::evacuate::ai_move_to_and_evacuate;
-use crate::ai::group::{group_move_to_position, team_group};
+use crate::ai::group::group_move_to_position;
 use crate::ai::moving::ai_move_to_position;
 use crate::contain::{
     add_entering, get_contain_max, get_transport_slot_count, has_contain, is_equivalent_to,
@@ -265,8 +265,14 @@ pub fn do_create_reinforcements(
     let Some(transport) = transport else {
         ctx.teams.teams[team].set_active();
         if need_to_move {
-            let group = team_group(list, ctx, team);
-            group_move_to_position(list, ctx, &group, destination, CommandSource::Script)?;
+            // `doCreateReinforcements` creates a group and calls
+            // `groupMoveToPosition`, which recomputes a dirty group's speed
+            // (`reference/.../ScriptActions.cpp:783-791`,
+            // `reference/.../AIGroup.cpp:1552-1580`).
+            let group = list.create_team_ai_group(ctx, team);
+            let members = list.ai_group_members(group);
+            group_move_to_position(list, ctx, &members, destination, CommandSource::Script)?;
+            list.recompute_ai_group_speed(ctx, group);
         }
         return Ok(());
     };

@@ -1220,10 +1220,24 @@ interface are not.
    adds the player count as an `Int`, then each player below the count in
    order, including the neutral player 0. Each player adds a one-byte
    `Bool` for `m_battlePlanBonuses != NULL`, then `m_skillPoints` and
-   `m_sciencePurchasePoints` as `Int`s. `m_battlePlanBonuses` is not
-   modelled, so the presence byte is always 0 and no bonus fields follow;
-   this matches retail while no battle plan is active, so a battle-plan
-   game's CRC would differ until `BattlePlanBonuses` is modelled. Money,
+   `m_sciencePurchasePoints` as `Int`s. When `m_battlePlanBonuses` is
+   allocated, its fields follow the presence byte in `Player::crc`'s order
+   (`reference/ea-Player.cpp:3971-3992`), not struct order: armor and sight
+   `Real`s, the bombardment, hold-the-line and search-and-destroy `Int`s,
+   then the valid and invalid `KindOfMaskType`s. In CRC mode each mask is
+   a one-byte `xferVersion` of 1, then `xferUser(this, sizeof(this))`: the
+   size of the pointer, so the 32-bit retail build hashes only the low 32
+   mask bits. Retail allocates the bonuses on the first plan and never
+   frees them, so after the last plan packs the presence byte stays 1 with
+   neutral fields. Plan changes, new objects, new projectiles and team changes
+   apply or remove the bonuses on objects (body damage scalar, sight and
+   shroud range, `WEAPONBONUSCONDITION_BATTLEPLAN_*`), and a plan change
+   paralyzes the valid members. An active bombardment center idles and
+   recenters its turret before packing and stays active until the turret is
+   in its natural position; a center without an AI never packs, as in
+   `reference/ea-BattlePlanUpdate.cpp:364-392`. Not ported yet, and
+   reachable from stock skirmish: the weapon set's
+   `weaponSetOnWeaponBonusChange` response to the changed bonus bits. Money,
    upgrades, sciences, `m_skillPointsModifier` and the other `Player::xfer`
    fields are deliberately not included, as in retail 1.04. No frame-level
    caller invokes it yet.
@@ -2976,9 +2990,16 @@ port observations, not a retail trace.
    `PartitionManager::crc` derives those coordinates from its
    `y * cellCountX + x` array order. Threat, cash, object intersections,
    cached ground heights, the dirty lists and object partition data are
-   not serialized. No frame-level dispatcher calls the partition,
-   object-list, player-list or seed digests yet: `GameLogic::getCRC` and
-   the frame's CRC interval are not ported.
+   not serialized. `crates/logic/src/logic_crc.rs` ports
+   `GameLogic::getCRC`'s light CRC (`reference/ea-GameLogic.cpp:4054-4121`):
+   `MARKER:Objects` and the newest-first object CRCs, the game-logic seed
+   CRC as an `UnsignedInt`, `MARKER:ThePartitionManager`,
+   `MARKER:ThePlayerList` and `MARKER:TheAI`. The AI part is the pathfinder,
+   then one `MARKER:TAiData` link per `TAiData` in the chain (map.ini
+   overrides first, then the loaded `AIData.ini` values; 24 fields per
+   `reference/ea-AI.cpp:953-981`), then each live `AIGroup`. Markers carry no
+   length, and the result is `htonl`. The frame's CRC interval, the cached
+   CRC and replay comparison are not ported yet.
 
    `crates/logic/src/art/object_crc.rs` ports the object part of the light
    logic CRC. `Object::crc` adds the private-status byte (effectively dead,
@@ -3586,11 +3607,11 @@ port observations, not a retail trace.
    `&m_wallPieces[MAX_WALL_PIECES]` aliases the adjacent count; the
    community tree preserves this under `RETAIL_COMPATIBLE_CRC`, and the
    port hashes the same bytes, so wall pieces affect the digest only
-   through their count. The port's queue is a FIFO, so it writes its
-   requests front-to-back into 512 zero-filled entries, head 0 and tail
-   its length; that matches retail while the head is still 0, but after
-   a dequeue the ring's discarded slots and head are gone, so the
-   digest is deterministic rather than retail-identical. The cells,
+   through their count. The port keeps retail's 512-slot ring shape:
+   `queue_head` is hashed, live requests occupy `queue_head`,
+   `queue_head + 1`, ... modulo 512, taken slots are `INVALID_ID`, and the
+   tail follows from head and length, so the digest matches after
+   dequeues (`reference/ea-AIPathfind.cpp:5664-5685,5928-5942`). The cells,
    zones, layers, logical extent, open and closed lists,
    `m_moveAlliesDepth`, and the Rust-only `unknown`, `infos_in_use` and
    `start_alias` are not serialized. Nothing calls it yet: no frame-level
@@ -5247,12 +5268,48 @@ not ported.
    and returns `InvalidData`, and returns `UnexpectedEof` for a truncated
    header or argument. Unknown argument data types that would consume a value
    also return `InvalidData`. Valid retail files are unaffected.
-6. Not ported: `ParseAsciiStringToGameInfo` validation of the slot list,
-   `GameInfo`/map/seed extraction, version/CRC matching, playback's marker
-   filtering and insertion into the game loop, CRC comparison, and replay
-   recording. `parse_replay` exposes the raw `game_options` bytes. No real
-   `.rep` corpus is present in the checkout or the local installation, so the
-   tests are synthetic.
+6. `crates/formats/src/game_info.rs` ports `ParseAsciiStringToGameInfo`
+   (`GameNetwork/GameInfo.cpp:1006-1490`): the eight `GameSlot`s with
+   retail defaults, human, AI, open and closed states, and the `US`, `M`
+   (two-hex content mask and portable map path), `MC`, `MS`, `SD`, `C`, `SR`,
+   `SC` and `O` keys. The AI duplicate-start-position check keeps retail's
+   bug of comparing the new slot with itself, so duplicates are accepted.
+   `ReplayHeader::game_info` carries the result (`None` where retail would
+   reject it), and `parse_replay_strict` rejects as retail does.
+   `crates/logic/src/replay_slots.rs` ports `checkForDuplicateColors`,
+   `populateRandomSideAndColor` (including the `seed % 7` wasted draws and
+   `random(0, 1000) % count`) and `populateRandomStartPosition` (including
+   the observer slot's inverted free-spot test) from
+   `reference/ea-GameLogic.cpp:682-1082`. Neither is wired into a replay
+   start yet. Version/CRC matching, playback's insertion into the game
+   loop, CRC comparison and replay recording are not ported. The tests use
+   the git-ignored 1.04 corpus under `reference/checkouts/GeneralsReplays-src`
+   when it is present.
+6a. Replay maps resolve through `portableMapPathToRealMapPath`
+   (`SaveGame/GameState.cpp:867-930`): `Maps\` stays under the game's maps,
+   and `UserData\Maps\` maps to an opt-in, read-only user-data root in
+   `crates/formats/src/vfs.rs`. `crates/game-data/src/map_cache.rs` scans
+   loose user maps as `MapCache::loadUserMaps` does
+   (`reference/ea-MapUtil.cpp:532-742`), keyed by the lowercased full path,
+   with the player count taken from contiguous `Player_<n>_Start`
+   waypoints. `crates/logic/src/map_ini.rs` ports `GameLogic::loadMapINI`
+   (`reference/ea-GameLogic.cpp:2420-2448`): `map.ini`, then `solo.ini`,
+   with `INI_LOAD_CREATE_OVERRIDES`. Override kinds the game-data loaders
+   cannot create, and any `map.str`, stop with an explicit unsupported
+   error; the corpus map `[RANK] Arctic Arena ZH v1` stops at its `Object`
+   override.
+6b. `crates/logic/src/ai/group.rs` keeps `TheAI`'s group list on
+   `ObjectList`: ids come from `++m_nextGroupID` starting at 1 and are never
+   reused, `AIGroup::add` moves an object out of its previous group (an
+   emptied group is destroyed), and `m_memberListSize` is kept separately
+   from the member list, as `AIGroup.cpp:170-231` does. Script team actions,
+   sequential scripts, reinforcements and the skirmish AI's per-update
+   move-as-group group are created through it at retail's points and, like
+   retail, never destroyed; a destroyed object leaves its group
+   (`reference/ea-Object.cpp:650-651`). `crates/logic/src/ai_crc.rs` writes
+   the `MARKER:AIGroup` blocks. The message dispatcher's per-message
+   transient groups and the per-player selection are not ported yet, so a
+   replay's group ids cannot match retail until they are.
 7. `crates/logic/src/command_list.rs` ports `GameMessageList::appendMessage`
    (tail append), `CommandList::reset`, `containsMessageOfType`,
    `RecorderClass::cullBadCommands` and `updatePlayback`'s per-frame advance.

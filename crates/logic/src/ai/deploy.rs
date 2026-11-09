@@ -41,7 +41,7 @@ fn is_in_guard_idle_state(list: &mut ObjectList, object: usize, module: usize) -
 }
 
 /// `AIUpdateInterface::isTurretInNaturalPosition`.
-fn is_turret_in_natural_position(
+pub(crate) fn is_turret_in_natural_position(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -58,7 +58,7 @@ fn is_turret_in_natural_position(
 }
 
 /// `TurretAI::recenterTurret`, the state change waking the turret.
-fn recenter_turret(
+pub(crate) fn recenter_turret(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -73,6 +73,17 @@ fn recenter_turret(
     t.machine_sleep_till = 0;
     t.sleep_until = now;
     Ok(())
+}
+
+/// `AIUpdateInterface::getWhichTurretForCurWeapon`, for the battle plan's
+/// own turret checks.
+pub(crate) fn current_turret_slot(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Option<usize> {
+    turret_for_current_weapon(list, ctx, object, module)
 }
 
 /// `TurretAI::setTurretEnabled`, of the current weapon's turret.
