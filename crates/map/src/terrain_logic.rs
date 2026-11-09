@@ -10,7 +10,7 @@ use crate::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use crate::logical::LogicalMap;
 use crate::map_object::{MapObject, MAP_XY_FACTOR};
 use iron_dunes_core::dict::DictValue;
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor};
+use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
@@ -101,14 +101,14 @@ pub fn ground_normal(map: Option<&WorldHeightMap>, x: f32, y: f32) -> [f32; 3] {
     let delta_x = up(across(x0, x3), across(x1, x2));
     let delta_y = up(across(y0, y3), across(y1, y2));
     let run = 2.0 * MAP_XY_FACTOR / MAP_HEIGHT_SCALE;
-    let (l2r, n2f) = ([run, 0.0, delta_x], [0.0, run, delta_y]);
-    let cross = [
-        l2r[1] * n2f[2] - l2r[2] * n2f[1],
-        l2r[2] * n2f[0] - l2r[0] * n2f[2],
-        l2r[0] * n2f[1] - l2r[1] * n2f[0],
-    ];
+    // `l2r` is `(run, 0, delta_x)` and `n2f` is `(0, run, delta_y)`, so
+    // their cross product's x and y are `-run * delta`. The MSVC build
+    // folds the literal zero terms this way; keeping the generic
+    // `0 * delta - delta * run` form would lose the negative zero the
+    // retail flat-terrain normal has.
+    let cross = [-run * delta_x, -run * delta_y, run * run];
     let length2 = cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2];
-    let oolen = 1.0 / length2.sqrt();
+    let oolen = inv_sqrt(length2);
     cross.map(|c| c * oolen)
 }
 

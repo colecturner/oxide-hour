@@ -888,15 +888,22 @@ pub fn place_map_objects(
         let owner = ascii(&object.properties, key).unwrap_or_default();
         let team = ctx.players.validate_team(&owner, ctx.teams, ctx.name_keys);
         let created = new_object(list, ctx, template, team, 0)?;
-        let made = &mut list.objects[created];
         // The drawable is mirrored by the map flag or the made object's
         // kind, which a build variation can change.
-        let made_thing = &things.templates[made.template];
+        let made_thing = &things.templates[list.objects[created].template];
         let draws_in_mirror = object.flags & FLAG_DRAWS_IN_MIRROR != 0
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
-        made.orientation = angle;
-        made.rotation = Some(map_object_rotation(angle));
-        made.position = position;
+        if is_kind_of(made_thing, "STICK_TO_TERRAIN_SLOPE") {
+            // `startNewGame` turns the object and then moves it; both steps
+            // align a slope sticker on the terrain at its orientation.
+            set_orientation(list, ctx, created, angle)?;
+            set_position(list, ctx, created, position)?;
+        } else {
+            let made = &mut list.objects[created];
+            made.orientation = angle;
+            made.rotation = Some(map_object_rotation(angle));
+            made.position = position;
+        }
         // setOrientation and setPosition move a payload's riders with it,
         // and the position puts a unit on the pathfinder's cells.
         let moved = position.iter().any(|p| p.abs() > 0.01);

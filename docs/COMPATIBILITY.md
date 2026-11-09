@@ -5664,6 +5664,18 @@ validation are not ported.
     recorded CRCs through frame 1300; frame 1400 differs because the port's
     upgrade name keys start at 1756 while retail asserts 2265
     (`verifyNameKeyID(2265)` before `TheUpgradeCenter`).
+23. Terrain-slope-aligned map objects (`STICK_TO_TERRAIN_SLOPE`, such as
+    `GLATrap`) take `setOrientation` and then `setPosition`, as
+    `startNewGame` does (`reference/ea-GameLogic.cpp:1860-1870`); the ground
+    normal is the smoothed cross product folded to
+    `(-run*dx, -run*dy, run*run)` and scaled by `WWMath::Inv_Sqrt`
+    (`reference/ea-BaseHeightMap.cpp:996-1002`, `reference/ea-wwmath.h:605-650`),
+    which keeps the oracle's flat normal `(-0.0, -0.0, 0x3F7FFFFF)`. The
+    CRT single-precision `acosf` behind a bridge's `toAngle` is
+    `atan2(sqrt((1 + c) * (1 - c)), c)`, from the oracle binary's x87
+    sequence. All three bridges in the corpus and the `366648` traps match
+    the oracle's raw transform bits; `00-31-22` matches its recorded CRCs
+    through frame 700 and `366648` through 900.
 
 ## Evidence and limitations
 

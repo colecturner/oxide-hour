@@ -1427,10 +1427,12 @@ pub fn to_angle(v: [f32; 2]) -> f32 {
     }
 }
 
-/// The C runtime's single-precision arc cosine: `atan2(sqrt(1 - c*c), c)`
-/// with every intermediate rounded to `Real`.
+/// The C runtime's single-precision arc cosine: `atan2(sqrt((1 + c) * (1 - c)), c)`
+/// with every intermediate rounded to `Real`. The product's form matters:
+/// at `0x3F5CBD0F` the `1 - c*c` form rounds one ULP away from the retail
+/// result, while the CRT's `(1 + c) * (1 - c)` matches it.
 fn acosf(c: f32) -> f32 {
-    (1.0 - c * c).sqrt().atan2(c)
+    ((1.0 + c) * (1.0 - c)).sqrt().atan2(c)
 }
 
 /// The normal `getGroundHeight` reports, up without terrain.
