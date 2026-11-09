@@ -5705,6 +5705,16 @@ validation are not ported.
     attack-follow move still enters the main idle state where retail's
     `StateMachine::clear` does not, and the attack-move command button path
     does not yet make the sub-machine draw.
+26. Script conditions count objects through
+    `Player::countObjectsByThingTemplate`, whose `ignoreUnderConstruction`
+    defaults to `TRUE` (`Player.h:473`, `Team.cpp:1617-1641`), so
+    `PLAYER_HAS_OBJECT_COMPARISON` and `BUILT_BY_PLAYER` never count an
+    unfinished structure, and `PLAYER_LOST_OBJECT_TYPE` also passes
+    `ignoreDead` (`ScriptConditions.cpp:904-928`, `:1778-1852`, `:2710`).
+    Counting a structure the skirmish AI had only just placed fired its
+    follow-up scripts early. With it Kana matches its recorded CRCs through
+    frame 400, `00-03-45` and `18-13-02` through 300, `05-01-50`,
+    `12-11-35` and `15-07-24` through 400, and `00-41-30` through 500.
 
 ## Evidence and limitations
 

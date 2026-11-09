@@ -404,13 +404,15 @@ fn kind_of(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, name: &
     is_kind_of(&ctx.things.templates[list.objects[object].template], name)
 }
 
-/// `countObjectsByThingTemplate` of the types, counting the dead and the
-/// unfinished.
+/// `Player::countObjectsByThingTemplate` of the types. Its
+/// `ignoreUnderConstruction` defaults to TRUE, so an unfinished structure is
+/// never counted; `ignoreDead` is false where the original's call omits it.
 fn count_objects_of_types(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
     types: &[Vec<u8>],
+    ignore_dead: bool,
 ) -> i32 {
     let templates: Vec<usize> = types
         .iter()
@@ -419,7 +421,14 @@ fn count_objects_of_types(
     player_objects(ctx, player)
         .into_iter()
         .filter(|&object| {
-            let template = list.objects[object].template;
+            let object = &list.objects[object];
+            if ignore_dead && object.effectively_dead {
+                return false;
+            }
+            if object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+                return false;
+            }
+            let template = object.template;
             templates
                 .iter()
                 .any(|&t| is_equivalent_to(ctx, template, t))
@@ -1031,7 +1040,7 @@ pub(crate) fn evaluate_condition(
                 return Ok(false);
             }
             let types = object_types(list, &p[0].string);
-            let answer = count_objects_of_types(list, ctx, player, &types) != 0;
+            let answer = count_objects_of_types(list, ctx, player, &types, false) != 0;
             store_answer(list, c, answer, count_frame);
             answer
         }
@@ -1246,7 +1255,7 @@ pub(crate) fn evaluate_condition(
                 return Ok(false);
             };
             let types = object_types(list, &p[3].string);
-            let count = count_objects_of_types(list, ctx, player, &types);
+            let count = count_objects_of_types(list, ctx, player, &types, false);
             let answer = compare(p[1].int, count, p[2].int);
             store_answer(list, c, answer, count_frame);
             answer
@@ -1279,7 +1288,7 @@ pub(crate) fn evaluate_condition(
             if templates.count() == 0 {
                 return Ok(false);
             }
-            let count = count_objects_of_types(list, ctx, player, &types);
+            let count = count_objects_of_types(list, ctx, player, &types, true);
             // getObjectCount: an inactive player pretends to have none.
             let active = !ctx.players.players[player].is_player_dead;
             let key = (player, p[1].string.clone());
