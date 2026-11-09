@@ -5646,6 +5646,16 @@ validation are not ported.
     With it the wheeled dozers' pivot turns match the oracle's raw-bit log;
     Kana matches its recorded CRCs at frames 100 and 200, and
     `!Golden Replay #1` from 100 to 600.
+21. The non-pivot turn uses the same once-rounded `atan2` difference, and
+    `locoUpdate_moveTowardsAngle`'s synthetic point takes the extended
+    `Cos`/`Sin` results with two `Real` roundings (multiply, then add),
+    matching the oracle's raw-bit `towardsAngle` and `rotate` lines
+    (`reference/ea-Trig.cpp:1640-1656`). `!Golden Replay #1` matches its
+    recorded CRCs from frame 100 through 1100; frame 1200 differs where a
+    `SupW_AmericaVehicleChinook` heads for a different path point. One
+    oracle `amount` at an exact `f32` midpoint (Golden frame 480) differs in
+    its last bit because x87 `fpatan`'s extended residual is not reproduced;
+    it does not reach any CRC.
 
 ## Evidence and limitations
 

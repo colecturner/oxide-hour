@@ -145,6 +145,58 @@ pub fn atan2_raw(y: f32, x: f32) -> f64 {
     f64::from(y).atan2(f64::from(x))
 }
 
+/// `atan2(y, x) - angle` rounded once to `Real` for the ordinary case, as
+/// x87's single `fsub` does; computing the difference in `f64` and then
+/// casting can round twice. At an exact f32 midpoint the residual of the
+/// x87 `fpatan` result decides (the oracle's frame-480 amount `30268B23`
+/// is one below the tie-to-even `30268B24`), which the f64 value cannot
+/// supply.
+pub fn atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
+    let a = atan2_raw(y, x);
+    let b = f64::from(angle);
+    let d = a - b;
+    // Error-free subtraction: a - b == d + err exactly.
+    let err = (a - d) - b;
+    round_sum_to_f32(d, err)
+}
+
+fn round_sum_to_f32(hi: f64, lo: f64) -> f32 {
+    let candidate = hi as f32;
+    let candidate64 = f64::from(candidate);
+    let low = (hi - candidate64) + lo;
+    if low == 0.0 {
+        return candidate;
+    }
+    let next = if low > 0.0 {
+        if candidate == 0.0 {
+            f32::from_bits(1)
+        } else if candidate > 0.0 {
+            f32::from_bits(candidate.to_bits() + 1)
+        } else {
+            f32::from_bits(candidate.to_bits() - 1)
+        }
+    } else if candidate == 0.0 {
+        f32::from_bits(0x8000_0001)
+    } else if candidate > 0.0 {
+        f32::from_bits(candidate.to_bits() - 1)
+    } else {
+        f32::from_bits(candidate.to_bits() + 1)
+    };
+    let distance = (f64::from(next) - candidate64).abs();
+    if low.abs() >= distance * 0.5 {
+        // Exact half: round to even like the other `Real` stores. (The
+        // x87 `fpatan` residual selects the neighbour; this reproduces it
+        // except at the rare exact-midpoint case.)
+        if low.abs() == distance * 0.5 && candidate.to_bits() & 1 == 0 {
+            candidate
+        } else {
+            next
+        }
+    } else {
+        candidate
+    }
+}
+
 /// The object's physics, which a locomotor needs.
 fn physics(list: &ObjectList, object: usize, p: usize) -> &Physics {
     match &list.objects[object].modules[p].state {
@@ -383,9 +435,8 @@ fn rotate_obj_around_loco_pivot(
         // rounds the difference once to `Real` (x87 precision control is
         // 24 bits: reference/ea-GameLogic.cpp:215-217). The oracle's
         // frame-90 amount 3C508469 is this single-rounded difference.
-        let desired_raw = atan2_raw(dy, dx);
-        let desired = desired_raw as f32;
-        let mut amount = normalize_angle((desired_raw - f64::from(o.orientation)) as f32)?;
+        let desired = atan2_raw(dy, dx) as f32;
+        let mut amount = normalize_angle(atan2_diff(dy, dx, o.orientation))?;
         let rel_angle = amount;
         let turn = if amount > max_turn_rate {
             amount = max_turn_rate;
@@ -444,8 +495,14 @@ fn rotate_obj_around_loco_pivot(
         return Ok((turn, rel_angle));
     }
     let angle = o.orientation;
-    let desired = atan2(goal[1] - o.position[1], goal[0] - o.position[0]);
-    let mut amount = normalize_angle(desired - angle)?;
+    // The non-pivot branch has the same codegen: the CRT's double
+    // `atan2` return stays in x87, and the inline `stdAngleDiff` rounds
+    // the difference once (the oracle's frame-100 object-198 amount is
+    // B820B380, not the two-step B8208000).
+    let dy = goal[1] - o.position[1];
+    let dx = goal[0] - o.position[0];
+    let desired = atan2_raw(dy, dx) as f32;
+    let mut amount = normalize_angle(atan2_diff(dy, dx, angle))?;
     let rel_angle = amount;
     let turn = if amount > max_turn_rate {
         amount = max_turn_rate;
@@ -457,7 +514,36 @@ fn rotate_obj_around_loco_pivot(
         TURN_NONE
     };
     set_orientation(list, ctx, object, normalize_angle(angle + amount)?)?;
+    crate::logic_crc::with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log(format!(
+                "rotate obj {} angle {:08X} goal {:08X} {:08X} desired {:08X} amount {:08X} after {:08X}",
+                list.objects[object].id,
+                angle.to_bits(),
+                goal[0].to_bits(),
+                goal[1].to_bits(),
+                desired.to_bits(),
+                amount.to_bits(),
+                list.objects[object].orientation.to_bits(),
+            ));
+        }
+    });
     Ok((turn, rel_angle))
+}
+
+/// The point `locoUpdate_moveTowardsAngle` asks the object to face:
+/// `pos + (Cos(angle), Sin(angle)) * 1000`. `Cos`/`Sin` return their
+/// extended x87 result before it is stored to `Real`; the multiply rounds
+/// to `Real`, then the add rounds again (precision control 24). The
+/// oracle's logged `cos`/`sin` are the stored `Real` values, so using
+/// them here reproduces neither the desired point nor the transform.
+pub fn towards_angle_desired(goal_angle: f32, pos: [f32; 2]) -> [f32; 2] {
+    let angle = f64::from(goal_angle);
+    let (sin, cos) = (angle.sin(), angle.cos());
+    [
+        pos[0] + (cos * 1000.0) as f32,
+        pos[1] + (sin * 1000.0) as f32,
+    ]
 }
 
 /// `Locomotor::locoUpdate_moveTowardsAngle`: with no physics, nothing. With
@@ -506,13 +592,23 @@ pub(super) fn move_towards_angle(
     }
     let pos = list.objects[object].position;
     let (sin, cos) = crate::art::sin_cos_x87(goal_angle);
-    // `desiredPos.x += Cos(goalAngle) * 1000.0f` is one x87 multiply-add,
-    // rounded once on the store.
-    let desired = [
-        (f64::from(pos[0]) + f64::from(cos) * 1000.0) as f32,
-        (f64::from(pos[1]) + f64::from(sin) * 1000.0) as f32,
-        pos[2],
-    ];
+    let point = towards_angle_desired(goal_angle, [pos[0], pos[1]]);
+    let desired = [point[0], point[1], pos[2]];
+    crate::logic_crc::with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log(format!(
+                "towardsAngle obj {} goal {:08X} cos {:08X} sin {:08X} pos {:08X} {:08X} desired {:08X} {:08X}",
+                list.objects[object].id,
+                goal_angle.to_bits(),
+                cos.to_bits(),
+                sin.to_bits(),
+                pos[0].to_bits(),
+                pos[1].to_bits(),
+                desired[0].to_bits(),
+                desired[1].to_bits(),
+            ));
+        }
+    });
     let turn_rate = max_turn_rate(ctx, &locomotor, damage_state(list, object));
     let (rotating, _) =
         rotate_obj_around_loco_pivot(list, ctx, object, &locomotor, desired, turn_rate)?;
