@@ -5724,6 +5724,16 @@ validation are not ported.
     port required an allied tech building. With both, the skirmish AI's
     team choices match the oracle's `isAGoodIdeaToBuildTeam` log through
     frame 1100 of `00-31-22`, which matches its recorded CRCs through 1000.
+28. Retail's `AIStateMachine::clear` keeps the temporary state
+    (`reference/ea-AIStates.cpp:1025-1035`; the community tree drops it only
+    without `RETAIL_COMPATIBLE_CRC`), so a temporary `AI_MOVE_TO` whose own
+    update continues converts to `AI_ATTACK_MOVE_TO` again every frame.
+    `privateAttackMoveToPosition` clears the machine first
+    (`reference/ea-AIUpdate.cpp:3582-3600`), so each conversion runs the
+    attack sub-machine idle `onEnter` on exit and again on entry: retail's
+    two `AIIdleState::onEnter` draws per frame. With it Kana, `00-03-45` and
+    `18-13-02` match their recorded CRCs through frame 500 and `15-07-24`
+    through 600.
 
 ## Evidence and limitations
 

@@ -1003,14 +1003,7 @@ pub(crate) fn ai_attack_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    let before = attack_idle_machine(list, object, module);
-    moving::ai_attack_move_to_position(list, ctx, object, module, pos, source)?;
-    if before != Some(AttackIdleMachine::AttackMove)
-        && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
-    {
-        enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
-    }
-    Ok(())
+    moving::ai_attack_move_to_position(list, ctx, object, module, pos, source)
 }
 
 /// A main state leaving an attack state whose move already entered the
@@ -1055,16 +1048,7 @@ fn update_state_machine(
         return Err(unsupported("an AI without its state machine"));
     };
     if machine.temporary.is_some() {
-        let before = attack_idle_machine(list, object, module);
         let continue_state = moving::update_temporary_state(list, ctx, object, module)?;
-        // A temporary move the mood turns into an attack move enters
-        // `AI_ATTACK_MOVE_TO`, whose `onEnter` puts its sub-machine in
-        // idle: the mood check is reset and a sleep offset drawn.
-        if before.is_none()
-            && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
-        {
-            enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
-        }
         if !continue_state {
             return Ok(None);
         }
@@ -1093,15 +1077,7 @@ fn update_state_machine(
     machine.sleep_till = 0;
     match machine.state {
         AiStateId::MoveTo(_) => {
-            let before = attack_idle_before;
             moving::update_move_to(list, ctx, object, module)?;
-            // `AIMoveToState::update`'s mood: the attack move replaces the
-            // move, and its onEnter enters the attack sub-machine's idle.
-            if before.is_none()
-                && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
-            {
-                enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
-            }
             return Ok(None);
         }
         AiStateId::Attack(_) => {

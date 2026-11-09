@@ -295,7 +295,15 @@ fn check_temporary_move(
                 "{:?}",
                 machine.state
             );
-            assert!(machine.temporary.is_none());
+            // `AIStateMachine::clear` keeps the temporary state under
+            // `RETAIL_COMPATIBLE_CRC` (`reference/community-AIStates.cpp:
+            // 1025-1045`), so a temporary move whose own update continues
+            // stays and converts again on the following frames.
+            let temporary = machine
+                .temporary
+                .as_ref()
+                .expect("a continuing temporary state");
+            assert!(temporary.is_move_to);
             assert_eq!(machine.goal_position, move_goal);
             let AiStateId::AttackMoveTo(attack) = &machine.state else {
                 unreachable!()
@@ -303,9 +311,8 @@ fn check_temporary_move(
             assert_eq!(attack.move_to.goal_position, move_goal);
             assert_eq!(attack.command_source, CommandSource::Ai);
             assert_eq!(state.last_command_source, CommandSource::Ai);
-            // The temporary going must not end the move the attack state
-            // started (`friend_startingMove` is the last movement call):
-            // the move and its path are still there for it to carry on.
+            // The attack state's move is still there for it when the
+            // temporary finally ends.
             assert!(state.is_moving, "the attack move's move was ended");
             assert!(state.path.is_some(), "the attack move's path was lost");
         } else {

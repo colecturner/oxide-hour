@@ -1396,10 +1396,11 @@ pub fn ai_attack_move_to_position(
         ai_mut(list, object, module).last_command_source = source;
         return Ok(());
     }
-    let state = ai_mut(list, object, module);
-    state.movement_complete = true;
-    state.is_moving = false;
-    // AIStateMachine::clear: StateMachine::clear and internalClear.
+    // AIStateMachine::clear: StateMachine::clear runs the current state's
+    // onExit -- an attack move's sub-machine enters its idle, drawing --
+    // then internalClear. Retail-compatible `AIStateMachine::clear` keeps
+    // the machine's temporary state.
+    exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
@@ -1409,10 +1410,29 @@ pub fn ai_attack_move_to_position(
     ai_mut(list, object, module).last_command_source = source;
     machine(list, object, module).sleep_till = 0;
     if move_on_enter_fails(list, object) {
-        // `AIAttackMoveToState`'s failure state is `AI_IDLE`.
+        // `AIAttackMoveToState::onEnter` puts its attack sub-machine in
+        // idle (drawing) before the internal move fails; the failure state
+        // is `AI_IDLE` (drawing again).
+        super::enter_attack_idle(
+            list,
+            ctx,
+            object,
+            module,
+            crate::module::AttackIdleMachine::AttackMove,
+        );
         enter_idle(list, ctx, object, module);
         return Ok(());
     }
+    // `AIAttackMoveToState::onEnter`'s `m_attackMoveMachine->clear();
+    // setState(AI_IDLE)` runs before `AIMoveToState::onEnter` adjusts the
+    // destination and asks for a path, so its draw comes first.
+    super::enter_attack_idle(
+        list,
+        ctx,
+        object,
+        module,
+        crate::module::AttackIdleMachine::AttackMove,
+    );
     let mut move_to = new_move_to(list, object, module, pos, true);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     machine(list, object, module).state = AiStateId::AttackMoveTo(AttackMoveToState {
@@ -2114,8 +2134,19 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::AttackMoveTo(ref attack_move) => {
+            // `AIAttackMoveToState::onExit`: the attack sub-machine goes to
+            // its idle state, drawing its offset (an attack already ending
+            // drew when it did).
             if attack_move.attack.is_some() {
                 super::attack::exit_attack_of_attack_move(list, ctx, object, module)?;
+            } else {
+                super::enter_attack_idle(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    crate::module::AttackIdleMachine::AttackMove,
+                );
             }
             let state = ai_mut(list, object, module);
             ending_move(state);
@@ -2141,8 +2172,18 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::FollowWaypointPath(ref follow) => {
+            // `AIAttackFollowWaypointPathState::onExit` puts its attack
+            // sub-machine in idle whenever the path state had one. Its
+            // attack state already drew if it was attacking.
             if follow.attack.is_some() {
                 super::attack::exit_attack_of_attack_move(list, ctx, object, module)?;
+            } else if follow.attack_follow {
+                let which = if follow.as_group {
+                    crate::module::AttackIdleMachine::FollowTeam
+                } else {
+                    crate::module::AttackIdleMachine::FollowIndividuals
+                };
+                super::enter_attack_idle(list, ctx, object, module, which);
             }
             exit_follow_waypoint_path(list, ctx, object, module);
             Ok(())
@@ -4067,18 +4108,19 @@ pub(crate) fn update_temporary_state(
             // `AI_ATTACK_MOVE_TO`, whose `onEnter` started its move in place
             // of the temporary's. The old temporary state updates on once
             // more after the command, as `AIMoveToState::update` does, and
-            // its own move decides whether it ended. The temporary goes
-            // without ending the attack move (as the community tree clears
-            // it before the new state starts).
+            // its own move decides whether it ended. With
+            // RETAIL_COMPATIBLE_CRC, `AIStateMachine::clear` kept the
+            // temporary state, so a move that continues stays and converts
+            // again next frame.
             update_move_to_goal(list, ctx, object, module);
             let ended = list.objects[object].effectively_dead
                 || internal_move_status(list, ctx, object, module)? != MoveStatus::Continue;
-            machine(list, object, module).temporary = None;
             if !ended && frame_end >= ctx.frame {
                 // The temporary would continue, so the machine returns as it
                 // does for any temporary state: the new state is next frame.
                 return Ok(false);
             }
+            exit_temporary_state(list, object, module);
             return Ok(true);
         }
         // The command changed nothing (dead, asleep, intercepted or not
